@@ -296,11 +296,23 @@ class ConnectionReviewService:
                 "INSERT INTO panestria.connection_grant(id,owner_id,project_id) VALUES (%s,%s,%s)",
                 (grant_id, actor.owner_id, actor.project_id),
             )
+        # The task is locked FOR UPDATE above; KEY SHARE the goal too, since the event and the
+        # review reference it and a row lock awaited under the global event lock could deadlock.
+        uow.execute("SELECT 1 FROM panestria.goal WHERE id=%s FOR KEY SHARE", (locked[0],))
+        # Under the global event lock, the review stores the event's seq (ADR 0002).
+        seq = append_event(
+            uow,
+            goal_id=locked[0],
+            task_id=task_id,
+            kind="connection.review_requested",
+            actor=actor.owner_id,
+            payload={"proposal_id": change.proposal_id, "grant_id": grant_id, "effect_digest": digest},
+        )
         inserted = uow.execute(
             "INSERT INTO panestria.connection_grant_review(id,grant_id,owner_id,project_id,goal_id,task_id,"
             "expected_version,operation,request_sha256,manifest_sha256,manifest_body,"
-            "policy_ref,effect_digest,expires_at) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s) "
+            "policy_ref,effect_digest,expires_at,seq) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s::jsonb,%s,%s,%s,%s) "
             "ON CONFLICT(id) DO NOTHING RETURNING id",
             (
                 change.proposal_id,
@@ -317,20 +329,13 @@ class ConnectionReviewService:
                 change.policy_ref,
                 digest,
                 expiry,
+                seq,
             ),
         ).fetchone()
         if inserted is None:
             # A different project can race the globally unique proposal ID.
-            # Caller rollback discards this attempt's unreferenced root too.
+            # Caller rollback discards this attempt's event and unreferenced root too.
             raise KernelDenied("connection_proposal_conflict")
-        append_event(
-            uow,
-            goal_id=locked[0],
-            task_id=task_id,
-            kind="connection.review_requested",
-            actor=actor.owner_id,
-            payload={"proposal_id": change.proposal_id, "grant_id": grant_id, "effect_digest": digest},
-        )
         return ConnectionReview(
             change.proposal_id, grant_id, version, digest, change.operation, change.policy_ref, expiry, manifest
         )
@@ -371,41 +376,15 @@ class ConnectionReviewService:
         if review.expires_at <= now[0] or (review.operation == "REPLACE" and review.manifest.expires_at <= now[0]):
             raise KernelDenied("connection_review_expired")
         next_version = version + 1 if target == "APPROVED" else None
-        uow.execute(
-            "INSERT INTO panestria.connection_grant_decision(review_id,grant_id,owner_id,project_id,expected_version,"
-            "effect_digest,decision,granted_version,decided_by) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-            (
-                proposal_id,
-                review.grant_id,
-                actor.owner_id,
-                actor.project_id,
-                version,
-                digest,
-                target,
-                next_version,
-                actor.owner_id,
-            ),
-        )
         if target == "APPROVED":
-            uow.execute(
-                "INSERT INTO panestria.connection_grant_revision(grant_id,version,owner_id,project_id,review_id,"
-                "manifest_sha256,operation,policy_ref) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
-                (
-                    review.grant_id,
-                    next_version,
-                    actor.owner_id,
-                    actor.project_id,
-                    proposal_id,
-                    review.manifest.sha256(),
-                    review.operation,
-                    review.policy_ref,
-                ),
-            )
             uow.execute(
                 "UPDATE panestria.connection_grant SET current_version=%s WHERE id=%s AND current_version=%s",
                 (next_version, review.grant_id, version),
             )
-        append_event(
+        # KEY SHARE the goal before the global event lock, as propose does. Under that lock, the
+        # decision and, when approved, the revision store the event's seq (ADR 0002).
+        uow.execute("SELECT 1 FROM panestria.goal WHERE id=%s FOR KEY SHARE", (goal_id,))
+        seq = append_event(
             uow,
             goal_id=goal_id,
             task_id=task_id,
@@ -419,4 +398,36 @@ class ConnectionReviewService:
                 "effect_digest": digest,
             },
         )
+        uow.execute(
+            "INSERT INTO panestria.connection_grant_decision(review_id,grant_id,owner_id,project_id,expected_version,"
+            "effect_digest,decision,granted_version,decided_by,seq) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (
+                proposal_id,
+                review.grant_id,
+                actor.owner_id,
+                actor.project_id,
+                version,
+                digest,
+                target,
+                next_version,
+                actor.owner_id,
+                seq,
+            ),
+        )
+        if target == "APPROVED":
+            uow.execute(
+                "INSERT INTO panestria.connection_grant_revision(grant_id,version,owner_id,project_id,review_id,"
+                "manifest_sha256,operation,policy_ref,seq) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                (
+                    review.grant_id,
+                    next_version,
+                    actor.owner_id,
+                    actor.project_id,
+                    proposal_id,
+                    review.manifest.sha256(),
+                    review.operation,
+                    review.policy_ref,
+                    seq,
+                ),
+            )
         return ConnectionDecision(proposal_id, review.grant_id, target, next_version, digest)

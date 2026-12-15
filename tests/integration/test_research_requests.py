@@ -97,7 +97,7 @@ def test_request_commits_one_immutable_receipt_and_event_and_retries(research):
         events = c.execute(
             "SELECT seq,payload FROM panestria.task_event WHERE kind='research.request.prepared'"
         ).fetchall()
-        assert len(events) == 1 and events[0][0] > receipt.seq
+        assert len(events) == 1 and events[0][0] == receipt.seq
         assert events[0][1] == {"request_id": request.request_id, "request_sha256": receipt.request_sha256}
         assert c.execute("SELECT count(*) FROM panestria.research_request").fetchone() == (1,)
         assert c.execute("SELECT count(*) FROM panestria.worker_invocation").fetchone() == (0,)

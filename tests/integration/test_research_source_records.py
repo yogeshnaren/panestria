@@ -98,7 +98,7 @@ def test_source_snapshot_and_exact_artifact_set_commit_immutably_and_retry(sourc
         rows = c.execute(
             "SELECT seq,payload FROM panestria.task_event WHERE kind='research.source.recorded'"
         ).fetchall()
-        assert len(rows) == 1 and rows[0][0] > first.seq
+        assert len(rows) == 1 and rows[0][0] == first.seq
         assert rows[0][1] == {
             "snapshot_id": first.snapshot_id,
             "body_sha256": first.body_sha256,

@@ -1,6 +1,7 @@
 """Actual PG declaration/owner-review boundaries; no live connector or permission is minted."""
 
 import json
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ from panestria.kernel.connections import ConnectionReviewService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.policy import PolicyService
+from panestria.kernel.repositories.events import EVENT_LOCK
 from panestria.kernel.repositories.policy import active_policy_ref
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
@@ -272,7 +274,9 @@ def test_same_proposal_id_racing_across_projects_never_leaks_or_leaves_an_orphan
 
     class CrossProjectRace(UnitOfWork):
         def execute(self, query, params=()):
-            if "INSERT INTO panestria.connection_grant_review" in query:
+            # Both have passed the replay check and are about to take the global event lock,
+            # after which the review row is inserted with the event's seq.
+            if "pg_advisory_xact_lock" in query and tuple(params) == EVENT_LOCK:
                 barrier.wait(timeout=10)
             return super().execute(query, params)
 
@@ -334,10 +338,11 @@ def test_database_requires_each_approved_decision_to_have_its_own_revision(confi
     first = prepare(configured, request(configured))
     other = prepare(configured, proposal(policy, first.manifest, grant_id=first.grant_id, expected_version=0))
     decide(configured, first)
-    with pytest.raises(psycopg.Error), psycopg.connect(task["dsn"]) as c:
+    # seq has no default since 0043; pass a free value so only the revision guard can refuse.
+    with pytest.raises(psycopg.Error) as refused, psycopg.connect(task["dsn"]) as c:
         c.execute(
             "INSERT INTO panestria.connection_grant_decision(review_id,grant_id,owner_id,project_id,expected_version,"
-            "effect_digest,decision,granted_version,decided_by) VALUES (%s,%s,%s,%s,0,%s,'APPROVED',%s,%s)",
+            "effect_digest,decision,granted_version,decided_by,seq) VALUES (%s,%s,%s,%s,0,%s,'APPROVED',%s,%s,900000)",
             (
                 other.proposal_id,
                 other.grant_id,
@@ -348,6 +353,7 @@ def test_database_requires_each_approved_decision_to_have_its_own_revision(confi
                 actor.owner_id,
             ),
         )
+    assert not isinstance(refused.value, (psycopg.errors.NotNullViolation, psycopg.errors.UniqueViolation))
 
 
 def test_changed_policy_requires_new_review_and_marks_old_declaration_stale(configured, tmp_path):
@@ -413,29 +419,33 @@ def test_restored_metadata_corruption_is_denied_without_rewriting_history(config
     assert current(configured, review.grant_id).state == "DECLARED_ACTIVE"
 
 
-def test_global_event_lock_follows_every_grant_entity_write(configured):
+def test_only_rows_storing_the_event_seq_follow_the_global_event_lock(configured):
+    # ADR 0002 (RP 1.7 note): other grant writes precede the lock; after it come only the event
+    # and the side rows that store its seq.
     task, actor, _, service = configured
 
     class EventLast(UnitOfWork):
-        locked = False
-        writes = 0
+        def __init__(self, connection):
+            super().__init__(connection)
+            self.locked, self.before, self.after = False, [], []
 
         def execute(self, query, params=()):
             if "pg_advisory_xact_lock" in query:
                 self.locked = True
-            if query.lstrip().startswith(("INSERT", "UPDATE", "DELETE")) and "panestria.task_event" not in query:
-                assert not self.locked, "entity write after global event lock"
-                self.writes += 1
+            written = re.match(r"\s*(?:INSERT INTO|UPDATE|DELETE FROM)\s+panestria\.(\w+)", query)
+            if written and written[1] != "task_event":
+                (self.after if self.locked else self.before).append(written[1])
             return super().execute(query, params)
 
     with psycopg.connect(task["dsn"]) as c:
         uow = EventLast(c)
         review = service.propose(uow, actor, task["task"], request(configured))
-        assert uow.locked and uow.writes == 2
+        assert uow.before == ["connection_grant"] and uow.after == ["connection_grant_review"]
     with psycopg.connect(task["dsn"]) as c:
         uow = EventLast(c)
         service.decide(uow, actor, review.proposal_id, review.effect_digest, "approve")
-        assert uow.locked and uow.writes == 3
+        assert uow.before == ["connection_grant"]
+        assert uow.after == ["connection_grant_decision", "connection_grant_revision"]
 
 
 def test_audit_actual_dump_restore_and_downgrade_refusal(configured, record_property):

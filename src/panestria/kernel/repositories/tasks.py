@@ -1,4 +1,7 @@
-"""Task row lock and the global event append. Event allocation is the last write."""
+"""Task row lock and the global event append.
+
+Event allocation is the last write, except for side rows that store the event's seq (ADR 0002).
+"""
 
 from __future__ import annotations
 
@@ -34,6 +37,16 @@ def lock_task(
     return str(goal_id), str(state), int(row_version), int(lease_epoch)
 
 
+def lock_event_sequence(uow: UnitOfWork) -> None:
+    """Take the ADR 0002 event lock now; ``append_event`` takes it again, which is a no-op.
+
+    A command that stores the event's seq in a side row checks for its replay after this, so a
+    concurrent first attempt has either committed or not yet begun. Lock the side row's foreign-key
+    parents before calling this: a row lock awaited under the event lock can deadlock.
+    """
+    uow.execute("SELECT pg_advisory_xact_lock(%s, %s)", _EVENT_LOCK)
+
+
 def append_event(
     uow: UnitOfWork,
     *,
@@ -44,9 +57,13 @@ def append_event(
     payload: dict[str, Any],
     trace_id: str | None = None,
 ) -> int:
-    """Allocate the next global seq and insert one event. Callers must not write afterward."""
+    """Allocate the next global seq and insert one event.
+
+    Callers must not write afterward, except the side rows that store the returned seq and their
+    child rows. The lock is held until commit, so that seq is commit-ordered (ADR 0002).
+    """
     trace_id = current_trace_id() or trace_id
-    uow.execute("SELECT pg_advisory_xact_lock(%s, %s)", _EVENT_LOCK)
+    lock_event_sequence(uow)
     event_id = str(uuid4())
     body = json.dumps(payload, sort_keys=True)
     if trace_id is None:
