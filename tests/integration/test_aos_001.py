@@ -592,6 +592,70 @@ def test_repeated_timeouts_keep_workers_bounded(tmp_path: Path) -> None:
     assert threading.active_count() == threads_before
 
 
+def _alive(pid: int) -> bool:
+    """False once the process is gone or only a zombie awaiting its reaper."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def _gone(pid: int, within: float = 5.0) -> bool:
+    deadline = time.monotonic() + within
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not _alive(pid)
+
+
+@pytest.mark.unit
+def test_a_killed_probe_takes_the_commands_it_started_with_it(tmp_path: Path) -> None:
+    # The Docker check runs a command. A probe killed at its deadline while that
+    # command hangs must not leave it running, or every poll would leave one more.
+    started = tmp_path / "command.pid"
+
+    def hang(deadline: datetime) -> ProbeObservation:
+        del deadline
+        command = subprocess.Popen(["sleep", "60"])
+        started.write_text(str(command.pid))
+        time.sleep(30)
+        return _unavailable("database_unavailable")(datetime.now(timezone.utc))
+
+    with _service(hang) as service:
+        body = service.readiness(_future(1.0))
+        assert body.checks[0].reason == "deadline_exceeded"
+        command = int(started.read_text())
+        try:
+            assert _gone(command)
+        finally:
+            if _alive(command):
+                os.kill(command, 9)
+
+
+@pytest.mark.unit
+def test_a_hung_docker_command_does_not_outlive_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from panestria.api.health import default_readiness_probe
+
+    monkeypatch.delenv("PANESTRIA_DATABASE_URL", raising=False)
+    with tempfile.TemporaryDirectory() as raw:
+        directory = Path(raw)
+        script = directory / "docker"
+        # A daemon that accepts the request and never answers.
+        script.write_text(f'#!/bin/sh\necho $$ > "{directory}/pid"\nexec sleep 60\n', encoding="utf-8")
+        script.chmod(0o700)
+        monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+        with _service(default_readiness_probe) as service:
+            service.require(docker=True)
+            body = service.readiness(_future(1.0))
+            command = int((directory / "pid").read_text())
+            try:
+                assert _gone(command)
+            finally:
+                if _alive(command):
+                    os.kill(command, 9)
+    assert body.status == "not_ready"
+    assert _checks(body)["docker"] == ("unavailable", "deadline_exceeded")
+
+
 @pytest.mark.unit
 def test_second_poll_does_not_queue_another_probe(tmp_path: Path) -> None:
     marker = tmp_path / "entered"
