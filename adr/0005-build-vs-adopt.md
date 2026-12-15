@@ -287,16 +287,16 @@ project section 4 already borrows from. Read at commit
 `cffdf54592a659472330b5abe3573ae26af443fa` (2026-12-13): the README, the internal
 docs under `docs/` and `primitives/`, the public help under `docs-site/`, and
 selected source files, all through the GitHub API. Nothing was cloned, built or
-run, and no code is copied. The project lands about 90 commits a day, so re-read
-anything specific before relying on it. Its scale and cost figures are the
-author's own and were not reproduced.
+run, and no code is copied. The project had about 2,100 commits in its first 24
+days, so re-read anything specific before relying on it. Its scale and cost
+figures are the author's own and were not reproduced.
 
 **What it is.** An Electron and TypeScript desktop app. One supervising agent
 plans the work and hands each task to a worker agent in its own git worktree;
 results come back to the owner as cards. State is one local SQLite database with
-a typed task record, a durable per-recipient inbox with at-least-once
-redelivery, and code-host writes reconciled by an attempt token and a read-back.
-It runs on the user's own subscriptions across about ten providers.
+a typed task record, a durable inbox with one lane per recipient that retries
+failed deliveries, and code-host writes reconciled by an attempt token and a
+read-back. It runs on the user's own subscriptions across about ten providers.
 
 **Verdict: BORROW (credited).** Not ADOPT or CLIENT, for reasons it states
 itself:
@@ -308,8 +308,8 @@ itself:
 - The host does not re-run checks. Validation is the agents' own evidence, an
   optional reviewer reads that evidence without running tests, and turning
   autonomy on lets passing work merge itself.
-- Its architecture notes describe no data classification, and it ships no local
-  model.
+- Its architecture notes describe no data classification, and it has no local
+  model option for the agents' reasoning (only speech recognition runs locally).
 
 Each of these conflicts with a BUILD row in section 3. The last paragraph of
 section 4 applies: nothing Panestria does more strictly is weakened to match.
@@ -318,11 +318,11 @@ section 4 applies: nothing Panestria does more strictly is weakened to match.
 
 | Idea | Panestria destination | Panestria constraint |
 |---|---|---|
-| A refusal carries what passes: it names every argument at fault, what was sent and what would pass (the limit, the current value, the allowed values or one valid example), so one corrected call succeeds. | Production-readiness 1.12 (one error envelope), 3.8 (error catalogue with fix-it text), RP 2.11 (`DenyCode`); refusals the native tool gateway returns to a worker (AOS-024/026). | The closed reason vocabulary stays the contract; detail is added beside the code. A refusal prints only what that caller may already read: never a secret, a path outside its grant, file contents or another project's facts. |
-| Decisions reach the owner as cards: each one shows exactly what needs a call, with its evidence, and nothing else interrupts. | Mission Control's review inbox (3.9) and the AOS-025/026 supervisor wake queue. | A card is a view. The decision stays an exact, effect-digest-bound approval, and an empty inbox never implies acceptance. |
-| An independent review by a model from a different family from the builder's. | Release 2 worker adapters and Codex ([ADR 0008](0008-second-vendor-codex.md), RP 4.3–4.5). | The review is extra evidence. It never replaces the kernel's own re-run of the registered checks in the read-only verifier sandbox. |
+| A refusal carries what passes: it names every argument at fault, what was sent and what would pass (the limit, the current value, the allowed values or one valid example), so one corrected call succeeds. | Production-readiness 1.12 (one error envelope) and 3.8 (error catalogue with fix-it text); item 2.11 (`DenyCode`) of the [R3 remediation plan](../docs/project/R3-REMEDIATION-PLAN.md); refusals the native tool gateway returns to a worker (AOS-010). | The closed reason vocabulary stays the contract; detail is added beside the code. A refusal prints only what that caller may already read: never a secret, a path outside its grant, file contents or another project's facts. |
+| Decisions reach the owner as cards: each one shows exactly what needs a call, with its evidence, and nothing else interrupts. | Mission Control's existing [review inbox](../docs/testing/MISSION_REVIEW_INBOX.md) (AOS-028), within the Mission Control work of production-readiness 3.9, and the AOS-025/026 supervisor wake queue. | A card is a view. The decision stays an exact, effect-digest-bound approval, and an empty inbox never implies acceptance. |
+| An independent review by a model from a different provider than the builder's, where one can serve. | Release 2 worker adapters and Codex ([ADR 0008](0008-second-vendor-codex.md); remediation plan 4.3–4.5). | The review is extra evidence. It never replaces the kernel's own re-run of the registered checks in the read-only verifier sandbox. |
 
-**Validation, not borrowing.** Its inbox redelivery and read-back reconciliation
+**Validation, not borrowing.** Its inbox retries and read-back reconciliation
 of code-host writes are the same answer Panestria's outbox and effect
 reconciliation give ([ADR 0002](0002-event-seq-and-effect-digest.md), plan 2.2).
 Its notes describe no task leases or fencing tokens; Panestria keeps both.
