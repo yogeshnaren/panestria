@@ -275,7 +275,7 @@ def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
     monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: desktop)
     with TestClient(app, base_url=config.origin) as client:
         headers = {"Authorization": "Bearer " + token}
-        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "BATTERY_REFUSED"
+        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "UNKNOWN_ALLOWED"
         payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
         response = client.post("/v1/ask", json=payload, headers=headers)
         assert response.status_code == 200 and response.json()["text"] == "READY", response.text

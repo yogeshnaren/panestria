@@ -130,8 +130,16 @@ private `local.json`, keeping every other field and its mode 600:
 Restart the server. Unknown power is then refused at startup and before each Ask
 with `power_unknown_ac_required`; observed battery is refused in either mode.
 Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
-or `BATTERY_REFUSED` when the setting is false or omitted. Any value other than
+or `UNKNOWN_ALLOWED` when the setting is false or omitted. Any value other than
 `true` or `false` is rejected as `invalid_local_configuration`.
+
+The setting and the volume measurement cover this server only. `panestria plan
+propose-local` and `panestria research synthesize` apply the same power rule
+(battery refused, unknown power allowed) but do not read the setting, and they
+still take free disk space from the hardware probe's own temporary directory.
+Build scheduling still waits with `foreground_capacity_wait` unless AC power is
+observed, so Build does not yet start on a desktop without a battery or in a
+virtual machine.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.

@@ -257,7 +257,7 @@ class LocalAskRuntime:
                         else None,
                         "cloud_routes": "UNMOUNTED",
                         "resource_headroom": "rechecked_per_inference",
-                        "power_admission": "AC_REQUIRED" if config.require_ac_power else "BATTERY_REFUSED",
+                        "power_admission": "AC_REQUIRED" if config.require_ac_power else "UNKNOWN_ALLOWED",
                         "release_gate": "NOT_EVALUATED",
                     }
                 )
