@@ -59,6 +59,9 @@ directory it already has.
 1. **A guarded downgrade.** Call
    `refuse_populated_drop(revision, tables=(...), columns={table: (...)})` first,
    naming every table and every non-generated column the downgrade drops.
+   A downgrade that drops no table or column has nothing to guard and calls
+   no guard: 0042 drops two indexes, and 0043 restores the `seq` column
+   defaults it removed, changing no row.
 2. **An N-1 upgrade test** with `upgrade_from_previous_head` from
    `tests/migration_harness.py`:
 
