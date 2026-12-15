@@ -181,6 +181,8 @@ class LocalAskRuntime:
         profiles_enabled, successor = self.profiles_enabled, self.accept_successor_policy
         app.state.local_model = model
         app.state.local_failure = None
+        # Ask answers only while the owned model's socket does.
+        app.state.health.require(model_socket=model.socket_path)
         base_lifespan = app.router.lifespan_context
 
         @asynccontextmanager
