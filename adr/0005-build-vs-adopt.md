@@ -273,3 +273,71 @@ reduce risk; they do not remove it.
 5. Hermes client conformance case when the MCP front end exists.
 6. If any upstream code is ever copied, add its license text under
    `third_party/` and a `NOTICE` entry in the same PR.
+
+## 10. Addendum (2026-12-14): Infinitary, Firstmate's successor
+
+The owner asked on 2026-12-12 how Panestria compares with Infinitary, and on
+2026-12-14 to take its useful ideas into Panestria's production work. Sections
+1–9 above are unchanged. This addendum adds one project and maps its ideas onto
+the [production-readiness plan](../docs/project/PRODUCTION-READINESS-PLAN.md).
+
+**Source and limits.** [Infinitary](https://github.com/infinitary-labs/infinitary-apps)
+(MIT, copyright Infinitary Labs, Inc.) is Kun Chen's successor to Firstmate, the
+project section 4 already borrows from. Read at commit
+`cffdf54592a659472330b5abe3573ae26af443fa` (2026-12-13): the README, the internal
+docs under `docs/` and `primitives/`, the public help under `docs-site/`, and
+selected source files, all through the GitHub API. Nothing was cloned, built or
+run, and no code is copied. The project lands about 90 commits a day, so re-read
+anything specific before relying on it. Its scale and cost figures are the
+author's own and were not reproduced.
+
+**What it is.** An Electron and TypeScript desktop app. One supervising agent
+plans the work and hands each task to a worker agent in its own git worktree;
+results come back to the owner as cards. State is one local SQLite database with
+a typed task record, a durable per-recipient inbox with at-least-once
+redelivery, and code-host writes reconciled by an attempt token and a read-back.
+It runs on the user's own subscriptions across about ten providers.
+
+**Verdict: BORROW (credited).** Not ADOPT or CLIENT, for reasons it states
+itself:
+
+- Its worker shell runs in the session's working directory with "no jail or
+  sandbox" (`src/core/pi/bashTool.ts`); worktrees are a convention, not a
+  filesystem boundary. Worker actions default to full access, and review modes
+  are opt-in.
+- The host does not re-run checks. Validation is the agents' own evidence, an
+  optional reviewer reads that evidence without running tests, and turning
+  autonomy on lets passing work merge itself.
+- Its architecture notes describe no data classification, and it ships no local
+  model.
+
+Each of these conflicts with a BUILD row in section 3. The last paragraph of
+section 4 applies: nothing Panestria does more strictly is weakened to match.
+
+**What is borrowed, and where it lands**
+
+| Idea | Panestria destination | Panestria constraint |
+|---|---|---|
+| A refusal carries what passes: it names every argument at fault, what was sent and what would pass (the limit, the current value, the allowed values or one valid example), so one corrected call succeeds. | Production-readiness 1.12 (one error envelope), 3.8 (error catalogue with fix-it text), RP 2.11 (`DenyCode`); refusals the native tool gateway returns to a worker (AOS-024/026). | The closed reason vocabulary stays the contract; detail is added beside the code. A refusal prints only what that caller may already read: never a secret, a path outside its grant, file contents or another project's facts. |
+| Decisions reach the owner as cards: each one shows exactly what needs a call, with its evidence, and nothing else interrupts. | Mission Control's review inbox (3.9) and the AOS-025/026 supervisor wake queue. | A card is a view. The decision stays an exact, effect-digest-bound approval, and an empty inbox never implies acceptance. |
+| An independent review by a model from a different family from the builder's. | Release 2 worker adapters and Codex ([ADR 0008](0008-second-vendor-codex.md), RP 4.3–4.5). | The review is extra evidence. It never replaces the kernel's own re-run of the registered checks in the read-only verifier sandbox. |
+
+**Validation, not borrowing.** Its inbox redelivery and read-back reconciliation
+of code-host writes are the same answer Panestria's outbox and effect
+reconciliation give ([ADR 0002](0002-event-seq-and-effect-digest.md), plan 2.2).
+Its notes describe no task leases or fencing tokens; Panestria keeps both.
+
+**Evaluate later.** The same author's `kunchenguid/quota-axi` (MIT) reads
+subscription quota windows locally for many providers, partly through
+undocumented endpoints. It is a candidate for the Release 2 background quota
+queue (MVP-X11) after an REA source read. Anything it reports is an estimate,
+never a provider guarantee.
+
+**Not borrowed:** full access by default; a rigour level that holds nothing;
+autonomy as consent to merge at any risk; validation with no mandated check;
+a reviewer that runs no tests.
+
+**Risk recorded.** Infinitary also drives the user's unmodified Claude Code with
+the user's own subscription. Its architecture notes record its own dated
+readings of the provider's terms and name a first-party API key as the clean
+exit. This bears directly on production-readiness gate 0.5, which stays open.
