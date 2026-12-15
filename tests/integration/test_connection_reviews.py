@@ -87,6 +87,37 @@ def test_exact_owner_preview_approval_and_replays_are_declarations_only(configur
         assert "example.com" not in json.dumps(events) and "account_ref" not in json.dumps(events)
 
 
+def test_review_decision_and_revision_rows_store_their_event_seqs(configured):
+    # RP 1.7 (ARCH-P2-5): each side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    # One decided event covers the decision and, when approved, the revision: separate tables.
+    task, actor, policy, _ = configured
+    approved = prepare(configured, request(configured))
+    decide(configured, approved)
+    denied = prepare(configured, proposal(policy, approved.manifest, grant_id=approved.grant_id, expected_version=1))
+    decide(configured, denied, "deny")
+    with psycopg.connect(task["dsn"]) as c:
+        for review, revisions in ((approved, 1), (denied, 0)):
+            events = dict(
+                c.execute(
+                    "SELECT kind,seq FROM panestria.task_event WHERE payload->>'proposal_id'=%s",
+                    (review.proposal_id,),
+                ).fetchall()
+            )
+            assert set(events) == {"connection.review_requested", "connection.review_decided"}
+            assert c.execute(
+                "SELECT seq FROM panestria.connection_grant_review WHERE id=%s", (review.proposal_id,)
+            ).fetchall() == [(events["connection.review_requested"],)]
+            assert c.execute(
+                "SELECT seq FROM panestria.connection_grant_decision WHERE review_id=%s", (review.proposal_id,)
+            ).fetchall() == [(events["connection.review_decided"],)]
+            assert (
+                c.execute(
+                    "SELECT seq FROM panestria.connection_grant_revision WHERE review_id=%s", (review.proposal_id,)
+                ).fetchall()
+                == [(events["connection.review_decided"],)] * revisions
+            )
+
+
 def test_denial_never_creates_a_current_revision(configured):
     review = prepare(configured, request(configured))
     receipt = decide(configured, review, "deny")

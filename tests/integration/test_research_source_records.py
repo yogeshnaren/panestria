@@ -216,6 +216,22 @@ def test_source_scope_fabricated_id_and_changed_retry_are_denied(source_record):
             )
 
 
+def test_snapshot_row_stores_the_seq_of_its_recorded_event(source_record):
+    # RP 1.7 (ARCH-P2-5): the side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    dsn, actor, evidence, *_ = source_record
+    with psycopg.connect(dsn) as c:
+        receipt = commit(c, actor, evidence)
+    with psycopg.connect(dsn) as c:
+        stored = c.execute(
+            "SELECT seq FROM panestria.research_source_snapshot WHERE id=%s", (receipt.snapshot_id,)
+        ).fetchone()
+        event = c.execute(
+            "SELECT seq FROM panestria.task_event WHERE kind='research.source.recorded' AND payload->>'snapshot_id'=%s",
+            (receipt.snapshot_id,),
+        ).fetchone()
+    assert stored == event == (receipt.seq,)
+
+
 def test_concurrent_source_retry_has_one_record_event_and_artifact_set(source_record):
     dsn, actor, evidence, *_ = source_record
     barrier = Barrier(2)

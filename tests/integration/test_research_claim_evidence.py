@@ -72,6 +72,23 @@ def test_retained_exact_quote_is_evidence_only_and_unrelated_claim_is_never_supp
                 c.execute(f"DELETE FROM panestria.{table}")
 
 
+def test_claim_row_stores_the_seq_of_its_recorded_event(claim_context):
+    # RP 1.7 (ARCH-P2-5): the side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    dsn, _, request, store, ref, pair, _ = claim_context
+    with psycopg.connect(dsn) as c:
+        receipt = record(c, request, store, draft(ref, quote=pair[1].text.get_secret_value()))
+    with psycopg.connect(dsn) as c:
+        stored = c.execute("SELECT seq FROM panestria.research_claim WHERE id=%s", (receipt.claim_id,)).fetchone()
+        event = c.execute(
+            "SELECT seq FROM panestria.task_event WHERE kind='research.claim.recorded' AND payload->>'claim_id'=%s",
+            (receipt.claim_id,),
+        ).fetchone()
+        assert c.execute(
+            "SELECT count(*) FROM panestria.research_claim_passage WHERE claim_id=%s", (receipt.claim_id,)
+        ).fetchone() == (1,)
+    assert stored == event == (receipt.seq,)
+
+
 def test_no_citations_remain_no_evidence_and_draft_kind_cannot_bypass_support(claim_context):
     dsn, _, request, store, _, _, _ = claim_context
     candidate = draft().model_copy(update={"claim": draft().claim.model_copy(update={"kind": "OPINION"})})

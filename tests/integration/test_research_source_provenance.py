@@ -241,6 +241,29 @@ def test_fabricated_scope_offsets_hash_or_changed_quotes_cannot_pass(capture, ki
         )
 
 
+def test_capture_rows_store_the_seqs_of_their_events(capture):
+    # RP 1.7 (ARCH-P2-5): each side row's seq is its own event's seq, allocated under the ADR 0002 lock.
+    dsn, _, request, store, observations, _ = capture
+    with psycopg.connect(dsn) as c:
+        receipt = record(c, request, store, observations)
+    with psycopg.connect(dsn) as c:
+        events = dict(
+            c.execute(
+                "SELECT kind,seq FROM panestria.task_event WHERE payload->>'snapshot_id'=%s",
+                (receipt.snapshot_id,),
+            ).fetchall()
+        )
+        snapshot = c.execute(
+            "SELECT seq FROM panestria.research_source_snapshot WHERE id=%s", (receipt.snapshot_id,)
+        ).fetchone()
+        captured = c.execute(
+            "SELECT seq FROM panestria.research_source_capture WHERE snapshot_id=%s", (receipt.snapshot_id,)
+        ).fetchone()
+    assert set(events) == {"research.source.recorded", "research.source.captured"}
+    assert snapshot == (events["research.source.recorded"],) == (receipt.seq,)
+    assert captured == (events["research.source.captured"],)
+
+
 def test_capture_rollback_leaves_only_inert_bytes_and_retrieval_versions_are_distinct(capture):
     dsn, _, request, store, observations, _ = capture
     with pytest.raises(RuntimeError), psycopg.connect(dsn) as c:
