@@ -42,7 +42,8 @@ When no observation arrives in time, every required check reports the same
 bound: `deadline_exceeded` after `PANESTRIA_READINESS_BUDGET_MS` (default 500,
 50-2000), `probe_busy` when another poll is still running, or `probe_failed`.
 The probe runs in one killable child process; a stuck probe is killed, never
-queued.
+queued. The kill takes the child's whole process group, so a `docker` command
+that hangs is stopped with it and does not pile up across polls.
 
 The response holds only these names and reason codes. It never contains the
 database URL, the model socket path or Docker's output; a response that would

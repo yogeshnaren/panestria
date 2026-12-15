@@ -26,7 +26,9 @@ Probe policy:
   and does not queue another child.
 - The child is started when the service is created. Request threads send a job
   over a pipe; they do not create a thread per poll.
-- A child that misses the deadline is killed with ``SIGKILL`` and reaped.
+- A child that misses the deadline is killed with ``SIGKILL`` and reaped. It
+  leads its own process group and the whole group is killed, so a command the
+  probe started (the Docker check) cannot outlive it.
   ``shutdown()`` also finishes within ``PROBE_SHUTDOWN_BUDGET_SECONDS`` (1s),
   which is the extra time a timed-out readiness call may spend after the deadline.
 - Public reason codes are the finite set ``PUBLIC_HEALTH_REASONS``. Any other
@@ -270,11 +272,14 @@ class _ProbeSupervisor:
         pid = os.fork()
         if pid == 0:
             try:
+                _lead_own_group(0)
                 os.close(parent_read)
                 os.close(parent_write)
                 _child_loop(child_read, child_write, self._probe)
             finally:
                 os._exit(0)
+        # Here as well, so a kill cannot arrive before the child has made the call.
+        _lead_own_group(pid)
         os.close(child_read)
         os.close(child_write)
         self._pid = pid
@@ -390,11 +395,23 @@ def _read_line_blocking(fd: int, limit: int) -> bytes | None:
     return None
 
 
-def _signal_and_reap(pid: int, budget: float) -> None:
+def _lead_own_group(pid: int) -> None:
+    """Make the probe child (``0`` for the caller) the leader of its own process group."""
     try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        os.setpgid(pid, pid)
+    except OSError:
+        pass  # Already done by the other side of the fork, or the child has gone.
+
+
+def _signal_and_reap(pid: int, budget: float) -> None:
+    # The whole group: a command the probe started must not outlive the probe.
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     deadline = time.monotonic() + max(0.0, budget)
     while True:
         try:
