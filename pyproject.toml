@@ -81,6 +81,7 @@ dev = [
   "pytest",
   "pytest-cov>=6",
   "pytest-timeout>=2.3",
+  "pyyaml>=6",
   "ruff>=0.17.0",
 ]
 mutation = [
