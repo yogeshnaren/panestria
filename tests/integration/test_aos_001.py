@@ -825,14 +825,20 @@ def test_a_feature_names_its_dependency_and_the_default_probe_follows(monkeypatc
         directory = Path(raw)
         _fake_docker(directory, 0)
         monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+        unrelated = set(_child_pids())
         with _service(default_readiness_probe) as service:
+            first = set(_child_pids()) - unrelated
             before = service.readiness(_future(2))
             assert not (directory / "argv").exists()
             service.require(docker=True)
-            children = _child_pids()
+            # The old child is reaped and exactly one new one replaces it, before any poll.
+            restarted = set(_child_pids()) - unrelated
             after = service.readiness(_future(2))
-            assert _child_pids() == children
-            assert len(children) == 1
+            assert set(_child_pids()) - unrelated == restarted
+            service.require(docker=True)
+            assert set(_child_pids()) - unrelated == restarted  # Nothing new to check: no restart.
+        assert len(first) == len(restarted) == 1
+        assert first != restarted
     assert _checks(before)["docker"] == ("not_configured", "not_enabled")
     # The restarted probe child now runs Docker's check; the database URL is still missing.
     assert _checks(after)["docker"] == _READY
