@@ -108,12 +108,18 @@ lane does not prepare a Docker image. No additional Python dependency is needed.
 Every other lane, and both hermeticity lanes, prepare their images with
 `tools/ci_images.py` before the tests: the pinned worker image through
 `panestria sandbox prepare-image`, then the pinned test database image. Each
-pull gets four attempts with 10, 30 and 60 second waits, because a registry
-timeout is transient. On 2026-12-11 one such timeout failed the worker-image
-step in three nightly lanes and all 506 database-backed tests in a fourth. The
-tool reads the database image from `tests/integration/conftest.py` and
+pull gets up to four attempts with 10, 20 and 40 second waits, because a
+registry timeout is transient. On 2026-12-11 one such timeout failed the
+worker-image step in three nightly lanes and all 506 database-backed tests in
+a fourth, while other lanes pulled the same images seconds apart. An attempt
+is stopped after 90 seconds, and both images share a three-minute budget, a
+fifth of the shortest lane's limit. A long outage therefore fails this step
+with its own line instead of the job being cut off part-way through the tests.
+The tool reads the database image from `tests/integration/conftest.py` and
 `tests/fixtures/compose.r0-tests.yaml` and refuses to run if they name
-different digests. An image already present is not pulled again.
+different digests. An image already present is not pulled again. The
+`wheel-install` job is unchanged: the runner starts its database as a service
+container before any step runs, so a step cannot retry that pull.
 
 `tools/ci_tests.py` uses pytest's configured file patterns (both default forms,
 `test_*.py` and `*_test.py`, when unspecified), assigns each file once and
