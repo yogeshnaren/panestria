@@ -94,6 +94,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -204,6 +208,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -362,6 +370,11 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema",
+        "model"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -563,6 +576,11 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema",
+        "model"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -761,6 +779,11 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema",
+        "model"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -910,6 +933,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1064,6 +1091,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1211,6 +1242,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1363,6 +1398,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1534,6 +1573,11 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema",
+        "docker"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1685,6 +1729,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1838,6 +1886,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -1988,6 +2040,10 @@
           "research_intake_enabled": true
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -2138,6 +2194,10 @@
           "research_intake_enabled": false
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -2282,6 +2342,10 @@
           "storage_status_enabled": true
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -2508,6 +2572,12 @@
           ]
         }
       },
+      "readiness": [
+        "database",
+        "schema",
+        "model",
+        "docker"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -2688,6 +2758,10 @@
           "status": 403
         }
       },
+      "readiness": [
+        "database",
+        "schema"
+      ],
       "routes": [
         "GET /healthz",
         "GET /readyz",
@@ -2742,7 +2816,7 @@
     "CancelResult": "4129924f0dc3ea21",
     "ConnectionScopeView": "81897d715b01df4c",
     "DecisionReceipt": "b32cb0c59f51c3a7",
-    "DependencyCheck": "77dbad9e8ba7e353",
+    "DependencyCheck": "553bf32671920489",
     "ErrorBody": "cb32166b3519c9b2",
     "EventPage": "4436936129b833fb",
     "EventRow": "81485fdecb14c4a6",

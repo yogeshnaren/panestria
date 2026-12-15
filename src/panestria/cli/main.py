@@ -107,7 +107,7 @@ def version_command() -> None:
 
 @app.command("health")
 def health_command() -> None:
-    """Print bounded readiness. Exit 1 when the process is not ready."""
+    """Print bounded readiness of the database and its schema revision. Exit 0 when ready, 1 when not."""
     service: HealthService | None = None
     try:
         try:

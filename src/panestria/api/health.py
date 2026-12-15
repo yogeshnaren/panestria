@@ -1,7 +1,24 @@
 """Typed liveness and bounded readiness.
 
-``/healthz`` reports process liveness only. ``/readyz`` reports probe facts.
-This slice has no executor, so a probe cannot make executor status ready.
+``/healthz`` reports process liveness only. ``/readyz`` reports probe facts, one
+check per dependency, in a fixed order:
+
+- ``database``: PostgreSQL answers.
+- ``schema``: its revision is the head this package ships, compared as
+  ``panestria db status`` compares it (``schema_revision``). A database that is
+  behind, or that a newer release migrated, is not ready.
+- ``model``: Ask's owned model socket accepts a connection.
+- ``docker``: the Docker daemon answers ``docker version``, as Build needs.
+- ``executor``: always ``not_configured``. The worker heartbeat arrives with the
+  worker (plan 2.3); until then no probe claim counts.
+
+The database and its schema are always required. A mounted feature names any
+other dependency it uses (``HealthService.require``): the local Ask runtime its
+model socket, a Build run Docker. A dependency the server does not use is
+``not_configured`` with reason ``not_enabled`` and never blocks readiness.
+Readiness is ``ready`` only when every required dependency is ready. Any
+unavailable one makes it ``not_ready``; otherwise a degraded one makes it
+``degraded``. Only ``ready`` is HTTP 200.
 
 Probe policy:
 
@@ -9,13 +26,18 @@ Probe policy:
   and does not queue another child.
 - The child is started when the service is created. Request threads send a job
   over a pipe; they do not create a thread per poll.
-- A child that misses the deadline is killed with ``SIGKILL`` and reaped.
+- A child that misses the deadline is killed with ``SIGKILL`` and reaped. It
+  leads its own process group and the whole group is killed, so a command the
+  probe started (the Docker check) cannot outlive it.
   ``shutdown()`` also finishes within ``PROBE_SHUTDOWN_BUDGET_SECONDS`` (1s),
   which is the extra time a timed-out readiness call may spend after the deadline.
 - Public reason codes are the finite set ``PUBLIC_HEALTH_REASONS``. Any other
   probe text is replaced with ``probe_failed`` and is not copied into the response.
 - Without ``os.fork``, readiness does not run the probe in-process. It reports
   ``probe_failed``.
+- When a feature names a dependency, the default probe is replaced and its child
+  restarted, so the child knows what to check. Its output is reason codes only:
+  never the database URL, the socket path or Docker's output.
 """
 
 from __future__ import annotations
@@ -24,9 +46,13 @@ import atexit
 import os
 import select
 import signal
+import socket
+import subprocess
 import threading
 import time
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -34,13 +60,18 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from panestria import package_version
 from panestria.config import PUBLIC_HEALTH_REASONS, ProfileRejected, ValidatedSettings
 
-DependencyName = Literal["database", "executor"]
+DependencyName = Literal["database", "schema", "model", "docker", "executor"]
 DependencyState = Literal["ready", "unavailable", "degraded", "not_configured"]
 ReadinessState = Literal["ready", "not_ready", "degraded"]
 PublicReason = Literal[
     "capacity_unknown",
+    "database_schema_behind_package",
+    "database_schema_newer_than_package",
     "database_unavailable",
     "deadline_exceeded",
+    "docker_unavailable",
+    "model_unavailable",
+    "not_enabled",
     "not_implemented",
     "not_probed",
     "probe_busy",
@@ -52,14 +83,22 @@ PROBE_SHUTDOWN_BUDGET_SECONDS = 1.0
 _MAX_RESULT_BYTES = 4096
 _PUBLIC_REASON: dict[str, PublicReason] = {
     "capacity_unknown": "capacity_unknown",
+    "database_schema_behind_package": "database_schema_behind_package",
+    "database_schema_newer_than_package": "database_schema_newer_than_package",
     "database_unavailable": "database_unavailable",
     "deadline_exceeded": "deadline_exceeded",
+    "docker_unavailable": "docker_unavailable",
+    "model_unavailable": "model_unavailable",
+    "not_enabled": "not_enabled",
     "not_implemented": "not_implemented",
     "not_probed": "not_probed",
     "probe_busy": "probe_busy",
     "probe_failed": "probe_failed",
     "ready": "ready",
 }
+# The probed dependencies in report order; the executor follows them.
+_PROBED: tuple[DependencyName, ...] = ("database", "schema", "model", "docker")
+_ALWAYS_REQUIRED: tuple[DependencyName, ...] = ("database", "schema")
 if set(_PUBLIC_REASON) != PUBLIC_HEALTH_REASONS:
     raise RuntimeError("public health reason allowlist diverged")
 
@@ -127,6 +166,19 @@ class ReadinessProbe(Protocol):
     def __call__(self, deadline: datetime) -> ProbeObservation: ...
 
 
+@dataclass(frozen=True)
+class ReadinessDependencies:
+    """What a server uses besides its database and schema; readiness requires each one named."""
+
+    model_socket: Path | None = field(default=None, repr=False)
+    docker: bool = False
+
+    def required(self) -> tuple[DependencyName, ...]:
+        """The dependencies readiness requires, in report order."""
+        used = {"model": self.model_socket is not None, "docker": self.docker}
+        return tuple(name for name in _PROBED if name in _ALWAYS_REQUIRED or used.get(name, False))
+
+
 class _ProbeSupervisor:
     """One killable child for an uncooperative probe. No per-poll thread."""
 
@@ -139,8 +191,20 @@ class _ProbeSupervisor:
         self._to_child: int | None = None
         self._from_child: int | None = None
         self._generation = 0
+        # The child runs the probe it was forked with; a replaced probe needs a new child.
+        self._stale = False
         atexit.register(self.shutdown)
         self._start_locked()
+
+    def replace(self, probe: ReadinessProbe) -> None:
+        """Run ``probe`` from now on, in a new child. A poll in flight finishes on the old one."""
+        with self._lock:
+            self._probe = probe
+            if self._closed:
+                return
+            self._stale = True
+            if not self._busy:
+                self._restart_locked()
 
     def run(self, deadline: datetime, remaining: float) -> ProbeObservation | Literal["deadline", "busy"] | None:
         with self._lock:
@@ -148,7 +212,9 @@ class _ProbeSupervisor:
                 return None
             if self._busy:
                 return "busy"
-            if not self._alive_locked():
+            if self._stale:
+                self._restart_locked()
+            elif not self._alive_locked():
                 self._start_locked()
             if self._pid is None or self._to_child is None or self._from_child is None:
                 return None
@@ -190,20 +256,30 @@ class _ProbeSupervisor:
                 self._pid = None
                 self._close_fds_locked()
 
+    def _restart_locked(self) -> None:
+        if self._pid is not None:
+            _signal_and_reap(self._pid, PROBE_SHUTDOWN_BUDGET_SECONDS)
+            self._pid = None
+        self._start_locked()
+
     def _start_locked(self) -> None:
         if not hasattr(os, "fork") or self._closed:
             return
+        self._stale = False
         self._close_fds_locked()
         parent_read, child_write = os.pipe()
         child_read, parent_write = os.pipe()
         pid = os.fork()
         if pid == 0:
             try:
+                _lead_own_group(0)
                 os.close(parent_read)
                 os.close(parent_write)
                 _child_loop(child_read, child_write, self._probe)
             finally:
                 os._exit(0)
+        # Here as well, so a kill cannot arrive before the child has made the call.
+        _lead_own_group(pid)
         os.close(child_read)
         os.close(child_write)
         self._pid = pid
@@ -319,11 +395,23 @@ def _read_line_blocking(fd: int, limit: int) -> bytes | None:
     return None
 
 
-def _signal_and_reap(pid: int, budget: float) -> None:
+def _lead_own_group(pid: int) -> None:
+    """Make the probe child (``0`` for the caller) the leader of its own process group."""
     try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        pass
+        os.setpgid(pid, pid)
+    except OSError:
+        pass  # Already done by the other side of the fork, or the child has gone.
+
+
+def _signal_and_reap(pid: int, budget: float) -> None:
+    # The whole group: a command the probe started must not outlive the probe.
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except OSError:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
     deadline = time.monotonic() + max(0.0, budget)
     while True:
         try:
@@ -341,7 +429,36 @@ class HealthService:
     def __init__(self, settings: ValidatedSettings, readiness_probe: ReadinessProbe) -> None:
         self._settings = settings
         self._probe = readiness_probe
+        self._dependencies = ReadinessDependencies()
+        if isinstance(readiness_probe, DependencyProbe):
+            readiness_probe.prepare()
         self._supervisor = _ProbeSupervisor(readiness_probe)
+
+    @property
+    def configured_dependencies(self) -> tuple[DependencyName, ...]:
+        """What readiness requires: the database and schema, plus what mounted features named."""
+        return self._dependencies.required()
+
+    def require(self, *, model_socket: Path | None = None, docker: bool = False) -> None:
+        """A mounted feature names a dependency it uses; readiness requires it from now on.
+
+        Call it while mounting, before the server starts. The default probe is
+        replaced, so its child checks the dependency too. Any other probe is
+        kept and must report the dependency itself.
+        """
+        current = self._dependencies
+        if model_socket is not None and current.model_socket not in (None, model_socket):
+            raise ValueError("readiness_model_socket_conflict")
+        wanted = ReadinessDependencies(
+            model_socket=current.model_socket if model_socket is None else model_socket,
+            docker=current.docker or docker,
+        )
+        if wanted == current:
+            return
+        self._dependencies = wanted
+        if isinstance(self._probe, DependencyProbe):
+            self._probe = replace(self._probe, dependencies=wanted)
+            self._supervisor.replace(self._probe)
 
     def liveness(self) -> Liveness:
         body = Liveness(
@@ -366,17 +483,10 @@ class HealthService:
             return self._bounded_not_ready("probe_busy")
         if not isinstance(observed, ProbeObservation):
             return self._bounded_not_ready("probe_failed")
-        database = _public_database(observed)
-        if database is None:
+        checks = _public_checks(observed, self._dependencies.required())
+        if checks is None:
             return self._bounded_not_ready("probe_failed")
-        body = Readiness(
-            schema_version=1,
-            status=_overall(database.status),
-            checks=[
-                database,
-                DependencyCheck(name="executor", status="not_configured", reason="not_implemented"),
-            ],
-        )
+        body = Readiness(schema_version=1, status=_overall(checks), checks=checks)
         self._reject_secret_bearing(body.model_dump_json())
         return body
 
@@ -384,14 +494,13 @@ class HealthService:
         self._supervisor.shutdown()
 
     def _bounded_not_ready(self, reason: PublicReason) -> Readiness:
-        body = Readiness(
-            schema_version=1,
-            status="not_ready",
-            checks=[
-                DependencyCheck(name="database", status="unavailable", reason=reason),
-                DependencyCheck(name="executor", status="not_configured", reason="not_implemented"),
-            ],
-        )
+        """No usable observation within the bound: every required dependency reports why."""
+        required = self._dependencies.required()
+        checks = [
+            DependencyCheck(name=name, status="unavailable", reason=reason) if name in required else _not_enabled(name)
+            for name in _PROBED
+        ]
+        body = Readiness(schema_version=1, status="not_ready", checks=[*checks, _executor()])
         self._reject_secret_bearing(body.model_dump_json())
         return body
 
@@ -401,42 +510,161 @@ class HealthService:
                 raise SecretBearingOutputRejected()
 
 
-def _public_database(observation: ProbeObservation) -> DependencyCheck | None:
-    databases = [check for check in observation.checks if check.name == "database"]
-    if len(databases) != 1:
-        return None
-    found = databases[0]
-    reason = _PUBLIC_REASON.get(found.reason, "probe_failed")
-    try:
-        return DependencyCheck(name="database", status=found.status, reason=reason)
-    except ValidationError:
-        return None
+def _executor() -> DependencyCheck:
+    # No worker yet (plan 2.3): never ready, never blocking.
+    return DependencyCheck(name="executor", status="not_configured", reason="not_implemented")
 
 
-def _overall(database_status: DependencyState) -> ReadinessState:
-    if database_status == "degraded":
+def _not_enabled(name: DependencyName) -> DependencyCheck:
+    return DependencyCheck(name=name, status="not_configured", reason="not_enabled")
+
+
+def _public_checks(observation: ProbeObservation, required: tuple[DependencyName, ...]) -> list[DependencyCheck] | None:
+    """One public check per dependency, or ``None`` for an observation that cannot be used.
+
+    A missing or repeated database check, or a repeated check for another
+    required dependency, discards the observation. A required dependency the
+    probe did not report was not probed; one it reported as not configured is
+    a probe failure. Claims about unused dependencies and the executor are ignored.
+    """
+    found: dict[str, list[ProbeCheck]] = {}
+    for check in observation.checks:
+        found.setdefault(check.name, []).append(check)
+    if len(found.get("database", [])) != 1 or any(len(found.get(name, [])) > 1 for name in required):
+        return None
+    checks: list[DependencyCheck] = []
+    for name in _PROBED:
+        reported = found.get(name, [])
+        if name not in required:
+            checks.append(_not_enabled(name))
+        elif not reported:
+            checks.append(DependencyCheck(name=name, status="unavailable", reason="not_probed"))
+        elif reported[0].status == "not_configured":
+            checks.append(DependencyCheck(name=name, status="unavailable", reason="probe_failed"))
+        else:
+            reason = _PUBLIC_REASON.get(reported[0].reason, "probe_failed")
+            try:
+                checks.append(DependencyCheck(name=name, status=reported[0].status, reason=reason))
+            except ValidationError:
+                return None
+    return [*checks, _executor()]
+
+
+def _overall(checks: list[DependencyCheck]) -> ReadinessState:
+    states = {check.status for check in checks if check.status != "not_configured"}
+    if not states or "unavailable" in states:
+        return "not_ready"
+    if "degraded" in states:
         return "degraded"
-    return "not_ready"
+    return "ready"
 
 
-def default_readiness_probe(deadline: datetime) -> ProbeObservation:
-    """Open PostgreSQL when a URL is configured. The URL is not copied into the result."""
-    remaining = (deadline - datetime.now(timezone.utc)).total_seconds()
+def _remaining(deadline: datetime) -> float:
+    return (deadline - datetime.now(timezone.utc)).total_seconds()
+
+
+@dataclass(frozen=True)
+class DependencyProbe:
+    """The default probe: the database, its schema revision and what the server uses.
+
+    It reads ``PANESTRIA_DATABASE_URL``, as the servers and the CLI do. Nothing
+    it reads (the URL, the socket path, Docker's output) is copied into a result.
+    """
+
+    dependencies: ReadinessDependencies = field(default_factory=ReadinessDependencies)
+
+    def prepare(self) -> None:
+        """Import the driver and load the packaged revisions before the fork, so the child need not."""
+        try:
+            import psycopg  # noqa: F401
+
+            from panestria.schema_revision import packaged_script
+
+            packaged_script()
+        except Exception:
+            # The child tries again; if that fails too, it reports the schema check as probe_failed.
+            return
+
+    def __call__(self, deadline: datetime) -> ProbeObservation:
+        checks = list(_database_and_schema(deadline))
+        if self.dependencies.model_socket is not None:
+            checks.append(_model_socket(self.dependencies.model_socket, deadline))
+        if self.dependencies.docker:
+            checks.append(_docker(deadline))
+        return ProbeObservation(checks=checks)
+
+
+def _database_and_schema(deadline: datetime) -> tuple[ProbeCheck, ProbeCheck]:
+    """Open PostgreSQL when a URL is configured and compare its revision with the packaged head."""
+    unread = ProbeCheck(name="schema", status="unavailable", reason="not_probed")
+    remaining = _remaining(deadline)
     url = os.environ.get("PANESTRIA_DATABASE_URL", "").strip()
     if url == "":
-        return ProbeObservation(checks=[ProbeCheck(name="database", status="unavailable", reason="not_probed")])
+        return ProbeCheck(name="database", status="unavailable", reason="not_probed"), unread
     if remaining <= 0:
-        return ProbeObservation(checks=[ProbeCheck(name="database", status="unavailable", reason="deadline_exceeded")])
+        return ProbeCheck(name="database", status="unavailable", reason="deadline_exceeded"), unread
     try:
         import psycopg
 
-        with psycopg.connect(url, connect_timeout=max(1, int(remaining))) as connection:
-            connection.execute("SELECT 1")
+        with psycopg.connect(url, connect_timeout=max(1, int(remaining)), autocommit=True) as connection:
+            try:
+                row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+            except psycopg.errors.UndefinedTable:
+                row = None  # Never migrated.
     except Exception:
-        return ProbeObservation(
-            checks=[ProbeCheck(name="database", status="unavailable", reason="database_unavailable")]
+        return ProbeCheck(name="database", status="unavailable", reason="database_unavailable"), unread
+    database = ProbeCheck(name="database", status="ready", reason="ready")
+    try:
+        from panestria.schema_revision import packaged_script, schema_position
+
+        position = schema_position(packaged_script(), None if row is None else str(row[0]))
+    except Exception:
+        return database, ProbeCheck(name="schema", status="unavailable", reason="probe_failed")
+    if position == "current":
+        return database, ProbeCheck(name="schema", status="ready", reason="ready")
+    if position == "newer":
+        return database, ProbeCheck(name="schema", status="unavailable", reason="database_schema_newer_than_package")
+    return database, ProbeCheck(name="schema", status="unavailable", reason="database_schema_behind_package")
+
+
+def _model_socket(path: Path, deadline: datetime) -> ProbeCheck:
+    """The model's bridge creates its socket only once the model answers; it must accept a connection."""
+    remaining = _remaining(deadline)
+    if remaining <= 0:
+        return ProbeCheck(name="model", status="unavailable", reason="deadline_exceeded")
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+            client.settimeout(remaining)
+            client.connect(str(path))
+    except OSError:
+        return ProbeCheck(name="model", status="unavailable", reason="model_unavailable")
+    return ProbeCheck(name="model", status="ready", reason="ready")
+
+
+def _docker(deadline: datetime) -> ProbeCheck:
+    """Build drives the ``docker`` CLI, so its daemon must answer. The output is discarded."""
+    remaining = _remaining(deadline)
+    if remaining <= 0:
+        return ProbeCheck(name="docker", status="unavailable", reason="deadline_exceeded")
+    try:
+        completed = subprocess.run(
+            ["docker", "version", "--format", "{{.Server.Version}}"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=remaining,
+            check=False,
         )
-    return ProbeObservation(checks=[ProbeCheck(name="database", status="ready", reason="ready")])
+    except subprocess.TimeoutExpired:
+        return ProbeCheck(name="docker", status="unavailable", reason="deadline_exceeded")
+    except OSError:
+        return ProbeCheck(name="docker", status="unavailable", reason="docker_unavailable")
+    if completed.returncode != 0:
+        return ProbeCheck(name="docker", status="unavailable", reason="docker_unavailable")
+    return ProbeCheck(name="docker", status="ready", reason="ready")
+
+
+default_readiness_probe = DependencyProbe()
 
 
 def secret_rejection_body(correlation_id: str) -> ErrorBody:
