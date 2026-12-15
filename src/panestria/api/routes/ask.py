@@ -44,6 +44,7 @@ class AskApi:
     include_charter: bool = False
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
+    require_ac_power: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.provider, LocalProvider):
@@ -54,6 +55,8 @@ class AskApi:
             raise TypeError("invalid_presentation_setting")
         if type(self.pin_model_manifest) is not bool:
             raise TypeError("invalid_model_manifest_setting")
+        if type(self.require_ac_power) is not bool:
+            raise TypeError("invalid_power_setting")
 
 
 def _configured(request: Request) -> tuple[GoalApi, AskApi, Actor]:
@@ -173,7 +176,7 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         resource_deadline = time.monotonic() + min(5.0, submission.deadline_seconds)
         while True:
             snapshot = await asyncio.to_thread(ask.probe)
-            admission = admit(snapshot, gpu=ask.provider.gpu)
+            admission = admit(snapshot, gpu=ask.provider.gpu, require_ac_power=ask.require_ac_power)
             if admission.decision == "PERMIT":
                 break
             if admission.decision == "UNAVAILABLE" or time.monotonic() >= resource_deadline:
