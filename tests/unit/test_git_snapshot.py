@@ -161,6 +161,15 @@ def damage(path: Path, stored: bytes) -> None:
     path.write_bytes(zlib.compress(stored))
 
 
+@pytest.mark.parametrize("stored", (b"blob 6\0second and more", b"blob 6\0secon"), ids=("longer", "shorter"))
+def test_a_last_object_of_another_length_than_it_says_is_refused(tmp_path: Path, stored: bytes) -> None:
+    repository = tmp_path / "protected.git"
+    candidate = commit(repository, {"a.txt": b"first", "b.txt": b"second"})
+    damage(loose(repository, b"second"), stored)
+    with pytest.raises(SnapshotRejected, match="blob_size_mismatch|protected_git_failed"):
+        materialize(repository, candidate, candidate, tmp_path / "snapshot")
+
+
 def test_content_that_does_not_belong_to_its_name_is_refused(tmp_path: Path) -> None:
     repository = tmp_path / "protected.git"
     candidate = commit(repository, {"a.txt": b"first", "b.txt": b"second"})

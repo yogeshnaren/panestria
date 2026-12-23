@@ -171,6 +171,8 @@ def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]
             if name.hexdigest() != oid:
                 raise SnapshotRejected("protected_git_failed")
             yield content
+        if position != len(reply):
+            raise SnapshotRejected("blob_size_mismatch")
         del reply  # Before the next part is read.
 
 
