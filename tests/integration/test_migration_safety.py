@@ -17,10 +17,12 @@ import pytest
 
 from migration_harness import (
     ROOT,
+    TEMPLATE,
     MigrationDatabase,
     assert_rows_preserved,
     current_head,
     disposable_database,
+    migrated_copy,
     previous_head,
     revisions,
     seed_representative_rows,
@@ -306,3 +308,31 @@ def _record_downgrade(
     spec.loader.exec_module(module)
     module.downgrade()
     return calls, statements
+
+
+# What CREATE DATABASE ... TEMPLATE does not copy. A migration that sets one of these needs another way to copy.
+DATABASE_LEVEL = """
+SELECT d.datdba::regrole::text, d.datconnlimit, d.datacl::text, shobj_description(d.oid, 'pg_database'),
+       (SELECT array_agg(setconfig::text) FROM pg_db_role_setting WHERE setdatabase = d.oid)
+FROM pg_database d WHERE d.datname = current_database()
+"""
+SEQUENCES = "SELECT schemaname, sequencename, last_value FROM pg_sequences ORDER BY 1, 2"
+
+
+def test_a_copied_database_equals_a_migrated_one(r1_database: str) -> None:
+    """Most tests get a copy of the session's template (``migrated_copy``) instead of running every migration."""
+    with (
+        disposable_database(r1_database, "head", label="fresh_for_copy") as migrated,
+        migrated_copy(r1_database, "copy") as copied,
+    ):
+        assert copied.revision() == migrated.revision() == current_head()
+        assert copied.schema_fingerprint() == migrated.schema_fingerprint()
+        assert copied.data_snapshot() == migrated.data_snapshot()
+        with copied.connect() as c, migrated.connect() as m:
+            assert c.execute(SEQUENCES).fetchall() == m.execute(SEQUENCES).fetchall()
+            assert c.execute(DATABASE_LEVEL).fetchall() == m.execute(DATABASE_LEVEL).fetchall()
+
+
+def test_no_test_can_change_the_template(r1_database: str) -> None:
+    with pytest.raises(psycopg.OperationalError, match="not currently accepting connections"):
+        psycopg.connect(r1_database.rsplit("/", 1)[0] + "/" + TEMPLATE)

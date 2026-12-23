@@ -19,7 +19,7 @@ import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from migration_harness import disposable_database, previous_head
+from migration_harness import disposable_database, migrated_copy, previous_head
 from panestria.api.health import Readiness, default_readiness_probe
 from panestria.api.main import create_app
 from panestria.cli.main import app as cli_app
@@ -62,7 +62,7 @@ def _checks(body: Readiness) -> dict[str, tuple[str, str]]:
 
 
 def test_a_database_at_the_packaged_head_is_ready(r1_database: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    with disposable_database(r1_database, "head", label="ready_head") as db:
+    with migrated_copy(r1_database, "ready_head") as db:
         status, body, exit_code, cli, text = _readiness(monkeypatch, db.dsn)
     assert (status, exit_code) == (200, 0)
     for observed in (body, cli):
@@ -124,7 +124,7 @@ def test_a_poll_that_waits_for_a_lock_leaves_no_backend_behind(
 ) -> None:
     # Killing the probe child does not end its query: PostgreSQL notices a lost client only once the
     # lock is free. Without a limit on the server, every poll would hold one more connection until then.
-    with disposable_database(r1_database, "head", label="ready_locked") as db:
+    with migrated_copy(r1_database, "ready_locked") as db:
         monkeypatch.setenv("PANESTRIA_DATABASE_URL", db.dsn)
         app = create_app(Settings(database_url=db.dsn, readiness_budget_ms=int(_BUDGET_MS)), default_readiness_probe)
         with (
@@ -146,7 +146,7 @@ def test_a_poll_that_waits_for_a_lock_leaves_no_backend_behind(
 
 def test_the_probe_ends_by_itself_when_nobody_stops_it(r1_database: str, monkeypatch: pytest.MonkeyPatch) -> None:
     # A server killed during a poll cannot stop its probe child, which also holds the listening socket.
-    with disposable_database(r1_database, "head", label="ready_orphan") as db:
+    with migrated_copy(r1_database, "ready_orphan") as db:
         monkeypatch.setenv("PANESTRIA_DATABASE_URL", db.dsn)
         with psycopg.connect(db.dsn) as holder, ThreadPoolExecutor(max_workers=1) as pool:
             holder.execute("LOCK TABLE public.alembic_version IN ACCESS EXCLUSIVE MODE")
@@ -164,7 +164,7 @@ def test_the_probe_ends_by_itself_when_nobody_stops_it(r1_database: str, monkeyp
 def test_a_database_that_answers_but_refuses_the_revision_is_available(
     r1_database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with disposable_database(r1_database, "head", label="ready_refused") as db:
+    with migrated_copy(r1_database, "ready_refused") as db:
         with db.connect() as c:
             c.execute("ALTER TABLE public.alembic_version RENAME COLUMN version_num TO unexpected")
         status, body, exit_code, cli, _text = _readiness(monkeypatch, db.dsn)
