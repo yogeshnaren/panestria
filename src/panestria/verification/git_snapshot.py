@@ -169,7 +169,7 @@ def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]
             name = hashlib.sha1(f"blob {count}\0".encode(), usedforsecurity=False)
             name.update(content)
             if name.hexdigest() != oid:
-                raise SnapshotRejected("blob_content_mismatch")
+                raise SnapshotRejected("protected_git_failed")
             yield content
         del reply  # Before the next part is read.
 

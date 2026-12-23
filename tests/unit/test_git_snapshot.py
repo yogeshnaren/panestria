@@ -165,7 +165,7 @@ def test_content_that_does_not_belong_to_its_name_is_refused(tmp_path: Path) -> 
     repository = tmp_path / "protected.git"
     candidate = commit(repository, {"a.txt": b"first", "b.txt": b"second"})
     damage(loose(repository, b"second"), b"blob 6\0SECOND")
-    with pytest.raises(SnapshotRejected, match="blob_content_mismatch"):
+    with pytest.raises(SnapshotRejected, match="protected_git_failed"):
         materialize(repository, candidate, candidate, tmp_path / "snapshot")
 
 
