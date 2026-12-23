@@ -23,7 +23,7 @@ make perf PERF="--compare .panestria-metrics/perf-20261223-190000.json"
 
 To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are `commands`, `server`, `git`, `sandbox`, `health` and `ask`.
 
-`make perf-ask` needs the pinned model in `.panestria-runtime/models`, or in the folder that `PERF_MODELS` names. It uses only the CPU. Stop Panestria first if it is running with its model.
+`make perf-ask` needs the pinned model in `.panestria-runtime/models`, or in the folder that `PERF_MODELS` names. It also needs Ollama where the product expects it: `/usr/local/bin/ollama` and `/usr/local/lib/ollama`. It uses only the CPU and the product's default settings, except for a time limit of 60 s, so that a slow computer gets a result too. Stop Panestria first if it is running with its model.
 
 ## What it measures
 
@@ -42,7 +42,7 @@ To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are
 | `sandbox_worker`, `sandbox_final` | One trivial test in a sandbox, with a worker's limits and with those of the final check |
 | `sandbox_launcher` | The step before every sandbox command that blocks the network |
 | `health_check` | CPU that the database's health check uses all day |
-| `answer`, `answer_cpu` | An answer of 60 tokens to a new question with three memories, and its CPU time. A shorter answer is counted as if it had gone on to 60 at its own speed |
+| `answer`, `answer_cpu` | An answer of 60 tokens to a new question with three memories, and its CPU time. Answers have other lengths, so the time and CPU of the missing or extra tokens are added or taken off, at the speed of that answer |
 | `answer_after_break`, `answer_after_break_cpu` | The same after the model was unloaded |
 
 The value of a measure is the median of its samples. Repeated runs differ by up to 25% while other programs run, so measure at least twice before you trust a small change.

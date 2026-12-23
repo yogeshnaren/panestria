@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+import statistics
 import time
 from pathlib import Path
 
 from common import ROOT, CannotMeasure, Report, container_cpu_seconds, database, output
+from instant_model import instant_model
 from owner_app import Client, new_owner, owner_app, save_memories
 
 from panestria.inference.local import LocalProvider
+from panestria.kernel.goals import Actor
 
 # Each question shares words with its own three memories only, so every answer reads a new question and new memories.
 SUBJECTS: list[tuple[str, list[str]]] = [
@@ -19,7 +22,7 @@ SUBJECTS: list[tuple[str, list[str]]] = [
         [
             "We chose PostgreSQL over SQLite because leases need row locks.",
             "PostgreSQL runs in a container that listens on the loopback address only.",
-            "The PostgreSQL volume is kept when the container is replaced by a new one.",
+            "The PostgreSQL volume stays when the container is replaced by a new one.",
         ],
     ),
     (
@@ -27,7 +30,7 @@ SUBJECTS: list[tuple[str, list[str]]] = [
         [
             "The dashboard pairs once per scope, and a browser session lasts one hour for Builds.",
             "A browser session ends at once when the owner signs out in any window.",
-            "Every browser session has its own key, so one stolen cookie opens one scope.",
+            "Every browser session has its own cookie, so a stolen one opens a single scope.",
         ],
     ),
     (
@@ -50,6 +53,21 @@ SUBJECTS: list[tuple[str, list[str]]] = [
 TOKENS = 60
 
 
+def prepare(url: str, folder: Path) -> Actor:
+    """Save the memories, and check without the model that each question gets its own three and no others."""
+    actor = new_owner(url)
+    save_memories(url, actor, [memory for _, memories in SUBJECTS for memory in memories])
+    with (
+        instant_model(folder / "instant.sock") as model,
+        owner_app(folder / "check", url, actor, instant=model) as app,
+    ):
+        for question, _ in SUBJECTS:
+            given = len(Client(app).ask(question)["sources"])
+            if given != 3:
+                raise CannotMeasure(f"{given} memories were given for {question!r}, not 3")
+    return actor
+
+
 def measure(report: Report, folder: Path, quick: bool) -> None:
     models = Path(os.environ.get("PERF_MODELS") or ROOT / ".panestria-runtime/models").resolve()
     if not (models / "manifests").is_dir():
@@ -58,28 +76,27 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
         raise CannotMeasure("Panestria is running with its model. Stop it first, because both would share the CPU")
     subjects = SUBJECTS[:2] if quick else SUBJECTS
     with database() as db:
-        actor = new_owner(db.url)
-        save_memories(db.url, actor, [memory for _, memories in SUBJECTS for memory in memories])
+        actor = prepare(db.url, folder)
         with owner_app(folder / "ask", db.url, actor, models=models) as app:
             identity = output(
                 *("docker", "ps", "--quiet", "--no-trunc"),
                 *("--filter", f"label=panestria.controller_pid={app.process.pid}"),
             )
+            cpus = int(output("docker", "inspect", "--format", "{{.HostConfig.NanoCpus}}", identity)) / 1e9
             client = Client(app)
 
             def answer(question: str) -> dict[str, float]:
-                """One answer of at most 60 tokens. The time is corrected for an answer that is shorter."""
+                """One answer, counted as if it had 60 tokens: the last ones come at an even speed on all its CPUs."""
                 used, began = container_cpu_seconds(identity), time.monotonic()
-                receipt = client.ask(question, max_output_tokens=TOKENS, deadline_seconds=60.0)
+                receipt = client.ask(question, deadline_seconds=60.0)
                 client.close()  # The server closes an idle connection after two seconds.
                 elapsed, used = time.monotonic() - began, container_cpu_seconds(identity) - used
-                usage, given = receipt["usage"], len(receipt["sources"])
-                if given != 3:
-                    raise CannotMeasure(f"{given} memories were given for {question!r}, not 3")
+                usage = receipt["usage"]
                 written, rate = usage["output_tokens"], usage["decode_tokens_per_second"]
+                missing = (TOKENS - written) / rate
                 return {
-                    "seconds": elapsed + (TOKENS - written) / rate,
-                    "cpu": used,
+                    "seconds": elapsed + missing,
+                    "cpu": used + missing * cpus,
                     "first": usage["first_token_seconds"],
                     "read": usage["input_tokens"],
                     "written": written,
@@ -88,7 +105,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
 
             def add(name: str, title: str, answers: list[dict[str, float]]) -> None:
                 columns = {key: [each[key] for each in answers] for key in answers[0]}
-                middle = {key: sorted(values)[len(values) // 2] for key, values in columns.items()}
+                middle = {key: statistics.median(values) for key, values in columns.items()}
                 report.add(
                     name,
                     title,

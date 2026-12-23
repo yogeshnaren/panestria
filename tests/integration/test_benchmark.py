@@ -13,7 +13,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = [pytest.mark.docker_boundary, pytest.mark.requires_nonroot]
-# These two need the local model, which CI does not have.
+# These need the local model, which CI does not have.
 WITH_MODEL = {"answer", "answer_cpu", "answer_after_break", "answer_after_break_cpu"}
 
 
@@ -53,3 +53,13 @@ def test_a_failed_measurement_removes_its_container() -> None:
         with common.container(*common.run_arguments(service), purpose="test") as identity:
             raise ZeroDivisionError
     assert subprocess.run(["docker", "inspect", identity], capture_output=True, check=False).returncode != 0
+
+
+def test_each_question_for_the_model_gets_its_own_three_memories(tmp_path: Path) -> None:
+    code = (
+        "import sys; sys.path.insert(0, 'tools/perf')\n"
+        "import ask, common, pathlib\n"
+        "with common.database() as db: ask.prepare(db.url, pathlib.Path(sys.argv[1]))"
+    )
+    ran = subprocess.run([sys.executable, "-c", code, str(tmp_path)], cwd=ROOT, capture_output=True, text=True)
+    assert ran.returncode == 0, ran.stderr
