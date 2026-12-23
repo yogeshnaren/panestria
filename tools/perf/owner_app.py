@@ -20,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 import psycopg
-from common import CannotMeasure, command_line, process_cpu_seconds, processes
+from common import CannotMeasure, process_cpu_seconds, processes
 
 from panestria.config_local import create_local_token
 from panestria.contracts.memory import MemorySubmission
@@ -195,7 +195,9 @@ def owner_app(
         "DOCKER_CONFIG": os.environ.get("DOCKER_CONFIG", str(Path.home() / ".docker")),
         "PANESTRIA_DATABASE_URL": url,
     }
-    server = [sys.executable, str(Path(__file__).with_name("owner_server.py")), str(configuration), str(assets)]
+    # If the benchmark is killed, Linux ends the server too, and so its model container.
+    server = ["setpriv", "--pdeathsig", "TERM", sys.executable, str(Path(__file__).with_name("owner_server.py"))]
+    server += [str(configuration), str(assets)]
     with (folder / "server.log").open("wb") as log:
         began = time.perf_counter()
         process = subprocess.Popen(
@@ -208,12 +210,12 @@ def owner_app(
                 Client(app).request("GET", "/healthz")
                 break
             except OSError:
-                if process.poll() is not None:
-                    raise CannotMeasure(f"the server ended: {(folder / 'server.log').read_text()[-600:]}") from None
+                if process.poll() is not None or time.perf_counter() - began > 60:
+                    said = (folder / "server.log").read_text()[-600:]
+                    raise CannotMeasure(f"the server did not start: {said}") from None
                 time.sleep(0.01)
         app.ready_ms = (time.perf_counter() - began) * 1000
         yield app
     finally:
-        if process.poll() is None and "owner_server.py" in command_line(process.pid):
-            process.terminate()
+        process.terminate()
         process.wait(timeout=60)

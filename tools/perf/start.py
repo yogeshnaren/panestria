@@ -18,6 +18,7 @@ from common import (
     container,
     container_cpu_seconds,
     panestria,
+    run_arguments,
     timed,
 )
 
@@ -30,8 +31,7 @@ SERVER_CODE = (
 def measure_commands(report: Report, folder: Path, quick: bool) -> None:
     rounds = 2 if quick else 15
     # Compiled files are kept, as after the first use of an installation.
-    environment = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"}
-    environment["PYTHONPYCACHEPREFIX"] = str(folder / "compiled")
+    environment = {**os.environ, "PYTHONPYCACHEPREFIX": str(folder / "compiled")}
     cases = [
         ("version", "panestria version", [panestria(), "version"]),
         ("ask_help", "panestria ask --help", [panestria(), "ask", "--help"]),
@@ -52,7 +52,7 @@ def measure_health_check(report: Report, folder: Path, quick: bool) -> None:
 
     Several equal databases run at a time, because one costs little compared with what else Docker may be doing.
     """
-    seconds, copies = (4, 1) if quick else (40, 4)
+    seconds, copies = (4, 1) if quick else (60, 4)  # 60 s holds a whole number of checks for each usual interval.
     service = compose_database()
     check = service.get("healthcheck", {})
     kind, *command = check.get("test", ["NONE"])
@@ -61,7 +61,6 @@ def measure_health_check(report: Report, folder: Path, quick: bool) -> None:
         with_check = ["--health-cmd", command[0] if kind == "CMD-SHELL" else shlex.join(command)]
         names = {"interval", "timeout", "retries", "start_period", "start_interval"} & set(check)
         with_check += [f"--health-{name.replace('_', '-')}={check[name]}" for name in sorted(names)]
-    environment = [f"--env={key}={value}" for key, value in service["environment"].items()]
 
     def docker_cpu() -> float:
         services = (SYSTEM_SLICE / f"{name}.service" for name in ("docker", "containerd"))
@@ -71,7 +70,7 @@ def measure_health_check(report: Report, folder: Path, quick: bool) -> None:
     for name, options in (("without", ["--no-healthcheck"]), ("with", with_check)):
         with ExitStack() as running:
             identities = [
-                running.enter_context(container(*options, *environment, service["image"], purpose="health"))
+                running.enter_context(container(*options, *run_arguments(service), purpose="health"))
                 for _ in range(copies)
             ]
             time.sleep(3 if quick else 12)  # Their start costs CPU of its own.

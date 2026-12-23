@@ -49,11 +49,16 @@ The value of a measure is the median of its samples. Repeated runs differ by up 
 
 ## What it does not touch
 
-It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. If you kill it with `kill -9`, remove what is left with:
+It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. Ctrl+C is safe at any time.
+
+After `kill -9`, its server still ends by itself. Remove the rest with:
 
 ```bash
 docker rm -f -v $(docker ps -aq --filter label=panestria.purpose=perf)
+rm -r /tmp/panestria-perf-*
 ```
+
+If it was measuring the sandbox, a stopped container whose name starts with `panestria-worker-` can remain too.
 
 ## Change it
 
