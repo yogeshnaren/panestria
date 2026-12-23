@@ -62,6 +62,9 @@ base, policy hash, changed files and every deferred selector/reason. A required
 pass does **not** say every full regression or release gate passed. Full/G1/G2/G3
 and actual authorized live evidence retain their original requirements.
 
+Database connections, queries, processes, loaded packages and dashboard size have
+[limits](PERF_BUDGETS.md) that the fast, platform and boundary lanes check.
+
 To run a full local lane (sequentially on one workstation):
 
 ```bash
