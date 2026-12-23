@@ -270,22 +270,33 @@ class SourceStore:
                 evidence = SourceSnapshotEvidence(
                     snapshot=snapshot, fetch_receipt=fetched_ref, reader_receipt=reader_ref
                 )
-                # The global event lock comes last, after every entity write.
-                recorded, evidence = self.records._insert(uow, self.actor, evidence)
+                evidence, digest = self.records._validate(uow, self.actor, evidence)
                 proof = SourceCaptureProof(
                     snapshot_id=str(identifier),
                     request_id=request_id,
                     scope=scope,
-                    metadata_sha256=recorded.body_sha256,
+                    metadata_sha256=digest,
                     fetch=fetched_ref,
                     reader=reader_ref,
                     fetch_adapter_sha256=fetch_sha,
                     reader_program_sha256=program_sha,
                 )
                 proof_ref = artifact("proof", _bytes(proof))
+                # Blob and artifact writes are done. Under the global event lock, each event is
+                # appended first and its side row stores that event's seq (ADR 0002).
+                recorded = self.records._insert(uow, self.actor, evidence, digest)
+                seq = append_event(
+                    uow,
+                    goal_id=scope.goal_id,
+                    task_id=task_id,
+                    kind="research.source.captured",
+                    actor=self.actor.owner_id,
+                    payload={"snapshot_id": str(identifier), "proof_sha256": proof_ref.sha256},
+                )
                 uow.execute(
                     "INSERT INTO panestria.research_source_capture(snapshot_id,task_id,metadata_sha256,"
-                    "proof_artifact_id,proof_sha256,proof_size_bytes,privacy_class) VALUES (%s,%s,%s,%s,%s,%s,%s)",
+                    "proof_artifact_id,proof_sha256,proof_size_bytes,privacy_class,seq) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                     (
                         str(identifier),
                         task_id,
@@ -294,16 +305,8 @@ class SourceStore:
                         proof_ref.sha256,
                         proof_ref.size_bytes,
                         label,
+                        seq,
                     ),
-                )
-                self.records._publish(uow, self.actor, evidence, recorded)
-                append_event(
-                    uow,
-                    goal_id=scope.goal_id,
-                    task_id=task_id,
-                    kind="research.source.captured",
-                    actor=self.actor.owner_id,
-                    payload={"snapshot_id": str(identifier), "proof_sha256": proof_ref.sha256},
                 )
                 return recorded
         except KernelDenied:

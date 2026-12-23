@@ -17,3 +17,11 @@ Design documents require one global event cursor and one approval fingerprint. B
 ## Consequences
 
 Two transactions cannot commit events in an order that disagrees with `seq` while both hold this lock. A different owner, project, candidate, or check set is a different digest. This ADR does not add a migration diagram, and it does not record a fresh-host result.
+
+## Note, 2026-12-14: side rows store their event's seq
+
+Remediation item RP 1.7 (review finding ARCH-P2-5) narrows the rule that callers write nothing after the append. Seven side tables have a `seq` column for the event recorded with the same change: `research_request`, `research_source_snapshot`, `research_source_capture`, `research_claim`, `connection_grant_review`, `connection_grant_decision` and `connection_grant_revision`. Before migration 0043 a column default drew those values from `task_event`'s sequence outside this lock, so a side row's `seq` was not its event's `seq` and was not in commit order.
+
+From 0043 each of these commands appends its event first and then inserts the side row with the returned `seq`, under this lock. After its own append it writes only side rows and their child rows, such as claim passages and snapshot artifact links. `commit_fetch` does this twice in one transaction: after the snapshot's event and rows, it appends the capture's event and then inserts the capture. Other commands still write after an append: research submission inserts the task, the question artifact and the acceptance checks after `goal.submitted`. Before it takes the lock, each of these commands locks `FOR KEY SHARE` or stronger every row that its side-row inserts reference and that another command can lock `FOR UPDATE` before its own append. `prepare` and the source-record service take the lock first with `lock_event_sequence` and check for a replay under it. `propose` and `decide` check under the project row lock, and `propose` also inserts with `ON CONFLICT`.
+
+`profile_event`, `local_project_setup`, `curated_example_review` and `curated_example_withdrawal` still take a default from the same sequence. No event accompanies those rows. Their `seq` is unique, but it is not commit-ordered and is not a replay cursor.

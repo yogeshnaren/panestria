@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -13,6 +14,7 @@ import pytest
 from psycopg import sql
 from test_memory_restore import _fixture_container
 
+from event_lock_support import Running, run_behind_row_lock
 from panestria.contracts.research import ResearchArtifactRef, ResearchLimits, ResearchRequestRecord, ResearchScope
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -96,7 +98,7 @@ def test_request_commits_one_immutable_receipt_and_event_and_retries(research):
         events = c.execute(
             "SELECT seq,payload FROM panestria.task_event WHERE kind='research.request.prepared'"
         ).fetchall()
-        assert len(events) == 1 and events[0][0] > receipt.seq
+        assert len(events) == 1 and events[0][0] == receipt.seq
         assert events[0][1] == {"request_id": request.request_id, "request_sha256": receipt.request_sha256}
         assert c.execute("SELECT count(*) FROM panestria.research_request").fetchone() == (1,)
         assert c.execute("SELECT count(*) FROM panestria.worker_invocation").fetchone() == (0,)
@@ -181,6 +183,142 @@ def test_concurrent_retry_returns_one_receipt_and_one_event(research):
     with psycopg.connect(dsn) as c:
         assert c.execute("SELECT count(*) FROM panestria.task_event").fetchone() == (24,)
         assert c.execute("SELECT count(*) FROM panestria.research_request").fetchone() == (24,)
+
+
+def test_request_row_stores_the_seq_of_its_prepared_event(research):
+    # RP 1.7 (ARCH-P2-5): the side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    dsn, actor, request = research
+    with psycopg.connect(dsn) as c:
+        receipt = ResearchRequestService().prepare(UnitOfWork(c), actor, request)
+    with psycopg.connect(dsn) as c:
+        stored = c.execute("SELECT seq FROM panestria.research_request WHERE id=%s", (request.request_id,)).fetchone()
+        event = c.execute(
+            "SELECT seq FROM panestria.task_event WHERE kind='research.request.prepared' AND payload->>'request_id'=%s",
+            (request.request_id,),
+        ).fetchone()
+    assert stored == event == (receipt.seq,)
+
+
+# A bigint key below 2**31 shows as (classid 0, objid key, objsubid 1) in pg_locks; the two-integer
+# ADR 0002 event lock shows as (106971, 1, 2). The fixture database is disposable.
+PAUSE_LOCK = 1_700_007
+LOCK_WAITERS = (
+    "SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND NOT granted"
+    " AND classid=%s AND objid=%s AND objsubid=%s"
+)
+
+
+def _waiting(connection, key):
+    return connection.execute(LOCK_WAITERS, key).fetchone() != (0,)
+
+
+def _wait_until(done, *, timeout=15.0):
+    deadline = time.monotonic() + timeout
+    while not done():
+        assert time.monotonic() < deadline, "timed out waiting for the racing transaction"
+        time.sleep(0.02)
+
+
+def test_side_rows_become_visible_in_seq_order_when_commits_race(research):
+    """A reader tailing research_request by seq never sees a lower seq become visible after a higher one.
+
+    The first transaction starts first and pauses inside its research_request INSERT, after its seq is
+    fixed and before it commits. The second transaction then tries to finish and commit before it. The
+    reader keeps a cursor, as an event-replay consumer does, and must still see every row.
+    """
+    dsn, actor, request = research
+    later = request.model_copy(update={"request_id": str(uuid4())})
+    with psycopg.connect(dsn, autocommit=True) as control:
+        # Test-only hook in this disposable database: a session that sets panestria_test.pause waits
+        # inside the INSERT, after the column values (seq included) are fixed, until control releases it.
+        control.execute(
+            sql.SQL(
+                "CREATE FUNCTION panestria.test_pause_side_insert() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN"
+                " IF current_setting('panestria_test.pause', true) = 'on' THEN"
+                " PERFORM pg_advisory_xact_lock_shared({}); END IF; RETURN NEW; END $$"
+            ).format(sql.Literal(PAUSE_LOCK))
+        )
+        control.execute(
+            "CREATE TRIGGER test_pause_side_insert BEFORE INSERT ON panestria.research_request"
+            " FOR EACH ROW EXECUTE FUNCTION panestria.test_pause_side_insert()"
+        )
+        control.execute("SELECT pg_advisory_lock(%s)", (PAUSE_LOCK,))
+
+        def prepare(record, pause):
+            with psycopg.connect(dsn) as c:
+                if pause:
+                    c.execute("SET panestria_test.pause = 'on'")
+                return ResearchRequestService().prepare(UnitOfWork(c), actor, record)
+
+        seen, cursor = [], 0
+
+        def tail():
+            nonlocal cursor
+            rows = control.execute(
+                "SELECT seq FROM panestria.research_request WHERE seq > %s ORDER BY seq", (cursor,)
+            ).fetchall()
+            seen.extend(row[0] for row in rows)
+            cursor = max([cursor, *seen])
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            try:
+                started_first = pool.submit(prepare, request, True)
+                _wait_until(lambda: _waiting(control, (0, PAUSE_LOCK, 1)))
+                started_second = pool.submit(prepare, later, False)
+                # The second either commits first or waits for the global event lock.
+                _wait_until(lambda: started_second.done() or _waiting(control, (106971, 1, 2)))
+                tail()
+            finally:
+                control.execute("SELECT pg_advisory_unlock(%s)", (PAUSE_LOCK,))
+            receipts = [started_first.result(timeout=15), started_second.result(timeout=15)]
+        tail()
+        committed = [row[0] for row in control.execute("SELECT seq FROM panestria.research_request ORDER BY seq")]
+        events = dict(
+            control.execute(
+                "SELECT payload->>'request_id',seq FROM panestria.task_event WHERE kind='research.request.prepared'"
+            ).fetchall()
+        )
+    assert seen == committed, "a lower seq became visible after the reader passed it"
+    assert sorted(r.seq for r in receipts) == committed
+    assert events == {request.request_id: receipts[0].seq, later.request_id: receipts[1].seq}
+
+
+HOLD = {
+    "goal": "SELECT 1 FROM panestria.goal WHERE id=%s FOR UPDATE",
+    "task": "SELECT 1 FROM panestria.task WHERE id=%s FOR UPDATE",
+}
+
+
+@pytest.mark.parametrize("row", sorted(HOLD))
+def test_prepare_waits_for_a_held_goal_or_task_before_it_takes_the_event_lock(research, row):
+    # ADR 0002 note: the request row references the goal and the task, so prepare locks both before the
+    # event lock. Waiting for them under that lock would hold up every other event writer meanwhile.
+    dsn, actor, request = research
+    held = run_behind_row_lock(
+        dsn,
+        HOLD[row],
+        (getattr(request.scope, row + "_id"),),
+        lambda c: ResearchRequestService().prepare(UnitOfWork(c), actor, request),
+    )
+    assert held.waited and not held.held_event_lock
+    assert held.result.replayed is False
+
+
+def test_prepare_locks_the_goal_before_the_task_as_other_commands_do(research):
+    # Other commands lock the goal, then the task. Had prepare locked the task first, it would hold the
+    # task while it waits for the goal, and such a command would then wait for the task: a deadlock.
+    dsn, actor, request = research
+    scope = request.scope
+    with psycopg.connect(dsn, autocommit=True) as watch, psycopg.connect(dsn) as other:
+        other.execute(HOLD["goal"], (scope.goal_id,))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            running = Running(pool, dsn, lambda c: ResearchRequestService().prepare(UnitOfWork(c), actor, request))
+            try:
+                assert running.blocked(watch)
+                other.execute(HOLD["task"], (scope.task_id,))
+            finally:
+                other.rollback()
+            assert running.future.result(timeout=30).replayed is False
 
 
 def test_database_enforces_limits_without_service_and_guard_preserves_receipt(research):
