@@ -1,0 +1,55 @@
+# usage: docker_api.py BENCH -> one sandbox command through the product's runner and over Docker's socket
+"""One sandbox command through the product's runner, and the same steps over the Engine API on the local socket.
+
+Both use the network-blocking launcher, the same limits and mounts, capture the output under a deadline and an output
+limit, and check the effective settings with the product's own function. Rounds alternate, so both see the same load.
+Not a replacement for the runner: no workspace watch, cancellation, framed input or launch reconciliation after an error.
+"""
+import http.client, json, os, select, shutil, socket, statistics as st, struct, sys, time, uuid
+from pathlib import Path
+from panestria.sandbox.profiles import SandboxProfile
+from panestria.sandbox.runner import DockerSandbox
+B = Path(sys.argv[1]).resolve(); root = B / "sandbox-root"; ws = root / "ws"; shutil.rmtree(root, ignore_errors=True); ws.mkdir(parents=True)
+box, P = DockerSandbox(root), SandboxProfile(); ARGV = ("/usr/local/bin/python", "-S", "-c", "print('ok')")
+class U(http.client.HTTPConnection):
+    def __init__(self): super().__init__("docker", timeout=30)
+    def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.connect("/var/run/docker.sock")
+conn, parts = U(), {}
+def api(name, method, path, body=None):
+    a = time.perf_counter(); conn.request(method, "/v1.44" + path, None if body is None else json.dumps(body), {"Content-Type": "application/json"} if body is not None else {})
+    r = conn.getresponse(); data = r.read(); parts.setdefault(name, []).append((time.perf_counter() - a) * 1000); assert r.status < 300, (name, r.status, data[:200])
+    return json.loads(data) if data[:1] in b"{[" and data else data
+def attach(cid):
+    s = socket.socket(socket.AF_UNIX); s.connect("/var/run/docker.sock"); s.sendall(f"POST /v1.44/containers/{cid}/attach?stream=1&stdout=1&stderr=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n".encode())
+    head = b""
+    while b"\r\n\r\n" not in head: head += s.recv(1)
+    assert b" 101 " in head.split(b"\r\n")[0], head; return s
+def drain(s, seconds, limit):
+    end, raw = time.monotonic() + seconds, b""
+    while True:
+        left = end - time.monotonic(); assert left > 0, "deadline"
+        if select.select([s], [], [], left)[0]:
+            chunk = s.recv(65536)
+            if not chunk: break
+            raw += chunk; assert len(raw) <= limit + 4096, "output limit"
+    out = b""
+    while raw: n = struct.unpack(">I", raw[4:8])[0]; out += raw[8:8 + n]; raw = raw[8 + n:]
+    return out
+def once(argv, p):
+    a = time.perf_counter(); attempt, launch = str(uuid.uuid4()), str(uuid.uuid4()); image = api("image inspect", "GET", f"/images/{p.image}/json")["Id"]
+    mounts = [{"Type": "bind", "Source": str(ws), "Target": "/workspace"}] + [{"Type": "bind", "Source": str(m.source.resolve()), "Target": m.destination, "ReadOnly": True} for m in box.mounts]
+    cid = api("create", "POST", f"/containers/create?name=panestria-worker-{uuid.UUID(attempt).hex}", {"Image": p.image, "Entrypoint": ["/usr/local/bin/python"], "Cmd": ["-I", "/runtime/panestria-no-network.py", *argv], "User": f"{p.uid}:{p.gid}", "WorkingDir": "/workspace",
+        "Labels": {"panestria.purpose": "worker", "panestria.attempt": attempt, "panestria.launch": launch, "panestria.profile": p.sha256()}, "Env": ["HOME=/tmp/home", "PYTHONDONTWRITEBYTECODE=1", "PYTHONNOUSERSITE=1"], "AttachStdout": True, "AttachStderr": True,
+        "HostConfig": {"NetworkMode": "none", "ReadonlyRootfs": True, "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges=true"], "Memory": p.memory_bytes, "MemorySwap": p.memory_bytes, "NanoCpus": p.cpu_nanos, "PidsLimit": p.pids, "Init": True, "LogConfig": {"Type": "none"},
+            "Ulimits": [{"Name": "nofile", "Soft": 128, "Hard": 128}, {"Name": "core", "Soft": 0, "Hard": 0}, {"Name": "fsize", "Soft": p.workspace_bytes, "Hard": p.workspace_bytes}], "Tmpfs": {"/tmp": f"rw,nosuid,nodev,size={p.tmp_bytes},mode=1777"}, "Mounts": mounts}})["Id"]
+    try:
+        box._validate_effective(api("inspect", "GET", f"/containers/{cid}/json"), image, ws, p, attempt)
+        s = attach(cid); api("start", "POST", f"/containers/{cid}/start"); out = drain(s, p.wall_seconds, p.output_bytes); s.close()
+        api("wait for exit", "POST", f"/containers/{cid}/wait"); state = api("inspect", "GET", f"/containers/{cid}/json")["State"]; assert (state["ExitCode"], state["OOMKilled"], out) == (0, False, b"ok\n"), (state, out)
+    finally: api("remove", "DELETE", f"/containers/{cid}?force=1&v=1"); assert api("confirm gone", "GET", "/containers/json?all=1&filters=%7B%22id%22%3A%5B%22" + cid + "%22%5D%7D") == []
+    return (time.perf_counter() - a) * 1000
+def shipped(argv, p): a = time.perf_counter(); r = box.run(ws, argv, p); assert (r.reason, r.output) == ("completed", b"ok\n"), r; return (time.perf_counter() - a) * 1000
+from dataclasses import replace
+for cpus in (0.5, 1.0):
+    p = replace(P, uid=os.getuid(), gid=os.getgid(), cpu_nanos=int(cpus * 1e9)); shipped(ARGV, p); once(ARGV, p); parts.clear(); rows = [(shipped(ARGV, p), once(ARGV, p)) for _ in range(20)]; a, b = zip(*rows)
+    print(f"{cpus} CPU, 20 alternating rounds: product runner p50 {st.median(a):.0f} ms | Engine API with the same launcher, output and checks p50 {st.median(b):.0f} ms | " + ", ".join(f"{k} {len(v)//20}x{st.median(v):.1f}ms" for k, v in parts.items()))

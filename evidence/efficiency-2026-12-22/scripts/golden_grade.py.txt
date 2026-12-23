@@ -1,0 +1,20 @@
+# usage: golden_grade.py ANSWERS.jsonl -> grades of the golden questions
+"""Grades recorded answers with the product's own grader."""
+import collections, json, sys
+from pathlib import Path
+from uuid import NAMESPACE_URL, uuid5
+from panestria.verification.ask_eval import _UUID, AskAttempt, GoldenSet, grade
+golden = GoldenSet.model_validate_json(Path("tests/fixtures/ask/golden-v1.json").read_text()); cases = {c.id: c for c in golden.cases}; bodies = {f.key: f.body for f in golden.facts}
+rows = [json.loads(l) for l in open(sys.argv[1]) if l.startswith("{")]; rows = [r for r in rows if r["set"] == "golden"]
+sid = lambda b: str(uuid5(NAMESPACE_URL, "s" + b)); score, fails, answers = collections.defaultdict(list), collections.defaultdict(dict), {}
+for r in rows:
+    key = (r["layout"], r["cond"])
+    c = cases[r["id"]]; ids = {k: sid(b) for k, b in bodies.items()}; ctx = [ids[k] for k in (c.memory if r["cond"].startswith("own") else ids)]
+    g = grade(c, AskAttempt(case_id=c.id, attempt=1, answer=r["answer"], context_source_ids=tuple(ctx), fact_source_ids=ids, completed=True)); ok, why = g.passed, ",".join(g.reasons); cat = c.category
+    score[key].append((ok, cat)); answers[(r["cond"], r["id"], r["layout"])] = r["answer"]
+    if not ok: fails[(r["cond"], r["id"])][r["layout"]] = why
+print(f"{'layout':16} {'condition':18} passed   by category")
+for (l, c), v in score.items():
+    by = collections.Counter(k for ok, k in v if ok); tot = collections.Counter(k for _, k in v); print(f"{l:16} {c:18} {sum(ok for ok, _ in v):2} of {len(v)}  " + ", ".join(f"{k} {by[k]}/{tot[k]}" for k in tot))
+tok = collections.defaultdict(list); [tok[(r["layout"], r["cond"])].append(r["tokens"]) for r in rows]
+print("prompt tokens, mean:", {f"{l}/{c}": round(sum(v) / len(v)) for (l, c), v in tok.items()})

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# usage: sandbox_files.sh BENCH -> what sandbox_parts.py and launch_time.py need: the compiled library of the sandbox's Python (BENCH/pyc312) and the launcher in C
+set -euo pipefail
+B=$(realpath "$1"); IMAGE="python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"; mkdir -p "$B/pyc312"
+docker run --rm --label panestria.purpose=efficiency-measurement --pull never --network none --user "$(id -u):$(id -g)" --read-only --cap-drop ALL --security-opt no-new-privileges=true --tmpfs /tmp --env PYTHONPYCACHEPREFIX=/compiled \
+  --mount "type=bind,src=$B/pyc312,dst=/compiled" --entrypoint /usr/local/bin/python "$IMAGE" -m compileall -q -j 4 /usr/local/lib/python3.12
+cc -O2 -static -o "$B/launcher" "$B/launcher.c"; echo "$(find "$B/pyc312" -name '*.pyc' | wc -l) compiled files, launcher $(stat -c %s "$B/launcher") bytes"

@@ -1,0 +1,13 @@
+# usage: lane_count.py -> how many tests in each CI lane run a full migration
+import collections, sys, pytest
+sys.path.insert(0, "tools")
+from ci_tests import partition
+lane = {f: name for name, files in partition().items() for f in files}
+class P:
+    def pytest_collection_finish(self, session):
+        full, seen = collections.Counter(), collections.Counter()
+        for i in session.items:
+            name = lane[i.nodeid.split("::")[0]]; seen[name] += 1
+            if "r1_migration_task" in getattr(i, "fixturenames", ()): full[name] += 1
+        for name in seen: print(f"lane {name}: {full[name]} of {seen[name]} tests run a full migration each, about {full[name]*1.61:.0f} s saved here")
+pytest.main(["tests/integration", "tests/e2e", "--collect-only", "-q", "-p", "no:cacheprovider", "--no-header"], plugins=[P()])

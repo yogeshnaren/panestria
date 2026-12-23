@@ -1,0 +1,13 @@
+/* Same filter as sandbox/no_network.py, for timing only. */
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <unistd.h>
+int main(int c, char **v) {
+  if (c < 2) return 125;
+  struct sock_filter f[] = {{0x20,0,0,4},{0x15,1,0,0xC000003E},{0x06,0,0,0x80000000},{0x20,0,0,0},{0x35,0,1,0x40000000},{0x06,0,0,0x00050026},{0x15,0,4,41},{0x20,0,0,16},{0x15,1,0,2},{0x15,0,1,10},{0x06,0,0,0x00050001},{0x06,0,0,0x7FFF0000}};
+  struct sock_fprog p = {sizeof f / sizeof *f, f};
+  if (prctl(38, 1, 0, 0, 0) || prctl(22, 2, &p, 0, 0)) return 125;
+  execv(v[1], v + 1); return 125;
+}

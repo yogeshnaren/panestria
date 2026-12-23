@@ -1,0 +1,12 @@
+"""usage: lazy_time.py BENCH -> start-up of the shipped command line and of the lazy one, alternating, bytecode cached"""
+import os, resource, statistics as st, subprocess, sys, time
+env = {k: v for k, v in os.environ.items() if k != "PYTHONDONTWRITEBYTECODE"} | {"PYTHONPYCACHEPREFIX": os.path.join(os.path.dirname(sys.argv[1]), "pyc")}  # bytecode cached, as after the first run
+lazy = [sys.executable, sys.argv[1] + "/lazy_cli.py"]; shipped = [os.path.join(os.path.dirname(sys.executable), "panestria")]
+cases = [("panestria ask --help, as shipped", [*shipped, "ask", "--help"]), ("panestria ask --help, only this command loaded", [*lazy, "ask", "--help"]), ("panestria version, as shipped", [*shipped, "version"]), ("panestria version, only this command loaded", [*lazy, "version"])]
+t = {n: [] for n, _ in cases}; m = {}
+for i in range(16):
+    for n, c in cases:
+        a = time.perf_counter(); p = subprocess.Popen(c, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL); _, code, use = os.wait4(p.pid, 0); assert code == 0, (n, code)
+        if i: t[n].append((time.perf_counter() - a) * 1000)
+        m[n] = use.ru_maxrss / 1024
+for n, v in t.items(): print(f"{n:50} wall med {st.median(v):6.0f} ms  min {min(v):5.0f}  rss {m[n]:5.0f} MB")

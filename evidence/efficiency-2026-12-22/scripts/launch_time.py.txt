@@ -1,0 +1,19 @@
+# usage: launch_time.py BENCH -> the sandbox launcher in Python, with compiled files, and in C (needs sandbox_files.sh)
+import statistics as st, subprocess, sys, time
+from pathlib import Path
+B = Path(sys.argv[1]).resolve(); I = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
+code = '''
+import subprocess,time,statistics as st,sys
+def b(label, argv, n=25):
+    t=[]
+    for _ in range(n): a=time.perf_counter(); subprocess.run(argv,check=True); t.append((time.perf_counter()-a)*1000); time.sleep(0.1)
+    print(f"    {label:52} p50 {st.median(t):6.1f} ms")
+b("Python launcher as shipped (no bytecode)", ["/usr/local/bin/python","-I","/runtime/nn.py","/bin/true"])
+b("Python launcher with a mounted bytecode cache", ["/usr/local/bin/python","-X","pycache_prefix=/runtime/pyc","-I","/runtime/nn.py","/bin/true"])
+b("static compiled launcher, same filter", ["/runtime/launcher","/bin/true"])
+b("no launcher", ["/bin/true"])
+'''
+for cpus in ("0.5", "1"):
+    print(f"  {cpus} CPU", flush=True)
+    subprocess.run(["docker","run","--rm","--pull","never","--label","panestria.purpose=efficiency-measurement","--network","none","--user","1000:1000","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges=true","--cpus",cpus,"--memory","256m","--tmpfs","/tmp","--env","PYTHONDONTWRITEBYTECODE=1",
+      "--mount",f"type=bind,src={B}/launcher,dst=/runtime/launcher,readonly","--mount",f"type=bind,src={B}/pyc312,dst=/runtime/pyc,readonly","--mount",f"type=bind,src={Path('src/panestria/sandbox/no_network.py').resolve()},dst=/runtime/nn.py,readonly","--entrypoint","/usr/local/bin/python",I,"-c",code],check=True)
