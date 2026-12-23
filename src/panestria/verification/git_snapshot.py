@@ -11,11 +11,15 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path, PurePosixPath
 
 from panestria.contracts.private_paths import folded_name
+
+# The largest file in a snapshot, and the most content that one `git cat-file` returns.
+MAX_FILE_BYTES = 8 * 1024 * 1024
 
 
 class SnapshotRejected(Exception):
@@ -134,6 +138,37 @@ def _safe_path(raw: bytes) -> str:
     return name
 
 
+def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]]) -> Iterator[bytes]:
+    """Every blob of ``records``, in order, read with one git process for each 8 MiB.
+
+    Reading everything at once would hold up to 32 MiB in memory. Each blob must have the
+    kind and the size that the listing gave, or the snapshot is refused.
+    """
+    start = 0
+    while start < len(records):
+        end, size = start, 0
+        while end < len(records) and (end == start or size + records[end][2] <= MAX_FILE_BYTES):
+            size += records[end][2]
+            end += 1
+        batch = records[start:end]
+        start = end
+        request = "".join(f"{oid}\n" for _, oid, _, _ in batch).encode()
+        # Each blob follows a line "<object> blob <size>" and ends with a line feed.
+        reply = git(("cat-file", "--batch"), input_data=request, limit=size + 64 * len(batch) + 1024)
+        position = 0
+        for _, oid, count, _ in batch:
+            header, _, _ = reply[position : position + 64].partition(b"\n")
+            if header == f"{oid} missing".encode():
+                raise SnapshotRejected("protected_git_failed")
+            first = position + len(header) + 1
+            position = first + count + 1
+            if header != f"{oid} blob {count}".encode() or reply[position - 1 : position] != b"\n":
+                raise SnapshotRejected("blob_size_mismatch")
+            yield reply[first : first + count]
+        if position != len(reply):
+            raise SnapshotRejected("blob_size_mismatch")
+
+
 def materialize(
     repository: Path, base: str, candidate: str, directory: Path, *, deadline: float | None = None
 ) -> GitSnapshot:
@@ -166,20 +201,23 @@ def materialize(
         header, raw_name = entry.split(b"\t", 1)
         mode, kind, oid, raw_size = header.split()
         name = _safe_path(raw_name)
-        if mode not in {b"100644", b"100755"} or kind != b"blob" or not re.fullmatch(rb"[0-9a-f]{40}", oid):
+        if (
+            mode not in {b"100644", b"100755"}
+            or kind != b"blob"
+            or not re.fullmatch(rb"[0-9a-f]{40}", oid)
+            or not raw_size.isdigit()  # Git writes "BAD" for an object that is missing.
+        ):
             raise SnapshotRejected("unsupported_git_entry")
         count = int(raw_size)
         size += count
-        if count > 8 * 1024 * 1024 or size > 32 * 1024 * 1024 or len(records) >= 2000:
+        if count > MAX_FILE_BYTES or size > 32 * 1024 * 1024 or len(records) >= 2000:
             raise SnapshotRejected("snapshot_size_limit")
         records.append((name, oid.decode(), count, mode.decode()))
     directory.mkdir(parents=True, mode=0o700)
     manifest = []
     files: list[tuple[str, str, int, str]] = []
-    for name, object_id, count, file_mode in sorted(records):
-        content = git(("cat-file", "blob", object_id), limit=count + 1024)
-        if len(content) != count:
-            raise SnapshotRejected("blob_size_mismatch")
+    records.sort()
+    for (name, _, count, file_mode), content in zip(records, _contents(git, records), strict=True):
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.write_bytes(content)
