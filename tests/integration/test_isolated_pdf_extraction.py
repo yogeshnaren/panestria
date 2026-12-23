@@ -37,7 +37,18 @@ def pdf(pages=(b"Hello static PDF",), *, feature=None, compressed=False):
     if feature == "encrypted":
         writer.encrypt("synthetic-password")
     elif feature == "action":
-        writer.add_js("app.alert('SYNTHETIC_NEVER_EXECUTE')")
+        # Document-level JavaScript through the name tree, not /OpenAction as in the next case.
+        script = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Action"),
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("app.alert('SYNTHETIC_NEVER_EXECUTE')"),
+            }
+        )
+        names = ArrayObject([TextStringObject("synthetic"), writer._add_object(script)])
+        root[NameObject("/Names")] = DictionaryObject(
+            {NameObject("/JavaScript"): DictionaryObject({NameObject("/Names"): names})}
+        )
     elif feature == "open-action":
         root[NameObject("/OpenAction")] = DictionaryObject(
             {NameObject("/S"): NameObject("/Launch"), NameObject("/F"): TextStringObject("/tmp/never-execute")}
