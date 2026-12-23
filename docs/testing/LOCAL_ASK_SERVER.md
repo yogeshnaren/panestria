@@ -7,7 +7,8 @@ the review database without explicitly selecting that scope.
 
 Prerequisites: Linux/nonroot user, Docker with the existing pinned runtime image,
 installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
-adequate foreground headroom/AC power, and a dedicated current PostgreSQL database.
+adequate foreground headroom while not running on battery (see
+[resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
 Missing or busy prerequisites return an error; there is no fallback.
 
@@ -94,4 +95,60 @@ not a full A-1, browser/phone trial, measured resource peak or R1/G1/R3 pass.
 uv run --frozen pytest tests/integration/test_local_server.py -q
 PANESTRIA_PROFILE_TEST_MODEL_CACHE=/ABSOLUTE/PUBLIC/OLLAMA/CACHE \
   uv run --frozen pytest tests/integration/test_local_server_live.py -m live -q
+```
+
+## Resource admission
+
+The server checks the host once when it starts and again before every Ask; both
+`panestria local serve` and the [owner app](OWNER_APP.md) (`panestria serve`) use
+the same rules. A refused startup exits with the reason. An Ask that must wait is
+retried for up to five seconds, then fails with the same reason. Nothing falls
+back to a cloud model.
+
+| Check | Admitted when | Otherwise |
+|---|---|---|
+| Memory | at least 4.5 GiB available: the 2.5 GiB model ceiling plus a 2 GiB foreground reserve | wait, `foreground_ram_pressure` |
+| Disk | at least 2 GiB free on the filesystem of `runtime_directory` **and** on that of `model_cache` | wait, `disk_pressure` |
+| Memory and disk known | always required; a missing or unreadable runtime directory or model cache counts as unknown | unavailable, `capacity_unknown` |
+| Power | not observed running on battery | unavailable, `battery_or_power_unknown` |
+| CPU | at least 4 logical cores | unavailable, `cpu_headroom_unknown_or_insufficient` |
+
+Disk is the space your user may write (`statvfs` available blocks) on the two
+directories in `local.json`, measured on every check. The PostgreSQL server's own
+storage is not measured here; watch it with
+[storage awareness](STORAGE_AWARENESS.md).
+
+A desktop without a battery, or a virtual machine, shows no mains supply, so its
+power is unknown. Ask runs there by default. To run only while AC power is
+actually observed, for example on a laptop, add one Boolean to your existing
+private `local.json`, keeping every other field and its mode 600:
+
+```json
+"require_ac_power": true
+```
+
+Restart the server. Unknown power is then refused at startup and before each Ask
+with `power_unknown_ac_required`; observed battery is refused in either mode.
+Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
+or `UNKNOWN_ALLOWED` when the setting is false or omitted. Any value other than
+`true` or `false` is rejected as `invalid_local_configuration`.
+
+The setting and the volume measurement cover this server only. `panestria plan
+propose-local` and `panestria research synthesize` apply the same power rule
+(battery refused, unknown power allowed) but do not read the setting, and they
+still take free disk space from the hardware probe's own temporary directory.
+Build scheduling still waits with `foreground_capacity_wait` unless AC power is
+observed, so Build does not yet start on a desktop without a battery or in a
+virtual machine.
+
+Temperature is not observed: the pinned hardware probe has no thermal reading,
+so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
+
+The rules and reasons have deterministic tests without a model or database; the
+server tests above cover startup and Ask refusals, a battery-less host, and a
+nearly full runtime or model volume:
+
+```sh
+uv run --frozen pytest tests/unit/test_resource_admission_properties.py \
+  tests/integration/test_resource_admission.py -q
 ```
