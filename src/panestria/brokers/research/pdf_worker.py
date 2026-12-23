@@ -12,7 +12,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-BUNDLE_SHA256 = "319015189871cc344f4e43062aef1c7b6eaf9139391780573ce3b8fc34969f00"
+BUNDLE_SHA256 = "c07e260f83a6755ebd8f78f0ccbe4184375cf25e1fcf2d286da4aec01161e55d"
 LIMITATIONS = ("pdf-text-layer-only", "pdf-no-ocr", "pdf-layout-unverified")
 SEPARATOR = b"\n\f\n"
 
@@ -79,7 +79,7 @@ def _extract(raw: bytes, maximum: int) -> tuple[bytes, list[list[int]]]:
     sys.path.insert(0, "/runtime/pdf-deps")
     import pypdf
 
-    if pypdf.__version__ != "6.21.4":
+    if pypdf.__version__ != "7.4.2":
         raise ValueError("pdf_version")
     manifest = Path("/runtime/pdf-deps/manifest.json").read_bytes()
     if hashlib.sha256(manifest).hexdigest() != BUNDLE_SHA256:
@@ -94,6 +94,8 @@ def _extract(raw: bytes, maximum: int) -> tuple[bytes, list[list[int]]]:
         zlib_maximum_output_length=limit,
         zlib_maximum_recovery_input_length=0,
         brotli_maximum_output_length=limit,
+        ascii85_maximum_output_length=limit,
+        embedded_files_maximum_output_length=limit,
         flate_maximum_columns=8192,
         flate_maximum_row_length=64 * 1024,
         image_maximum_buffer_size=limit,
@@ -110,7 +112,9 @@ def _extract(raw: bytes, maximum: int) -> tuple[bytes, list[list[int]]]:
         disable_legacy_handling=True,
     )
     with pypdf.apply_configuration(config):
-        reader = pypdf.PdfReader(io.BytesIO(raw), strict=True, root_object_recovery_limit=64)
+        reader = pypdf.PdfReader(
+            io.BytesIO(raw), strict=True, root_object_recovery_limit=64, xref_rebuild_maximum_entries=10_000
+        )
         if reader.is_encrypted:
             raise UnsupportedPdf("pdf_encrypted")
         _check_graph(reader.root_object)
@@ -170,7 +174,7 @@ def main() -> None:
             "text_sha256": hashlib.sha256(canonical).hexdigest(),
             "text_size": len(canonical),
             "text_b64": base64.b64encode(canonical).decode("ascii"),
-            "extractor_version": "pypdf-6.21.4-text-v1",
+            "extractor_version": "pypdf-7.4.2-text-v1",
             "normalization_version": "nfc-utf8-v1",
             "unicode_version": unicodedata.unidata_version,
             "tokenizer_sha256": BUNDLE_SHA256,
