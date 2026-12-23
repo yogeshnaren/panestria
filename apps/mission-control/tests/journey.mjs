@@ -48,9 +48,31 @@ try {
   await expect(page.getByRole('region',{name:'Goal timeline'})).toHaveCount(0);
   const paired = await step('REPAIR');
   await page.getByLabel('One-use pairing code from your terminal').fill(paired.code);
+  // The page's own read, still open at the logout, is refused just after the logout is shown. That must not
+  // replace the logout's notice. Both answers come from the server; only their order is fixed here.
+  await page.evaluate(()=>{
+    const send=window.fetch, signals={}, when={};
+    for(const name of ['revoked','refused','shown']) when[name]=new Promise(resolve=>{signals[name]=resolve;});
+    new MutationObserver(()=>{if(document.body.textContent.includes('Session revoked.')) signals.shown();})
+      .observe(document.body,{subtree:true,childList:true,characterData:true});
+    let reads=0;
+    window.fetch=async(path,options)=>{
+      if(String(path).startsWith('/v1/activity?') && ++reads===2){  // The first one belongs to the pairing.
+        await when.revoked;
+        const refusal=await send(path,{...options,signal:undefined}); window.lateRead=refusal.status;
+        signals.refused(); await when.shown; return refusal;
+      }
+      const response=await send(path,options);
+      if(path==='/v1/session/logout'){signals.revoked(); await when.refused;}
+      return response;
+    };
+  });
   await page.getByRole('button',{name:'Pair',exact:true}).click();
   await expect(page.getByRole('region',{name:'Project activity'})).toBeVisible();
   await page.getByRole('button',{name:'Log out',exact:true}).click();
+  await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0);
+  assert.equal(await page.evaluate(()=>window.lateRead),401);
+  await page.waitForTimeout(500);
   await expect(page.getByText('Session revoked.',{exact:true})).toBeVisible();
   assert((await context.cookies()).some(c=>c.name==='panestria_session' && c.value==='legacy-owner-cookie-sentinel'));
   assert(!(await context.cookies()).some(c=>c.name.startsWith('panestria_mission_')));
