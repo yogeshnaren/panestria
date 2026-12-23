@@ -86,13 +86,21 @@ for the goal row. With 300 ms the worker gave up first and lost its record. With
 `FOR NO KEY UPDATE`, as `CancellationService` already did. Foreign-key checks no
 longer wait for that lock, so the worker's record and the cancel both commit.
 
-The same deadlock remains in a worker's handoff, which still locks the goal
-`FOR UPDATE` before it appends its event. Another worker's stop record can hold
-the event sequence lock at that moment, and then each waits for the other. With
-300 ms the stop record gave up. Now whichever waits first gives up after 1 s. If
-that is the handoff, a verified worker ends `UNCONFIRMED` with
-`database_lock_timeout` and stores no handoff. This was seen only with a forced
-order; how often it happens in real runs is unknown.
+A worker's handoff had the same deadlock. `PlanStore._goal` locked the goal
+`FOR UPDATE`, and the handoff then waited for the event sequence lock. Another
+worker's stop record could hold that lock while it waited for the goal. With
+300 ms the stop record gave up and was lost. With 1 s, whichever waited first was
+lost. If that was the handoff, a verified worker ended `UNCONFIRMED` with
+`database_lock_timeout` and stored no handoff. `_goal` now locks the goal
+`FOR NO KEY UPDATE` too, so both records are stored. Plan proposals, acceptances,
+revisions and locked merge reviews use the same function.
+
+`tests/integration/test_native_plan_execution.py` forces these conflicts: the
+plan cancel against a stopping worker, and the handoff against a stop record with
+each of the two waiting first. With the old locks those tests fail. The handoff
+tests check that both records are stored. How often the deadlocks happened in
+real runs is unknown. They don't explain the three CI failures above, whose cause
+is still not proven.
 
 Runtime versions include a digest of every `src/panestria/**/*.py`. Editing
 those files in a checkout while its tests run is a runtime change. Preflight
