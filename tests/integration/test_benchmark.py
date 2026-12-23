@@ -34,8 +34,9 @@ def test_every_part_runs_and_every_documented_measure_is_taken(tmp_path: Path) -
     body = json.loads(output.read_text())
     values = {result["name"]: result["value"] for result in body["results"]}
     assert set(values) == documented()
-    # The health check's cost is a small difference between two noisy numbers, so it can be 0 in a quick run.
-    assert all(value > 0 for name, value in values.items() if name != "health_check"), values
+    # The health check costs so little that a quick run can miss it. An idle stream should need no new connection.
+    may_be_zero = {"health_check", "stream_connections"}
+    assert all(value > 0 for name, value in values.items() if name not in may_be_zero), values
     # A result can be shown to others: it holds no path, and so no name of a person or a folder.
     assert "/home/" not in output.read_text() and str(tmp_path) not in output.read_text()
 
@@ -46,8 +47,7 @@ def test_a_failed_measurement_removes_its_container() -> None:
     common = sys.modules["perf_common"] = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(common)
     service = common.compose_database()
-    environment = [f"--env={key}={value}" for key, value in service["environment"].items()]
     with pytest.raises(ZeroDivisionError):
-        with common.container(*environment, service["image"], purpose="test") as identity:
+        with common.container(*common.run_arguments(service), purpose="test") as identity:
             raise ZeroDivisionError
     assert subprocess.run(["docker", "inspect", identity], capture_output=True, check=False).returncode != 0

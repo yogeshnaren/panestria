@@ -22,34 +22,38 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
         actor = new_owner(db.url)
         goal = add_history(db.url, actor, goals=goals, asks=asks)
         save_memories(db.url, actor, memories(saved))
-        with (
-            instant_model(folder / "instant.sock") as model,
-            owner_app(folder / "server", db.url, actor, instant=model) as app,
-        ):
-            time.sleep(1 if quick else 4)
-            report.add("server_ready", "Start of the server until its first reply", "ms", [app.ready_ms])
-            report.add("idle_memory", "Memory of the idle server and its helper", "MB", [app.memory_mb()])
-            replies(report, app, goal, rounds)
-            idle_stream(report, app, db, goal, seconds=2 if quick else 15)
+        ready, memory = [], []
+        with instant_model(folder / "instant.sock") as model:
+            # The first start only writes the compiled files. With them, a server starts faster and uses less memory.
+            for start in range(1 if quick else 3, -1, -1):
+                with owner_app(folder / f"server-{start}", db.url, actor, instant=model) as app:
+                    time.sleep(1 if quick else 4)
+                    ready.append(app.ready_ms)
+                    memory.append(app.memory_mb())
+                    if start == 0:
+                        report.add("server_ready", "Start of the server until its first reply", "ms", ready[1:])
+                        report.add("idle_memory", "Memory of the idle server and its helper", "MB", memory[1:])
+                        replies(report, app, goal, rounds)
+                        idle_stream(report, app, db, goal, seconds=2 if quick else 15)
 
 
 def replies(report: Report, app: OwnerApp, goal: str, rounds: int) -> None:
     client = Client(app)
     browser = client.pair("activity")
-    cases: list[tuple[str, str, str, Headers, int]] = [
-        ("second_reply", "Second reply on one connection", "/healthz", {}, rounds),
-        ("activity", "Activity view with one year of history", "/v1/activity?limit=16", browser, rounds),
-        ("review_list", "List of open reviews", "/v1/activity/reviews", browser, rounds),
-        ("build_events", "Events of one Build", f"/v1/activity/goals/{goal}/events", browser, rounds),
-        ("capabilities", "What the dashboard may show", "/v1/mission/capabilities", browser, rounds),
-        ("local_status", "Status for the command line", "/v1/local/status", app.bearer, rounds),
+    cases: list[tuple[str, str, str, Headers]] = [
+        ("second_reply", "Second reply on one connection", "/healthz", {}),
+        ("activity", "Activity view with one year of history", "/v1/activity?limit=16", browser),
+        ("review_list", "List of open reviews", "/v1/activity/reviews", browser),
+        ("build_events", "Events of one Build", f"/v1/activity/goals/{goal}/events", browser),
+        ("capabilities", "What the dashboard may show", "/v1/mission/capabilities", browser),
+        ("local_status", "Status for the command line", "/v1/local/status", app.bearer),
     ]
-    for name, title, path, headers, count in cases:
+    for name, title, path, headers in cases:
         for _ in range(3):
             client.request("GET", path, headers=headers)
         began = app.cpu_seconds()
-        samples = timed(count, client.request, "GET", path, headers=headers)
-        report.add(name, title, "ms", samples, server_CPU_ms=(app.cpu_seconds() - began) * 1000 / count)
+        samples = timed(rounds, client.request, "GET", path, headers=headers)
+        report.add(name, title, "ms", samples, server_CPU_ms=(app.cpu_seconds() - began) * 1000 / rounds)
     count = max(3, rounds // 3)
     client.ask(QUESTION)
     began = app.cpu_seconds()

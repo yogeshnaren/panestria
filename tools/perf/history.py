@@ -59,8 +59,8 @@ def add_history(url: str, actor: Actor, *, goals: int, asks: int) -> str:
         )
         c.execute(
             "INSERT INTO panestria.task_event(id,goal_id,task_id,kind,actor,payload,occurred_at,trace_id)"
-            " SELECT gen_random_uuid(),goal,id,(ARRAY['task.transition','build.tool.dispatched','build.tool.returned',"
-            " 'build.check.finished','native.heartbeat'])[1+e%%5],%s,"
+            " SELECT gen_random_uuid(),goal,id,(ARRAY['task.transition','build.scheduler.claimed','effect.prepared',"
+            " 'approval.requested','build.scheduler.node_completed'])[1+e%%5],%s,"
             " jsonb_build_object('attempt_id',attempt,'epoch',1,'digest',md5(e::text||id::text)||md5(id::text),"
             " 'from','RUNNING','to','VERIFYING','step',e),at,md5(id::text)"
             " FROM t, generate_series(1,%s) e ORDER BY at",

@@ -31,6 +31,8 @@ PARTS = {
     "health": start.measure_health_check,
 }
 
+SOURCES = ("src", "migrations", "tools/perf", "compose.yaml", "pyproject.toml", "uv.lock")
+
 
 def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -46,7 +48,10 @@ def main(arguments: list[str] | None = None) -> int:
         parser.error(f"unknown part: {', '.join(sorted(unknown))}")
     earlier = {}
     if chosen.compare:
-        earlier = {each["name"]: each for each in json.loads(chosen.compare.read_text())["results"]}
+        before = json.loads(chosen.compare.read_text())
+        if before["quick"] != chosen.quick:
+            parser.error("a quick run can only be compared with a quick run")
+        earlier = {each["name"]: each for each in before["results"]}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # Ends normally, so that every container is removed.
     os.environ.pop("PYTHONDONTWRITEBYTECODE", None)  # The product is measured with compiled files, as installed.
     report, started = Report(), datetime.now(UTC)
@@ -55,14 +60,14 @@ def main(arguments: list[str] | None = None) -> int:
         body = {
             "schema_version": 1,
             "commit": output("git", "-C", str(ROOT), "rev-parse", "HEAD"),
-            "changed_files": bool(output("git", "-C", str(ROOT), "status", "--porcelain", "--", "src", "compose.yaml")),
+            "changed_files": bool(output("git", "-C", str(ROOT), "status", "--porcelain", "--", *SOURCES)),
             "started_at": started.isoformat(timespec="seconds"),
             "quick": chosen.quick,
             "machine": machine(),
             "load_before": [round(each, 2) for each in os.getloadavg()],
         }
         with tempfile.TemporaryDirectory(prefix="panestria-perf-") as folder:
-            for part in chosen.parts or PARTS:
+            for part in dict.fromkeys(chosen.parts or PARTS):
                 own = Path(folder, part)
                 own.mkdir()
                 PARTS[part](report, own, chosen.quick)

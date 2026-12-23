@@ -6,6 +6,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import statistics
 import subprocess
 import sys
@@ -54,9 +55,10 @@ def row(result: dict[str, Any], earlier: dict[str, Any] | None = None) -> str:
     """One line of the table: the median, the range and, if there is one, the change from an earlier run."""
     text = f"{result['title']:<62} {result['value']:>9.4g} {result['unit']:<16}"
     text += f" {result['lowest']:.4g} to {result['highest']:.4g}"
-    if earlier is not None and earlier["value"]:
-        change = (result["value"] / earlier["value"] - 1) * 100
-        text += f"   was {earlier['value']:.4g} ({change:+.0f}%)"
+    if earlier is not None:
+        text += f"   was {earlier['value']:.4g}"
+        if earlier["value"]:
+            text += f" ({(result['value'] / earlier['value'] - 1) * 100:+.0f}%)"
     if result["detail"]:
         text += "   " + ", ".join(f"{key.replace('_', ' ')} {value:.4g}" for key, value in result["detail"].items())
     return text
@@ -95,9 +97,16 @@ def machine() -> dict[str, Any]:
 
 
 def compose_database() -> dict[str, Any]:
-    """The database service of compose.yaml: its pinned image and its health check."""
+    """The database service of compose.yaml: its pinned image, settings and health check."""
     service: dict[str, Any] = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["postgres"]
     return service
+
+
+def run_arguments(service: dict[str, Any]) -> list[str]:
+    """The end of a ``docker run`` that starts ``service``: its environment, image and command."""
+    command = service.get("command", [])
+    environment = [f"--env={key}={value}" for key, value in service["environment"].items()]
+    return [*environment, service["image"], *(shlex.split(command) if isinstance(command, str) else command)]
 
 
 @contextmanager
@@ -137,9 +146,8 @@ class Database:
 @contextmanager
 def database() -> Iterator[Database]:
     service = compose_database()
-    environment = [f"--env={key}={value}" for key, value in service["environment"].items()]
     user, password, name = (service["environment"][f"POSTGRES_{key}"] for key in ("USER", "PASSWORD", "DB"))
-    with container("--publish", "127.0.0.1::5432", *environment, service["image"], purpose="database") as identity:
+    with container("--publish", "127.0.0.1::5432", *run_arguments(service), purpose="database") as identity:
         port = output("docker", "port", identity, "5432/tcp").splitlines()[0].rsplit(":", 1)[1]
         url = f"postgresql://{user}:{password}@127.0.0.1:{port}/{name}"
         deadline = time.monotonic() + 60
