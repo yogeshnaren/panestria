@@ -37,8 +37,10 @@ The checked-out interpreter used for the hermetic lane was CPython 3.12.4. That 
 ## Setup
 
 ```bash
-uv sync --frozen --group dev
+uv sync --frozen --group dev --compile-bytecode
 ```
+
+`--compile-bytecode` is optional. It adds less than a second here and makes the first command after an installation about as fast as the next one.
 
 Settings come from the process environment, using the names in [.env.example](.env.example). Panestria does not load that file. The password in the example is an accepted synthetic value. Copying it into the environment is enough for `panestria health` to parse settings. When `PANESTRIA_DATABASE_URL` is set, `health` opens PostgreSQL inside the readiness budget and does not print the URL or password. With no URL, the database check stays `not_probed`. The process stays not ready because no executor is configured.
 
