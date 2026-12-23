@@ -15,6 +15,7 @@ from psycopg import sql
 from test_memory_restore import _fixture_container
 
 from event_lock_support import Running, run_behind_row_lock
+from migration_harness import migrated_copy
 from panestria.contracts.research import ResearchArtifactRef, ResearchLimits, ResearchRequestRecord, ResearchScope
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -28,64 +29,49 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def research(r1_task):
     # New database inside our disposable R1 fixture, not the shared audit history.
-    name = "panestria_research_" + uuid4().hex
-    dsn = r1_task["dsn"].rsplit("/", 1)[0] + "/" + name
-    with psycopg.connect(r1_task["dsn"], autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
-        try:
-            migration = subprocess.run(
-                [str(ROOT / ".venv/bin/alembic"), "-c", "migrations/alembic.ini", "upgrade", "head"],
-                cwd=ROOT,
-                env={**os.environ, "PANESTRIA_DATABASE_URL": dsn},
-                capture_output=True,
-                timeout=30,
+    with migrated_copy(r1_task["dsn"], "research") as database:
+        dsn = database.dsn
+        with psycopg.connect(dsn) as c:
+            c.execute(
+                "INSERT INTO panestria.principal(id,display_name) VALUES (%s,'synthetic research')",
+                (r1_task["owner"],),
             )
-            assert migration.returncode == 0, "isolated research migration failed"
-            with psycopg.connect(dsn) as c:
-                c.execute(
-                    "INSERT INTO panestria.principal(id,display_name) VALUES (%s,'synthetic research')",
-                    (r1_task["owner"],),
-                )
-                c.execute(
-                    "INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (r1_task["project"], r1_task["owner"])
-                )
-                c.execute(
-                    "INSERT INTO panestria.goal(id,owner_id,project_id,intent,status) "
-                    "VALUES (%s,%s,%s,'test','ACTIVE')",
-                    (r1_task["goal"], r1_task["owner"], r1_task["project"]),
-                )
-                c.execute(
-                    "INSERT INTO panestria.goal_contract(id,goal_id,version,body,sha256) "
-                    "VALUES (%s,%s,1,'{}',repeat('ab',32))",
-                    (r1_task["contract"], r1_task["goal"]),
-                )
-                c.execute(
-                    "INSERT INTO panestria.task(id,goal_id,contract_id,name,state) "
-                    "VALUES (%s,%s,%s,'research','READY')",
-                    (r1_task["task"], r1_task["goal"], r1_task["contract"]),
-                )
-                artifact = str(uuid4())
-                c.execute(
-                    "INSERT INTO panestria.artifact(id,task_id,kind,store_key,sha256,privacy_class,size_bytes) "
-                    "VALUES (%s,%s,'question','synthetic-not-actual-blob',%s,'INTERNAL',4)",
-                    (artifact, r1_task["task"], "ab" * 32),
-                )
-            scope = ResearchScope(**{key + "_id": r1_task[key] for key in ("owner", "project", "goal", "task")})
-            request = ResearchRequestRecord(
-                request_id=str(uuid4()),
-                scope=scope,
-                question=ResearchArtifactRef(
-                    artifact_id=artifact,
-                    task_id=scope.task_id,
-                    sha256="ab" * 32,
-                    size_bytes=4,
-                    privacy_label="INTERNAL",
-                ),
-                limits=ResearchLimits(),
+            c.execute(
+                "INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (r1_task["project"], r1_task["owner"])
             )
-            yield dsn, Actor(scope.owner_id, scope.project_id), request
-        finally:
-            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            c.execute(
+                "INSERT INTO panestria.goal(id,owner_id,project_id,intent,status) VALUES (%s,%s,%s,'test','ACTIVE')",
+                (r1_task["goal"], r1_task["owner"], r1_task["project"]),
+            )
+            c.execute(
+                "INSERT INTO panestria.goal_contract(id,goal_id,version,body,sha256) "
+                "VALUES (%s,%s,1,'{}',repeat('ab',32))",
+                (r1_task["contract"], r1_task["goal"]),
+            )
+            c.execute(
+                "INSERT INTO panestria.task(id,goal_id,contract_id,name,state) VALUES (%s,%s,%s,'research','READY')",
+                (r1_task["task"], r1_task["goal"], r1_task["contract"]),
+            )
+            artifact = str(uuid4())
+            c.execute(
+                "INSERT INTO panestria.artifact(id,task_id,kind,store_key,sha256,privacy_class,size_bytes) "
+                "VALUES (%s,%s,'question','synthetic-not-actual-blob',%s,'INTERNAL',4)",
+                (artifact, r1_task["task"], "ab" * 32),
+            )
+        scope = ResearchScope(**{key + "_id": r1_task[key] for key in ("owner", "project", "goal", "task")})
+        request = ResearchRequestRecord(
+            request_id=str(uuid4()),
+            scope=scope,
+            question=ResearchArtifactRef(
+                artifact_id=artifact,
+                task_id=scope.task_id,
+                sha256="ab" * 32,
+                size_bytes=4,
+                privacy_label="INTERNAL",
+            ),
+            limits=ResearchLimits(),
+        )
+        yield dsn, Actor(scope.owner_id, scope.project_id), request
 
 
 def test_request_commits_one_immutable_receipt_and_event_and_retries(research):

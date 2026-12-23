@@ -114,6 +114,18 @@ directory it already has.
    describes a real database at head-1. Older tests that name an earlier
    `start` seed it at their revision too, so keep it valid there.
 
+## Tests that only need a migrated database
+
+Use `r1_migration_task`, or `migrated_copy` from the harness. The session
+migrates one database and keeps a copy of it as a template. Each test then gets
+its own copy in less than 0.1 s instead of running every migration. A test
+compares such a copy with a migrated database: schema, rows, sequences and what
+PostgreSQL does not copy, such as database settings.
+
+A copy proves nothing about how a migration treats data. Tests of that use
+`disposable_database` or `upgrade_from_previous_head`, or start from a copy and
+run the migrations down and up again themselves.
+
 ## Running
 
 The tests need Docker and the pinned PostgreSQL image. Each test creates and

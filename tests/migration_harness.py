@@ -247,6 +247,39 @@ def disposable_database(
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
+# A copy of the session's freshly migrated database, which no test can connect to and change.
+TEMPLATE = "panestria_migrated_template"
+
+
+def create_template(server_dsn: str) -> None:
+    """Keep a copy of a freshly migrated database for ``migrated_copy``, before any test writes to it."""
+    server, source = server_dsn.rsplit("/", 1)
+    # PostgreSQL copies only a database without open connections, so connect to another one.
+    with psycopg.connect(server + "/postgres", autocommit=True) as admin:
+        admin.execute(
+            sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(TEMPLATE), sql.Identifier(source))
+        )
+        admin.execute(sql.SQL("ALTER DATABASE {} WITH ALLOW_CONNECTIONS false").format(sql.Identifier(TEMPLATE)))
+
+
+@contextmanager
+def migrated_copy(server_dsn: str, label: str) -> Iterator[MigrationDatabase]:
+    """Create a database at head by copying the session's template, and always drop it.
+
+    Copying takes less than 0.1 s, running every migration more than a second. It
+    proves nothing about migrations: tests of those use ``disposable_database``.
+    """
+    name = f"panestria_{label}_{uuid4().hex}"
+    if len(name) > 63:
+        raise ValueError("database label too long")
+    with psycopg.connect(server_dsn, autocommit=True) as admin:
+        admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(name), sql.Identifier(TEMPLATE)))
+        try:
+            yield MigrationDatabase(server_dsn.rsplit("/", 1)[0] + "/" + name)
+        finally:
+            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
 # Fixed synthetic identities: one owner, one project and goal chains below them.
 OWNER = "00000000-0000-4000-8000-00000000a001"
 PROJECT = "00000000-0000-4000-8000-00000000a002"
