@@ -18,7 +18,6 @@ from migration_harness import (
     PROJECT,
     MigrationDatabase,
     disposable_database,
-    previous_head,
     seed_representative_rows,
     upgrade_from_previous_head,
 )
@@ -27,6 +26,10 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.research_requests import ResearchRequestService
 from panestria.kernel.uow import UnitOfWork
 
+# Named revisions, not head-1 and head: these tests must keep proving 0043 after later
+# migrations land, and their plain-SQL seed relies on the defaults that 0043 removes.
+BEFORE_0043 = "0042_task_event_kind_indexes"
+REVISION = "0043_side_table_event_seq"
 # Each row stores the seq of the event appended with it, so seq has no default.
 EVENT_SEQ_TABLES = (
     "connection_grant_decision",
@@ -65,7 +68,7 @@ def test_only_eventless_side_tables_still_default_to_the_event_sequence(r1_datab
 
 
 def _seed_side_tables(db: MigrationDatabase) -> None:
-    """One row in every table whose seq defaults to the event sequence at head-1, by plain SQL."""
+    """One row in every table whose seq defaults to the event sequence at 0042, by plain SQL."""
     with db.connect() as c:
         found = c.execute(
             "SELECT t.goal_id::text, t.id::text FROM panestria.task t JOIN panestria.goal g ON g.id=t.goal_id"
@@ -209,7 +212,7 @@ def _seed_side_tables(db: MigrationDatabase) -> None:
         )
 
 
-def test_upgrade_from_previous_head_keeps_side_rows_and_drops_only_their_defaults(r1_database: str) -> None:
+def test_upgrade_from_0042_keeps_side_rows_and_drops_only_their_defaults(r1_database: str) -> None:
     def check(db: MigrationDatabase) -> None:
         with db.connect() as c:
             defaults = {
@@ -252,19 +255,18 @@ def test_upgrade_from_previous_head_keeps_side_rows_and_drops_only_their_default
         assert set(counts.values()) == {(1,)}
         assert stored == (receipt.seq, receipt.seq) and receipt.seq > highest
 
-    upgrade_from_previous_head(r1_database, seed=_seed_side_tables, check=check)
+    upgrade_from_previous_head(r1_database, seed=_seed_side_tables, check=check, start=BEFORE_0043)
 
 
 def test_populated_downgrade_restores_the_defaults_and_changes_no_row(r1_database: str) -> None:
     # The downgrade drops no table or column, so it has nothing for refuse_populated_drop to guard.
-    previous = previous_head()
-    with disposable_database(r1_database, previous, label="seq_downgrade") as db:
+    with disposable_database(r1_database, BEFORE_0043, label="seq_downgrade") as db:
         seed_representative_rows(db, workflow=False)
         _seed_side_tables(db)
         schema, data = db.schema_fingerprint(), db.data_snapshot()
-        db.migrate("upgrade", "head")
+        db.migrate("upgrade", REVISION)
         assert db.schema_fingerprint() != schema
-        db.migrate("downgrade", previous)
-        assert db.revision() == previous
+        db.migrate("downgrade", BEFORE_0043)
+        assert db.revision() == BEFORE_0043
         assert db.schema_fingerprint() == schema
         assert db.data_snapshot() == data

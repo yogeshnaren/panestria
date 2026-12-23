@@ -7,21 +7,25 @@ How a migration PR uses it, in ``tests/integration/test_<feature>_migration.py``
 
     from migration_harness import MigrationDatabase, upgrade_from_previous_head
 
-    def test_upgrade_from_previous_head_keeps_data(r1_database: str) -> None:
+    def test_upgrade_keeps_data(r1_database: str) -> None:
         def seed(db: MigrationDatabase) -> None:
-            with db.connect() as c:  # runs at head-1, before the new migration
+            with db.connect() as c:  # runs at start, just before the new migration
                 c.execute("INSERT INTO panestria.<table the migration changes> ...")
 
         def check(db: MigrationDatabase) -> None:
             with db.connect() as c:  # runs at head
                 assert c.execute("SELECT <new column> FROM panestria.<table>").fetchall() == [...]
 
-        upgrade_from_previous_head(r1_database, seed=seed, check=check)
+        upgrade_from_previous_head(r1_database, seed=seed, check=check, start="<parent revision>")
+
+Name ``start``, the revision your migration's ``down_revision`` names. Head-1 is
+that revision only until the next migration lands.
 
 ``upgrade_from_previous_head`` then:
 
-1. migrates a disposable database to head-1 and creates the DBOS system schema,
-   as the product runtime does (``DBOS.migrate`` into schema ``dbos``);
+1. migrates a disposable database to ``start`` (head-1 when omitted) and
+   creates the DBOS system schema, as the product runtime does
+   (``DBOS.migrate`` into schema ``dbos``);
 2. inserts ``seed_representative_rows`` (a kernel goal chain, events, an
    approval and an enqueued DBOS workflow) and then the caller's ``seed``;
 3. snapshots every row of every ``panestria`` and ``dbos`` table;
@@ -362,8 +366,9 @@ def upgrade_from_previous_head(
 ) -> dict[str, Any]:
     """Run the N-1 upgrade proof described in this module's docstring.
 
-    ``start`` overrides head-1 only for proving the harness itself on an older
-    step. Returns the representative row identifiers and both snapshots.
+    ``start`` is the revision to upgrade from, head-1 when omitted. A migration test
+    names its migration's parent, so it still proves that migration after later
+    ones land. Returns the representative row identifiers and both snapshots.
     """
     previous = start or previous_head()
     head = current_head()

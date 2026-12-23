@@ -22,9 +22,10 @@ a migration run and what every later migration PR must prove.
   downgrades that ran before it. Offline `--sql` downgrades refuse because they
   cannot check data. No override exists. A test that must downgrade a populated
   disposable copy empties it first, as `test_aos_002_migration.py` does.
-  Migrations 0018–0042 predate the shared guard and carry equivalent inline
+  Migrations 0018–0041 predate the shared guard and carry equivalent inline
   guards: each checks a root table, and every child table it drops has a
-  NOT NULL foreign key chain to that root.
+  NOT NULL foreign key chain to that root. 0042 and 0043 drop no table or
+  column, so they have no guard.
 - **No product downgrade.** The `panestria` CLI has no downgrade or rollback
   command or option. No product module calls an alembic downgrade.
   `tests/contract/test_forward_only_migrations.py` enforces both.
@@ -68,22 +69,30 @@ directory it already has.
    ```python
    from migration_harness import MigrationDatabase, upgrade_from_previous_head
 
+   BEFORE = "<the revision your migration's down_revision names>"
 
-   def test_upgrade_from_previous_head_keeps_data(r1_database: str) -> None:
+
+   def test_upgrade_keeps_data(r1_database: str) -> None:
        def seed(db: MigrationDatabase) -> None:
-           with db.connect() as c:  # at head-1, before this PR's migration
+           with db.connect() as c:  # at BEFORE, just before this PR's migration
                c.execute("INSERT INTO panestria.<table this migration changes> ...")
 
        def check(db: MigrationDatabase) -> None:
            with db.connect() as c:  # at head
                assert c.execute("SELECT <new column> FROM panestria.<table>").fetchall() == [...]
 
-       upgrade_from_previous_head(r1_database, seed=seed, check=check)
+       upgrade_from_previous_head(r1_database, seed=seed, check=check, start=BEFORE)
    ```
 
+   Name `start`. Without it the harness starts from head-1, which is your
+   migration's parent only until the next migration lands. After that the
+   test seeds a later revision, so it can fail on a shape your migration
+   changed and no longer runs your migration. A downgrade test names both
+   revisions for the same reason, as `test_side_table_seq_migration.py` does.
+
    The harness:
-   - migrates a disposable database to head-1 and creates the DBOS system
-     schema, as the runtime does;
+   - migrates a disposable database to `start` (head-1 when omitted) and
+     creates the DBOS system schema, as the runtime does;
    - inserts representative rows: goal chains, events, an approval and an
      enqueued DBOS workflow. Then it runs your `seed`;
    - upgrades to head under the production timeouts;
@@ -100,7 +109,8 @@ directory it already has.
    `data_snapshot`) are available for targeted tests.
 3. **Representative rows that still insert.** If the migration changes a shape
    that `seed_representative_rows` uses, update it in the same PR so it
-   describes a real database at head-1.
+   describes a real database at head-1. Older tests that name an earlier
+   `start` seed it at their revision too, so keep it valid there.
 
 ## Running
 
