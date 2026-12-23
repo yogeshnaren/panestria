@@ -98,7 +98,7 @@ def machine() -> dict[str, Any]:
 
 @contextmanager
 def steady_clock() -> Iterator[None]:
-    """Keep one core in six busy.
+    """Keep one processor thread in six busy, and at least one.
 
     An idle laptop slows its processor down between short pieces of work, which then take up to twice as long.
     """

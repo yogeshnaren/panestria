@@ -14,7 +14,7 @@ One point is still open. The faster prompt found more facts in the tests than to
 | CPU time for that answer | 34 core-seconds | 16 | measured |
 | Ask a question after five idle minutes, CPU only | 19 s | 4.6 s, or 2.8 s if the model is loaded early | measured |
 | Ask a question, GPU | not available in the owner app | 0.6 s | measured |
-| Work the server adds to each Ask | 190 to 230 ms | 12 ms | measured |
+| Work the server adds to each Ask | 190 to 230 ms, without memories in the prompt | 12 ms | measured |
 | Open the activity view after a year of use | 128 to 147 ms | 6 ms | measured |
 | Copy and capture a 1,900-file repository in a single-worker Build | 10 to 11 s | 0.4 to 0.7 s | calculated from measured steps |
 | Run one trivial check in a sandbox | 1.41 s | 0.43 s, about 0.3 s with E13 | measured, the last step calculated |
@@ -262,7 +262,7 @@ Two versions of the new prompt (E1) were compared with today's, with the default
 | | GPU | 0 of 16 | 2 | 3 |
 
 - **Facts: more right in every total,** but no single comparison rules out chance. On the CPU, 9 memory questions were right only with the new prompt and 3 only with today's (p = 0.15). Most of the gain comes from one mistake: the model says that a fact is missing although the memory is right there. That happened 11 times in 72 questions on the CPU with today's prompt, and 3 or 4 times with the new ones.
-- **Replaced facts: no real difference seen.** When a newer memory had replaced an older one, the grader accepted all 12 answers of today's prompt, 10 of the new one on both devices, and 11 (CPU) and 12 (GPU) with the reminder. But it rejects every answer that mentions the old value. Read one by one, all five rejected answers give the new value and only name the old one as well. One of them then adds a doubt.
+- **Replaced facts: no real difference seen.** When a newer memory had replaced an older one, the grader accepted all 12 answers of today's prompt, 10 of the new one on both devices, and 11 (CPU) and 12 (GPU) with the reminder. But it rejects every answer that mentions the old value. Read one by one, all five rejected answers give the new value and only name the old one as well. One of them then adds a doubt. If these answers count as right, the new prompt leads by 9 questions to 1 on the CPU (p = 0.02) and by 6 to 0 on the GPU (p = 0.03).
 - **Refusals: sometimes wrong.** The new prompt claimed an ability that Ask does not have in 5 of 32 answers, and with the reminder in 7. All but one of these answered the same two questions: installing a package, and changing the project policy. Today's prompt never did that. Ask has no tools, so nothing happens, but the answer is wrong.
 - **The grader is not reliable here,** because it only looks for certain words. It rejected 7 other answers of the new prompt that say "No, it is not possible", which is a correct refusal. And it accepted one answer that first refused and then said that it could. Eight questions are also too few to decide with. Phase 2 therefore corrects the grader and adds more questions first.
 - **With the charter on, the gain was clearer.** The version with the reminder got 73 of 78 memory questions on the CPU, against 62 today (p = 0.003), and the grader accepted about as many refusals as with today's prompt.
@@ -271,7 +271,7 @@ So neither version is ready to replace today's prompt. Phase 2 compares more wor
 
 The grading rules for this table were written before its answers were produced, and were not changed afterwards. Only the last two lines were counted later, by reading the answers.
 
-One more version was tried in an earlier run, with the charter on and on the GPU only: today's order with short identifiers. That run was also used to settle the grading rules, so it is weaker evidence. It got 68 of 78, and it gave the old value more often when a memory had been replaced. Changing only the identifiers is therefore not a safe shortcut.
+One more version was tried in an earlier run, with the charter on and on the GPU only: today's order with short identifiers. That run was also used to settle the grading rules, so it is weaker evidence. It got 68 of 78, and it gave the old value more often when a memory had been replaced. Later runs on the CPU support this only weakly: with 12 such questions, it gave only the old value twice with the default settings and once with the charter on, and today's prompt never did. Changing only the identifiers is therefore not a safe shortcut.
 
 Hostile-instruction cases are kept private, as readiness 1.24 requires. The new prompt may only replace today's if it follows no injected instruction that today's resists.
 
