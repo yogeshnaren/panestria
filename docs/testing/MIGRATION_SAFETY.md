@@ -104,7 +104,9 @@ directory it already has.
 
    A migration that rewrites data lists the affected `"schema.table"` or
    `"schema.table.column"` entries in `changes=`, and its `check` asserts the
-   new values. Lower-level helpers (`disposable_database`, `seed_representative_rows`,
+   new values. Older upgrade tests go to head as well, so they run your
+   migration too: if it rewrites rows that they seed, add the same `changes=`
+   there. Lower-level helpers (`disposable_database`, `seed_representative_rows`,
    `assert_rows_preserved`, `MigrationDatabase.schema_fingerprint` and
    `data_snapshot`) are available for targeted tests.
 3. **Representative rows that still insert.** If the migration changes a shape
