@@ -194,7 +194,7 @@ class ClaimStore:
                     refs.append(ref)
             claim_ref, report_ref = refs
             # Blob and artifact writes are done; the request row is locked FOR UPDATE above. Under
-            # the global event lock, the claim and its passages store the event's seq (ADR 0002).
+            # the global event lock, the claim stores the event's seq (ADR 0002); its passages follow.
             seq = append_event(
                 uow,
                 goal_id=scope.goal_id,
