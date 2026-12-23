@@ -1,30 +1,45 @@
-Seconds of the "Tests" step in CI, 2026-12-23. The first number is the GitHub Actions run.
-Run 51326562332 is left out: it skipped 46 regression tests that the other early runs included.
+Seconds of the "Tests" step in CI, 2026-12-23: every run from 09:00 to 21:02 UTC in which these three lanes passed.
+The first number is the GitHub Actions run. "tests" is how many tests passed in the kernel lane.
+CI leaves out about 26 regression tests of that lane, and some of the others, when a change does not touch their area.
 
-Before E36
-51322912641 kernel=425 platform=491 research=349
-51322993498 kernel=510 platform=513 research=311
-51408650911 kernel=428 platform=618 research=364
-51411145019 kernel=474 platform=697 research=354
-51412948141 kernel=561 platform=552 research=254
-51413659567 kernel=382 platform=546 research=238
-51413707203 kernel=530 platform=523 research=358
-51413711754 kernel=391 platform=612 research=318
-51416047449 kernel=394 platform=503 research=236
-51416177210 kernel=298 platform=718 research=292
-51416295665 kernel=567 platform=658 research=369
-51417977575 kernel=421 platform=690 research=241
-51420307970 kernel=299 platform=669 research=242
-51420455169 kernel=404 platform=712 research=247
-51426597233 kernel=364 platform=546 research=336
+Before E36, all tests
+51293471142 kernel=573 platform=525 research=351 tests=390
+51298933206 kernel=446 platform=589 research=259 tests=385
+51303442250 kernel=575 platform=513 research=373 tests=391
+51305288751 kernel=564 platform=537 research=282 tests=390
+51311778411 kernel=419 platform=682 research=394 tests=385
+51313405839 kernel=422 platform=661 research=345 tests=390
+51313829921 kernel=501 platform=513 research=350 tests=392
+51315520416 kernel=512 platform=724 research=338 tests=390
+51320094655 kernel=566 platform=461 research=233 tests=385
+51322912641 kernel=425 platform=491 research=349 tests=390
+51322993498 kernel=510 platform=513 research=311 tests=392
+51408650911 kernel=428 platform=618 research=364 tests=392
+51411145019 kernel=474 platform=697 research=354 tests=392
+51412948141 kernel=561 platform=552 research=254 tests=392
+51413707203 kernel=530 platform=523 research=358 tests=392
+51416295665 kernel=567 platform=658 research=369 tests=392
+51417977575 kernel=421 platform=690 research=241 tests=392
 
-With E36
-51409468438 kernel=364 platform=484 research=149
-51417895539 kernel=503 platform=584 research=195
-51420553339 kernel=506 platform=514 research=220
-51422828564 kernel=496 platform=463 research=177
-51426569715 kernel=423 platform=622 research=140
+Before E36, without the regression tests that the change did not need
+51326562332 kernel=284 platform=682 research=291 tests=366
+51413659567 kernel=382 platform=546 research=238 tests=366
+51413711754 kernel=391 platform=612 research=318 tests=366
+51416047449 kernel=394 platform=503 research=236 tests=366
+51416177210 kernel=298 platform=718 research=292 tests=366
+51420307970 kernel=299 platform=669 research=242 tests=366
+51420455169 kernel=404 platform=712 research=247 tests=366
+51426597233 kernel=364 platform=546 research=336 tests=366
 
-With E36 and E38
-51422673405 kernel=330 platform=555 research=204
-51432490504 kernel=306 platform=556 research=142
+With E36, all tests
+51409468438 kernel=364 platform=484 research=149 tests=392
+51417895539 kernel=503 platform=584 research=195 tests=392
+51420553339 kernel=506 platform=514 research=220 tests=392
+51422828564 kernel=496 platform=463 research=177 tests=392
+51426569715 kernel=423 platform=622 research=140 tests=392
+51436675350 kernel=523 platform=669 research=138 tests=392
+
+With E36 and E38, all tests
+51422673405 kernel=330 platform=555 research=204 tests=393
+51432490504 kernel=306 platform=556 research=142 tests=393
+51437248709 kernel=319 platform=480 research=191 tests=393

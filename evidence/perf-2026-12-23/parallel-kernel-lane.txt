@@ -1,10 +1,20 @@
- 1 kernel 4 processes 149 s exit [0, 0, 0, 0]
- 2 kernel 4 processes 135 s exit [0, 0, 0, 0]
- 3 kernel 4 processes 133 s exit [0, 0, 0, 0]
- 4 kernel 4 processes 136 s exit [0, 0, 0, 0]
- 5 kernel 4 processes 134 s exit [0, 0, 0, 0]
- 6 kernel 4 processes 147 s exit [0, 0, 0, 0]
- 7 kernel 4 processes 141 s exit [0, 0, 0, 0]
- 8 kernel 4 processes 143 s exit [0, 0, 0, 0]
- 9 kernel 4 processes 140 s exit [0, 0, 0, 0]
-10 kernel 4 processes 140 s exit [0, 0, 0, 0]
+The kernel lane as several pytest processes at once (E37), each with its own database servers, on 24 threads.
+Every run: 393 passed, 10 expected failures.
+
+# Ten runs in a row with four processes, at e938b06
+run 1: kernel 4 processes 149 s exit [0, 0, 0, 0]
+run 2: kernel 4 processes 135 s exit [0, 0, 0, 0]
+run 3: kernel 4 processes 133 s exit [0, 0, 0, 0]
+run 4: kernel 4 processes 136 s exit [0, 0, 0, 0]
+run 5: kernel 4 processes 134 s exit [0, 0, 0, 0]
+run 6: kernel 4 processes 147 s exit [0, 0, 0, 0]
+run 7: kernel 4 processes 141 s exit [0, 0, 0, 0]
+run 8: kernel 4 processes 143 s exit [0, 0, 0, 0]
+run 9: kernel 4 processes 140 s exit [0, 0, 0, 0]
+run 10: kernel 4 processes 140 s exit [0, 0, 0, 0]
+
+# One and four processes in turn, at f0af118
+kernel 1 processes 421 s exit [0]
+kernel 4 processes 140 s exit [0, 0, 0, 0]
+kernel 1 processes 421 s exit [0]
+kernel 4 processes 140 s exit [0, 0, 0, 0]

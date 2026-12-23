@@ -93,7 +93,7 @@ Each phase fills in the last column with values measured on the same machine as 
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
-| Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0, apart from one per session for each template, and one in `test_r0_kernel.py`, which has its own server (#283, #288) |
+| Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0 per test (#283, #288). A whole run still has a few: for each template, after a test has removed the shared server, for `test_r0_kernel.py` with its own server, and for the test of the benchmark |
 
 ## Rules for every phase
 
@@ -131,7 +131,7 @@ Without this, later gains cannot be proven and can quietly disappear.
 
 ### Results of phase 0
 
-Finished on 2026-12-23. Merged: #283 (faster tests), #285 (check on counts), #286 (`make perf`), #287 (`make perf-ask`) and #288 (one shared test database). The product did not change.
+Finished on 2026-12-23. All three "Done when" conditions hold: the benchmarks give the review's values within 30%, a test shows that one extra connection fails the check, and the lane times are recorded. Merged: #283 (faster tests), #285 (check on counts), #286 (`make perf`), #287 (`make perf-ask`) and #288 (one shared test database). The product did not change.
 
 **Baseline for the next phases.** Two runs of each command at commit `dbed6f2`. The files are in [`evidence/perf-2026-12-23`](../../evidence/perf-2026-12-23/README.md).
 
@@ -156,28 +156,29 @@ Finished on 2026-12-23. Merged: #283 (faster tests), #285 (check on counts), #28
 | `panestria ask --help` | 1.0–1.1 s | 1.15 s | 1.14 s |
 | Loading the server's code | 860 ms | 888 ms | 879 ms |
 | Memory of the idle server | 114 MB | 114 MB | 113 MB |
-| Database health check | 5.7% of a core | 3.8% | 3.9% |
+| Database health check | 5.7% of a core (5.4% in the same way) | 3.8% | 3.9% |
 
-Every value is within 30% of the review's, except the health check: 3.8% and 3.9% of a core instead of 5.7%, about a third less. The processor's clock explains only a part: it gave 4.7% in two runs without a steady clock. The rest is not explained. Phase 1 should compare with the new value. Its target of 1% or less stays.
+Every value is within 30% of the review's. For the **health check**, that needs a correction: the review's 5.7% includes 0.3% that Docker and the database use without any check, and `make perf` leaves that out. Without it, the review's value is 5.4%, and the new ones are 27% and 29% lower.
 
-- **Work added to each Ask:** the review measured it with memories that the search leaves out on purpose. The benchmark's memories are found and go into the prompt, as in real use, which takes about 50 ms more.
-- **Clock:** an idle laptop slows down to 0.9 GHz between short pieces of work. A snapshot then took 6.4 s instead of 3.4 s. `make perf` therefore keeps a few processor threads busy. `make perf-ask` does not, because the model keeps the processor busy by itself.
+- **Work added to each Ask:** the result is about 50 ms higher than in the review. The review's memories had no privacy label, and the search never returns such memories. The benchmark's memories are found and go into the prompt, as in real use.
+- **The targets for that work no longer fit.** 75 ms and 25 ms were set from 230 ms. If the same steps save as much as in the review, about 170 ms and then 50 ms more, the results will be about 107 ms after phase 1 and 60 ms after phase 3. This is an estimate. Phase 1 reports what it reaches, and then the owner can set new targets.
+- **Clock:** an idle laptop slows down to 0.9 GHz between short pieces of work. A snapshot then took 6.4 s instead of 3.7 to 3.9 s. `make perf` therefore keeps a few processor threads busy. `make perf-ask` does not, because the model keeps the processor busy by itself.
 
 **Check on counts.** `tests/contract/test_perf_budgets.py` and its [limits](../testing/PERF_BUDGETS.md) fail on one extra connection, query, process or package. `test_one_extra_connection_or_query_fails_the_check` proves it for connections and queries.
 
-**Faster tests (E36): kept.** Seconds of the "Tests" step in CI: the median and the range. The times vary a lot, because CI machines differ. [All runs](../../evidence/perf-2026-12-23/ci-lane-times.txt).
+**Faster tests (E36): kept.** Seconds of the "Tests" step in CI: the median and the range. The table only counts runs with all tests. CI leaves out some regression tests when a change does not need them, and the 8 runs without them are only in [the list of all runs](../../evidence/perf-2026-12-23/ci-lane-times.txt).
 
-| Lane | Before, 15 runs | With E36, 5 runs | With E36 and E38, 2 runs |
+| Lane | Before, 17 runs | With E36, 6 runs | With E36 and E38, 3 runs |
 |---|---|---|---|
-| kernel | 421 (298 to 567) | 496 (364 to 506) | 318 (306 to 330) |
-| platform | 612 (491 to 718) | 514 (463 to 622) | 556 (555 to 556) |
-| research | 311 (236 to 369) | 177 (140 to 220) | 173 (142 to 204) |
+| kernel | 510 (419 to 575) | 500 (364 to 523) | 319 (306 to 330) |
+| platform | 552 (461 to 724) | 549 (463 to 669) | 555 (480 to 556) |
+| research | 349 (233 to 394) | 163 (138 to 220) | 191 (142 to 204) |
 
-In CI, only the research lane is clearly faster with E36. On one computer, where the reviewer of #283 ran each version once, the kernel lane took 246 s instead of 393 s, and the platform lane 212 s instead of 358 s.
+In CI, E36 clearly helps only the research lane, and E38 the kernel lane. The boundary lane takes about a minute longer, because it now also tests the benchmark.
 
-**One shared database (E38): kept.** Ten runs in a row passed. The same 53 tests took 313 s before and 202 s after, on one computer.
+**One shared database (E38): kept.** Ten runs in a row passed, at `3cfaf32`. The review then led to small corrections, and the corrected versions passed all of four further runs. The same 53 tests took 313 s before and 202 s after, one run each on one computer.
 
-**Parallel tests (E37): they work, but are not switched on.** The kernel lane ran as four pytest processes at once, each with its own database servers and without a new dependency. Ten runs in a row passed, in 133 to 149 s. One run with a single process took 472 s. This was on 24 threads. CI machines have fewer, so the gain there is not known. Switching it on changes how a required CI job runs, so the owner decides.
+**Parallel tests (E37): they work, but are not switched on.** The kernel lane ran as four pytest processes at once, each with its own database servers and without a new dependency. Ten runs in a row passed. On one computer, the lane took 140 s with four processes and 421 s with one, each measured twice with the same result, [in turn](../../evidence/perf-2026-12-23/parallel-kernel-lane.txt). That computer has 24 threads. CI machines have fewer, so the gain there is not known. Switching it on changes how a required CI job runs, so the owner decides.
 
 ## Phase 1: Quick fixes
 
