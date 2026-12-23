@@ -1264,12 +1264,12 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "database" | "executor";
+            name: "database" | "schema" | "model" | "docker" | "executor";
             /**
              * Reason
              * @enum {string}
              */
-            reason: "capacity_unknown" | "database_unavailable" | "deadline_exceeded" | "not_implemented" | "not_probed" | "probe_busy" | "probe_failed" | "ready";
+            reason: "capacity_unknown" | "database_schema_behind_package" | "database_schema_newer_than_package" | "database_unavailable" | "deadline_exceeded" | "docker_unavailable" | "model_unavailable" | "not_enabled" | "not_implemented" | "not_probed" | "probe_busy" | "probe_failed" | "ready";
             /**
              * Status
              * @enum {string}

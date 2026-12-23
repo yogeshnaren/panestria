@@ -80,8 +80,10 @@ pressure produces an unavailable/wait reason, never a cloud answer.
 Authenticated `GET /v1/local/status` reports DB/policy/socket/admission facts.
 Pairing uses the existing one-use code/session/CSRF API; stable token-derived
 signing preserves sessions across restart. Rotate the local token to invalidate
-them. `/healthz` is liveness; historical `/readyz` remains DB-only with executor
-not configured. Neither establishes release acceptance or completed inference.
+them. `/healthz` is liveness. `/readyz` is 200 only when the database answers, its
+schema is at the packaged head and the owned model socket accepts a connection;
+the executor stays not configured ([readiness](READINESS.md)). Neither
+establishes release acceptance or completed inference.
 Profiles are **disabled**, and no goal/Build/merge/tool routes are mounted by this
 entrypoint. Owner memory/learning routes still require explicit scoped requests.
 

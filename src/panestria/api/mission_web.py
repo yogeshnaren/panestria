@@ -160,6 +160,8 @@ class BuildRun:
 
         service = self.service
         app.state.mission_run = service
+        # A Build run's worker is a Docker container.
+        app.state.health.require(docker=True)
         app.include_router(router, dependencies=scope_dependencies(self.scope))
 
         @asynccontextmanager
