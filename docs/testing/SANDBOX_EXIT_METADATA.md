@@ -31,14 +31,15 @@ handles the delayed-observation possibility conservatively. Passing full exact-
 head hosted CI is still required before merging this correction or the dependent
 terminal feature. Historical failed CI is never relabeled passed.
 
-## Kernel cgroup OOM count (2026-11-26)
+## Kernel cgroup OOM count (2026-11-26, revised 2026-12-23)
 
 Hosted CI kept failing the AOS-008 memory case about one run in four (for
 example run 45953363336: exit137, OOMKilled=false, process_failed after the
 bounded re-read). A local reproduction found the cause upstream of Docker's
 state. In real memory-limit kills with the case's limits on a loaded
 workstation, Docker reported OOMKilled=false and emitted no `oom` event, even
-1.5-2 s later, in 6 of 30 and 4 of 30 runs. A host poller read the container's
+1.5-2 s later, in 6 of 30 and 4 of 30 runs. (Those two batches were
+exploration: their rows were not kept.) A host poller read the container's
 own cgroup v2 `memory.events` in every run and saw `oom_kill 1`, including in
 the four Docker missed. The cgroup was removed a few to tens of milliseconds
 after the count appeared, always before `docker start --attach` returned. A
@@ -49,29 +50,53 @@ its forwarding goroutine can also return on the closed error channel while the
 final reading is still buffered.
 
 The controller now reads the kernel's `oom_kill` counter from the worker's own
-cgroup (`system.slice/docker-<id>.scope` or `docker/<id>` under
-`/sys/fs/cgroup`, by full container ID) while the worker runs. It samples every
-millisecond while the file is changing. The kernel increments this counter
+cgroup, found by full container ID, while the worker runs. The Docker daemon
+chooses the parent. The controller first tries `system.slice/docker-<id>.scope`
+(systemd driver) and `docker/<id>` (cgroupfs driver) under `/sys/fs/cgroup`,
+then searches the other slices and parents for the same name, four levels deep.
+That covers a parent set for the whole daemon, rootless Docker, and the
+`/actions_job` parent that public reports describe for GitHub-hosted runners.
+Another container's count is never used. It samples every millisecond while the
+file is changing. The kernel increments this counter
 before signalling the victim, and only the OOM killer increments it. Docker
 kill, deadline, cancellation, output/workspace stops and self-SIGKILL leave it
 at zero, so those cases keep their reasons. Exit137 alone still proves nothing.
 The receipt keeps `oom_killed` as Docker's own flag and records the kernel
 count separately as `cgroup_oom_kills`. That field is None when no reading was
-made (no host cgroup v2 view, another cgroup layout, or rootless Docker).
+made (no host view of cgroup v2, or the cgroup was gone before it was found).
 Either source gives memory_limit. process_failed remains when neither saw a
 kill. This replaces the earlier requirement of an explicit Docker flag for the
 real memory cases. Those cases still require memory_limit and record which
-source saw the kill.
+source saw the kill. On a host with cgroup v2 the time and memory cases also
+require that the count was read, so a parent the controller cannot find fails
+the test instead of passing silently.
 
 The read is best effort, not a guarantee: the host thread must run between the
-count and the cgroup's removal. Docker's misses depend on host load. During
-development, at load averages up to about 90 on 24 CPUs, the production runner
-classified all 100 memory kills as memory_limit. Docker missed 2 of them and
-the cgroup count caught both. The count missed 1 that Docker caught. With the
-count disabled, the same runner reported process_failed for 3 of 40. In the
-source-bound batches at lower load, Docker missed 1 of 60 concurrent kills,
-and the count still classified it memory_limit. Deadline, cancel and
+count and the cgroup's removal, a few milliseconds. Docker's misses depend on
+host load. A controller that is busy with its own Python work misses the count
+more often, because its threads share one interpreter lock.
+
+| Real memory-limit kills, 2026-12-23 | Docker's flag | Kernel count | Reported |
+|---|---|---|---|
+| Idle controller | 40 of 40 | 40 of 40 | memory_limit, 40 of 40 |
+| Other parent (`user.slice`) | 40 of 40 | 40 of 40 | memory_limit, 40 of 40 |
+| Eight at once | 60 of 60 | 60 of 60 | memory_limit, 60 of 60 |
+| One busy thread in the controller | 40 of 40 | 36 of 40 | memory_limit, 40 of 40 |
+| Two busy threads in the controller | 40 of 40 | 26 of 40 | memory_limit, 40 of 40 |
+
+Docker's flag was set in every kill of these batches, so they show how often the
+count is read, not that it was needed. In the source-bound batches of
+2026-11-26, Docker missed 1 of 60 concurrent kills and the count classified it
+memory_limit. Exploration before that, at load averages up to about 90 on 24
+CPUs and without kept rows, saw 100 kills all classified memory_limit (Docker
+missed 2, the count 1), and 3 of 40 reported as process_failed with the count
+disabled. A wrong result needs both sources to miss the same kill, and it is
+then process_failed, never a guessed memory_limit. Deadline, cancel and
 self-SIGKILL runs kept their reasons with a count of zero.
-[Observations and diagnostic scripts](../../evidence/sandbox-cgroup-oom-2026-11-26/report.json)
-record the environment and limits. They are local workstation evidence, not
-hosted CI or live gate evidence.
+
+Observations, limits and diagnostic scripts:
+[2026-12-23](../../evidence/sandbox-cgroup-oom-2026-12-23/report.json), for the
+present watcher, and
+[2026-11-26](../../evidence/sandbox-cgroup-oom-2026-11-26/report.json), for the
+first one. They are local workstation evidence, not hosted CI or live gate
+evidence.
