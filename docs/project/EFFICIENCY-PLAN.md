@@ -160,19 +160,19 @@ Finished on 2026-12-23. All three "Done when" conditions hold: the benchmarks gi
 
 Every value is within 30% of the review's. For the **health check**, that needs a correction: the review's 5.7% includes 0.3% that Docker and the database use without any check, and `make perf` leaves that out. Without it, the review's value is 5.4%, and the new ones are 27% and 29% lower.
 
-- **Work added to each Ask:** the result is about 50 ms higher than in the review. The review's memories had no privacy label, and the search never returns such memories. The benchmark's memories are found and go into the prompt, as in real use.
+- **Work added to each Ask:** the result is about 50 ms higher than in the review. The review's memories were marked as private, and the search leaves private memories out. The benchmark's memories are found and go into the prompt, as in real use.
 - **The targets for that work no longer fit.** 75 ms and 25 ms were set from 230 ms. If the same steps save as much as in the review, about 170 ms and then 50 ms more, the results will be about 107 ms after phase 1 and 60 ms after phase 3. This is an estimate. Phase 1 reports what it reaches, and then the owner can set new targets.
 - **Clock:** an idle laptop slows down to 0.9 GHz between short pieces of work. A snapshot then took 6.4 s instead of 3.7 to 3.9 s. `make perf` therefore keeps a few processor threads busy. `make perf-ask` does not, because the model keeps the processor busy by itself.
 
 **Check on counts.** `tests/contract/test_perf_budgets.py` and its [limits](../testing/PERF_BUDGETS.md) fail on one extra connection, query, process or package. `test_one_extra_connection_or_query_fails_the_check` proves it for connections and queries.
 
-**Faster tests (E36): kept.** Seconds of the "Tests" step in CI: the median and the range. The table only counts runs with all tests. CI leaves out some regression tests when a change does not need them, and the 8 runs without them are only in [the list of all runs](../../evidence/perf-2026-12-23/ci-lane-times.txt).
+**Faster tests (E36): kept.** Seconds of the "Tests" step in CI: the median and the range. The table only counts runs with all tests. CI leaves out some regression tests when a change does not need them, and the 11 runs without them are only in [the list of all runs](../../evidence/perf-2026-12-23/ci-lane-times.txt).
 
-| Lane | Before, 17 runs | With E36, 6 runs | With E36 and E38, 3 runs |
+| Lane | Before, 14 runs | With E36, 6 runs | With E36 and E38, 3 runs |
 |---|---|---|---|
-| kernel | 510 (419 to 575) | 500 (364 to 523) | 319 (306 to 330) |
-| platform | 552 (461 to 724) | 549 (463 to 669) | 555 (480 to 556) |
-| research | 349 (233 to 394) | 163 (138 to 220) | 191 (142 to 204) |
+| kernel | 511 (421 to 575) | 500 (364 to 523) | 319 (306 to 330) |
+| platform | 545 (491 to 724) | 549 (463 to 669) | 555 (480 to 556) |
+| research | 350 (241 to 373) | 163 (138 to 220) | 191 (142 to 204) |
 
 In CI, E36 clearly helps only the research lane, and E38 the kernel lane. The boundary lane takes about a minute longer, because it now also tests the benchmark.
 

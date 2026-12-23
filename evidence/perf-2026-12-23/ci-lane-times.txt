@@ -1,17 +1,15 @@
 Seconds of the "Tests" step in CI, 2026-12-23: every run from 09:00 to 21:02 UTC in which these three lanes passed.
 The first number is the GitHub Actions run. "tests" is how many tests passed in the kernel lane.
-CI leaves out about 26 regression tests of that lane, and some of the others, when a change does not touch their area.
+CI leaves out some regression tests when a change does not need them: here 5 to 26 in that lane, and others in the other lanes.
+The start at 09:00 is arbitrary. The reviewer checked that the earlier runs of the day change no conclusion.
 
 Before E36, all tests
 51293471142 kernel=573 platform=525 research=351 tests=390
-51298933206 kernel=446 platform=589 research=259 tests=385
 51303442250 kernel=575 platform=513 research=373 tests=391
 51305288751 kernel=564 platform=537 research=282 tests=390
-51311778411 kernel=419 platform=682 research=394 tests=385
 51313405839 kernel=422 platform=661 research=345 tests=390
 51313829921 kernel=501 platform=513 research=350 tests=392
 51315520416 kernel=512 platform=724 research=338 tests=390
-51320094655 kernel=566 platform=461 research=233 tests=385
 51322912641 kernel=425 platform=491 research=349 tests=390
 51322993498 kernel=510 platform=513 research=311 tests=392
 51408650911 kernel=428 platform=618 research=364 tests=392
@@ -22,6 +20,9 @@ Before E36, all tests
 51417977575 kernel=421 platform=690 research=241 tests=392
 
 Before E36, without the regression tests that the change did not need
+51298933206 kernel=446 platform=589 research=259 tests=385
+51311778411 kernel=419 platform=682 research=394 tests=385
+51320094655 kernel=566 platform=461 research=233 tests=385
 51326562332 kernel=284 platform=682 research=291 tests=366
 51413659567 kernel=382 platform=546 research=238 tests=366
 51413711754 kernel=391 platform=612 research=318 tests=366

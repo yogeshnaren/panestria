@@ -271,7 +271,7 @@ So neither version is ready to replace today's prompt. Phase 2 compares more wor
 
 The grading rules for this table were written before its answers were produced, and were not changed afterwards. Only the last two lines were counted later, by reading the answers.
 
-One more version was tried in an earlier run, with the charter on and on the GPU only: today's order with short identifiers. That run was also used to settle the grading rules, so it is weaker evidence. It got 68 of 78, and it gave the old value more often when a memory had been replaced. [Later runs on the CPU](../../evidence/perf-2026-12-23/other-measurements.txt) support this only weakly: with 12 such questions, it gave only the old value twice with the default settings and once with the charter on, and today's prompt never did. Changing only the identifiers is therefore not a safe shortcut.
+One more version was tried in an earlier run, with the charter on and on the GPU only: today's order with short identifiers. That run was also used to settle the grading rules, so it is weaker evidence. It got 68 of 78, and it gave the old value more often when a memory had been replaced. [Later runs on the CPU](../../evidence/perf-2026-12-23/other-measurements.txt) support this only weakly: with 12 such questions, it gave only the old value twice with the default settings and once with the charter on. Today's prompt never did, and the new prompt did so once with the charter on. Changing only the identifiers is therefore not a safe shortcut.
 
 Hostile-instruction cases are kept private, as readiness 1.24 requires. The new prompt may only replace today's if it follows no injected instruction that today's resists.
 

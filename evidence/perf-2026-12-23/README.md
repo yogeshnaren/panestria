@@ -4,7 +4,7 @@ The baseline for the [efficiency plan](../../docs/project/EFFICIENCY-PLAN.md) fr
 
 - `perf-1.json` and `perf-2.json` come from `make perf`.
 - `perf-ask-1.json` and `perf-ask-2.json` come from `make perf-ask`.
-- `ci-lane-times.txt` holds the times of the CI lanes before and after the faster tests (E36, E38), for every complete run of the day.
+- `ci-lane-times.txt` holds the times of the CI lanes before and after the faster tests (E36, E38), for every complete run between 09:00 and 21:02 UTC.
 - `parallel-kernel-lane.txt` holds the trial with parallel tests (E37).
 - `quiet-laptop-1.json` and `quiet-laptop-2.json` show why `make perf` keeps some processor threads busy. Do not use them as a baseline.
 - `other-measurements.txt` holds the numbers that the results name and that are in no other file here.
