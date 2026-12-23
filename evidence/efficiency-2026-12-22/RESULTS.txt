@@ -1,5 +1,5 @@
 Panestria efficiency measurements
-source commit: 6bf01f7 (main)
+source commit: 6bf01f7 (main); the server's start-up and idle memory in part 4 also at 2d88c2e (main)
 dates: 2026-12-22 and 2026-12-23
 machine: 16-core Intel laptop (24 threads), 29 GB RAM, NVMe/ext4, RTX 4060 Laptop GPU 8 GB, Ubuntu, Docker, mains power
 conditions: other programs were running; "load" lines give the load averages at the start of a run. Repeated runs varied by about 25%, and GPU output speed by more
@@ -412,12 +412,34 @@ as shipped + two indexes                                       p50    37.43 ms  
 page first + two indexes (needs a migration)                   p50     0.45 ms  rows 17
 same rows: True
 
-## Memory of the idle server and its readiness helper (PSS: shared pages are split between the processes)
-load 5.02 7.21 9.13
-server 56.4 MB + helper 43.8 MB (processes started by the server: 1)
-server alone, after its helper ended: 81.1 MB
-server 55.7 MB + helper 43.8 MB (processes started by the server: 1)
-server alone, after its helper ended: 83.0 MB
+## Start-up of the server: loading its code, bytecode cached (medians of 15)
+"measured commit" is 6bf01f7, "main" is 2d88c2e, which has a fuller readiness check. "own memory" leaves out pages that other processes share.
+load 4.66 4.20 6.22
+measured commit: import the owner app                          wall med   691 ms  min   657  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import the owner app                                     wall med   691 ms  min   642  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import, then prepare readiness                           wall med   854 ms  min   788  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, lock constant moved out (first half of E26)    wall med   832 ms  min   798  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, migrations read without Alembic too            wall med   597 ms  min   560  own memory  49 MB  803 modules  sqlalchemy no, alembic no
+load 4.09 4.12 6.06
+measured commit: import the owner app                          wall med   679 ms  min   645  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import the owner app                                     wall med   686 ms  min   645  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import, then prepare readiness                           wall med   865 ms  min   770  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, lock constant moved out (first half of E26)    wall med   838 ms  min   774  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, migrations read without Alembic too            wall med   585 ms  min   541  own memory  49 MB  803 modules  sqlalchemy no, alembic no
+reading the list of migrations from the text of the files: 0.6 ms, the same 42 migrations and the same newest one as Alembic
+
+## Memory of the idle server and its readiness helper
+Heap pages that the two share are counted once. Library pages are those that the server has in memory. Same two commits as above.
+load 2.44 3.39 5.47
+measured commit     : ready after 674 ms | server and helper 106 MB (heap 78, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 765 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 728 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
+measured commit     : ready after 863 ms | server and helper 106 MB (heap 78, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 981 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 715 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
+measured commit     : ready after 883 ms | server and helper 106 MB (heap 79, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 876 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 648 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
 
 # 5. Command line
 
@@ -502,6 +524,7 @@ import panestria.api.main                            wall med    1406 ms  min   
    830 ms   102 MB  1194 modules  sqlalchemy fastapi alembic  panestria.cli.main
 
 ## SQLAlchemy left out of the server and Build commands
+For the server this only holds at 6bf01f7. See its start-up in part 4.
 import panestria.api.owner as shipped                        600 ms     82 MB  881 modules, sqlalchemy
 import panestria.api.owner, EVENT_LOCK moved out             490 ms     72 MB  801 modules, no sqlalchemy
 import panestria.cli.build as shipped                        399 ms     63 MB  652 modules, sqlalchemy
@@ -599,7 +622,7 @@ psycopg_pool is not in uv.lock
 
 # 10. Replaced by better measurements
 
-These are the first runs of 2026-12-22, kept for the record. The review does not use them.
+These are earlier runs, kept for the record. The review does not use them.
 
 ## Git snapshot, first run, on a busier machine
   200 files,  0.7 MiB: shipped    947 ms | one batched git    64 ms | identical result True | verify_snapshot   35 ms
@@ -622,6 +645,13 @@ as shipped                                  ask (bearer, instant model)      20 
 socket fix                                  ask (bearer, instant model)      20  200  138.80  188.37  192.24    89.00   4.00    66.00      617
 socket + reused connections                 ask (bearer, instant model)      20  200  121.27  147.01  150.54    76.50   0.00    66.00      617
 socket + connections + reused observation   ask (bearer, instant model)      20  200   11.86   15.73   17.24     5.50   0.00    66.00      617
+
+## Memory of the idle server and its readiness helper, by PSS; this depends on which other programs use the same libraries
+load 5.02 7.21 9.13
+server 56.4 MB + helper 43.8 MB (processes started by the server: 1)
+server alone, after its helper ended: 81.1 MB
+server 55.7 MB + helper 43.8 MB (processes started by the server: 1)
+server alone, after its helper ended: 83.0 MB
 
 ## Hardware check, sandbox life cycle and idle memory, first readings
 server PSS 72.6 MB; forked readiness helper PSS 45.9 MB; PostgreSQL container 40.6 MiB

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# usage: idle_pair.sh PYTHON BENCH CONFIG LABEL SRC [light] -> memory of the idle server and its helper that does not depend on other programs:
+# heap pages (shared only between the two, counted once) plus the library pages that the server has in memory
+PY=$1; B=$2; CONFIG=$3; LABEL=$4; SRC=$5; shift 5; . "$B/env"; export PERF_DSN PERF_ASSETS="$(dirname "$B")/web/mission-control/dist" PYTHONPYCACHEPREFIX="$(dirname "$B")/pyc"; unset PYTHONDONTWRITEBYTECODE
+D=$(dirname "$CONFIG")/runtime/model; [ -d "$D" ] && find "$D" -mindepth 1 -maxdepth 1 -type s -delete && rmdir "$D"
+PORT=$(python3 -c "import json,sys;print(json.load(open(sys.argv[1]))['bind_port'])" "$CONFIG"); T0=$(date +%s%N); "$PY" "$B/idle_server.py" "$SRC" "$CONFIG" "$@" >"$B/idle_server.log" 2>&1 & PID=$!
+until curl -s -o /dev/null http://127.0.0.1:$PORT/healthz; do kill -0 $PID 2>/dev/null || { echo "server ended"; tail -3 "$B/idle_server.log"; exit 1; }; sleep 0.02; done; T1=$(date +%s%N); sleep 4
+f() { awk -v k="$2" '$1==k":"{printf "%d", $2}' /proc/$1/$3; }
+KID=$(pgrep -P $PID); A=$(f $PID Pss_Anon smaps_rollup); K=$(f $KID Pss_Anon smaps_rollup); L=$(f $PID RssFile status); kill $KID; sleep 1; AL=$(f $PID Pss_Anon smaps_rollup); LL=$(f $PID RssFile status)
+SA=$(grep -c 'sqlalchemy' /proc/$PID/maps); echo "$LABEL: ready after $(( (T1-T0)/1000000 )) ms | server and helper $(( (A+K+L)/1024 )) MB (heap $(( (A+K)/1024 )), libraries $(( L/1024 ))) | server alone $(( (AL+LL)/1024 )) MB | SQLAlchemy $([ $SA -gt 0 ] && echo yes || echo no)"
+kill $PID; while kill -0 $PID 2>/dev/null; do sleep 0.1; done

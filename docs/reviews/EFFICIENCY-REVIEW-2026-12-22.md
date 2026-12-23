@@ -1,6 +1,6 @@
 # Efficiency review: latency, CPU, memory and disk
 
-**Date:** 2026-12-22, corrected on 2026-12-23 after an [independent review](#corrections-after-the-independent-review). **Source:** `main` at `6bf01f7`. **Plan:** [Efficiency plan](../project/EFFICIENCY-PLAN.md). **Raw results:** [`evidence/efficiency-2026-12-22/`](../../evidence/efficiency-2026-12-22/RESULTS.txt).
+**Date:** 2026-12-22, corrected on 2026-12-23 after an [independent review](#corrections-after-the-independent-review). **Source:** `main` at `6bf01f7`; the server's start and idle memory at `2d88c2e`, because its readiness check changed in between. **Plan:** [Efficiency plan](../project/EFFICIENCY-PLAN.md). **Raw results:** [`evidence/efficiency-2026-12-22/`](../../evidence/efficiency-2026-12-22/RESULTS.txt).
 
 ## Summary
 
@@ -20,7 +20,7 @@ One point is still open. The faster prompt found at least as many facts as today
 | Run one trivial check in a sandbox | 1.41 s | 0.43 s, about 0.3 s with E13 | measured, the last step calculated |
 | Run `panestria version` | about 1 s | 0.07 s | measured, best case |
 | Idle CPU with the dashboard open on one goal | 32% of one core | 3.4% | calculated from measured parts |
-| Idle memory of the server and its helper | about 100 MB | about 70 MB | calculated from measured parts |
+| Idle memory of the server and its helper | 114 MB | 79 MB | measured |
 | Repository copies left on disk by each Build | 3 to 12, never deleted | 0, or one shared base copy | read from the code |
 
 Three habits cause most of the waiting:
@@ -38,7 +38,7 @@ Items are grouped by area, with the largest effect first in each group.
 - **Basis** says how sure the number is. *Measured* means a prototype ran. *Calculated* means it was added up from measured parts. *Not measured* means the size of the gain is unknown.
 - **Size** is S for a few lines or one file, M for several files in one area, and L for several pull requests.
 - "Readiness" and "RP" refer to the [production-readiness plan](../project/PRODUCTION-READINESS-PLAN.md) and the [R3 remediation plan](../project/R3-REMEDIATION-PLAN.md). Where they already contain an item, this review adds numbers and does not create a second item.
-- Paths are relative to `src/panestria/` unless they name a top-level folder.
+- Paths are relative to `src/panestria/` unless they name a top-level folder. Line numbers are those of `6bf01f7`.
 
 ### Ask
 
@@ -156,7 +156,7 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 | E18 | Reuse database connections | each use 9.8 → 0.3 ms | measured | M | 3 (readiness 1.10) |
 | E19 | Read one page of activity, then its details | 36.4 → 1.9 ms after a year of use | measured, identical rows | S | 1 |
 | E20 | Move session checks off the main loop, onto one connection per request | 3 or 4 connections per request → 1 | read from the code | M | 3 |
-| E21 | Start the readiness helper only when it is used | about 20 MB less memory | measured | S | 1 |
+| E21 | Start the readiness helper only when it is used | about 12 MB less memory | measured | S | 1, after E26 |
 | E22 | Share one event reader between open streams | 2.6% of a core per stream → almost none | calculated | M | 3, only if needed |
 | E23 | Refresh the dashboard from events and pause hidden tabs | up to five polls every 10 s → almost none | not measured | M | 3 |
 | E24 | Compress and cache dashboard files | 285 → 74 KB, then nothing on a repeat visit | measured | M | 5 |
@@ -176,7 +176,7 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 - *Change:* use one connection for the whole request, off the main loop: check the session, read, and check it again in a new short transaction.
 - *Keep:* the second check is there on purpose, because a session can be withdrawn while the page is read. The checks lock the session's row, which PostgreSQL refuses inside the read-only snapshot, so they cannot be merged into it. The number of queries stays the same.
 
-**E21. Readiness helper.** The server starts a helper process for `/readyz` at every start. It shares most of its memory with the server, so leaving it out saves about 20 MB, not the 44 MB that it seems to use.
+**E21. Readiness helper.** The server starts a helper process for `/readyz` at every start. It shares most of its memory with the server, so leaving it out saves about 12 MB, not the 44 MB that it seems to use. The first `/readyz` then has to start the helper within its time limit. That works once E26 has made the start light.
 
 **E22. Shared reader.** This only matters with several dashboards open at once. The readiness plan postpones it, and these numbers support that.
 
@@ -189,13 +189,15 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 | ID | Improvement | Now → after | Basis | Size | Phase |
 |---|---|---|---|---|---|
 | E25 | Load each command group only when it is used | `panestria ask --help`: about 1.0 → 0.25 s, 107 → 41 MB | measured | M | 1 |
-| E26 | Keep SQLAlchemy out of the server and Build commands | server start 600 → 490 ms, 10 MB less | measured | S | 1 |
+| E26 | Keep SQLAlchemy and Alembic out of the server, and SQLAlchemy out of Build commands | loading the server 860 → 590 ms, 23 MB less memory | measured | M | 1 |
 | E27 | Compile Python files during installation | first command 2.1 → 0.9 s | measured | S | 1 |
 | E28 | Make the `openai` package optional | 8 MB less of 100 MB installed | measured | S | 5 |
 
 **E25.** `cli/main.py` imports all command groups, and with them FastAPI and Alembic, even for `version`.
 
-**E26.** `kernel/repositories/tasks.py:9` needs one constant from a module that imports SQLAlchemy. Moving the constant is enough. Build commands drop from 399 to 295 ms.
+**E26.** Two things load SQLAlchemy.
+- `kernel/repositories/tasks.py:9` needs one constant from a module that imports it. Moving the constant is enough, and brings Build commands from 399 to 295 ms.
+- The server also loads Alembic and every migration file when it starts, since [#277](https://github.com/yogeshnaren/panestria/pull/277). Its readiness check compares the database with the newest migration (`schema_revision.py`). The prototype reads the list of migrations from the text of the files instead. That takes under 1 ms and gave the same 42 migrations. A test has to keep the two in step.
 
 **E28.** Only `inference/sdk_provider.py` uses this package, and nothing in the product imports that file.
 
@@ -299,7 +301,7 @@ The launcher is the only compiled piece with a measured benefit, and E11 already
 ## How this was measured
 
 - **Machine:** a 16-core Intel laptop with 29 GB of memory, an SSD and an RTX 4060 Laptop GPU, on mains power. Other programs were running. Repeated runs differed by about 25%, and GPU output speed by about a factor of two.
-- **Server:** the real owner app on a real port with a disposable PostgreSQL 16. Only the model was replaced, by one that answers instantly. "One year of history" means 1,001 goals, 5,297 Asks and 100,000 events, all synthetic.
+- **Server:** the real owner app on a real port with a disposable PostgreSQL 16. Only the model was replaced, by one that answers instantly. Idle memory counts what the server and its helper share once. "One year of history" means 1,001 goals, 5,297 Asks and 100,000 events, all synthetic.
 - **Model:** the pinned Qwen2.5 1.5B with the product's memory limit and prompt renderer, and three different memories for each question. Each figure is the median of eight answers, or of six for the first answer after a break.
 - **Answer length:** the answers were 35 to 56 tokens long, depending on the prompt. To compare like with like, times are given for 60 tokens: the measured time to the first word, plus 60 tokens at the measured output speed. CPU time is adjusted in the same way.
 - **Git:** synthetic repositories of 200, 1,000 and 1,900 files, one with 292 folders, and 1,900 real files of this repository. The fast versions produced the same file list, hashes and trees.
@@ -314,7 +316,8 @@ The first version of this document was reviewed on 2026-12-23, before anything w
 - **Ask:** the first version measured today's prompt with the charter, which is off by default. All Ask figures are now for the default settings, unless they say otherwise.
 - **Git:** the first measurements ran on a busy machine. Today's code really takes about half as long as they showed, and the gain is about 15 to 30 times, not 38. E10 now also covers folders.
 - **E13:** the first prototype left out the launcher and the output capture. The gain is about 150 ms per command, not 280.
-- **E21:** the helper shares most of its memory, so the gain is about 20 MB, not 46.
+- **E21:** the helper shares most of its memory, so the gain is about 12 MB, not 46.
+- **E26** now also covers Alembic, which `main` started to load after the first version was written. Moving one constant is no longer enough.
 - **E4** no longer reuses an old result, and **E20** no longer merges the session checks. Both would have weakened a check.
 - **Answer quality** was measured again with the default settings. The gain is smaller than with the charter on, and the weaker refusals only showed up there.
 - **New:** the engine files in E6, the folder step in E10, the start-up period in E30, the candidate commits in E33, and what E1, E2, E7, E18, E24 and E31 have to take care of.

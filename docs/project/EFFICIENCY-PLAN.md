@@ -85,7 +85,8 @@ Each phase fills in the last column with values measured on the same machine as 
 | The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | |
 | `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | |
 | `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | |
-| Memory of the idle server and its helper | about 100 MB | at least 25 MB less than before, measured in one session | 1 | |
+| Loading the server's code at its start | 860 ms | 650 ms or less | 1 | |
+| Memory of the idle server and its helper | 114 MB | 85 MB or less | 1 | |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
@@ -136,9 +137,9 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 | 3 | E17, immediate replies in all three servers | The second reply on one connection arrives in under 3 ms |
 | 4 | E4, read the hardware state directly | It runs before every Ask, and gives the same decision as the pinned probe for low memory, a full disk, battery power, unknown power and few cores |
 | 5 | E19, activity view, with JIT off | Same rows as the old query on seeded data, including ties and empty projects |
-| 6 | E26, then E25, faster commands | The command list, help and exit codes do not change |
+| 6 | E26, then E25, faster start of the server and of commands | `/readyz` and `panestria db status` answer as before for an empty, an older, a current and a newer database. The command list, help and exit codes do not change |
 | 7 | E30, calmer database health check | `docker compose up --wait` is as fast as before. The README names Docker Engine 25 as the minimum, or the old setting stays for older versions |
-| 8 | E21, readiness helper on demand | `/readyz` gives the same answers and still stops a stuck check |
+| 8 | E21, readiness helper on demand | `/readyz` gives the same answers, also as the first request, and still stops a stuck check |
 | 9 | E27, compile during installation | The first command after an installation takes about as long as the second |
 
 **Done when:** all phase 1 targets are met, and the CI limits from phase 0 are lowered to the new values.

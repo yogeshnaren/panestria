@@ -1,0 +1,15 @@
+"""usage: idle_server.py SRC CONFIG [light] -> the owner app without test helpers, model replaced by an empty socket.
+light: prototype of E26 (no SQLAlchemy, no Alembic): the lock constant moved out, the migration list read from the files' text."""
+import os, socket, sys
+from pathlib import Path
+SRC, CONFIG = sys.argv[1:3]; sys.path.insert(0, SRC); os.environ["PANESTRIA_DATABASE_URL"] = os.environ["PERF_DSN"]
+if "light" in sys.argv[3:]:
+    here = Path(__file__).with_name("server_start.py").read_text(); ns = {}
+    exec(here[here.index("LOCK = "):here.index("IMPORT = ")], ns); exec(ns["LOCK"] + ns["LIGHT"], {"__name__": "light"})
+from panestria.api import local_server, owner
+class Model(local_server.ModelRuntime):
+    def start(self):
+        self.socket_directory.mkdir(mode=0o700); self.s = socket.socket(socket.AF_UNIX); self.s.bind(str(self.socket_path))
+    def stop(self): self.s.close(); self.socket_path.unlink(missing_ok=True)
+local_server.ModelRuntime = Model
+owner.serve_owner(Path(CONFIG), build_run=None, assets=Path(os.environ["PERF_ASSETS"]))
