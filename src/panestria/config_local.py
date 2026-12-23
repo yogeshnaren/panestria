@@ -32,6 +32,9 @@ class LocalApplicationSettings(BaseModel):
     assistant_charter: bool = False
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
+    # Observed battery is always refused. Unknown power (no mains supply visible:
+    # a desktop without a battery, a VM) runs unless this requires observed AC power.
+    require_ac_power: bool = False
 
     @property
     def origin(self) -> str:
