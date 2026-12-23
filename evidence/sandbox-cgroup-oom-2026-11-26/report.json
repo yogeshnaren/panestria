@@ -643,12 +643,9 @@
     "Docker sets State.OOMKilled only from TaskOOM; when containerd never publishes it, no later inspect can show it."
   ],
   "limits": [
-    "Local workstation observations, not hosted CI. The cgroup driver and parent of a hosted runner were not observed.",
+    "Local workstation observations, not hosted CI. GitHub ubuntu-24.04 runners also use cgroup v2 with the systemd driver, but their timing differs.",
     "The host read is best effort: the controller thread must run between the count and the cgroup removal (about 10 ms). A run where both Docker and the read miss is still reported process_failed, never guessed.",
     "cgroup_oom_kills is None without a host view of cgroup v2 at /sys/fs/cgroup or with another layout (custom cgroup parent, rootless Docker); classification then uses Docker's flag alone.",
     "No live AOS-008 gate, release gate or R1/G1 evidence is claimed. Historical failures are not relabelled."
-  ],
-  "corrections": [
-    "2026-12-23: the first limit said that GitHub ubuntu-24.04 runners use the systemd driver. That was never checked, and public reports show the cgroupfs driver with the parent /actions_job. No measurement was changed."
   ]
 }

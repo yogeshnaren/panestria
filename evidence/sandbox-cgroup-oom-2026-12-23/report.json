@@ -583,9 +583,44 @@
   "classified_memory_limit": 360,
   "docker_flag_missing": 0
  },
+ "hosted_runner": {
+  "note": "What the boundary job of this pull request recorded in its JUnit file on a GitHub-hosted runner. One run; the runner image may change.",
+  "run_id": 51298933206,
+  "job": "behavioral (boundary)",
+  "head_commit": "5c8027a12dbca52027d0a1dc469ce60ac2a1b9bf",
+  "test_merge_commit": "75f0fa24fd84d151b470eb25c6ee065562a232ce",
+  "test_oom_count_is_found_wherever_docker_puts_a_container": {
+   "cgroup_locations": [
+    "systemd",
+    [
+     "system.slice",
+     "user.slice"
+    ]
+   ],
+   "meaning": "Docker's cgroup driver, then the parent of a container without and with --cgroup-parent user.slice"
+  },
+  "test_resource_pressure_is_contained oom_sources, as [docker_oom_killed, cgroup_oom_kills]": {
+   "memory": [
+    true,
+    1
+   ],
+   "output": [
+    false,
+    0
+   ],
+   "time": [
+    false,
+    0
+   ],
+   "pids": [
+    false,
+    0
+   ]
+  }
+ },
  "limits": [
   "Docker's own flag was set in every one of these memory kills, so no result here depended on the count. The case where Docker misses the kill is covered by the unit tests and by one observed kill in ../sandbox-cgroup-oom-2026-11-26/report.json.",
-  "Local workstation observations. The parent cgroup of a hosted runner was not observed here.",
+  "The batches are local workstation observations. The hosted runner is one run.",
   "No live AOS-008 gate, release gate or R1/G1 evidence is claimed."
  ]
 }

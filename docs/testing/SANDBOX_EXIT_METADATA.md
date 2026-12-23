@@ -55,8 +55,10 @@ chooses the parent. The controller first tries `system.slice/docker-<id>.scope`
 (systemd driver) and `docker/<id>` (cgroupfs driver) under `/sys/fs/cgroup`,
 then searches the other slices and parents for the same name, four levels deep.
 That covers a parent set for the whole daemon, rootless Docker, and the
-`/actions_job` parent that public reports describe for GitHub-hosted runners.
-Another container's count is never used. It samples every millisecond while the
+`/actions_job` parent that public reports describe for some GitHub-hosted
+runners. The hosted run checked here (51298933206) used the systemd driver and
+`system.slice`, and the count was read there. Another container's count is
+never used. It samples every millisecond while the
 file is changing. The kernel increments this counter
 before signalling the victim, and only the OOM killer increments it. Docker
 kill, deadline, cancellation, output/workspace stops and self-SIGKILL leave it
@@ -98,5 +100,5 @@ Observations, limits and diagnostic scripts:
 [2026-12-23](../../evidence/sandbox-cgroup-oom-2026-12-23/report.json), for the
 present watcher, and
 [2026-11-26](../../evidence/sandbox-cgroup-oom-2026-11-26/report.json), for the
-first one. They are local workstation evidence, not hosted CI or live gate
-evidence.
+first one. The batches are local workstation evidence. Neither report is live
+gate evidence.
