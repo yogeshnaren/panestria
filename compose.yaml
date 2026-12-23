@@ -12,10 +12,14 @@ services:
     volumes:
       - panestria_s3_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U panestria_synthetic -d panestria_synthetic"]
-      interval: 2s
+      # Over TCP: while it creates a new database, PostgreSQL answers only on its Unix socket and then restarts.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U panestria_synthetic -d panestria_synthetic"]
+      # Every second until it is ready, then every 30 seconds. `start_interval` needs Docker Engine 25.
+      start_period: 60s
+      start_interval: 1s
+      interval: 30s
       timeout: 2s
-      retries: 30
+      retries: 3
 
 volumes:
   panestria_s3_pgdata:
