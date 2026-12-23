@@ -269,7 +269,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 
 ## Execution status
 
-| Item | Branch | State (2026-11-25) |
+| Item | Branch | State (2026-12-23) |
 |---|---|---|
 | 0.1 | `task/production-readiness-plan` | Merged (#243); ADR 0016 is still proposed |
 | 1.1 | `task/scoped-bash-digest-pin` | Merged (#245) |
@@ -280,21 +280,26 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 1.6 | `task/fsutil-module` | Merged (#249) |
 | 1.7 | `task/packaged-assets`, `task/packaged-migrations`, `task/db-cli-coverage`, `task/wheel-install-smoke` | Part a merged (#255): skills archive, NOTICE and licence texts in the wheel. Part b merged (#257, in-process tests #260): migrations in the wheel, `panestria db status` and `panestria db upgrade`. Part c merged (#261): dashboard in the wheel, hash-pinned `constraints/runtime.txt`, and the required `wheel-install` CI lanes |
 | 1.8 | `task/sandbox-prepare-image`, `task/devkit-split` | Merged (#258, #259): `panestria sandbox prepare-image`; the R0 demo, synthetic journey and proposal demo moved to the dev-only `devkit/`. `api/serve.py` stays until 1.9 |
-| 1.9 | `task/app-factory`, `task/app-profiles`, `task/owner-sessions`, `task/owner-serve`, `task/owner-dashboard`, `task/owner-scope-consistency` | Part a merged (#262): the goal API runs under uvicorn with `TransportLimits` instead of its own HTTP parser, and goal events stream over a real socket. Part b merged (#263): one app factory, with every server mode pinned by a golden surface test. Part c1 merged (#264): browser session scopes (activity, Ask, Build) and the owner app profile. Part c2 merged (#265): `panestria serve` and `panestria pair-code --scope`, a 1-hour Build session, and Ask under an owner-applied Build policy. Part c3 merged (#266): Mission Control on the owner app pairs, keeps a CSRF token and logs out per scope, and a refusal on an Ask or Build route ends only that scope. A follow-up in review tests that the dashboard also refuses a server whose Build features disagree with its scopes |
+| 1.9 | `task/app-factory`, `task/app-profiles`, `task/owner-sessions`, `task/owner-serve`, `task/owner-dashboard`, `task/owner-scope-consistency` | Part a merged (#262): the goal API runs under uvicorn with `TransportLimits` instead of its own HTTP parser, and goal events stream over a real socket. Part b merged (#263): one app factory, with every server mode pinned by a golden surface test. Part c1 merged (#264): browser session scopes (activity, Ask, Build) and the owner app profile. Part c2 merged (#265): `panestria serve` and `panestria pair-code --scope`, a 1-hour Build session, and Ask under an owner-applied Build policy. Part c3 merged (#266): Mission Control on the owner app pairs, keeps a CSRF token and logs out per scope, and a refusal on an Ask or Build route ends only that scope. A follow-up (#267) tests that the dashboard also refuses a server whose Build features disagree with its scopes |
+| 1.14 | `task/readyz-healthy` | Merged (#277): `/readyz` returns 200 when the database, its schema and every dependency that the server uses are ready, and `panestria health` then exits 0. The worker check follows after 2.3 |
 | 1.16 | `task/kernel-liveness-xfails` | Merged (#252): K1, K2 and K4 reproduced as 10 strict xfails for 2.1/2.2 |
 | 1.17 | `task/approval-expiry` | Merged (#253) |
 | 1.19 | `task/migration-safety` | Merged (#251); later migration PRs reuse `tests/migration_harness.py` |
 | 1.23 | `task/memory-limits-query` | Merged (#250) |
+| 1.25 | `task/admission-desktop-vm` | Merged (#276): Ask also runs when the power state is unknown, and checks free space where Panestria writes. Tested with simulated hardware, not yet on a real desktop or VM. Build scheduling still needs observed mains power (`kernel/scheduler.py`) |
+| RP 1.7 | `task/side-table-seq-order` | Merged (#281): new rows in seven side tables store their event's number, in commit order (migration `0043`). The two `curated_example_*` tables wait for an owner decision. Follow-up: a repeated research request should read its stored row before it takes any lock |
 
-Known CI flakes, not yet fixed:
+Also merged since 2026-11-27, outside the numbered items:
 
-- `test_aos_008.py::test_resource_pressure_is_contained[memory-memory_limit]`: an OOM kill reported as `process_failed`.
-- `test_offline_native_bootstrap.py::test_real_container_failures_do_not_become_metadata_success[fail-failed]`: `deadline_exceeded` under host load.
-- Build plan runs ending `STOPPED`, seen twice in `hermeticity (kernel)`
-  (`test_build_storage_admission.py::test_actual_pressure_after_workers…`,
-  `test_build_progress.py::test_failed_final_check…`). Under heavy local host
-  load (about 5× slower lanes) many Docker-backed Build tests ended `STOPPED`
-  in both umasks, and one passed alone at low load, so this looks
-  load-sensitive rather than a umask issue. Not yet investigated further.
+- #279 (Vite) and #280 (pypdf) fix two published advisories. The dependency audit had failed the nightly run since 2026-12-17 (#278).
+- #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md) that runs beside this one.
+- #275 retries the pinned image pulls in CI. #271 keeps the caller's own `PANESTRIA_*` settings out of some tests.
+- #272 documents the options of `panestria ask` for the owner app. #274 records Infinitary as Firstmate's successor.
+
+CI flakes:
+
+- **Fixed (#268):** `test_aos_008.py::test_resource_pressure_is_contained[memory-memory_limit]`. Docker sometimes misses a memory kill, so the runner now also reads the kernel's own count.
+- **Fixed (#269):** `test_offline_native_bootstrap.py::test_real_container_failures_do_not_become_metadata_success[fail-failed]`. The output of a finished worker could arrive after the deadline.
+- **Partly fixed (#270):** Build plan runs ending `STOPPED`. Workers now wait for another commit instead of giving up after 0.3 s. The three failures in CI are not proven fixed: each used its whole 30 s budget, their reports had expired, and the case could not be reproduced. The next one will name its cause.
 
 Every other item is NOT_STARTED.
