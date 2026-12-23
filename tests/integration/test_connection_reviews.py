@@ -12,6 +12,7 @@ import psycopg
 import pytest
 
 from connection_support import manifest, proposal
+from event_lock_support import run_behind_row_lock
 from panestria.kernel.connections import ConnectionReviewService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -304,6 +305,33 @@ def test_same_proposal_id_racing_across_projects_never_leaks_or_leaves_an_orphan
         assert c.execute(
             "SELECT count(*) FROM panestria.connection_grant_review WHERE id=%s", (identifier,)
         ).fetchone() == (1,)
+        events = c.execute(
+            "SELECT e.seq, r.seq FROM panestria.task_event e LEFT JOIN panestria.connection_grant_review r"
+            " ON r.id::text=e.payload->>'proposal_id'"
+            " WHERE e.kind='connection.review_requested' AND e.payload->>'proposal_id'=%s",
+            (identifier,),
+        ).fetchall()
+    # The loser appended its event before its insert lost; its rollback removed that event too.
+    assert len(events) == 1 and events[0][0] == events[0][1]
+
+
+def test_propose_and_decide_wait_for_a_held_goal_before_they_take_the_event_lock(configured):
+    # ADR 0002 note: the review references the goal and the task lock does not cover it, so propose
+    # and decide lock the goal before the event lock.
+    task, actor, _, service = configured
+    hold = ("SELECT 1 FROM panestria.goal WHERE id=%s FOR UPDATE", (task["goal"],))
+    proposed = run_behind_row_lock(
+        task["dsn"], *hold, lambda c: service.propose(UnitOfWork(c), actor, task["task"], request(configured))
+    )
+    assert proposed.waited and not proposed.held_event_lock
+    review = proposed.result
+    decided = run_behind_row_lock(
+        task["dsn"],
+        *hold,
+        lambda c: service.decide(UnitOfWork(c), actor, review.proposal_id, review.effect_digest, "approve"),
+    )
+    assert decided.waited and not decided.held_event_lock
+    assert decided.result.decision == "APPROVED"
 
 
 def test_database_immutability_and_deferred_pointer_are_enforced(configured):

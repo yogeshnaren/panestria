@@ -14,6 +14,7 @@ import pytest
 from psycopg import sql
 from test_memory_restore import _fixture_container
 
+from event_lock_support import Running, run_behind_row_lock
 from panestria.contracts.research import ResearchArtifactRef, ResearchLimits, ResearchRequestRecord, ResearchScope
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -280,6 +281,44 @@ def test_side_rows_become_visible_in_seq_order_when_commits_race(research):
     assert seen == committed, "a lower seq became visible after the reader passed it"
     assert sorted(r.seq for r in receipts) == committed
     assert events == {request.request_id: receipts[0].seq, later.request_id: receipts[1].seq}
+
+
+HOLD = {
+    "goal": "SELECT 1 FROM panestria.goal WHERE id=%s FOR UPDATE",
+    "task": "SELECT 1 FROM panestria.task WHERE id=%s FOR UPDATE",
+}
+
+
+@pytest.mark.parametrize("row", sorted(HOLD))
+def test_prepare_waits_for_a_held_goal_or_task_before_it_takes_the_event_lock(research, row):
+    # ADR 0002 note: the request row references the goal and the task, so prepare locks both before the
+    # event lock. Waiting for them under that lock would hold up every other event writer meanwhile.
+    dsn, actor, request = research
+    held = run_behind_row_lock(
+        dsn,
+        HOLD[row],
+        (getattr(request.scope, row + "_id"),),
+        lambda c: ResearchRequestService().prepare(UnitOfWork(c), actor, request),
+    )
+    assert held.waited and not held.held_event_lock
+    assert held.result.replayed is False
+
+
+def test_prepare_locks_the_goal_before_the_task_as_other_commands_do(research):
+    # Other commands lock the goal, then the task. Had prepare locked the task first, it would hold the
+    # task while it waits for the goal, and such a command would then wait for the task: a deadlock.
+    dsn, actor, request = research
+    scope = request.scope
+    with psycopg.connect(dsn, autocommit=True) as watch, psycopg.connect(dsn) as other:
+        other.execute(HOLD["goal"], (scope.goal_id,))
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            running = Running(pool, dsn, lambda c: ResearchRequestService().prepare(UnitOfWork(c), actor, request))
+            try:
+                assert running.blocked(watch)
+                other.execute(HOLD["task"], (scope.task_id,))
+            finally:
+                other.rollback()
+            assert running.future.result(timeout=30).replayed is False
 
 
 def test_database_enforces_limits_without_service_and_guard_preserves_receipt(research):

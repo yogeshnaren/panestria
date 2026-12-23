@@ -33,12 +33,13 @@ class ResearchRequestService:
         scope, question, limits = request.scope, request.question, request.limits
         if (scope.owner_id, scope.project_id) != (actor.owner_id, actor.project_id):
             raise KernelDenied("not_found")
-        # KEY SHARE now: the event and the row reference this goal and task, and a row lock
-        # awaited under the global event lock could deadlock with a holder waiting for it.
+        # KEY SHARE before the event lock: the row references this goal and task, and waiting for a
+        # row under that lock would hold up every other event writer. Rows lock in FROM order, so
+        # the goal comes first, as in the commands that lock the goal and then the task.
         found = uow.execute(
-            "SELECT 1 FROM panestria.task t JOIN panestria.goal g ON g.id=t.goal_id "
-            "WHERE t.id=%s AND g.id=%s AND g.owner_id=%s AND g.project_id=%s FOR KEY SHARE",
-            (scope.task_id, scope.goal_id, actor.owner_id, actor.project_id),
+            "SELECT 1 FROM panestria.goal g JOIN panestria.task t ON t.goal_id=g.id "
+            "WHERE g.id=%s AND t.id=%s AND g.owner_id=%s AND g.project_id=%s FOR KEY SHARE",
+            (scope.goal_id, scope.task_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if found is None:
             raise KernelDenied("not_found")

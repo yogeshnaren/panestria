@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from test_research_requests import ROOT, research  # noqa: F401 -- shared disposable DB fixture
 
+from event_lock_support import run_behind_row_lock
 from panestria.contracts.research import ResearchArtifactRef, SourceSnapshotEvidence, SourceSnapshotRecord
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -230,6 +231,19 @@ def test_snapshot_row_stores_the_seq_of_its_recorded_event(source_record):
             (receipt.snapshot_id,),
         ).fetchone()
     assert stored == event == (receipt.seq,)
+
+
+def test_source_record_waits_for_a_held_request_before_it_takes_the_event_lock(source_record):
+    # ADR 0002 note: the snapshot references the request row, so _validate locks it before the event lock.
+    dsn, actor, evidence, *_ = source_record
+    held = run_behind_row_lock(
+        dsn,
+        "SELECT 1 FROM panestria.research_request WHERE id=%s FOR UPDATE",
+        (evidence.snapshot.request_id,),
+        lambda c: SourceRecordService().commit(UnitOfWork(c), actor, evidence),
+    )
+    assert held.waited and not held.held_event_lock
+    assert held.result.replayed is False
 
 
 def test_concurrent_source_retry_has_one_record_event_and_artifact_set(source_record):
