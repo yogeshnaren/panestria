@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import subprocess
+import zlib
 from pathlib import Path
 
 import pytest
@@ -48,11 +49,12 @@ def commit(repository: Path, files: dict[str, bytes], executable: tuple[str, ...
     if not repository.exists():
         subprocess.run(["git", "init", "--quiet", "--bare", str(repository)], check=True, env=ENVIRONMENT)
     git(repository, "read-tree", "--empty")
-    entries = b""
-    for name, content in files.items():
-        oid = git(repository, "hash-object", "-w", "--no-filters", "--stdin", data=content).strip()
-        entries += (b"100755 " if name in executable else b"100644 ") + oid + b"\t" + name.encode() + b"\0"
-    git(repository, "update-index", "-z", "--index-info", data=entries)
+    store = ("hash-object", "-w", "--no-filters", "--stdin")
+    names = {content: git(repository, *store, data=content).decode().strip() for content in set(files.values())}
+    entries = "".join(
+        f"{'100755' if name in executable else '100644'} {names[content]}\t{name}\0" for name, content in files.items()
+    )
+    git(repository, "update-index", "-z", "--index-info", data=entries.encode())
     tree = git(repository, "write-tree").decode().strip()
     return git(repository, "commit-tree", tree, "-m", "synthetic").decode().strip()
 
@@ -106,8 +108,17 @@ def test_large_files_are_read_in_several_parts(tmp_path: Path, monkeypatch: pyte
     assert len(replies) == 4 and max(replies) < MAX_FILE_BYTES + 1024
 
 
-def test_a_file_above_the_limit_is_refused_before_it_is_read(tmp_path: Path) -> None:
-    candidate = commit(tmp_path / "protected.git", {"large.bin": b"x" * (MAX_FILE_BYTES + 1)})
+@pytest.mark.parametrize(
+    "files",
+    (
+        {"large.bin": b"x" * (MAX_FILE_BYTES + 1)},
+        {f"{number}.bin": b"x" * (7 * 1024 * 1024) for number in range(5)},
+        {f"{number}.txt": b"x" for number in range(2001)},
+    ),
+    ids=("one large file", "35 MiB together", "2001 files"),
+)
+def test_too_much_content_is_refused_before_it_is_read(tmp_path: Path, files: dict[str, bytes]) -> None:
+    candidate = commit(tmp_path / "protected.git", files)
     with pytest.raises(SnapshotRejected, match="snapshot_size_limit"):
         materialize(tmp_path / "protected.git", candidate, candidate, tmp_path / "snapshot")
     assert not (tmp_path / "snapshot").exists()
@@ -131,6 +142,30 @@ def test_a_missing_object_is_refused(tmp_path: Path) -> None:
     candidate = commit(repository, {"a.txt": b"first", "b.txt": b"second"})
     loose(repository, b"second").unlink()
     with pytest.raises(SnapshotRejected, match="unsupported_git_entry"):
+        materialize(repository, candidate, candidate, tmp_path / "snapshot")
+
+
+def test_a_folder_that_is_listed_as_a_file_is_refused(tmp_path: Path) -> None:
+    repository = tmp_path / "protected.git"
+    folder = git(repository, "rev-parse", commit(repository, {"a.txt": b"a"}) + "^{tree}").decode().strip()
+    git(repository, "read-tree", "--empty")
+    git(repository, "update-index", "-z", "--index-info", data=f"100644 {folder}\tfile.txt\0".encode())
+    candidate = git(repository, "commit-tree", git(repository, "write-tree").decode().strip(), "-m", "synthetic")
+    commits = (candidate.decode().strip(),) * 2
+    with pytest.raises(SnapshotRejected, match="blob_size_mismatch"):
+        materialize(repository, *commits, tmp_path / "snapshot")
+
+
+def damage(path: Path, stored: bytes) -> None:
+    path.chmod(0o600)
+    path.write_bytes(zlib.compress(stored))
+
+
+def test_content_that_does_not_belong_to_its_name_is_refused(tmp_path: Path) -> None:
+    repository = tmp_path / "protected.git"
+    candidate = commit(repository, {"a.txt": b"first", "b.txt": b"second"})
+    damage(loose(repository, b"second"), b"blob 6\0SECOND")
+    with pytest.raises(SnapshotRejected, match="blob_content_mismatch"):
         materialize(repository, candidate, candidate, tmp_path / "snapshot")
 
 

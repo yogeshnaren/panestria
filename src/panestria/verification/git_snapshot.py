@@ -141,8 +141,9 @@ def _safe_path(raw: bytes) -> str:
 def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]]) -> Iterator[bytes]:
     """Every blob of ``records``, in order, read with one git process for each 8 MiB.
 
-    Reading everything at once would hold up to 32 MiB in memory. Each blob must have the
-    kind and the size that the listing gave, or the snapshot is refused.
+    Reading everything at once would hold up to 32 MiB in memory. Each blob must have the kind
+    and the size that the listing gave, and its content must belong to its name. A damaged
+    object can therefore not shift the rest of the reply into another file.
     """
     start = 0
     while start < len(records):
@@ -153,20 +154,24 @@ def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]
         batch = records[start:end]
         start = end
         request = "".join(f"{oid}\n" for _, oid, _, _ in batch).encode()
-        # Each blob follows a line "<object> blob <size>" and ends with a line feed.
+        # Each blob follows a line "<name> blob <size>" and ends with a line feed.
         reply = git(("cat-file", "--batch"), input_data=request, limit=size + 64 * len(batch) + 1024)
         position = 0
         for _, oid, count, _ in batch:
             header, _, _ = reply[position : position + 64].partition(b"\n")
             if header == f"{oid} missing".encode():
                 raise SnapshotRejected("protected_git_failed")
-            first = position + len(header) + 1
-            position = first + count + 1
-            if header != f"{oid} blob {count}".encode() or reply[position - 1 : position] != b"\n":
+            if header != f"{oid} blob {count}".encode():
                 raise SnapshotRejected("blob_size_mismatch")
-            yield reply[first : first + count]
-        if position != len(reply):
-            raise SnapshotRejected("blob_size_mismatch")
+            position += len(header) + 1
+            content = reply[position : position + count]
+            position += count + 1
+            name = hashlib.sha1(f"blob {count}\0".encode(), usedforsecurity=False)
+            name.update(content)
+            if name.hexdigest() != oid:
+                raise SnapshotRejected("blob_content_mismatch")
+            yield content
+        del reply  # Before the next part is read.
 
 
 def materialize(
