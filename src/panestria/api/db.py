@@ -20,7 +20,8 @@ def open_database(url: str) -> psycopg.Connection[Any]:
         return psycopg.connect(
             url,
             connect_timeout=2,
-            options="-c statement_timeout=2000 -c lock_timeout=2000",
+            # Requests run short queries. PostgreSQL would compile some of them first (JIT), which takes longer.
+            options="-c statement_timeout=2000 -c lock_timeout=2000 -c jit=off",
         )
     except psycopg.Error:
         raise DatabaseUnavailable from None
