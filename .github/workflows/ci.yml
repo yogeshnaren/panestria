@@ -171,10 +171,11 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           npx --no-install playwright install --with-deps chromium
-      - name: Prepare pinned worker image
-        # Trusted setup runs before any actual sandbox test. Workers keep pull=never.
+      - name: Prepare pinned images
+        # Trusted setup runs before any actual sandbox or database test. Workers keep
+        # pull=never. A registry timeout is retried, so one cannot fail a whole lane.
         if: matrix.suite != 'fast'
-        run: uv run --frozen panestria sandbox prepare-image
+        run: uv run --frozen python tools/ci_images.py
       - name: Tests
         env:
           CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || (github.event_name == 'push' || github.event_name == 'schedule') && 'full' || 'required' }}
@@ -254,10 +255,10 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
           npx --no-install playwright install --with-deps chromium
-      - name: Prepare pinned worker image
+      - name: Prepare pinned images
         run: |
           umask 0002
-          uv run --frozen panestria sandbox prepare-image
+          uv run --frozen python tools/ci_images.py
       - name: Tests
         env:
           CI_PROFILE: ${{ github.event_name == 'workflow_dispatch' && inputs.profile || (github.event_name == 'push' || github.event_name == 'schedule') && 'full' || 'required' }}

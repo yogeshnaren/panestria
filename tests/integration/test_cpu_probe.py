@@ -30,6 +30,8 @@ def test_actual_cpu_snapshot_is_not_a_simulation_or_a_gpu_capacity_claim(monkeyp
     assert manifest.logical_cores == os.cpu_count() and manifest.ram_available_gib is not None
     assert manifest.ram_total_gib > 0 and manifest.disk_free_gib is not None
     assert manifest.observed_at.tzinfo is not None and not marker.exists()
+    # The pinned probe has no thermal reading; the field is never observed.
+    assert manifest.thermal_state == "UNKNOWN"
     assert admit(manifest, gpu=True).decision != "PERMIT"
     assert hashlib.sha256(ARCHIVE.read_bytes()).hexdigest() == before
 
@@ -37,8 +39,11 @@ def test_actual_cpu_snapshot_is_not_a_simulation_or_a_gpu_capacity_claim(monkeyp
 def test_cpu_mode_unknown_resource_values_still_deny():
     manifest = HardwareProbe(ARCHIVE).collect_cpu()
     assert admit(manifest.model_copy(update={"ram_available_gib": None}), gpu=False).decision == "UNAVAILABLE"
-    assert admit(manifest.model_copy(update={"on_ac_power": None}), gpu=False).decision == "UNAVAILABLE"
     assert admit(manifest.model_copy(update={"disk_free_gib": None}), gpu=False).decision == "UNAVAILABLE"
+    # Unknown power (a battery-less desktop, a VM) is not a refusal unless AC power is required.
+    unknown_power = manifest.model_copy(update={"on_ac_power": None})
+    assert "battery_or_power_unknown" not in admit(unknown_power, gpu=False).reasons
+    assert admit(unknown_power, gpu=False, require_ac_power=True).decision != "PERMIT"
 
 
 def test_deadline_kills_only_owned_probe_group_and_does_not_wait_for_inherited_pipes(tmp_path, monkeypatch):

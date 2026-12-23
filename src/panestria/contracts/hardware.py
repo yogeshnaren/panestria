@@ -32,9 +32,15 @@ class HardwareManifest(BaseModel):
     logical_cores: int | None = Field(default=None, gt=0)
     ram_total_gib: float | None = Field(default=None, gt=0)
     ram_available_gib: float | None = Field(default=None, ge=0)
+    # The probe measures its own temporary home. Ask replaces this with the space
+    # free on its runtime directory and model cache (``resources.admission.on_volumes``).
     disk_free_gib: float | None = Field(default=None, ge=0)
     accelerators: tuple[Accelerator, ...]
+    # None when no mains supply is visible: a desktop without a battery, or a VM.
     on_ac_power: bool | None = None
+    # Not observed: the pinned probe has no thermal reading, so this is always
+    # UNKNOWN and Ask admission does not read it. Kept because signed manifests
+    # and Build worker claims store schema version 1 with this field.
     thermal_state: Literal["UNKNOWN", "NORMAL", "HOT"] = "UNKNOWN"
     permissions: Literal["READ_ONLY_UNPRIVILEGED"] = "READ_ONLY_UNPRIVILEGED"
     gpu_status: Literal["OBSERVED", "NONE_OR_UNSUPPORTED", "NOT_PROBED_CPU_ONLY"]
