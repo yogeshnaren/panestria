@@ -51,8 +51,9 @@ Root-cause investigation is still open; no changed timeout or retry is introduce
 Three later CI Build runs ended `STOPPED`: two in `hermeticity (kernel)` and one
 in `behavioral (platform)`. Each failing test took 30–32 s, against 2–5 s when
 it passed. That matches one scoped Bash call using its whole 30 s script
-budget. The exact phase is in each run's JUnit `native_plan_result` property;
-those artifacts were not downloaded for this note. On a heavily loaded local
+budget. The exact phase stays unknown. It was in each run's JUnit
+`native_plan_result` property, but those artifacts were kept for seven days and
+expired unread. The job logs show only `STOPPED`. On a heavily loaded local
 host, the Docker part of one scoped Bash call grew from about 1.2 s to 14–45 s.
 Calls then overran the 30 s script budget and the 35 s invocation TTL, and
 final checks overran the fixture's 10 s check budget, so final nodes ended
@@ -74,8 +75,16 @@ waiting behind another commit hit that limit. The worker stopped with
 `database_statement_timeout`. Its partner then broke the fixture barrier 10 s
 later. That was 1 STOPPED run in 59. Those gate transactions now use the owner
 Build bounds: a 2 s statement timeout and a 1 s lock timeout. Read-only monitor
-snapshots keep 300 ms. That cause produces an 11 s failure, not the 30 s seen
-in CI.
+snapshots keep 300 ms, and so do registered checks. That cause produces an 11 s
+failure, not the 30 s seen in CI.
+
+The longer limits exposed a deadlock with the owner's plan cancel. The cancel
+locked the goal row `FOR UPDATE`, then waited for the goal's task rows. A
+stopping worker held its task row, and the foreign key of its last event waited
+for the goal row. With 300 ms the worker gave up first and lost its record. With
+1 s PostgreSQL could end the cancel instead. The plan cancel now locks the goal
+`FOR NO KEY UPDATE`, as `CancellationService` already did. Foreign-key checks no
+longer wait for that lock, so the worker's record and the cancel both commit.
 
 Runtime versions include a digest of every `src/panestria/**/*.py`. Editing
 those files in a checkout while its tests run is a runtime change. Preflight

@@ -37,10 +37,12 @@ def tool_binding(permit: ToolPermit) -> InvocationBinding:
 
 
 class DurableToolAuthority:
-    # Each transaction below is bounded at 2 s, as owner Build transactions
-    # are. Claims and launch records append task events, which wait for the
-    # database-wide event-sequence lock held by other transactions until they
-    # commit; 300 ms turned that ordinary wait into an unconfirmed launch.
+    # Each statement below may take 2 s, as in owner Build transactions. How long
+    # it may wait for a lock is set by the caller's connection. Claims and launch
+    # records append task events, so they wait for the database-wide
+    # event-sequence lock until the transaction holding it commits. Scoped Bash
+    # allows 1 s for that. Registered checks keep 300 ms, so a longer wait there
+    # still ends as an unconfirmed launch.
     def __init__(self, connect: Callable[[], psycopg.Connection[Any]], actor: Actor, invocation_id: str) -> None:
         self.connect, self.actor, self.identity = connect, actor, invocation_id
         self.service = InvocationService()
