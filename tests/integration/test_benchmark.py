@@ -1,4 +1,4 @@
-"""``make perf`` works: every part except the model runs with tiny amounts, and nothing is left behind."""
+"""``make perf`` works: every part runs with tiny amounts, and nothing is left behind."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = [pytest.mark.docker_boundary, pytest.mark.requires_nonroot]
-# These two need the local model, which CI does not have.
-WITH_MODEL = {"answer", "answer_cpu", "answer_after_break", "answer_after_break_cpu"}
 
 
 def documented() -> set[str]:
@@ -35,7 +33,7 @@ def test_every_part_runs_and_every_documented_measure_is_taken(tmp_path: Path) -
     assert ran.returncode == 0, ran.stdout + ran.stderr
     body = json.loads(output.read_text())
     values = {result["name"]: result["value"] for result in body["results"]}
-    assert set(values) == documented() - WITH_MODEL
+    assert set(values) == documented()
     # The health check's cost is a small difference between two noisy numbers, so it can be 0 in a quick run.
     assert all(value > 0 for name, value in values.items() if name != "health_check"), values
     # A result can be shown to others: it holds no path, and so no name of a person or a folder.
