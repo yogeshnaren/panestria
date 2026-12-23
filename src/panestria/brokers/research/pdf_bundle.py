@@ -10,12 +10,13 @@ from dataclasses import dataclass
 from importlib.metadata import distribution
 from pathlib import Path, PurePosixPath
 
-PYPDF_VERSION = "6.21.4"
-PYPDF_BUNDLE_SHA256 = "319015189871cc344f4e43062aef1c7b6eaf9139391780573ce3b8fc34969f00"
+PYPDF_VERSION = "7.4.2"
+PYPDF_BUNDLE_SHA256 = "c07e260f83a6755ebd8f78f0ccbe4184375cf25e1fcf2d286da4aec01161e55d"
 PDF_EXTRACTOR = f"pypdf-{PYPDF_VERSION}-text-v1"
 # Receipts retained under an earlier pinned extractor stay verifiable offline.
 PDF_EXTRACTOR_BUNDLES = {
     PDF_EXTRACTOR: PYPDF_BUNDLE_SHA256,
+    "pypdf-6.21.4-text-v1": "319015189871cc344f4e43062aef1c7b6eaf9139391780573ce3b8fc34969f00",
     "pypdf-6.21.2-text-v1": "d990ef5d2b271b795faa3c37345890cb9dfaa914d4532d7364f8825d021508a1",
     "pypdf-6.20.1-text-v1": "ee7677af7c459d97f4d1ee9a715e5b4d19fecb3295d2d596b6d4a6ac076b6c5a",
 }
@@ -87,7 +88,7 @@ def _installed_files() -> dict[str, bytes]:
         files[name] = _safe_file(Path(str(package.locate_file(entry))), installed_source=True)
         if len(files) > 128 or sum(map(len, files.values())) > 8 * 1024 * 1024:
             raise ValueError
-    if len(files) != 61 or hashlib.sha256(_manifest(files)).hexdigest() != PYPDF_BUNDLE_SHA256:
+    if len(files) != 62 or hashlib.sha256(_manifest(files)).hexdigest() != PYPDF_BUNDLE_SHA256:
         raise ValueError
     return files
 
@@ -150,7 +151,7 @@ def verify_pdf_bundle(bundle: PdfBundle) -> None:
         if (
             bundle.manifest_sha256 != PYPDF_BUNDLE_SHA256
             or len(files) != bundle.file_count
-            or len(files) != 61
+            or len(files) != 62
             or sum(map(len, files.values())) != bundle.size_bytes
             or hashlib.sha256(manifest).hexdigest() != PYPDF_BUNDLE_SHA256
             or _safe_file(bundle.directory / "manifest.json") != manifest

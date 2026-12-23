@@ -11,7 +11,7 @@ from panestria.brokers.research.pdf_bundle import PdfBundleUnavailable, stage_pd
 
 def test_pinned_wheel_bundle_includes_only_reviewed_package_and_bsd_license(tmp_path):
     bundle = stage_pdf_bundle(tmp_path / "pdf")
-    assert bundle.file_count == 61 and bundle.size_bytes == 1770417
+    assert bundle.file_count == 62 and bundle.size_bytes == 1884364
     assert "Redistribution" in (bundle.directory / "LICENSE-pypdf").read_text()
     assert (bundle.directory / "pypdf" / "_reader.py").is_file()
     assert not list(bundle.directory.rglob("*.pyc"))
@@ -52,7 +52,7 @@ def test_changed_receipt_is_not_a_new_dependency_pin(tmp_path):
     bundle = stage_pdf_bundle(tmp_path / "pdf")
     for altered in [
         replace(bundle, manifest_sha256="00" * 32),
-        replace(bundle, file_count=62),
+        replace(bundle, file_count=63),
         replace(bundle, size_bytes=1),
     ]:
         with pytest.raises(PdfBundleUnavailable):
