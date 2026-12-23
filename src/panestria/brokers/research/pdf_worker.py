@@ -112,7 +112,9 @@ def _extract(raw: bytes, maximum: int) -> tuple[bytes, list[list[int]]]:
         disable_legacy_handling=True,
     )
     with pypdf.apply_configuration(config):
-        reader = pypdf.PdfReader(io.BytesIO(raw), strict=True, root_object_recovery_limit=64)
+        reader = pypdf.PdfReader(
+            io.BytesIO(raw), strict=True, root_object_recovery_limit=64, xref_rebuild_maximum_entries=10_000
+        )
         if reader.is_encrypted:
             raise UnsupportedPdf("pdf_encrypted")
         _check_graph(reader.root_object)

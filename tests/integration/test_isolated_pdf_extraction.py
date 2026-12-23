@@ -168,6 +168,18 @@ def test_actual_small_compressed_pdf_cannot_expand_beyond_stream_bound():
     assert result.outcome == "ERROR" and result.text is None, result
 
 
+@pytest.mark.parametrize("extra,outcome", [(5, "COMPLETE"), (10_000, "ERROR")])
+def test_actual_damaged_object_table_is_rebuilt_only_up_to_a_bound(extra, outcome):
+    # Strict parsing still rebuilds a table whose size is not a number, from every object in the file.
+    raw = pdf()
+    body = raw[: raw.index(b"xref\n0 ")]
+    body += b"".join(b"%d 0 obj\nnull\nendobj\n" % (1000 + number) for number in range(extra))
+    trailer = raw[raw.index(b"trailer") : raw.index(b"startxref")]
+    result = read(body + b"xref\n0 /Damaged\n" + trailer + b"startxref\n%d\n%%%%EOF\n" % len(body))
+    assert result.outcome == outcome, result
+    assert (result.text is None) == (outcome == "ERROR")
+
+
 def test_actual_table_like_text_keeps_layout_limitations_not_structured_cells():
     # Plain extractor retains words only. No row/column relationship is certified.
     result = read(pdf((b"Revenue 2025 100 2026 200",)))
