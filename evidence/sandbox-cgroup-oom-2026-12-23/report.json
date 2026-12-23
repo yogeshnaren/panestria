@@ -583,6 +583,191 @@
   "classified_memory_limit": 360,
   "docker_flag_missing": 0
  },
+ "after_the_owner_check": {
+  "note": "Repeated after the watcher was changed to read only cgroups that root or its own user made, and not to enter another container's cgroup.",
+  "source_commit": "81408884cb6c65168077800e8a7665a1edb7e0ac",
+  "source_tree": "d9649b9f42fbd12494696030cefcfad34bc9a826",
+  "worktree": "clean at source_commit",
+  "load_averages_between_batches": [
+   "1.68 2.18 3.74",
+   "1.79 2.17 3.70",
+   "2.00 2.19 3.66",
+   "2.28 2.21 3.57"
+  ],
+  "batches": {
+   "idle_controller": {
+    "run": "40 memory",
+    "tally": [
+     {
+      "case": "memory",
+      "reason": "memory_limit",
+      "exit_code": 137,
+      "docker_oom_killed": true,
+      "cgroup_oom_kills": 1,
+      "runs": 40
+     }
+    ],
+    "rows": [
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1"
+    ]
+   },
+   "other_parent_user_slice": {
+    "run": "CGROUP_PARENT=user.slice 40 memory",
+    "tally": [
+     {
+      "case": "memory",
+      "reason": "memory_limit",
+      "exit_code": 137,
+      "docker_oom_killed": true,
+      "cgroup_oom_kills": 1,
+      "runs": 40
+     }
+    ],
+    "rows": [
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1",
+     "memory memory_limit 137 true 1"
+    ]
+   },
+   "runner_kills": {
+    "run": "10 deadline,cancel,selfkill",
+    "tally": [
+     {
+      "case": "cancel",
+      "reason": "cancelled",
+      "exit_code": 137,
+      "docker_oom_killed": false,
+      "cgroup_oom_kills": 0,
+      "runs": 10
+     },
+     {
+      "case": "deadline",
+      "reason": "deadline_exceeded",
+      "exit_code": 137,
+      "docker_oom_killed": false,
+      "cgroup_oom_kills": 0,
+      "runs": 10
+     },
+     {
+      "case": "selfkill",
+      "reason": "process_failed",
+      "exit_code": 137,
+      "docker_oom_killed": false,
+      "cgroup_oom_kills": 0,
+      "runs": 10
+     }
+    ],
+    "rows": [
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "deadline deadline_exceeded 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "cancel cancelled 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0",
+     "selfkill process_failed 137 false 0"
+    ]
+   }
+  }
+ },
  "hosted_runner": {
   "note": "What the boundary job of this pull request recorded in its JUnit file on a GitHub-hosted runner. One run; the runner image may change.",
   "run_id": 51298933206,
@@ -616,7 +801,29 @@
     false,
     0
    ]
-  }
+  },
+  "runner_image": "ubuntu-24.04, version 20261129.29.1, from the job's log"
+ },
+ "hosted_failures_before_this_change": {
+  "note": "Jobs named 'behavioral (boundary)' of ci.yml with a result, all attempts, read with the GitHub API on 2026-12-23. Every failed one failed only test_resource_pressure_is_contained[memory-memory_limit].",
+  "2026-11-24 to 2026-11-27": {
+   "jobs": 70,
+   "failed": 7
+  },
+  "2026-11-28 to 2026-12-23": {
+   "jobs": 41,
+   "failed": 1
+  },
+  "failed_run_ids": [
+   45358174326,
+   45361765262,
+   45469716459,
+   45586438548,
+   45770095553,
+   45953363336,
+   45964637499,
+   49458524300
+  ]
  },
  "limits": [
   "Docker's own flag was set in every one of these memory kills, so no result here depended on the count. The case where Docker misses the kill is covered by the unit tests and by one observed kill in ../sandbox-cgroup-oom-2026-11-26/report.json.",

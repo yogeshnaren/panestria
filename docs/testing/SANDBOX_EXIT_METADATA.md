@@ -33,45 +33,50 @@ terminal feature. Historical failed CI is never relabeled passed.
 
 ## Kernel cgroup OOM count (2026-11-26, revised 2026-12-23)
 
-Hosted CI kept failing the AOS-008 memory case about one run in four (for
-example run 45953363336: exit137, OOMKilled=false, process_failed after the
-bounded re-read). A local reproduction found the cause upstream of Docker's
-state. In real memory-limit kills with the case's limits on a loaded
-workstation, Docker reported OOMKilled=false and emitted no `oom` event, even
-1.5-2 s later, in 6 of 30 and 4 of 30 runs. (Those two batches were
-exploration: their rows were not kept.) A host poller read the container's
-own cgroup v2 `memory.events` in every run and saw `oom_kill 1`, including in
-the four Docker missed. The cgroup was removed a few to tens of milliseconds
-after the count appeared, always before `docker start --attach` returned. A
-later Docker re-read therefore cannot recover the kill. containerd's cgroup v2
-watcher reads `memory.events` only on inotify notifications, which the kernel
-limits to one per file per 10 ms. From reading its source (not instrumented),
-its forwarding goroutine can also return on the closed error channel while the
-final reading is still buffered.
+Hosted CI failed the AOS-008 memory case in 8 of 111 runs from 2026-11-24 to
+2026-12-23, 7 of them by 2026-11-27 (for example run 45953363336: exit137,
+OOMKilled=false, process_failed after the bounded re-read). A local
+reproduction found the cause upstream of Docker's state. In real memory-limit
+kills with the case's limits on a loaded workstation, Docker reported
+OOMKilled=false and emitted no `oom` event, even 1.5-2 s later, in 6 of 30 and
+4 of 30 runs. (Those two batches were exploration: their rows were not kept.) A
+host poller read the container's own cgroup v2 `memory.events` in every run and
+saw `oom_kill 1`, including in the four Docker missed. The cgroup was removed a
+few to tens of milliseconds after the count appeared, always before `docker
+start --attach` returned. A later Docker re-read therefore cannot recover the
+kill. containerd's cgroup v2 watcher reads `memory.events` only on inotify
+notifications, which the kernel limits to one per file per 10 ms. From reading
+its source (not instrumented), its forwarding goroutine can also return on the
+closed error channel while the final reading is still buffered.
 
 The controller now reads the kernel's `oom_kill` counter from the worker's own
 cgroup, found by full container ID, while the worker runs. The Docker daemon
 chooses the parent. The controller first tries `system.slice/docker-<id>.scope`
 (systemd driver) and `docker/<id>` (cgroupfs driver) under `/sys/fs/cgroup`,
 then searches the other slices and parents for the same name, four levels deep.
-That covers a parent set for the whole daemon, rootless Docker, and the
-`/actions_job` parent that public reports describe for some GitHub-hosted
-runners. The hosted run checked here (51298933206) used the systemd driver and
-`system.slice`, and the count was read there. Another container's count is
-never used. It samples every millisecond while the
-file is changing. The kernel increments this counter
-before signalling the victim, and only the OOM killer increments it. Docker
-kill, deadline, cancellation, output/workspace stops and self-SIGKILL leave it
-at zero, so those cases keep their reasons. Exit137 alone still proves nothing.
-The receipt keeps `oom_killed` as Docker's own flag and records the kernel
-count separately as `cgroup_oom_kills`. That field is None when no reading was
-made (no host view of cgroup v2, or the cgroup was gone before it was found).
-Either source gives memory_limit. process_failed remains when neither saw a
-kill. This replaces the earlier requirement of an explicit Docker flag for the
-real memory cases. Those cases still require memory_limit and record which
-source saw the kill. On a host with cgroup v2 the time and memory cases also
-require that the count was read, so a parent the controller cannot find fails
-the test instead of passing silently.
+That covers a parent set for the whole daemon and rootless Docker. The hosted
+run checked here (51298933206) used the systemd driver and `system.slice`, and
+the count was read there. (The older report names `/actions_job` for
+GitHub-hosted runners. That came from public reports and was not checked.)
+
+Another container's count is never used. The controller matches the full ID,
+does not enter another container's cgroup, and reads only a cgroup that root or
+its own user made. Any other local user can make a directory with the
+container's name in their own slice, but their file is ignored.
+
+The controller samples every millisecond while the file is changing. The kernel
+increments this counter before signalling the victim, and only the OOM killer
+increments it. Docker kill, deadline, cancellation, output/workspace stops and
+self-SIGKILL leave it at zero, so those cases keep their reasons. Exit137 alone
+still proves nothing. The receipt keeps `oom_killed` as Docker's own flag and
+records the kernel count separately as `cgroup_oom_kills`. That field is None
+when no reading was made (no host view of cgroup v2, or the cgroup was gone
+before it was found). Either source gives memory_limit. process_failed remains
+when neither saw a kill. This replaces the earlier requirement of an explicit
+Docker flag for the real memory cases. Those cases still require memory_limit
+and record which source saw the kill. On a host with cgroup v2 the time and
+memory cases also require that the count was read, so a parent the controller
+cannot find fails the test instead of passing silently.
 
 The read is best effort, not a guarantee: the host thread must run between the
 count and the cgroup's removal, a few milliseconds. Docker's misses depend on
@@ -98,7 +103,7 @@ self-SIGKILL runs kept their reasons with a count of zero.
 
 Observations, limits and diagnostic scripts:
 [2026-12-23](../../evidence/sandbox-cgroup-oom-2026-12-23/report.json), for the
-present watcher, and
+present watcher and the last change to it, and
 [2026-11-26](../../evidence/sandbox-cgroup-oom-2026-11-26/report.json), for the
 first one. The batches are local workstation evidence. Neither report is live
 gate evidence.
