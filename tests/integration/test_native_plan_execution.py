@@ -30,9 +30,11 @@ from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.invocations import InvocationService
+from panestria.kernel.plan_lifecycle import PlanLifecycle
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.plan_submission import PlanSubmissionService
 from panestria.kernel.repositories.events import EVENT_LOCK
+from panestria.kernel.repositories.tasks import append_event
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import PROBE_SHA256, HardwareProbe
 
@@ -376,6 +378,61 @@ def test_plan_cancel_fences_both_running_calls_and_keeps_uncertain_capacity(nati
         assert c.execute(
             "SELECT count(*) FROM panestria.build_active_worker_claim WHERE plan_id=%s", (plan.plan_id,)
         ).fetchone() == (2,)
+
+
+@pytest.mark.parametrize("record", ["invocation.unknown", "retry.exhausted"])
+def test_plan_cancel_and_a_stopping_workers_record_both_commit(native_plan, monkeypatch, record):
+    # A stopping worker locks its task row, then appends an event whose foreign
+    # key needs a key-share lock on the goal. The plan cancel locks the goal,
+    # then waits for that task row. A goal lock that refuses the key share makes
+    # a deadlock, and PostgreSQL fails one of the two. The worker's former 300 ms
+    # limit ended it in the cancel's favour; its 1 s limit can cost the cancel.
+    owner, runner, plan, state = native_plan
+    state["block"] = True
+    held: dict[str, object] = {}
+    cancel_pid: list[int] = []
+    guard, holding, release = threading.Lock(), threading.Event(), threading.Event()
+
+    def append_once_the_cancel_waits(uow, **event):
+        with guard:
+            first = event["kind"] == record and not held
+            if first:
+                held.update(pid=uow.connection.info.backend_pid, task=event["task_id"])
+        if first:
+            holding.set()
+            assert release.wait(20)
+        return append_event(uow, **event)
+
+    monkeypatch.setattr("panestria.kernel.invocations.append_event", append_once_the_cancel_waits)
+    monkeypatch.setattr("panestria.kernel.retries.append_event", append_once_the_cancel_waits)
+
+    def cancel():
+        with psycopg.connect(owner.dsn) as c:  # No time limit, so only a deadlock can fail the cancel.
+            cancel_pid.append(c.info.backend_pid)
+            return PlanLifecycle().cancel(UnitOfWork(c), owner.actor, plan.plan_id, plan.sha256())
+
+    with ThreadPoolExecutor(max_workers=2) as pool, psycopg.connect(owner.dsn, autocommit=True) as observer:
+        run = pool.submit(runner.run, plan.plan_id, public_subscription_run=True)
+        try:
+            assert state["started"].wait(10)
+            runner.cancel.set()
+            assert holding.wait(10)  # The worker holds its task row and is about to append.
+            stop = pool.submit(cancel)
+            deadline = time.monotonic() + 10
+            while (
+                not cancel_pid
+                or held["pid"] not in observer.execute("SELECT pg_blocking_pids(%s)", (cancel_pid[0],)).fetchone()[0]
+            ):
+                assert time.monotonic() < deadline, "the cancel did not reach the worker's task row"
+                time.sleep(0.01)
+        finally:
+            release.set()
+        assert stop.result(timeout=20).status == "CANCEL_REQUESTED"
+        assert run.result(timeout=20)["status"] == "STOPPED"
+    with owner.connect() as c:
+        assert c.execute(
+            "SELECT count(*) FROM panestria.task_event WHERE task_id=%s AND kind=%s", (held["task"], record)
+        ).fetchone() == (1,)
 
 
 @pytest.mark.live
