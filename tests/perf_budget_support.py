@@ -74,17 +74,16 @@ class DatabaseWork:
 
 
 @contextmanager
-def database_work(role: str) -> Iterator[DatabaseWork]:
-    """Count the connections opened by this database role and the queries sent on them.
+def database_work(dsn: str) -> Iterator[DatabaseWork]:
+    """Count the connections opened to this database, by any role, and the queries sent on them.
 
-    Every psycopg connection passes here, however it was opened. The role keeps out what
-    another test left running. The BEGIN and COMMIT that psycopg adds are not counted as
-    queries: each connection brings its own.
+    Every psycopg connection of this process passes here, however it was opened. The BEGIN,
+    COMMIT and ROLLBACK that psycopg adds are not counted.
     """
-    work = DatabaseWork()
+    work, database = DatabaseWork(), dsn.rsplit("/", 1)[1]
 
     def ours(connection: Any) -> bool:
-        return bool(connection.info.user == role)
+        return bool(connection.info.dbname == database)
 
     def opened(original: Callable[..., None]) -> Callable[..., None]:
         def init(self: Any, *args: Any, **kwargs: Any) -> None:
@@ -106,6 +105,8 @@ def database_work(role: str) -> Iterator[DatabaseWork]:
         for cursor in (psycopg.Cursor, psycopg.AsyncCursor)
         for name in ("execute", "executemany", "stream", "copy")
     ]
+    # A server cursor has an execute of its own, which does not call the one above.
+    patches += [patch.object(c, "execute", sent(c.execute)) for c in (psycopg.ServerCursor, psycopg.AsyncServerCursor)]
     for each in patches:
         each.start()
     try:

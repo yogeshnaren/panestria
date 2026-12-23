@@ -22,7 +22,7 @@ from test_local_provider import transport, valid_frames
 from test_local_server import ARCHIVE
 from test_owner_sessions import Owner, _app, _session
 
-from panestria.api.db import open_database
+from migration_harness import MigrationDatabase, migrated_copy
 from panestria.api.health import default_readiness_probe
 from panestria.api.routes import activity
 from panestria.contracts.memory import MemorySubmission
@@ -40,11 +40,10 @@ CONTRACT = ROOT / "docs/fixtures/synthetic-goal-contract.json"
 
 @dataclass(frozen=True)
 class Served:
-    """The owner app with two goals, two pending approvals and two memories, on its own database role."""
+    """The owner app with two goals, two pending approvals and two memories, in a database of its own."""
 
     owner: Owner
-    url: str
-    role: str
+    database: MigrationDatabase
     goal: str
 
     @property
@@ -74,22 +73,24 @@ class Served:
 
 
 @pytest.fixture
-def server(r1_database: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
-    # A role of its own tells this app's connections from those that another test may have left open.
-    role = f"perf_{uuid4().hex}"
-    with psycopg.connect(r1_database) as c:
-        c.execute(f"CREATE ROLE {role} SUPERUSER LOGIN PASSWORD 'placeholder-not-a-secret'")
-    url = r1_database.replace("//panestria_synthetic:", f"//{role}:")
-    monkeypatch.setenv("PANESTRIA_DATABASE_URL", url)
-    owner = _app(url, tmp_path, monkeypatch)
+def database(r1_database: str) -> Iterator[MigrationDatabase]:
+    # A database of its own tells this app's connections from those that another test may have left open.
+    with migrated_copy(r1_database, "perf") as copied:
+        yield copied
+
+
+@pytest.fixture
+def server(database: MigrationDatabase, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Served]:
+    monkeypatch.setenv("PANESTRIA_DATABASE_URL", database.dsn)
+    owner = _app(database.dsn, tmp_path, monkeypatch)
     ask = owner.app.state.ask_api
     hardware = HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
     ask.probe = lambda: hardware
     ask.provider.transport = transport(valid_frames())[0]
-    served = Served(owner, url, role, str(uuid4()))
+    served = Served(owner, database, str(uuid4()))
     actor = served.actor
     contract = {**json.loads(CONTRACT.read_text()), "owner_id": actor.owner_id, "project_id": actor.project_id}
-    with psycopg.connect(r1_database) as c:
+    with database.connect() as c:
         for goal in (served.goal, str(uuid4())):
             GoalService().submit(UnitOfWork(c), actor, {**contract, "goal_id": goal}, goal)
             task = str(uuid4())
@@ -145,25 +146,33 @@ REQUESTS: dict[str, Callable[[Served], Send]] = {
 
 
 def measure(served: Served, name: str, send: Send) -> dict[str, int]:
-    with database_work(served.role) as work:
+    with database_work(served.database.dsn) as work:
         send()
     return {f"{name}: connections": work.connections, f"{name}: queries": work.queries}
+
+
+def test_an_ordinary_and_a_server_side_cursor_both_count(database: MigrationDatabase) -> None:
+    with database_work(database.dsn) as work, database.connect() as c, c.cursor("server_side") as cursor:
+        c.execute("SELECT 1")
+        cursor.execute("SELECT 1")
+    assert (work.connections, work.queries) == (1, 2)
 
 
 @pytest.mark.parametrize("name", REQUESTS)
 def test_database_work_per_request(server: Served, name: str) -> None:
     send = REQUESTS[name](server)
-    for _ in ("the first request", "a later request"):
-        check(measure(server, name, send))
+    send()  # Not counted: only the first request may open connections that later ones reuse.
+    check(measure(server, name, send))
 
 
 def test_one_extra_connection_or_query_fails_the_check(server: Served, monkeypatch: pytest.MonkeyPatch) -> None:
     name = "GET /v1/activity with a browser session"
     send, shipped = REQUESTS[name](server), activity.project_activity
+    send()
     connections, queries = measure(server, name, send).values()
 
     def with_extra_connection(*args: Any, **kwargs: Any) -> Any:
-        open_database(server.url).close()
+        psycopg.connect(server.database.dsn).close()
         return shipped(*args, **kwargs)
 
     def with_extra_query(uow: UnitOfWork, *args: Any, **kwargs: Any) -> Any:
