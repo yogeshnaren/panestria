@@ -193,12 +193,27 @@ class ClaimStore:
                     )
                     refs.append(ref)
             claim_ref, report_ref = refs
-            created = uow.execute(
+            # Blob and artifact writes are done; the request row is locked FOR UPDATE above. Under
+            # the global event lock, the claim stores the event's seq (ADR 0002); its passages follow.
+            seq = append_event(
+                uow,
+                goal_id=scope.goal_id,
+                task_id=task_id,
+                kind="research.claim.recorded",
+                actor=self.actor.owner_id,
+                payload={
+                    "claim_id": str(identifier),
+                    "report_sha256": report_ref.sha256,
+                    "verdict": report.verdict,
+                    "support_status": "NOT_ASSESSED",
+                },
+            )
+            uow.execute(
                 "INSERT INTO panestria.research_claim(id,request_id,owner_id,project_id,goal_id,task_id,"
                 "payload_artifact_id,payload_sha256,payload_size_bytes,report_artifact_id,report_sha256,report_size_bytes,"
-                "privacy_class,draft_kind,verdict,verified_passage_count,support_status,verifier_version) "
+                "privacy_class,draft_kind,verdict,verified_passage_count,support_status,verifier_version,seq) "
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,"
-                "'NOT_ASSESSED','source-citation-v1') RETURNING seq",
+                "'NOT_ASSESSED','source-citation-v1',%s)",
                 (
                     str(identifier),
                     request_id,
@@ -216,9 +231,9 @@ class ClaimStore:
                     draft.claim.kind,
                     report.verdict,
                     sum(c.verdict == "EVIDENCE_PRESENT" for c in report.checks),
+                    seq,
                 ),
-            ).fetchone()
-            assert created is not None
+            )
             for check in report.checks:
                 if check.verdict != "EVIDENCE_PRESENT":
                     continue
@@ -241,22 +256,7 @@ class ClaimStore:
                         check.quote_checked,
                     ),
                 )
-            append_event(
-                uow,
-                goal_id=scope.goal_id,
-                task_id=task_id,
-                kind="research.claim.recorded",
-                actor=self.actor.owner_id,
-                payload={
-                    "claim_id": str(identifier),
-                    "report_sha256": report_ref.sha256,
-                    "verdict": report.verdict,
-                    "support_status": "NOT_ASSESSED",
-                },
-            )
-            return ClaimReceipt(
-                str(identifier), report.verdict, report.privacy_label, report_ref.sha256, int(created[0])
-            )
+            return ClaimReceipt(str(identifier), report.verdict, report.privacy_label, report_ref.sha256, seq)
         except KernelDenied:
             raise
         except ValidationError:

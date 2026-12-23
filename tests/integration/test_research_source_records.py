@@ -12,6 +12,7 @@ import psycopg
 import pytest
 from test_research_requests import ROOT, research  # noqa: F401 -- shared disposable DB fixture
 
+from event_lock_support import run_behind_row_lock
 from panestria.contracts.research import ResearchArtifactRef, SourceSnapshotEvidence, SourceSnapshotRecord
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -98,7 +99,7 @@ def test_source_snapshot_and_exact_artifact_set_commit_immutably_and_retry(sourc
         rows = c.execute(
             "SELECT seq,payload FROM panestria.task_event WHERE kind='research.source.recorded'"
         ).fetchall()
-        assert len(rows) == 1 and rows[0][0] > first.seq
+        assert len(rows) == 1 and rows[0][0] == first.seq
         assert rows[0][1] == {
             "snapshot_id": first.snapshot_id,
             "body_sha256": first.body_sha256,
@@ -214,6 +215,35 @@ def test_source_scope_fabricated_id_and_changed_retry_are_denied(source_record):
                 actor,
                 evidence.model_copy(update={"snapshot": evidence.snapshot.model_copy(update={"scope": other})}),
             )
+
+
+def test_snapshot_row_stores_the_seq_of_its_recorded_event(source_record):
+    # RP 1.7 (ARCH-P2-5): the side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    dsn, actor, evidence, *_ = source_record
+    with psycopg.connect(dsn) as c:
+        receipt = commit(c, actor, evidence)
+    with psycopg.connect(dsn) as c:
+        stored = c.execute(
+            "SELECT seq FROM panestria.research_source_snapshot WHERE id=%s", (receipt.snapshot_id,)
+        ).fetchone()
+        event = c.execute(
+            "SELECT seq FROM panestria.task_event WHERE kind='research.source.recorded' AND payload->>'snapshot_id'=%s",
+            (receipt.snapshot_id,),
+        ).fetchone()
+    assert stored == event == (receipt.seq,)
+
+
+def test_source_record_waits_for_a_held_request_before_it_takes_the_event_lock(source_record):
+    # ADR 0002 note: the snapshot references the request row, so _validate locks it before the event lock.
+    dsn, actor, evidence, *_ = source_record
+    held = run_behind_row_lock(
+        dsn,
+        "SELECT 1 FROM panestria.research_request WHERE id=%s FOR UPDATE",
+        (evidence.snapshot.request_id,),
+        lambda c: SourceRecordService().commit(UnitOfWork(c), actor, evidence),
+    )
+    assert held.waited and not held.held_event_lock
+    assert held.result.replayed is False
 
 
 def test_concurrent_source_retry_has_one_record_event_and_artifact_set(source_record):

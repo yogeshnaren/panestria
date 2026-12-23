@@ -6,11 +6,12 @@ import hashlib
 import json
 import os
 import re
+import select
 import selectors
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -26,6 +27,8 @@ from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRej
 OOM_SETTLE_DELAYS = (0.1, 0.2, 0.4, 0.6)
 # Entries a writable workspace may hold; also bounds the cost of one usage scan.
 MAX_WORKSPACE_ENTRIES = 500_000
+# The host's cgroup v2 mount, where the kernel counts each worker's OOM kills.
+CGROUP_ROOT = Path("/sys/fs/cgroup")
 # After the deadline, how long the runner still reads a worker that the daemon
 # reports exited within its budget; under host load the attach EOF trailed the
 # exit by up to 2.4 s. Output still open after this ends as deadline_exceeded.
@@ -95,6 +98,140 @@ class _WorkspaceWatch:
         self._thread.join(timeout=30)
 
 
+class _CgroupOomWatch:
+    """Read the kernel's OOM-kill count from this container's own cgroup v2.
+
+    Docker sets ``State.OOMKilled`` from an asynchronous containerd event.
+    containerd's cgroup v2 watcher reads ``memory.events`` only on rate-limited
+    inotify notifications and can drop its last reading when the cgroup
+    empties right after the kill, so a real memory-limit kill can stop with
+    OOMKilled false, and Docker never corrects it. The kernel's ``oom_kill``
+    counter is incremented before the victim is signalled and only by the OOM
+    killer: never by docker kill, a deadline, a cancel or any other SIGKILL.
+    The host reads it while the cgroup exists, quickly while the file changes;
+    the cgroup is removed before Docker reports the exit.
+
+    Docker names the cgroup by the full container ID, but the daemon chooses
+    its parent, and no Docker command shows a parent set for the whole daemon.
+    So a cgroup that is in neither default place is searched for by that name.
+    Any local user can make a directory with that name in their own slice, so
+    only a cgroup made by root or by this user (rootless Docker) is read.
+
+    ``kills`` is the latest count read, or None when no reading was made: no
+    host view of cgroup v2, a user namespace that does not map root (Docker's
+    cgroups have an unknown owner there), or a cgroup that was removed before
+    it was found.
+    """
+
+    # Sample every millisecond this long after a change, the first read included.
+    _PRESSURE_SECONDS = 0.25
+    # Levels of parents to search. Rootless Docker needs all of them:
+    # user.slice/user-N.slice/user@N.service/user.slice.
+    _PARENT_LEVELS = 4
+    # systemd units that hold only their own processes, so no Docker parent.
+    _LEAF_UNITS = (".service", ".scope", ".mount", ".socket", ".swap")
+    # Another container's own cgroup, with the cgroupfs driver.
+    _CONTAINER = re.compile(r"[0-9a-f]{64}")
+    # Docker's default parents with the systemd and the cgroupfs driver.
+    _DEFAULT_PARENTS = ("system.slice", "docker")
+    # Tried before any search; the parent that a search found last comes first.
+    _parents: tuple[str, ...] = _DEFAULT_PARENTS
+
+    def __init__(self, container_id: str) -> None:
+        # A scope with the systemd driver, a plain directory with cgroupfs.
+        self._names = (f"docker-{container_id}.scope", container_id)
+        self.kills: int | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="panestria-oom-watch", daemon=True)
+        self._thread.start()
+
+    def _open_under(self, parents: Iterable[str]) -> int | None:
+        for parent in parents:
+            for name in self._names:
+                try:
+                    descriptor = os.open(f"{CGROUP_ROOT}/{parent}/{name}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
+                except OSError:
+                    continue
+                if os.fstat(descriptor).st_uid not in (0, os.geteuid()):
+                    os.close(descriptor)  # Not made by Docker.
+                    continue
+                if parent not in self._parents:
+                    _CgroupOomWatch._parents = (parent, *self._DEFAULT_PARENTS)
+                return descriptor
+        return None
+
+    def _can_be_parent(self, name: str) -> bool:
+        if name.startswith("user@"):
+            return True  # user@N.service is a user's own systemd, with slices of its own.
+        return not name.endswith(self._LEAF_UNITS) and self._CONTAINER.fullmatch(name) is None
+
+    def _search(self) -> int | None:
+        """Look under every cgroup that can be a container's parent, level by level."""
+        level = [""]
+        for _ in range(self._PARENT_LEVELS):
+            below = []
+            for parent in level:
+                try:
+                    with os.scandir(f"{CGROUP_ROOT}/{parent}") as entries:
+                        names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+                except OSError:
+                    continue  # Removed meanwhile.
+                below += [os.path.join(parent, name) for name in names if self._can_be_parent(name)]
+            descriptor = self._open_under(below)
+            if descriptor is not None:
+                return descriptor
+            level = below
+        return None
+
+    def _open(self) -> int | None:
+        started, delay = time.monotonic(), 0.001
+        while not self._stop.is_set():
+            descriptor = self._open_under(self._parents)
+            if descriptor is None and delay >= 0.02:
+                descriptor = self._search()
+            if descriptor is not None:
+                return descriptor
+            self._stop.wait(delay)
+            # Look less often the longer the start takes, or if there is nothing to find.
+            delay = max(min(2 * delay, 0.02), (time.monotonic() - started) / 50)
+        return None
+
+    @staticmethod
+    def _read(descriptor: int) -> bytes | None:
+        try:
+            return os.pread(descriptor, 4096, 0)
+        except OSError:
+            return None  # The cgroup was removed.
+
+    def _run(self) -> None:
+        descriptor = self._open()
+        if descriptor is None:
+            return
+        try:
+            # A cgroup file signals a change as POLLPRI; the kernel defers
+            # repeat signals by 10 ms, so sample quickly while it is changing.
+            poller = select.poll()
+            poller.register(descriptor, select.POLLPRI | select.POLLERR)
+            last, pressure_until = None, 0.0
+            while not self._stop.is_set():
+                content = self._read(descriptor)
+                if content is None:
+                    return
+                if content != last:
+                    last, pressure_until = content, time.monotonic() + self._PRESSURE_SECONDS
+                    for line in content.decode("ascii", "replace").splitlines():
+                        key, _, value = line.partition(" ")
+                        if key == "oom_kill" and value.isdigit():
+                            self.kills = max(int(value), self.kills or 0)
+                poller.poll(1 if time.monotonic() < pressure_until else 20)
+        finally:
+            os.close(descriptor)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=5)
+
+
 @dataclass(frozen=True)
 class SandboxReceipt:
     container_id: str
@@ -104,7 +241,10 @@ class SandboxReceipt:
     reason: str
     output: bytes
     elapsed_seconds: float
-    oom_killed: bool
+    oom_killed: bool  # Docker's State.OOMKilled, as Docker reported it.
+    # The kernel's oom_kill count in this container's cgroup v2 memory.events,
+    # read by the host while the cgroup existed; None when it was not read.
+    cgroup_oom_kills: int | None = None
 
 
 @dataclass(frozen=True)
@@ -567,7 +707,8 @@ class DockerSandbox:
         input_open = process.stdin is not None
         output_open = True
         late_output_until: float | None = None
-        watch = _WorkspaceWatch(workspace, profile.workspace_bytes) if workspace is not None else None
+        watch: _WorkspaceWatch | None = None
+        oom_watch: _CgroupOomWatch | None = None
 
         def close_input() -> None:
             nonlocal input_open
@@ -583,6 +724,9 @@ class DockerSandbox:
                 input_open = False
 
         try:
+            if workspace is not None:
+                watch = _WorkspaceWatch(workspace, profile.workspace_bytes)
+            oom_watch = _CgroupOomWatch(container_id)
             os.set_blocking(process.stdout.fileno(), False)
             selector.register(process.stdout, selectors.EVENT_READ, "output")
             if process.stdin is not None:
@@ -679,6 +823,8 @@ class DockerSandbox:
             state = self._inspect(container_id)["State"]
             if state["Running"]:
                 raise SandboxRejected("termination_unconfirmed")
+            # The worker is stopped, so its cgroup and final count are settled.
+            oom_watch.stop()
             if reason == "completed":
                 state = self._settle_killed_state(container_id, state)
             exit_code = int(state["ExitCode"])
@@ -687,7 +833,9 @@ class DockerSandbox:
                 if watch.exceeded.is_set() or watch.over():
                     # A stopped worker's final tree decides; never report it completed.
                     reason = "workspace_quota_exceeded"
-            if state["OOMKilled"]:
+            # Either source is the kernel OOM killer acting in this container:
+            # Docker relays the same counter, but can lose it on a fast exit.
+            if state["OOMKilled"] or oom_watch.kills:
                 reason = "memory_limit"
             elif reason == "completed" and exit_code != 0:
                 reason = "process_failed"
@@ -704,10 +852,13 @@ class DockerSandbox:
                 bytes(output),
                 time.monotonic() - started,
                 bool(state["OOMKilled"]),
+                oom_watch.kills,
             )
         finally:
             if watch is not None:
                 watch.stop()
+            if oom_watch is not None:
+                oom_watch.stop()
             close_input()
             selector.close()
             process.stdout.close()
