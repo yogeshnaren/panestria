@@ -18,7 +18,7 @@ from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, r
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt
-from panestria.contracts.hardware import HardwareManifest
+from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
 from panestria.inference.local import LocalProvider
@@ -38,7 +38,7 @@ _SERVICE = AskService()
 @dataclass
 class AskApi:
     provider: LocalProvider
-    probe: Callable[[], HardwareManifest]
+    probe: Callable[[], HardwareManifest | HostCapacity]
     governor: RuntimeGovernor = field(default_factory=RuntimeGovernor)
     active: dict[str, asyncio.Task[InferenceResult]] = field(default_factory=dict)
     include_charter: bool = False

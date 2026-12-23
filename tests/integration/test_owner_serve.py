@@ -30,6 +30,7 @@ from test_local_server import ModelFixture, configuration
 from test_owner_sessions import _StubRun
 from typer.testing import CliRunner
 
+from hardware_support import pretend_hardware
 from panestria.api import local_server, owner
 from panestria.api.app import build_app
 from panestria.api.local_protocol import AnsweringHttpProtocol
@@ -73,7 +74,7 @@ def owner_setup(r1_task: dict[str, str], tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(local_server, "ModelRuntime", ModelFixture)
     archive = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
     manifest = HardwareProbe(archive).collect(preset="omen-8gb")
-    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: manifest)
+    pretend_hardware(monkeypatch, manifest)
     review = tmp_path / "review"
     (review / "reports").mkdir(parents=True, mode=0o700)
     review.chmod(0o700)

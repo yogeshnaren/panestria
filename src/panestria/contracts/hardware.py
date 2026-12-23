@@ -19,6 +19,17 @@ class Accelerator(BaseModel):
     bandwidth_measured_gbs: float | None = None
 
 
+class HostCapacity(BaseModel):
+    """What admission needs to know about this machine now. It is never stored."""
+
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
+    logical_cores: int | None = Field(default=None, gt=0)
+    ram_available_gib: float | None = Field(default=None, ge=0)
+    disk_free_gib: float | None = Field(default=None, ge=0)
+    accelerators: tuple[Accelerator, ...] = ()
+    on_ac_power: bool | None = None
+
+
 class HardwareManifest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid", frozen=True)
     schema_version: Literal[1] = 1
