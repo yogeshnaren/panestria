@@ -1,0 +1,44 @@
+# usage: capture.py BENCH NAME... -> capture_candidate as shipped and in two faster versions, on repositories that snapshot.py has made
+"""capture_candidate as shipped, against two changes: only new objects are written, and one git mktree writes all trees.
+
+Tree IDs must match. The synthetic repositories come from snapshot.py; "many folders" puts every seventh file in a folder of its own.
+"""
+import hashlib, os, shutil, statistics as st, subprocess, sys, time
+from pathlib import Path
+from panestria.verification import candidate as cand, git_snapshot as g
+B = Path(sys.argv[1]); real = g.protected_git
+def run(change_trees):
+    def capture(repository, base, workspace):
+        known, spawned, trees = set(), [0], []
+        def git(repo, args, **kw):
+            if args[:2] == ("hash-object", "-w"):
+                raw = kw["input_data"]; oid = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+                if oid in known: return oid.encode()
+                out = real(repo, args, **kw); assert out.decode().strip() == oid; spawned[0] += 1; known.add(oid); return out
+            if change_trees and args == ("mktree", "-z"):
+                entries = [e for e in kw["input_data"].split(b"\0") if e]
+                def key(e): name = e.split(b"\t", 1)[1]; return name + (b"/" if e.startswith(b"040000") else b"")
+                body = b"".join(e.split(b" ", 1)[0].lstrip(b"0") + b" " + e.split(b"\t", 1)[1] + b"\0" + bytes.fromhex(e.split(b"\t")[0].split()[2].decode()) for e in sorted(entries, key=key))
+                oid = hashlib.sha1(b"tree %d\0" % len(body) + body).hexdigest(); trees.append((kw["input_data"], oid)); return oid.encode()
+            if change_trees and "commit-tree" in args:
+                out = real(repo, ("mktree", "-z", "--batch"), input_data=b"\0".join(t for t, _ in trees)).decode().split(); spawned[0] += 1; assert out == [o for _, o in trees], "git disagrees about a tree"
+            spawned[0] += 1; return real(repo, args, **kw)
+        for e in real(repository, ("ls-tree", "-r", "-z", base)).split(b"\0"):
+            if e: known.add(e.split(b"\t")[0].split()[2].decode())
+        spawned[0] += 1; cand.protected_git = git
+        try: return cand.capture_candidate(repository, base, workspace), spawned[0]
+        finally: cand.protected_git = real
+    return capture
+tree = lambda repo, c: subprocess.run(["git", "--git-dir", str(repo), "rev-parse", c + "^{tree}"], capture_output=True, text=True).stdout.strip()
+def timed(fn, n=3):
+    t = []
+    for _ in range(n): a = time.perf_counter(); r = fn(); t.append((time.perf_counter() - a) * 1000)
+    return st.median(t), r
+for name in sys.argv[2:]:
+    bare = (B / f"synthetic-{name}.git").resolve(); base = subprocess.run(["git", "--git-dir", str(bare), "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
+    ws = (B / "capture-ws").resolve(); shutil.rmtree(ws, ignore_errors=True); g.materialize(bare, base, base, ws)
+    files = sorted(p for p in ws.rglob("*") if p.is_file())
+    for p in files: p.chmod(0o600)
+    for i, p in enumerate(files[:3]): p.write_text(f"changed = {i}\n")
+    a, c1 = timed(lambda: cand.capture_candidate(bare, base, ws)); b, (c2, k2) = timed(lambda: run(False)(bare, base, ws)); c, (c3, k3) = timed(lambda: run(True)(bare, base, ws)); folders = len({p.parent for p in files})
+    print(f"{name:>12}: {len(files)} files in {folders} folders, 3 changed: shipped {a:6.0f} ms | only new objects {b:5.0f} ms ({k2} git processes) | and all trees in one process {c:5.0f} ms ({k3} git processes) | same tree {tree(bare, c1) == tree(bare, c2) == tree(bare, c3)}", flush=True)

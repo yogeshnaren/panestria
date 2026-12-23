@@ -41,8 +41,11 @@ class PlanLifecycle:
         plan = PlanStore()._read(uow, actor, plan_id)
         if plan.state != "ACCEPTED":
             raise KernelDenied("plan_not_accepted")
+        # Serialize goal changes, but let a stopping worker that holds a task
+        # row below append its final event: the event's foreign key takes a
+        # key-share lock on this goal. FOR UPDATE would deadlock with it.
         goal = uow.execute(
-            "SELECT id FROM panestria.goal WHERE id=%s AND owner_id=%s AND project_id=%s FOR UPDATE",
+            "SELECT id FROM panestria.goal WHERE id=%s AND owner_id=%s AND project_id=%s FOR NO KEY UPDATE",
             (plan.proposal.goal_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if goal is None:

@@ -1,0 +1,50 @@
+# usage: snapshot.py BENCH NAME... -> makes repositories and reads them in two ways. NAME is a number of files, such as 1900, or 1900-folders, or tracked
+"""Product snapshot/verify against one batched git process, on synthetic repositories. Checks the results are identical."""
+import hashlib, json, os, random, shutil, statistics as st, subprocess, sys, time
+from pathlib import Path
+from panestria.verification import git_snapshot as g
+B = Path(sys.argv[1]); random.seed(7)
+E = {**os.environ, "GIT_AUTHOR_NAME": "s", "GIT_AUTHOR_EMAIL": "s@example.invalid", "GIT_COMMITTER_NAME": "s", "GIT_COMMITTER_EMAIL": "s@example.invalid", "GIT_CONFIG_GLOBAL": "/dev/null"}
+def usable(f):
+    try: g._safe_path(f.encode())
+    except g.SnapshotRejected: return False
+    return not Path(f).is_symlink() and Path(f).stat().st_size < 200_000
+def repo(name):
+    work, bare = B / f"synthetic-{name}", B / f"synthetic-{name}.git"; shutil.rmtree(work, ignore_errors=True); shutil.rmtree(bare, ignore_errors=True); work.mkdir()
+    if name == "tracked":  # the first 1,900 files that this repository tracks, as they are
+        names = [f for f in subprocess.run(["git", "ls-files", "-z"], capture_output=True, text=True, check=True).stdout.split("\0") if f and usable(f)][:1900]
+        for f in names: (work / f).parent.mkdir(parents=True, exist_ok=True); shutil.copyfile(f, work / f)
+    for i in range(0 if name == "tracked" else int(name.split("-")[0])):
+        p = work / (f"pkg{i%20}/own{i}/mod{i}.py" if name.endswith("folders") and i % 7 == 0 else f"pkg{i%20}/mod{i}.py"); p.parent.mkdir(parents=True, exist_ok=True); p.write_text("\n".join(f"def f{i}_{k}(x): return x + {random.randrange(10**6)}" for k in range(random.randrange(20, 200))))
+    run = lambda *a: subprocess.run(["git", "-C", str(work), *a], check=True, env=E, capture_output=True, text=True).stdout.strip()
+    run("init", "-q"); run("add", "."); run("commit", "-qm", "base"); base = run("rev-parse", "HEAD"); min(p for p in work.rglob("*") if p.is_file() and ".git" not in p.parts).write_text("x = 1\n"); run("commit", "-qam", "change"); head = run("rev-parse", "HEAD")
+    subprocess.run(["git", "clone", "-q", "--bare", "--no-hardlinks", str(work), str(bare)], check=True, env=E); return bare, base, head
+def batched(repository, base, candidate, directory):
+    """The same code and checks as materialize. The first file read fetches all blobs with one cat-file --batch, after the path and size checks."""
+    real, cache, listed = g.protected_git, {}, []
+    def once(repo_, args, **kw):
+        if args[:2] != ("cat-file", "blob"):
+            out = real(repo_, args, **kw)
+            if args[0] == "ls-tree": listed.extend((f[2].decode(), int(f[3])) for f in (e.split(b"\t")[0].split() for e in out.split(b"\0") if e))
+            return out
+        if not cache:
+            sizes = dict(listed); raw = real(repo_, ("cat-file", "--batch"), limit=sum(sizes.values()) + 128 * len(sizes), input_data="".join(o + "\n" for o in sizes).encode()); at = 0
+            for oid, size in sizes.items():
+                head = b"%s blob %d\n" % (oid.encode(), size); assert raw.startswith(head, at), "missing, wrong kind or wrong size"; at += len(head); cache[oid] = raw[at:at + size]; at += size + 1
+            assert at == len(raw)
+        return cache[args[2]]
+    g.protected_git = once
+    try: return g.materialize(repository, base, candidate, directory)
+    finally: g.protected_git = real
+for n in sys.argv[2:]:
+    bare, base, head = repo(n); rows = {}
+    for label, fn in (("shipped", g.materialize), ("one batched git", batched)):
+        t = []
+        for i in range(3):
+            out = B / f"snap{i}"; shutil.rmtree(out, ignore_errors=True); a = time.perf_counter(); s = fn(bare, base, head, out); t.append(time.perf_counter() - a)
+            if i < 2: shutil.rmtree(out)
+        rows[label] = (st.median(t) * 1000, s)
+        if label == "shipped": a = time.perf_counter(); g.verify_snapshot(s); v = (time.perf_counter() - a) * 1000
+        shutil.rmtree(out)
+    a, b = rows["shipped"][1], rows["one batched git"][1]; same = (a.manifest_sha256, a.files, a.tree, a.changed_paths) == (b.manifest_sha256, b.files, b.tree, b.changed_paths)
+    print(f"{n:>12}: {len(a.files)} files, {sum(f[2] for f in a.files)/2**20:4.1f} MiB: shipped {rows['shipped'][0]:6.0f} ms | one batched git {rows['one batched git'][0]:5.0f} ms | identical result {same} | verify_snapshot {v:4.0f} ms", flush=True)

@@ -1,0 +1,21 @@
+# usage: nplus1.py -> database calls and process starts inside loops
+"""AST scan: database calls and process starts inside loops or comprehensions, by function."""
+import ast, sys
+from pathlib import Path
+SQL = {"execute", "fetchone", "fetchall", "executemany"}; hits = []
+class V(ast.NodeVisitor):
+    def __init__(self, path): self.path, self.fn, self.loop = path, [], 0
+    def visit_FunctionDef(self, n): self.fn.append(n.name); old, self.loop = self.loop, 0; self.generic_visit(n); self.loop = old; self.fn.pop()
+    visit_AsyncFunctionDef = visit_FunctionDef
+    def _loop(self, n): self.loop += 1; self.generic_visit(n); self.loop -= 1
+    visit_For = visit_While = visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _loop
+    def visit_Call(self, n):
+        name = n.func.attr if isinstance(n.func, ast.Attribute) else getattr(n.func, "id", "")
+        uow = any(isinstance(a, ast.Name) and a.id in {"uow", "c", "connection", "conn"} for a in n.args) or any(isinstance(a, ast.Call) and getattr(a.func, "id", "") == "UnitOfWork" for a in n.args)
+        if self.loop and (name == "execute" or uow or name in {"_docker", "protected_git", "git", "Popen", "fsync", "collect_cpu", "materialize", "verify_snapshot"}): hits.append((str(self.path).removeprefix("src/panestria/"), ".".join(self.fn), n.lineno, name))
+        self.generic_visit(n)
+for p in sorted(Path("src/panestria").rglob("*.py")): V(p).visit(ast.parse(p.read_text()))
+seen = {}
+for f, fn, line, name in hits: seen.setdefault((f, fn), []).append(f"{name}:{line}")
+for (f, fn), v in seen.items(): print(f"{f}  {fn}  " + " ".join(v[:7]))
+print(len(seen), "functions")

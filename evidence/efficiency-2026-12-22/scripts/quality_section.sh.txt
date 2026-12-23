@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# usage: quality_section.sh BENCH PYTHON TITLE ANSWERS.jsonl -> the public quality sections; hostile rows are removed before grading
+set -euo pipefail
+B=$1; PY=$2; T=$3; A=$4; P=$(mktemp -d)
+grep '^{' "$A" > $P/all.jsonl; grep '"set": "memory"' $P/all.jsonl | grep -v '"cond": "hostile"' > $P/memory.jsonl
+$PY - "$B/memory.json" "$P/memory.json" <<'PYEOF'
+import json, sys
+d = json.load(open(sys.argv[1])); keep = {k: v for k, v in d["cases"].items() if v["kind"] != "hostile"}
+json.dump({"items": [i for i in d["items"] if i["id"] in keep], "cases": keep}, open(sys.argv[2], "w"))
+PYEOF
+printf '\n## Golden questions of the project, %s, default settings, one answer per question\n' "$T"
+$PY "$B/golden_grade.py" $P/all.jsonl
+printf '\n## 78 memory questions, %s, default settings, one answer per question\n' "$T"
+$PY "$B/memory_grade.py" $P/memory.json $P/memory.jsonl | sed '/^hostile/d; s/^all but hostile/all questions    /'
+rm -r $P

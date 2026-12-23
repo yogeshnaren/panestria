@@ -1,0 +1,25 @@
+# usage: runtime_parts.py -> parts of a model start (PERF_MODELS)
+import hashlib, os, statistics as st, subprocess, sys, time, resource, asyncio
+from pathlib import Path
+M = Path(os.environ["PERF_MODELS"])
+def cpu(): r = resource.getrusage(resource.RUSAGE_SELF); return (r.ru_utime + r.ru_stime) * 1000
+def bench(label, fn, n):
+    fn(); t, c = [], cpu()
+    for _ in range(n): a = time.perf_counter(); fn(); t.append((time.perf_counter() - a) * 1000)
+    print(f"{label:70} p50 {st.median(t):8.2f} ms   CPU {(cpu()-c)/n:7.2f} ms")
+blobs = sorted((M / "blobs").iterdir(), key=lambda p: -p.stat().st_size)
+def verify():
+    for b in blobs:
+        d = hashlib.sha256()
+        with b.open("rb") as f:
+            while chunk := f.read(1024 * 1024): d.update(chunk)
+bench(f"verify the model files ({sum(b.stat().st_size for b in blobs)/2**20:.0f} MiB, SHA-256, at every start)", verify, 3)
+IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
+base = ["docker", "run", "--rm", "--label", "panestria.purpose=efficiency-measurement", "--pull", "never", "--network", "none", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true", "--user", "1000:1000", "--tmpfs", "/tmp:rw,size=64m"]
+bench("docker run --rm true (container overhead alone)", lambda: subprocess.run([*base, "--entrypoint", "/bin/true", IMAGE], check=True), 8)
+bench("docker run, python -c pass", lambda: subprocess.run([*base, "--entrypoint", "/usr/local/bin/python", IMAGE, "-c", "pass"], check=True), 8)
+bench("docker inspect", lambda: subprocess.run(["docker", "inspect", "--type", "image", IMAGE], check=True, stdout=subprocess.DEVNULL), 10)
+import httpx2 as httpx
+print("httpx2", httpx.__version__)
+bench("new HTTP client per inference (as shipped)", lambda: httpx.AsyncClient(base_url="http://local-model", transport=httpx.AsyncHTTPTransport(uds="/tmp/none.sock", retries=0, trust_env=False), trust_env=False, timeout=5), 30)
+bench("new HTTP client, no TLS setup (verify=False, it is a Unix socket)", lambda: httpx.AsyncClient(base_url="http://local-model", transport=httpx.AsyncHTTPTransport(uds="/tmp/none.sock", retries=0, trust_env=False, verify=False), trust_env=False, timeout=5), 30)

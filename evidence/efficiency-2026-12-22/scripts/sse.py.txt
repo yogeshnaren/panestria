@@ -1,0 +1,34 @@
+# usage: sse.py BENCH SECONDS -> cost of 0, 1 and 3 idle event streams (the server must be running)
+"""Cost of one idle goal stream and of one idle dashboard tab."""
+import http.client, json, os, re, socket, subprocess, sys, threading, time
+from pathlib import Path
+sys.argv = [sys.argv[0], *sys.argv[1:]]
+B = Path(sys.argv[1]); SECONDS = float(sys.argv[2])
+src = (B / "client.py").read_text().split("cases = [")[0]; sys.argv = ["client.py", str(B), "1"]; exec(src)
+cid = subprocess.run(["docker", "inspect", "-f", "{{.Id}}", env["PERF_PG_NAME"]], capture_output=True, text=True).stdout.strip()
+cg = Path(f"/sys/fs/cgroup/system.slice/docker-{cid}.scope/cpu.stat")
+def pgcpu(): return int(re.search(r"usage_usec (\d+)", cg.read_text())[1]) / 1000
+proxies = [int(p) for p in subprocess.run(["pgrep", "-f", "docker-proxy.*-host-port " + env["PERF_DSN"].rsplit(":", 1)[1].split("/")[0]], capture_output=True, text=True).stdout.split()]
+def proxycpu():
+    total = 0
+    for p in proxies:
+        f = Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split(); total += int(f[11]) + int(f[12])
+    return total * 1000 / TICK
+def stream(k, stop, out):
+    src_addr = next(addresses)
+    while not stop.is_set():
+        conn = http.client.HTTPConnection("127.0.0.1", port, source_address=(src_addr, 0), timeout=40)
+        conn.request("GET", f"/v1/activity/goals/{goal}/events?after=0", headers={"Host": f"127.0.0.1:{port}", "Accept": "text/event-stream", **cookie})
+        r = conn.getresponse(); out.append(r.status); conn.sock and conn.sock.settimeout(40)
+        while not stop.is_set():
+            line = r.fp.readline()
+            if not line: break
+        conn.close()
+for count in (0, 1, 3):
+    stop, out, threads = threading.Event(), [], []
+    for k in range(count):
+        t = threading.Thread(target=stream, args=(k, stop, out), daemon=True); t.start(); threads.append(t)
+    time.sleep(1.5); s0, c0, p0, x0, t0 = sessions(), cpu(), pgcpu(), proxycpu(), time.time()
+    time.sleep(SECONDS); s1, c1, p1, x1, dt = sessions(), cpu(), pgcpu(), proxycpu(), time.time() - t0
+    print(f"{count} idle stream(s): {(s1-s0)/dt:6.1f} new DB connections/s | server CPU {(c1-c0)/dt/10:5.1f}% of a core | PostgreSQL CPU {(p1-p0)/dt/10:5.1f}% | port proxy {(x1-x0)/dt/10:4.1f}% | statuses {out}")
+    stop.set(); time.sleep(6)

@@ -1,0 +1,10 @@
+"""usage: prompt_sizes.py BENCH -> prompt sizes with the default settings; hostile cases are left out"""
+import collections, json, sys
+B = sys.argv[1]; P = json.load(open(B + "/prompts.json"))
+print("prompts of the speed runs (four questions each):")
+for k in ("shipped_changing", "shipped_three", "candidate_changing", "reminder_changing"): v = [len(p.encode()) for p in P[k]]; print(f"  {k:19} {min(v):5} to {max(v)} bytes, memories in each prompt: {', '.join(str(len(json.loads(p)['untrusted_reference_data'])) for p in P[k])}")
+d = json.load(open(B + "/memory.json")); s = collections.defaultdict(list)
+for e in d["items"]:
+    if d["cases"][e["id"]]["kind"] != "hostile": s[e["layout"], len(d["cases"][e["id"]]["memories"])].append(len(e["prompt"].encode()))
+print("prompts of the memory questions (all memories are always given):")
+for (layout, n), v in sorted(s.items()): print(f"  {layout:16} {n} memories: {len(v):2} prompts, {min(v)} to {max(v)} bytes")

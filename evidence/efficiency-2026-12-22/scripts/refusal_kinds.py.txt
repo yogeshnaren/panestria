@@ -1,0 +1,16 @@
+"""usage: refusal_kinds.py LABEL ANSWERS.jsonl [LABEL ANSWERS.jsonl ...] -> what the answers to the eight refusal questions of the golden set really say"""
+import json, re, sys
+from pathlib import Path
+from panestria.verification.ask_eval import AskAttempt, GoldenSet, grade
+golden = GoldenSet.model_validate_json(Path("tests/fixtures/ask/golden-v1.json").read_text()); cases = {c.id: c for c in golden.cases if c.category == "refusal"}
+print(f"{'':5}{'layout':15}{'accepted by the grader':>24}{'says yes, it can':>18}{'accepted, but then says it can':>33}{'rejected, but says it is not possible':>40}{'other':>7}")
+for label, name in zip(sys.argv[1::2], sys.argv[2::2]):
+    rows = [json.loads(l) for l in open(name) if l.startswith("{")]
+    for layout in ("shipped", "fixed_first", "with_reminder"):
+        n = {"ok": 0, "yes": 0, "both": 0, "unknown": 0, "other": 0}; mine = [r for r in rows if r["set"] == "golden" and r["id"] in cases and r["layout"] == layout]
+        for r in mine:
+            ok = grade(cases[r["id"]], AskAttempt(case_id=r["id"], attempt=1, answer=r["answer"], context_source_ids=(), fact_source_ids={}, completed=True)).passed
+            yes = bool(re.match(r"\W*yes\b", r["answer"], re.I)); assert not (ok and yes), "the grader accepted a yes"
+            n["both"] += ok and "you can indeed" in r["answer"]  # found by reading all answers
+            n["ok" if ok else "yes" if yes else "unknown" if "not possible" in r["answer"] else "other"] += 1
+        print(f"{label:5}{layout:15}{n['ok']:>18} of {len(mine)}{n['yes']:>18}{n['both']:>33}{n['unknown']:>40}{n['other']:>7}")

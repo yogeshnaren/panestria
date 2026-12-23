@@ -1,0 +1,27 @@
+"""Add synthetic history to the seeded project. usage: scale.py BENCH goals asks memories"""
+import json, os, sys, psycopg
+from pathlib import Path
+B = Path(sys.argv[1]); goals, asks, mems = map(int, sys.argv[2:5])
+task = json.loads((B / "work/state.json").read_text())["task"]; o, p = task["owner"], task["project"]
+c = psycopg.connect(os.environ["PERF_DSN"], autocommit=True)
+c.execute("SET session_replication_role = replica")  # valid by construction; skips per-row FK checks while loading
+c.execute("SET statement_timeout = 0")
+def run(sql, *a): c.execute(sql, a)
+run("CREATE TEMP TABLE g AS SELECT gen_random_uuid() id, gen_random_uuid() contract, n, now() - (n * interval '8 hours') AS at FROM generate_series(1,%s) n", goals)
+run("INSERT INTO panestria.goal(id,owner_id,project_id,intent,status,created_at) SELECT id,%s,%s,'synthetic build of a small change number '||n, CASE WHEN n<=3 THEN 'ACTIVE' WHEN n%%9=0 THEN 'FAILED' ELSE 'COMPLETED' END, at FROM g", o, p)
+run("INSERT INTO panestria.goal_contract(id,goal_id,version,body,sha256) SELECT contract,id,1,jsonb_build_object('autonomy_profile_ref','test-policy-v1','budget',jsonb_build_object('max_attempts_per_task',3)),repeat('ab',32) FROM g")
+run("CREATE TEMP TABLE t AS SELECT gen_random_uuid() id, gen_random_uuid() attempt, g.id goal, g.contract, k, g.n, g.at FROM g, generate_series(1,5) k")
+run("INSERT INTO panestria.task(id,goal_id,contract_id,name,state,created_at,lease_epoch) SELECT id,goal,contract,CASE WHEN k=1 THEN 'Owner PUBLIC native Build' ELSE 'node '||k END, CASE WHEN n<=3 AND k=2 THEN 'RUNNING' WHEN n%%9=0 AND k=5 THEN 'FAILED' ELSE 'COMPLETED' END, at, 1 FROM t")
+run("INSERT INTO panestria.task_attempt(id,task_id,attempt_number,lease_epoch,status,adapter,started_at) SELECT attempt,id,1,1,'SUCCEEDED','native',at FROM t")
+run("INSERT INTO panestria.task_event(id,goal_id,task_id,kind,actor,payload,occurred_at,trace_id) SELECT gen_random_uuid(),goal,id,(ARRAY['task.transition','build.tool.dispatched','build.tool.returned','build.check.finished','native.heartbeat'])[1+e%%5],%s,jsonb_build_object('attempt_id',attempt,'epoch',1,'digest',md5(e::text||id::text)||md5(id::text),'from','RUNNING','to','VERIFYING','step',e),at,md5(id::text) FROM t, generate_series(1,20) e ORDER BY at", o)
+run("CREATE TEMP TABLE a AS SELECT gen_random_uuid() id, gen_random_uuid() pack, now() - (n * interval '100 minutes') AS at, n FROM generate_series(1,%s) n", asks)
+run("INSERT INTO panestria.context_pack(id,owner_id,project_id,request_id,sha256,privacy_label,metadata,created_at) SELECT pack,%s,%s,id,repeat('cd',32),'RESTRICTED','{\"items\":[],\"schema_version\":1}',at FROM a", o, p)
+run("INSERT INTO panestria.ask_request(id,owner_id,project_id,request_sha256,context_pack_id,model_ref,policy_ref,trace_id,state,deadline_at,response_sha256,created_at,metadata) SELECT id,%s,%s,repeat('ef',32),pack,'qwen2.5:1.5b-instruct','project-policy:1:'||repeat('a',64),md5(id::text),'COMPLETED',at+interval '1 minute',repeat('12',32),at,'{\"usage\":{\"input_tokens\":120,\"output_tokens\":80}}' FROM a", o, p)
+run("CREATE TEMP TABLE m AS SELECT gen_random_uuid() id, gen_random_uuid() rev, gen_random_uuid() src, n FROM generate_series(1,%s) n", mems)
+body = "'Decision '||n||': the '||(ARRAY['build','release','review','deploy','storage','policy','sandbox'])[1+n%%7]||' path uses '||(ARRAY['postgres','docker','python','rust','react','ollama'])[1+n%%6]||' because we measured option '||(n%%97)||' and wrote it down on day '||(n%%365)"
+run(f"INSERT INTO panestria.memory_source(id,owner_id,project_id,source_uri,body,sha256,privacy_label,consented_by) SELECT src,%s,%s,'note:'||n,{body},repeat('aa',32),'PRIVATE',%s FROM m", o, p, o)
+run("INSERT INTO panestria.memory_item(id,owner_id,project_id,kind) SELECT id,%s,%s,'fact' FROM m", o, p)
+run(f"INSERT INTO panestria.memory_revision(id,item_id,owner_id,project_id,version,source_id,body,sha256,search_document) SELECT rev,id,%s,%s,1,src,{body},repeat('aa',32),to_tsvector('english',{body}) FROM m", o, p)
+c.execute("VACUUM ANALYZE")
+for row in c.execute("SELECT relname, n_live_tup, pg_size_pretty(pg_relation_size(relid)), pg_size_pretty(pg_indexes_size(relid)), pg_size_pretty(pg_total_relation_size(relid)) FROM pg_stat_user_tables ORDER BY pg_total_relation_size(relid) DESC LIMIT 9"): print("  %-18s rows %7s  heap %9s  indexes %9s  total %9s" % row)
+print("database", c.execute("SELECT pg_size_pretty(pg_database_size(current_database()))").fetchone()[0])

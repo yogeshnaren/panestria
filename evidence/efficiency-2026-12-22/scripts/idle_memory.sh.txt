@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# usage: idle_memory.sh REPO BENCH WORK -> memory of the idle server and its readiness helper (PSS: shared pages are split), then of the server alone
+REPO=$1; B=$2; W=$3; . "$B/env"; bash "$B/run_server.sh" "$REPO" "$B" "$W" build; PID=$(cat "$B/server.pid"); PORT=$(python3 -c "import json;print(json.load(open('$W/local.json'))['bind_port'])")
+for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:$PORT/healthz && break; sleep 0.5; done; sleep 5
+pss() { awk '/^Pss:/{printf "%.1f", $2/1024}' /proc/$1/smaps_rollup; }
+KID=$(pgrep -P $PID); echo "server $(pss $PID) MB + helper $(pss $KID) MB (processes started by the server: $(echo $KID | wc -w))"
+kill $KID; sleep 1; echo "server alone, after its helper ended: $(pss $PID) MB"; kill $PID; while kill -0 $PID 2>/dev/null; do sleep 0.1; done

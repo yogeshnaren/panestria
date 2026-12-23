@@ -1,0 +1,13 @@
+# usage: growth.py BENCH ASKS -> disk and log growth per Ask (the server must be running)
+import sys
+from pathlib import Path
+B = Path(sys.argv[1]); COUNT = int(sys.argv[2]); src = (B / "client.py").read_text().split("cases = [")[0]; sys.argv = ["client.py", str(B), "1"]; exec(src); N = COUNT
+def sizes(): return dict(db.execute("SELECT relname, pg_total_relation_size(relid) FROM pg_stat_user_tables").fetchall())
+def wal(): return int(db.execute("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), '0/0')").fetchone()[0])
+db.execute("VACUUM FULL"); db.execute("CHECKPOINT"); a, w = sizes(), wal(); t0 = time.time()
+for _ in range(N): st, data, _ = c.request("POST", "/v1/ask", ask_body(), bearer); assert st == 200, data
+b, w1 = sizes(), wal(); print(f"{N} Asks in {time.time()-t0:.0f}s: total {(sum(b.values())-sum(a.values()))/N/1024:.1f} KB per Ask on disk, WAL {(w1-w)/N/1024:.1f} KB per Ask")
+for k in sorted(b, key=lambda k: a.get(k, 0) - b[k])[:7]: print(f"   {k:28} {(b[k]-a.get(k,0))/N/1024:7.2f} KB per Ask")
+db.execute("VACUUM FULL"); d = sizes(); print(f"after VACUUM FULL {(sum(d.values())-sum(a.values()))/N/1024:.1f} KB per Ask")
+print(db.execute("SELECT kind, count(*), avg(pg_column_size(body))::int, avg(length(body::text))::int FROM panestria.learning_record GROUP BY 1 ORDER BY 2 DESC").fetchall())
+print(db.execute("SELECT avg(pg_column_size(metadata))::int, avg(length(metadata::text))::int FROM panestria.context_pack").fetchall())
