@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import stat
+import tempfile
 from functools import partial
 from pathlib import Path
 
@@ -17,6 +18,12 @@ from panestria.verification.git_snapshot import SnapshotRejected, _safe_path, pr
 
 def _walk_error(_error: OSError) -> None:
     raise SnapshotRejected("candidate_capture_unavailable")
+
+
+def _object_names(output: bytes, expected: int) -> list[str] | None:
+    names = output.decode("ascii", "replace").splitlines()
+    valid = len(names) == expected and all(re.fullmatch(r"[0-9a-f]{40}", name) for name in names)
+    return names if valid else None
 
 
 def capture_candidate(repository: Path, base: str, workspace: Path, *, deadline: float | None = None) -> str:
@@ -73,31 +80,49 @@ def capture_candidate(repository: Path, base: str, workspace: Path, *, deadline:
                     os.close(fd)
     except (OSError, UnicodeError):
         raise SnapshotRejected("candidate_capture_unavailable") from None
+    files.sort()
+    try:
+        # Git reads private copies, because the workspace may still change. It names and stores
+        # all of them in one process, and leaves out what the repository already has.
+        with tempfile.TemporaryDirectory(prefix="panestria-candidate-") as copies:
+            for number, (_, raw, _) in enumerate(files):
+                Path(copies, str(number)).write_bytes(raw)
+            paths = "".join(f"{copies}/{number}\n" for number in range(len(files))).encode()
+            stored = git(("hash-object", "-w", "--no-filters", "--stdin-paths"), input_data=paths)
+    except OSError:
+        raise SnapshotRejected("candidate_capture_unavailable") from None
+    blobs = _object_names(stored, len(files))
+    if blobs is None:
+        raise SnapshotRejected("invalid_candidate_object")
     trees: dict[str, list[tuple[str, str, str, str]]] = {"": []}
-    for path, raw, mode in sorted(files):
+    for (path, _, mode), oid in zip(files, blobs, strict=True):
         file_path = Path(path)
         parent = "" if file_path.parent.as_posix() == "." else file_path.parent.as_posix()
-        oid = git(("hash-object", "-w", "--no-filters", "--stdin"), input_data=raw).decode().strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", oid):
-            raise SnapshotRejected("invalid_candidate_object")
         trees.setdefault(parent, []).append((mode, "blob", oid, file_path.name))
         while parent:
             trees.setdefault(parent, [])
             parent = "" if Path(parent).parent.as_posix() == "." else Path(parent).parent.as_posix()
-    # Deepest directories first, then their parent entries. Git mktree validates
-    # object kinds/modes; no index, checkout, hooks, filters or host shell exists.
+    # Deepest directories first, then their parent entries, with one process per level. Git mktree
+    # validates object kinds/modes; no index, checkout, hooks, filters or host shell exists.
+    levels: dict[int, list[str]] = {}
+    for directory in sorted(trees):
+        levels.setdefault(len(Path(directory).parts), []).append(directory)
     tree = ""
-    for directory in sorted(trees, key=lambda value: (-len(Path(value).parts), value)):
+    for _, level in sorted(levels.items(), reverse=True):
+        # An empty entry ends each directory.
         listing = b"".join(
-            f"{mode} {kind} {oid}\t{name}".encode() + b"\0" for mode, kind, oid, name in trees[directory]
+            b"".join(f"{mode} {kind} {oid}\t{name}".encode() + b"\0" for mode, kind, oid, name in trees[directory])
+            + b"\0"
+            for directory in level
         )
-        tree = git(("mktree", "-z"), input_data=listing).decode().strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", tree):
+        made = _object_names(git(("mktree", "-z", "--batch"), input_data=listing), len(level))
+        if made is None:
             raise SnapshotRejected("invalid_candidate_tree")
-        if directory:
-            directory_path = Path(directory)
-            parent = "" if directory_path.parent.as_posix() == "." else directory_path.parent.as_posix()
-            trees.setdefault(parent, []).append(("040000", "tree", tree, directory_path.name))
+        for directory, tree in zip(level, made, strict=True):
+            if directory:
+                directory_path = Path(directory)
+                parent = "" if directory_path.parent.as_posix() == "." else directory_path.parent.as_posix()
+                trees[parent].append(("040000", "tree", tree, directory_path.name))
     candidate = (
         git(
             (
