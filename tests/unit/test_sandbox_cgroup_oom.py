@@ -215,3 +215,15 @@ def test_a_watch_that_cannot_start_leaves_nothing_running(tmp_path, monkeypatch,
     with pytest.raises(RuntimeError, match="can't start new thread"):
         run(tmp_path, monkeypatch, SLEEP, workspace=tmp_path)
     assert "panestria-workspace-watch" not in {thread.name for thread in threading.enumerate()}
+
+
+def test_a_failure_after_the_watches_started_leaves_nothing_running(tmp_path, monkeypatch, cgroup):
+    def refuse(descriptor, blocking):
+        raise OSError("no blocking mode")
+
+    cgroup(0)
+    monkeypatch.setattr(runner.os, "set_blocking", refuse)
+    with pytest.raises(OSError, match="no blocking mode"):
+        run(tmp_path, monkeypatch, SLEEP, workspace=tmp_path)
+    left = {thread.name for thread in threading.enumerate()}
+    assert not left & {"panestria-workspace-watch", "panestria-oom-watch"} and open_counts() == []
