@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# every measurement that needs a quiet machine, one after the other. usage: final_quiet.sh REPO BENCH MODELS
+REPO=$1; B=$2; M=$3; O=$B; PY=$REPO/.venv/bin/python; . "$B/env"; cd "$REPO"; W=$B/work
+load() { echo "load $(cut -d' ' -f1-3 /proc/loadavg)"; }
+s() { printf '\n## %s\n' "$1"; load; }
+s "Hardware check before each Ask"; for i in 1 2; do $PY $B/headroom.py; done
+s "Ask overhead with an instant model"; bash $B/ask_overhead.sh "$REPO" $B $W 2
+s "Time that PostgreSQL itself spends on one Ask"; PERF_NODELAY=1 bash $B/run_server.sh "$REPO" $B $W build; PID=$(cat $B/server.pid); PORT=$(python3 -c "import json;print(json.load(open('$W/local.json'))['bind_port'])"); for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:$PORT/healthz && break; sleep 0.5; done; $PY $O/ask_db_time.py $B; kill $PID; while kill -0 $PID 2>/dev/null; do sleep 0.1; done
+s "Idle memory"; for i in 1 2; do bash $O/idle_memory.sh "$REPO" $B $W; done
+s "Small costs"; $PY $O/small_costs.py "$PERF_DSN" "$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' $PERF_PG_NAME)"
+s "Command start-up, shipped and with only the command that is used"; for i in 1 2; do $PY $O/lazy_time.py $B; done
+s "One sandbox command, product runner and Engine API"; for i in 1 2; do $PY $B/docker_api.py $B; done
+s "First answer after the model was unloaded"; bash $O/cold_run.sh $B 2 2 0 shipped_three 6 | grep -v 'serve ready'; bash $O/cold_run.sh $B 6 6 0 candidate_changing,reminder_changing 6 | grep -v 'serve ready'
+s "Describing the pinned model in a new process"; for m in cold warm warm; do $PY $O/engine_files.py "$M" $m; done
+s "Seconds until a new database is healthy"; bash $O/health_start.sh
+echo; echo "finished $(date +%T)"

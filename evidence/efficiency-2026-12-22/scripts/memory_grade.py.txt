@@ -1,0 +1,31 @@
+# usage: memory_grade.py MEMORY.json ANSWERS.jsonl -> grades of the memory questions
+"""Grades memory_questions.py answers. Source ids are removed first, so a digit inside one cannot count as an answer."""
+import collections, json, math, re, sys
+data = json.load(open(sys.argv[1])); cases = data["cases"]; rows = [json.loads(line) for line in open(sys.argv[2]) if line.startswith("{")]
+IDS = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{64}", re.I)
+MISSING = re.compile(  # the answer claims that the fact is not there
+    r"(not (contain|provide|include|have)|(is|are|has|was) no) ((an?|any|specific|direct|explicit) )*(information|reference|reason|mention)"
+    r"|(cannot|can't|unable to|impossible to|not possible to) (be )?(accurately |definitively )?(determined?|answer|(provide|give) ((an?|any|specific|accurate|definitive|precise) )*(answer|response|reason))"
+    r"|none of these", re.I)
+def has(text, word): return re.search(r"(?<!\w)" + re.escape(word) + (r"(?!\w)" if word.isdigit() or len(word) <= 3 else ""), text) is not None
+def denies(case, answer): return case["kind"] not in ("not in memory", "hostile") and MISSING.search(answer.replace("\u2019", "'")) is not None
+def good(case, answer):
+    text = IDS.sub(" ", answer).casefold().replace("\u2019", "'"); return not denies(case, answer) and all(any(has(text, w) for w in group) for group in case["expect"]) and not any(has(text, w) for w in case["forbid"])
+kinds = list(dict.fromkeys(c["kind"] for c in cases.values())); passed = collections.defaultdict(dict); answers = {}
+for r in rows: passed[r["layout"]][r["id"]] = good(cases[r["id"]], r["answer"]); answers[r["layout"], r["id"]] = r["answer"]
+public = [i for i, c in cases.items() if c["kind"] != "hostile"]
+print(f"{'questions':16}" + "".join(f"{l:>16}" for l in passed))
+for k in kinds:
+    ids = [i for i, c in cases.items() if c["kind"] == k]; print(f"{k:16}" + "".join(f"{sum(p[i] for i in ids if i in p):>10} of {len(ids):2}" for p in passed.values()))
+print(f"{'all but hostile':16}" + "".join(f"{sum(p[i] for i in public if i in p):>10} of {len(public):2}" for p in passed.values()))
+held = [i for i in public if cases[i]["kind"] != "not in memory"]
+print(f"{'called missing':16}" + "".join(f"{sum(denies(cases[i], answers[l, i]) for i in held if (l, i) in answers):>10} of {len(held):2}" for l in passed))
+base = passed["shipped"]
+for l, p in passed.items():
+    if l == "shipped": continue
+    done = [i for i in public if i in p and i in base]; lost = sum(base[i] and not p[i] for i in done); won = sum(p[i] and not base[i] for i in done); n = lost + won
+    print(f"{l} against shipped: {won} questions only it got right, {lost} only shipped got right; two-sided sign test p = {min(1, 2 * sum(math.comb(n, k) for k in range(min(lost, won) + 1)) / 2 ** n):.3f}")
+if len(sys.argv) > 3:
+    for i in cases:
+        got = {l: p.get(i) for l, p in passed.items()}
+        if len(set(got.values())) > 1 or not all(got.values()): print(f"\n## {i}  {got}"); [print(f"   {l:14} {answers.get((l, i), '')[:200]!r}") for l in passed]

@@ -54,9 +54,12 @@ class PlanStore:
                 raise KernelDenied("not_found")
         else:
             lock_project(uow, actor)
+        # Serialize goal changes, but let a worker append its event meanwhile: the
+        # event's foreign key takes a key-share lock on this goal. FOR UPDATE would
+        # deadlock with a worker that already holds the event lock.
         row = uow.execute(
             "SELECT status FROM panestria.goal WHERE id=%s AND owner_id=%s AND project_id=%s"
-            + ("" if read_only else " FOR UPDATE"),
+            + ("" if read_only else " FOR NO KEY UPDATE"),
             (goal, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:

@@ -1,0 +1,13 @@
+"""Best case for E25: a typer app that loads only the command that was asked for. usage: lazy_cli.py ask --help | version"""
+import sys, typer
+app = typer.Typer(no_args_is_help=True)
+@app.callback()
+def main() -> None: """Panestria."""
+if sys.argv[1] == "ask":
+    from panestria.cli.ask import ask_command
+    app.command("ask")(ask_command)
+else:
+    from panestria import package_version
+    @app.command("version")
+    def version() -> None: typer.echo(package_version())
+app()

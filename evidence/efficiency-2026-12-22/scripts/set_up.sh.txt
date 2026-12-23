@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# usage: set_up.sh REPO BENCH -> what the server scripts need: a throwaway database with all tables, and the address of the built dashboard. Writes BENCH/env
+set -euo pipefail
+REPO=$(realpath "$1"); B=$(realpath "$2"); A=${PERF_ASSETS:-$REPO/apps/mission-control/dist}
+[ -f "$A/index.html" ] || { echo "Build the dashboard first (cd apps/mission-control && npm ci && npm run build), or set PERF_ASSETS to a folder that holds it."; exit 1; }
+bash "$B/pg_up.sh" "$B"; echo "PERF_ASSETS=$A" >> "$B/env"; . "$B/env"; cd "$REPO"
+PANESTRIA_DATABASE_URL=$PERF_DSN .venv/bin/panestria db upgrade
+docker exec "$PERF_PG_NAME" psql -q -U panestria_synthetic -d panestria_synthetic -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
+echo "Ready. The database container is $PERF_PG_NAME. Remove it afterwards: docker rm -fv $PERF_PG_NAME"

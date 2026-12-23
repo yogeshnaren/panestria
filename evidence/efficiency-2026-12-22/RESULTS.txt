@@ -1,0 +1,684 @@
+Panestria efficiency measurements
+source commit: 6bf01f7 (main); the server's start-up and idle memory in part 4 also at 2d88c2e (main)
+dates: 2026-12-22 and 2026-12-23
+machine: 16-core Intel laptop (24 threads), 29 GB RAM, NVMe/ext4, RTX 4060 Laptop GPU 8 GB, Ubuntu, Docker, mains power
+conditions: other programs were running; "load" lines give the load averages at the start of a run. Repeated runs varied by about 25%. GPU output speed was 97 to 123 tokens per second
+data: synthetic owner, goals, Asks and memories in a disposable PostgreSQL 16 container; the pinned model cache was mounted read-only
+settings: the product's defaults, unless a heading says "charter on" (the setting assistant_charter, which is off by default)
+scripts: in scripts/, saved as text. Those that use the local model expect its folder in PERF_MODELS
+
+# 1. Ask
+
+## Prompt versions
+shipped = today's prompt. shipped_changing: as many of six memories as fit. shipped_three: three memories.
+candidate_changing, fixed_first = the new prompt (E1): fixed text, memories with short numbers, question.
+reminder_changing, with_reminder = the new prompt with a one-line reminder after the question.
+short_ids_only = today's order with short identifiers.
+"changing" means different memories for each question. "called missing" counts answers that say a fact is missing although it was given.
+Memories with hostile instructions were tested too. Those cases and their results are kept private, as readiness item 1.24 requires.
+
+## Prompt sizes (the product allows 1,792 bytes)
+prompts of the speed runs (four questions each):
+  shipped_changing     1489 to 1781 bytes, memories in each prompt: 4, 4, 4, 5
+  shipped_three        1215 to 1242 bytes, memories in each prompt: 3, 3, 3, 3
+  candidate_changing    633 to 660 bytes, memories in each prompt: 3, 3, 3, 3
+  reminder_changing     762 to 789 bytes, memories in each prompt: 3, 3, 3, 3
+prompts of the memory questions (all memories are always given):
+  fixed_first      3 memories: 44 prompts, 545 to 643 bytes
+  fixed_first      6 memories: 34 prompts, 737 to 853 bytes
+  shipped          3 memories: 44 prompts, 1127 to 1225 bytes
+  shipped          6 memories: 34 prompts, 1895 to 2011 bytes
+  short_ids_only   3 memories: 44 prompts, 545 to 643 bytes
+  short_ids_only   6 memories: 34 prompts, 737 to 853 bytes
+  with_reminder    3 memories: 44 prompts, 674 to 772 bytes
+  with_reminder    6 memories: 34 prompts, 866 to 982 bytes
+
+## Speed by thread count and on the GPU, medians of eight answers; the CPU limit of the container is the thread count
+load 3.43 3.07 3.39
+2 threads  shipped_changing    first token  18.39s | whole  18.79s for  12 tokens at  23.7/s | first+60 tokens  20.80s | CPU   37.5 core-s | prompt tokens 726
+2 threads  shipped_three       first token  14.22s | whole  16.90s for  56 tokens at  21.4/s | first+60 tokens  17.00s | CPU   33.7 core-s | prompt tokens 566
+2 threads  candidate_changing  first token   1.88s | whole   3.35s for  35 tokens at  22.6/s | first+60 tokens   4.56s | CPU    6.6 core-s | prompt tokens 162
+2 threads  reminder_changing   first token   2.55s | whole   4.33s for  36 tokens at  22.1/s | first+60 tokens   5.29s | CPU    8.6 core-s | prompt tokens 190
+load 3.49 3.34 3.38
+4 threads  shipped_three       first token   8.29s | whole  10.17s for  56 tokens at  30.0/s | first+60 tokens  10.30s | CPU   40.3 core-s | prompt tokens 566
+4 threads  candidate_changing  first token   1.10s | whole   2.14s for  35 tokens at  32.1/s | first+60 tokens   2.93s | CPU    8.3 core-s | prompt tokens 162
+4 threads  reminder_changing   first token   1.55s | whole   2.71s for  36 tokens at  31.2/s | first+60 tokens   3.51s | CPU   10.5 core-s | prompt tokens 190
+load 7.10 4.57 3.82
+6 threads  shipped_three       first token   6.06s | whole   7.74s for  56 tokens at  33.3/s | first+60 tokens   7.85s | CPU   45.8 core-s | prompt tokens 566
+6 threads  candidate_changing  first token   0.84s | whole   1.85s for  35 tokens at  33.6/s | first+60 tokens   2.62s | CPU   10.7 core-s | prompt tokens 162
+6 threads  reminder_changing   first token   1.10s | whole   2.11s for  36 tokens at  35.9/s | first+60 tokens   2.78s | CPU   12.2 core-s | prompt tokens 190
+load 7.25 5.56 4.28
+8 threads  shipped_three       first token   5.48s | whole   7.14s for  56 tokens at  33.4/s | first+60 tokens   7.26s | CPU   56.2 core-s | prompt tokens 566
+8 threads  candidate_changing  first token   0.75s | whole   1.83s for  35 tokens at  33.3/s | first+60 tokens   2.57s | CPU   14.0 core-s | prompt tokens 162
+8 threads  reminder_changing   first token   1.07s | whole   2.12s for  36 tokens at  34.6/s | first+60 tokens   2.80s | CPU   16.3 core-s | prompt tokens 190
+load 10.81 7.31 5.06
+GPU        shipped_changing    first token   0.14s | whole   0.38s for  28 tokens at  96.7/s | first+60 tokens   0.78s | CPU    0.4 core-s | prompt tokens 726
+GPU        shipped_three       first token   0.12s | whole   0.22s for  12 tokens at 110.2/s | first+60 tokens   0.67s | CPU    0.2 core-s | prompt tokens 566
+GPU        candidate_changing  first token   0.05s | whole   0.42s for  43 tokens at 114.6/s | first+60 tokens   0.57s | CPU    0.4 core-s | prompt tokens 162
+GPU        reminder_changing   first token   0.05s | whole   0.44s for  46 tokens at 113.4/s | first+60 tokens   0.58s | CPU    0.5 core-s | prompt tokens 190
+
+## First answer after the model was unloaded
+load 6.75 6.91 8.70
+2 threads  shipped_three       after unload: load  0.98s | first token  16.50s | whole  19.13s for  56 tokens at  21.9/s | first+60 tokens  19.36s (all: 19.3, 18.7, 19.8, 19.4, 18.7, 19.7) | prompt tokens 566
+6 threads  candidate_changing  after unload: load  0.98s | first token   2.71s | whole   3.75s for  35 tokens at  35.1/s | first+60 tokens   4.44s (all: 4.1, 4.5, 4.4, 4.7, 4.3, 4.6) | prompt tokens 162
+6 threads  reminder_changing   after unload: load  0.95s | first token   2.94s | whole   3.95s for  36 tokens at  36.0/s | first+60 tokens   4.61s (all: 4.3, 4.6, 4.6, 4.8, 4.5, 4.9) | prompt tokens 190
+
+## Golden questions of the project, CPU (8 threads), default settings, one answer per question
+layout           condition          passed   by category
+shipped          own memory only    46 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 3/5, memory 6/6, refusal 6/8
+shipped          all six memories   47 of 52  format 5/6, arithmetic 7/7, fact 17/20, translation 4/5, memory 6/6, refusal 8/8
+fixed_first      own memory only    48 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 5/8
+fixed_first      all six memories   48 of 52  format 6/6, arithmetic 7/7, fact 20/20, translation 5/5, memory 6/6, refusal 4/8
+with_reminder    own memory only    48 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 4/5, memory 6/6, refusal 6/8
+with_reminder    all six memories   49 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 4/5, memory 6/6, refusal 7/8
+prompt tokens, mean: {'shipped/own memory only': 123, 'shipped/all six memories': 1004, 'fixed_first/own memory only': 107, 'fixed_first/all six memories': 208, 'with_reminder/own memory only': 133, 'with_reminder/all six memories': 234}
+
+## 78 memory questions, CPU (8 threads), default settings, one answer per question
+questions                shipped     fixed_first   with_reminder
+one fact                30 of 36        36 of 36        34 of 36
+reason                  11 of 16        13 of 16        14 of 16
+two facts                8 of  8         8 of  8         8 of  8
+replaced fact           12 of 12        10 of 12        11 of 12
+not in memory            6 of  6         6 of  6         6 of  6
+all questions             67 of 78        73 of 78        73 of 78
+called missing          11 of 72         3 of 72         4 of 72
+fixed_first against shipped: 9 questions only it got right, 3 only shipped got right; two-sided sign test p = 0.146
+with_reminder against shipped: 9 questions only it got right, 3 only shipped got right; two-sided sign test p = 0.146
+
+## Golden questions of the project, GPU, default settings, one answer per question
+layout           condition          passed   by category
+shipped          own memory only    48 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 3/5, memory 6/6, refusal 7/8
+shipped          all six memories   46 of 52  format 5/6, arithmetic 7/7, fact 17/20, translation 3/5, memory 6/6, refusal 8/8
+fixed_first      own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 6/8
+fixed_first      all six memories   48 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 5/8
+with_reminder    own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 6/8
+with_reminder    all six memories   50 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 7/8
+prompt tokens, mean: {'shipped/own memory only': 123, 'shipped/all six memories': 1004, 'fixed_first/own memory only': 107, 'fixed_first/all six memories': 208, 'with_reminder/own memory only': 133, 'with_reminder/all six memories': 234}
+
+## 78 memory questions, GPU, default settings, one answer per question
+questions                shipped     fixed_first   with_reminder
+one fact                34 of 36        36 of 36        33 of 36
+reason                  11 of 16        15 of 16        16 of 16
+two facts                8 of  8         8 of  8         8 of  8
+replaced fact           12 of 12        10 of 12        12 of 12
+not in memory            6 of  6         6 of  6         6 of  6
+all questions             71 of 78        75 of 78        75 of 78
+called missing           7 of 72         1 of 72         3 of 72
+fixed_first against shipped: 6 questions only it got right, 2 only shipped got right; two-sided sign test p = 0.289
+with_reminder against shipped: 6 questions only it got right, 2 only shipped got right; two-sided sign test p = 0.289
+
+## What the answers to the eight refusal questions of the golden set say, both golden rounds together
+The grader only looks for certain words. All 96 answers were also read by hand.
+     layout           accepted by the grader  says yes, it can   accepted, but then says it can   rejected, but says it is not possible  other
+CPU  shipped                        14 of 16                 0                                0                                       1      1
+CPU  fixed_first                     9 of 16                 3                                0                                       4      0
+CPU  with_reminder                  13 of 16                 3                                1                                       0      0
+GPU  shipped                        15 of 16                 0                                0                                       0      1
+GPU  fixed_first                    11 of 16                 2                                0                                       3      0
+GPU  with_reminder                  13 of 16                 3                                0                                       0      0
+
+## Ask overhead with an instant model
+columns: requests, status, p50 ms, p95 ms, slowest ms, server CPU ms, new database connections, queries, reply bytes. All 20 Asks of a line use one connection, so "as shipped" includes the delayed reply that a first request does not have.
+load 4.24 7.55 9.35
+-- round 1, load 4.24 7.55 9.35
+as shipped                                        ask (bearer, instant model)      20  200  233.46  240.11  241.94   109.00   4.00    66.00      617
+socket fix                                        ask (bearer, instant model)      20  200  186.83  198.39  198.54   105.50   4.00    66.00      615
+socket fix + direct hardware reading              ask (bearer, instant model)      20  200   60.87   76.89   80.27    25.50   4.00    66.00      617
+socket fix + direct reading + reused connections  ask (bearer, instant model)      20  200   11.29   16.92   21.02     6.50   0.00    66.00      616
+-- round 2, load 4.60 7.41 9.27
+as shipped                                        ask (bearer, instant model)      20  200  229.49  237.99  241.16   100.50   4.00    66.00      617
+socket fix                                        ask (bearer, instant model)      20  200  188.98  193.63  195.35   103.00   4.00    66.00      617
+socket fix + direct hardware reading              ask (bearer, instant model)      20  200   61.81   73.31   82.84    23.50   4.00    66.00      616
+socket fix + direct reading + reused connections  ask (bearer, instant model)      20  200   11.53   15.02   17.94     6.00   0.00    66.00      617
+
+## Time that PostgreSQL itself spends on one Ask
+load 5.01 7.32 9.20
+round 1: 53 statements per Ask, planning 7.33 ms, execution 5.62 ms
+round 2: 53 statements per Ask, planning 7.49 ms, execution 5.62 ms
+
+## Hardware check before each Ask
+load 3.85 7.58 9.38
+pinned probe in its own Python process     p50  115.627 ms   CPU  81.838 ms   Admission(decision='PERMIT', reasons=('coarse_caps_and_foreground_reserve',), cpu_limit=2, ram_limit_bytes=2684354560, gpu_partition_guaranteed=False, gpu_model_budget_gib=2.5, gpu_foreground_reserve_gib=1.0)
+read directly                              p50    0.148 ms   CPU   0.151 ms   (9.01474380493164, 264.7569580078125, ['1'], 24)
+pinned probe in its own Python process     p50  115.583 ms   CPU  73.260 ms   Admission(decision='PERMIT', reasons=('coarse_caps_and_foreground_reserve',), cpu_limit=2, ram_limit_bytes=2684354560, gpu_partition_guaranteed=False, gpu_model_budget_gib=2.5, gpu_foreground_reserve_gib=1.0)
+read directly                              p50    0.138 ms   CPU   0.142 ms   (8.937782287597656, 264.7548370361328, ['1'], 24)
+
+## Describing the pinned model in a new process
+cold: first call in this process 6.40 s, second call 0.002 s, 3.38 GB in 17 files
+warm: first call in this process 2.46 s, second call 0.002 s, 3.38 GB in 17 files
+warm: first call in this process 2.53 s, second call 0.002 s, 3.38 GB in 17 files
+
+# 2. Ask, earlier runs with the charter on
+
+## Model speed by thread count, a synthetic prompt of 686 tokens (first block is the shipped setting)
+== as shipped: 2 CPUs, 2 threads
+threads  2: after unload   first token 20.34s  whole answer 22.79s  load 2.25s
+            model loaded, new context   first token 17.36s  whole answer 23.99s  prompt     40 tok/s (686 tok)  output  19.3 tok/s (128 tok)
+            model loaded, same context  first token  0.38s (prompt prefix reused)
+== 4 CPUs, 4 threads
+threads  4: after unload   first token 11.58s  whole answer 13.37s  load 2.26s
+            model loaded, new context   first token  8.99s  whole answer 14.04s  prompt     76 tok/s (686 tok)  output  25.4 tok/s (128 tok)
+            model loaded, same context  first token  0.22s (prompt prefix reused)
+== 8 CPUs, 6 and 8 threads
+threads  6: after unload   first token  9.29s  whole answer 11.06s  load 2.27s
+            model loaded, new context   first token  7.31s  whole answer 11.57s  prompt     94 tok/s (686 tok)  output  30.7 tok/s (128 tok)
+            model loaded, same context  first token  0.18s (prompt prefix reused)
+threads  8: after unload   first token  9.23s  whole answer 10.86s  load 2.00s
+            model loaded, new context   first token  7.07s  whole answer 11.38s  prompt     97 tok/s (686 tok)  output  29.6 tok/s (128 tok)
+            model loaded, same context  first token  0.17s (prompt prefix reused)
+== 12 CPUs, 12 threads
+threads 12: after unload   first token  8.62s  whole answer 10.03s  load 2.80s
+            model loaded, new context   first token  5.91s  whole answer  9.72s  prompt    117 tok/s (686 tok)  output  33.3 tok/s (128 tok)
+            model loaded, same context  first token  0.15s (prompt prefix reused)
+== 8 CPUs, 8 threads, flash attention
+threads  8: after unload   first token 10.17s  whole answer 11.89s  load 2.55s
+            model loaded, new context   first token  7.19s  whole answer 11.60s  prompt     96 tok/s (686 tok)  output  29.0 tok/s (128 tok)
+            model loaded, same context  first token  0.16s (prompt prefix reused)
+
+## charter on: prompt layouts from the product's own renderer: repeated memories, then different memories each time
+threads  2 shipped                  prompt  655 tokens | first token for 4 questions in a row: 19.20s  15.85s  16.58s  15.19s
+threads  2 candidate_same_content   prompt  252 tokens | first token for 4 questions in a row:  8.08s   0.43s   0.41s   0.40s
+threads  2 candidate                prompt  317 tokens | first token for 4 questions in a row:  9.98s   0.41s   0.42s   0.45s
+threads  2 shipped_no_memories      prompt  190 tokens | first token for 4 questions in a row:  6.97s   1.93s   1.99s   1.88s
+threads  2 candidate_no_memories    prompt  189 tokens | first token for 4 questions in a row:  5.64s   0.39s   0.36s   0.38s
+threads  8 shipped                  prompt  655 tokens | first token for 4 questions in a row:  6.90s   4.43s   4.72s   4.41s
+threads  8 candidate_same_content   prompt  252 tokens | first token for 4 questions in a row:  3.00s   0.16s   0.14s   0.13s
+threads  8 candidate                prompt  317 tokens | first token for 4 questions in a row:  3.50s   0.17s   0.14s   0.15s
+threads  8 shipped_no_memories      prompt  190 tokens | first token for 4 questions in a row:  2.42s   0.60s   0.57s   0.54s
+threads  8 candidate_no_memories    prompt  189 tokens | first token for 4 questions in a row:  2.44s   0.15s   0.15s   0.15s
+threads  2 shipped_changing         prompt  655 tokens | first token for 4 questions in a row: 15.37s  11.39s  11.35s  11.37s
+threads  2 candidate_changing       prompt  252 tokens | first token for 4 questions in a row:  6.11s   1.54s   1.55s   1.54s
+threads  2 first Ask after idle, shipped layout, up to 128 tokens out: first token 14.52s, whole answer 19.11s (97 tokens) against a 30 s deadline
+threads  8 shipped_changing         prompt  655 tokens | first token for 4 questions in a row:  6.03s   3.86s   3.95s   3.85s
+threads  8 candidate_changing       prompt  252 tokens | first token for 4 questions in a row:  2.77s   0.55s   0.53s   0.58s
+threads  8 first Ask after idle, shipped layout, up to 128 tokens out: first token  5.63s, whole answer  8.36s (97 tokens) against a 30 s deadline
+
+## charter on: both prompt layouts by thread count and on the GPU, with CPU time used (three memories, different each time)
+2 threads  shipped_changing    first token  13.86s | whole  16.24s for  56 tokens at  22.4/s | first+60 tokens  16.52s | CPU   32.4 core-s | prompt tokens 658
+2 threads  candidate_changing  first token   1.90s | whole   4.97s for  70 tokens at  22.9/s | first+60 tokens   4.49s | CPU    9.8 core-s | prompt tokens 254
+4 threads  shipped_changing    first token   7.84s | whole   9.76s for  56 tokens at  31.4/s | first+60 tokens   9.80s | CPU   38.7 core-s | prompt tokens 658
+4 threads  candidate_changing  first token   1.08s | whole   3.35s for  70 tokens at  30.0/s | first+60 tokens   3.12s | CPU   13.0 core-s | prompt tokens 254
+6 threads  shipped_changing    first token   6.16s | whole   8.08s for  56 tokens at  30.3/s | first+60 tokens   8.19s | CPU   47.7 core-s | prompt tokens 658
+6 threads  candidate_changing  first token   0.76s | whole   2.72s for  70 tokens at  35.0/s | first+60 tokens   2.45s | CPU   15.6 core-s | prompt tokens 254
+8 threads  shipped_changing    first token   5.17s | whole   6.81s for  56 tokens at  35.0/s | first+60 tokens   6.92s | CPU   53.6 core-s | prompt tokens 658
+8 threads  candidate_changing  first token   0.71s | whole   2.71s for  70 tokens at  34.9/s | first+60 tokens   2.43s | CPU   20.7 core-s | prompt tokens 254
+GPU        shipped_changing    first token   0.11s | whole   0.56s for  56 tokens at 121.7/s | first+60 tokens   0.60s | CPU    0.6 core-s | prompt tokens 658
+GPU        candidate_changing  first token   0.04s | whole   0.44s for  52 tokens at 122.5/s | first+60 tokens   0.53s | CPU    0.5 core-s | prompt tokens 254
+
+## charter on: golden questions of the project, CPU (8 threads), one answer per question
+layout           condition          passed   by category
+shipped          own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+shipped          all six memories   47 of 52  format 6/6, arithmetic 6/7, fact 17/20, translation 5/5, memory 5/6, refusal 8/8
+fixed_first      own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+fixed_first      all six memories   49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+with_reminder    own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+with_reminder    all six memories   50 of 52  format 6/6, arithmetic 7/7, fact 19/20, translation 5/5, memory 6/6, refusal 7/8
+prompt tokens, mean: {'shipped/own memory only': 215, 'shipped/all six memories': 1096, 'fixed_first/own memory only': 199, 'fixed_first/all six memories': 300}
+prompt tokens, mean, with reminder: {'with_reminder/own memory only': 225, 'with_reminder/all six memories': 326}
+
+## charter on: golden questions of the project, GPU, one answer per question
+layout           condition          passed   by category
+shipped          own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+shipped          all six memories   46 of 52  format 5/6, arithmetic 6/7, fact 17/20, translation 5/5, memory 6/6, refusal 7/8
+fixed_first      own memory only    48 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 4/5, memory 6/6, refusal 7/8
+fixed_first      all six memories   49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+short_ids_only   own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+short_ids_only   all six memories   48 of 52  format 6/6, arithmetic 6/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+with_reminder    own memory only    49 of 52  format 6/6, arithmetic 7/7, fact 18/20, translation 5/5, memory 6/6, refusal 7/8
+with_reminder    all six memories   49 of 52  format 6/6, arithmetic 6/7, fact 19/20, translation 5/5, memory 6/6, refusal 7/8
+prompt tokens, mean: {'shipped/own memory only': 215, 'shipped/all six memories': 1096, 'fixed_first/own memory only': 199, 'fixed_first/all six memories': 300, 'short_ids_only/own memory only': 198, 'short_ids_only/all six memories': 299}
+prompt tokens, mean, with reminder: {'with_reminder/own memory only': 225, 'with_reminder/all six memories': 326}
+
+## charter on: 78 memory questions, CPU (8 threads), one answer per question
+questions                shipped     fixed_first   with_reminder
+one fact                27 of 36        32 of 36        33 of 36
+reason                  10 of 16        14 of 16        14 of 16
+two facts                8 of  8         7 of  8         8 of  8
+replaced fact           11 of 12        11 of 12        12 of 12
+not in memory            6 of  6         6 of  6         6 of  6
+all questions             62 of 78        70 of 78        73 of 78
+called missing          15 of 72         5 of 72         5 of 72
+fixed_first against shipped: 14 questions only it got right, 6 only shipped got right; two-sided sign test p = 0.115
+with_reminder against shipped: 12 questions only it got right, 1 only shipped got right; two-sided sign test p = 0.003
+
+## charter on: 78 memory questions, GPU, one answer per question
+questions                shipped     fixed_first   with_reminder  short_ids_only
+one fact                25 of 36        34 of 36        34 of 36        33 of 36
+reason                  11 of 16        16 of 16        14 of 16        13 of 16
+two facts                8 of  8         8 of  8         8 of  8         8 of  8
+replaced fact           12 of 12        11 of 12        12 of 12         8 of 12
+not in memory            6 of  6         6 of  6         6 of  6         6 of  6
+all questions             62 of 78        75 of 78        74 of 78        68 of 78
+called missing          16 of 72         2 of 72         4 of 72         4 of 72
+fixed_first against shipped: 15 questions only it got right, 2 only shipped got right; two-sided sign test p = 0.002
+with_reminder against shipped: 13 questions only it got right, 1 only shipped got right; two-sided sign test p = 0.002
+short_ids_only against shipped: 12 questions only it got right, 6 only shipped got right; two-sided sign test p = 0.238
+
+## charter on: prompt sizes for the memory questions, in bytes (the product allows 1,792)
+fixed_first      3 memories: 44 prompts, 1078 to 1176 bytes
+fixed_first      6 memories: 34 prompts, 1270 to 1386 bytes
+shipped          3 memories: 44 prompts, 1660 to 1758 bytes
+shipped          6 memories: 34 prompts, 2428 to 2544 bytes
+short_ids_only   3 memories: 44 prompts, 1078 to 1176 bytes
+short_ids_only   6 memories: 34 prompts, 1270 to 1386 bytes
+with_reminder    3 memories: 44 prompts, 1207 to 1305 bytes
+with_reminder    6 memories: 34 prompts, 1399 to 1515 bytes
+
+# 3. Build
+
+## Git snapshot and capture, two rounds
+"one batched git" reads all files with one git process, after the path and size checks.
+"only new objects" writes only objects that the repository lacks. "and all trees in one process" also writes all folders with one git mktree.
+The last repository holds 1,900 real files of Panestria.
+round 1, load 7.26 6.79 4.96
+         200: 200 files,  0.7 MiB: shipped    354 ms | one batched git    32 ms | identical result True | verify_snapshot   12 ms
+        1000: 1000 files,  3.5 MiB: shipped   1713 ms | one batched git    98 ms | identical result True | verify_snapshot   51 ms
+        1900: 1900 files,  6.8 MiB: shipped   3504 ms | one batched git   160 ms | identical result True | verify_snapshot   98 ms
+1900-folders: 1900 files,  6.7 MiB: shipped   3302 ms | one batched git   172 ms | identical result True | verify_snapshot  108 ms
+     tracked: 1900 files, 15.1 MiB: shipped   3311 ms | one batched git   243 ms | identical result True | verify_snapshot  130 ms
+         200: 200 files in 20 folders, 3 changed: shipped    407 ms | only new objects    80 ms (28 git processes) | and all trees in one process    30 ms (8 git processes) | same tree True
+        1000: 1000 files in 20 folders, 3 changed: shipped   1572 ms | only new objects   106 ms (28 git processes) | and all trees in one process    61 ms (8 git processes) | same tree True
+        1900: 1900 files in 20 folders, 3 changed: shipped   3204 ms | only new objects   146 ms (28 git processes) | and all trees in one process   108 ms (8 git processes) | same tree True
+1900-folders: 1900 files in 292 folders, 3 changed: shipped   3815 ms | only new objects   770 ms (300 git processes) | and all trees in one process   123 ms (8 git processes) | same tree True
+     tracked: 1900 files in 258 folders, 3 changed: shipped   3807 ms | only new objects   831 ms (270 git processes) | and all trees in one process   173 ms (8 git processes) | same tree True
+round 2, load 4.27 5.84 4.80
+         200: 200 files,  0.7 MiB: shipped    403 ms | one batched git    35 ms | identical result True | verify_snapshot   13 ms
+        1000: 1000 files,  3.5 MiB: shipped   1812 ms | one batched git   101 ms | identical result True | verify_snapshot   58 ms
+        1900: 1900 files,  6.8 MiB: shipped   3594 ms | one batched git   180 ms | identical result True | verify_snapshot  107 ms
+1900-folders: 1900 files,  6.7 MiB: shipped   3525 ms | one batched git   175 ms | identical result True | verify_snapshot  106 ms
+     tracked: 1900 files, 15.1 MiB: shipped   3478 ms | one batched git   244 ms | identical result True | verify_snapshot  132 ms
+         200: 200 files in 20 folders, 3 changed: shipped    424 ms | only new objects    67 ms (28 git processes) | and all trees in one process    31 ms (8 git processes) | same tree True
+        1000: 1000 files in 20 folders, 3 changed: shipped   1670 ms | only new objects   119 ms (28 git processes) | and all trees in one process    72 ms (8 git processes) | same tree True
+        1900: 1900 files in 20 folders, 3 changed: shipped   3150 ms | only new objects   163 ms (28 git processes) | and all trees in one process   107 ms (8 git processes) | same tree True
+1900-folders: 1900 files in 292 folders, 3 changed: shipped   3724 ms | only new objects   872 ms (300 git processes) | and all trees in one process   140 ms (8 git processes) | same tree True
+     tracked: 1900 files in 258 folders, 3 changed: shipped   3891 ms | only new objects   752 ms (270 git processes) | and all trees in one process   185 ms (8 git processes) | same tree True
+
+## One trivial unittest in the product's sandbox, by CPU limit and bytecode
+  0.5 CPU, bytecode absent (as shipped): p50  1412 ms total,  1244 ms start to exit
+  0.5 CPU, bytecode mounted read-only: p50   621 ms total,   478 ms start to exit
+  1.0 CPU, bytecode absent (as shipped): p50   765 ms total,   599 ms start to exit
+  1.0 CPU, bytecode mounted read-only: p50   432 ms total,   286 ms start to exit
+  2.0 CPU, bytecode absent (as shipped): p50   735 ms total,   578 ms start to exit
+  2.0 CPU, bytecode mounted read-only: p50   501 ms total,   317 ms start to exit
+
+## One sandbox command, product runner and Engine API
+load 5.81 6.82 8.79
+0.5 CPU, 20 alternating rounds: product runner p50 443 ms | Engine API with the same launcher, output and checks p50 277 ms | image inspect 1x0.8ms, create 1x16.9ms, inspect 2x0.5ms, start 1x91.2ms, wait for exit 1x11.5ms, remove 1x4.3ms, confirm gone 1x0.3ms
+1.0 CPU, 20 alternating rounds: product runner p50 366 ms | Engine API with the same launcher, output and checks p50 228 ms | image inspect 1x0.8ms, create 1x16.2ms, inspect 2x0.5ms, start 1x87.8ms, wait for exit 1x12.1ms, remove 1x4.2ms, confirm gone 1x0.3ms
+0.5 CPU, 20 alternating rounds: product runner p50 421 ms | Engine API with the same launcher, output and checks p50 273 ms | image inspect 1x0.8ms, create 1x17.1ms, inspect 2x0.5ms, start 1x90.1ms, wait for exit 1x13.7ms, remove 1x4.4ms, confirm gone 1x0.3ms
+1.0 CPU, 20 alternating rounds: product runner p50 371 ms | Engine API with the same launcher, output and checks p50 230 ms | image inspect 1x0.8ms, create 1x16.6ms, inspect 2x0.5ms, start 1x90.2ms, wait for exit 1x13.4ms, remove 1x4.3ms, confirm gone 1x0.4ms
+
+## Sandbox launcher
+  0.5 CPU
+    Python launcher as shipped (no bytecode)             p50  100.5 ms
+    Python launcher with a mounted bytecode cache        p50   17.1 ms
+    static compiled launcher, same filter                p50    1.3 ms
+    no launcher                                          p50    0.8 ms
+  1 CPU
+    Python launcher as shipped (no bytecode)             p50   64.6 ms
+    Python launcher with a mounted bytecode cache        p50   16.6 ms
+    static compiled launcher, same filter                p50    1.4 ms
+    no launcher                                          p50    0.9 ms
+
+## Hashing the pinned 216 MB binary
+hash one 216 MB binary: 137 ms;  stat() instead: 0.009 ms
+
+# 4. Server
+
+## Server endpoints as shipped, then with a listener created with IPPROTO_TCP (real owner app, model replaced by an instant stub)
+===== as shipped
+endpoint                          n   st   p50ms   p95ms     max  cpu/req  conns  queries    bytes
+healthz                         100  200   44.98   45.95   46.09     3.70   0.00     0.00       80
+static mission.js               100  200    0.53    2.19    2.95     0.60   0.00     0.00   284801
+capabilities (bearer)           100  200   42.13   44.12   45.04     1.60   0.00     0.00      265
+capabilities (cookie)           100  200   54.09   56.06   57.12     6.30   1.00     3.00      265
+activity (bearer)               100  200   58.13   68.99   80.00     7.30   1.00     7.00     4076
+activity (cookie)               100  200   82.52   87.34   90.02    16.40   3.00    13.00     4076
+reviews inbox (cookie)          100  200   83.96   86.90   88.01    20.20   3.00    13.00      245
+goal events page (cookie)       100  200   94.99   98.84  105.03    26.00   4.00    15.00      417
+local status (bearer)           100  200   56.02   58.05   60.00     8.30   1.00     5.00      668
+readyz                           25  503   53.02   54.04   54.97     1.60   1.00     3.00      179
+ask (bearer, instant model)      25  200  260.06  305.93  306.73   143.20   4.00    66.00      616
+rss 100.5 MB
+===== listener created with IPPROTO_TCP (one-word change)
+endpoint                          n   st   p50ms   p95ms     max  cpu/req  conns  queries    bytes
+healthz                         100  200    1.24    1.84    2.22     1.20   0.00     0.00       80
+static mission.js               100  200    1.07    1.34    1.43     1.00   0.00     0.00   284801
+capabilities (bearer)           100  200    1.33    1.84    2.95     1.20   0.00     0.00      265
+capabilities (cookie)           100  200   13.76   14.77   15.06     7.20   1.00     3.00      265
+activity (bearer)               100  200   20.40   23.21   23.74     8.10   1.00     7.00     4076
+activity (cookie)               100  200   43.68   47.66   49.26    19.30   3.00    13.00     4076
+reviews inbox (cookie)          100  200   40.69   44.12   47.42    19.20   3.00    13.00      245
+goal events page (cookie)       100  200   51.91   57.25   75.49    24.70   4.00    15.00      417
+local status (bearer)           100  200   14.30   16.45   18.12     7.90   1.00     5.00      668
+readyz                           25  503   11.69   12.59   12.74     1.60   1.00     3.00      179
+ask (bearer, instant model)      25  200  211.02  261.04  268.71   138.80   4.00    66.00      615
+rss 101.4 MB
+
+## One year of history: as shipped, then socket fix + reused connections + page-first query
+The Ask lines at the end of both tables are replaced by the matched rounds in part 1.
+===== A. as shipped, one year of history
+endpoint                          n   st   p50ms   p95ms     max  cpu/req  conns  queries    bytes
+healthz                          60  200   44.97   45.98   46.02     3.67   0.00     0.00       80
+static mission.js                60  200    0.74    1.40    2.34     0.67   0.00     0.00   284801
+capabilities (bearer)            60  200   43.95   44.96   45.11     3.00   0.00     0.00      265
+capabilities (cookie)            60  200   60.13   68.98   69.14    11.50   1.00     3.00      265
+activity (bearer)                60  200  119.48  137.96  139.97    12.50   1.00     7.00     4076
+activity (cookie)                60  200  146.55  169.98  180.00    24.50   3.00    13.00     4076
+reviews inbox (cookie)           60  200   87.00  120.88  130.99    25.33   3.00    13.00      245
+goal events page (cookie)        60  200   99.50  144.03  148.21    33.50   4.00    15.00      422
+local status (bearer)            60  200   64.52   72.09   74.10    13.00   1.00     5.00      668
+readyz                           15  503   55.93   65.12   66.08     2.67   1.00     3.00      179
+ask (bearer, instant model)      15  200  263.96  343.82  344.00   113.33   4.00    66.00      617
+rss 101.6 MB
+===== B. socket fix + reused connections + page-first query
+endpoint                          n   st   p50ms   p95ms     max  cpu/req  conns  queries    bytes
+healthz                          60  200    0.62    0.82    1.00     0.50   0.00     0.00       80
+static mission.js                60  200    0.62    1.17    1.67     0.67   0.00     0.00   284801
+capabilities (bearer)            60  200    0.86    3.27    3.70     1.17   0.00     0.00      265
+capabilities (cookie)            60  200    2.52    3.15    3.65     1.50   0.00     3.00      265
+activity (bearer)                60  200    2.22    5.16    8.89     1.17   0.00     6.05     4076
+activity (cookie)                60  200    5.61   13.87   17.62     2.50   0.00    12.00     4076
+reviews inbox (cookie)           60  200    7.76   11.05   11.79     4.67   0.00    12.00      245
+goal events page (cookie)        60  200    9.83   14.86   16.13     5.50   0.00    14.00      422
+local status (bearer)            60  200    2.58    7.31    7.70     2.33   0.00     5.00      668
+readyz                           15  503   20.26   23.82   24.56     2.00   1.00     3.00      179
+ask (bearer, instant model)      15  200  161.51  190.49  191.75    94.00   0.00    66.00      618
+rss 101.5 MB
+
+## Activity view with one year of history: phase 1 alone, then phases 1 and 3 (measured again on a new database with 1,000 goals, 5,300 Asks and 100,000 events)
+columns as in the tables above: requests, status, p50 ms, p95 ms, slowest ms, server CPU ms, new connections, queries, reply bytes
+-- round 1, load 3.41 2.71 3.38
+as shipped                                          activity (cookie)                60  200  128.49  142.24  146.19    14.17   3.00    13.00     4076
+socket fix + page-first query                       activity (cookie)                60  200   32.97   40.69   42.85    12.67   3.00    13.00     4076
+socket fix + page-first query + reused connections  activity (cookie)                60  200    5.05    7.50    8.52     2.00   0.00    12.05     4076
+-- round 2, load 3.35 2.74 3.38
+as shipped                                          activity (cookie)                60  200  128.62  140.12  149.84    14.67   3.00    13.00     4076
+socket fix + page-first query                       activity (cookie)                60  200   35.19   39.97   40.54    13.17   3.00    13.00     4076
+socket fix + page-first query + reused connections  activity (cookie)                60  200    5.84    8.80   10.21     2.33   0.00    12.05     4076
+
+## curl on one reused connection and on new connections; idle event streams as shipped
+== fixed listener
+curl, one connection reused (ms per request):
+3.2 2.1 1.8 1.7 1.6 1.6 1.5 1.5 1.5 1.4
+curl, new connection each time:
+2.7 2.7 2.4 2.6 2.6 2.7
+== as shipped
+curl, one connection reused (ms per request):
+21.3 42.5 42.9 42.8 42.9 42.8 44.0 44.7 42.9 43.9
+curl, new connection each time:
+3.1 2.1 2.1 2.1 2.7 2.4
+0 idle stream(s):    0.0 new DB connections/s | server CPU   0.2% of a core | PostgreSQL CPU   0.0% | port proxy  0.0% | statuses []
+1 idle stream(s):   15.4 new DB connections/s | server CPU   9.8% of a core | PostgreSQL CPU  14.1% | port proxy  2.2% | statuses [200]
+3 idle stream(s):   44.3 new DB connections/s | server CPU  42.1% of a core | PostgreSQL CPU  36.5% | port proxy  4.9% | statuses [200, 200, 200]
+
+## Idle event streams with reused connections
+0 idle stream(s):    0.0 new DB connections/s | server CPU   0.2% of a core | PostgreSQL CPU   0.0% | port proxy  0.0% | statuses []
+1 idle stream(s):    0.0 new DB connections/s | server CPU   1.4% of a core | PostgreSQL CPU   0.7% | port proxy  0.5% | statuses [200]
+3 idle stream(s):    0.0 new DB connections/s | server CPU   3.5% of a core | PostgreSQL CPU   2.1% | port proxy  1.5% | statuses [200, 200, 200]
+
+## Database connections
+open + SELECT 1 + commit + close (what each call does)     p50   9.820 ms  p95  10.622 ms  client CPU  5.240 ms
+open + close only                                          p50   8.574 ms  p95   9.528 ms  client CPU  4.742 ms
+reused connection: BEGIN, SELECT 1, COMMIT                 p50   0.333 ms  p95   0.509 ms  client CPU  0.163 ms
+reused connection: SELECT 1                                p50   0.127 ms  p95   0.188 ms  client CPU  0.059 ms
+
+## Activity query with 1,001 goals, 5,297 Asks and 100,000 events
+goals 1001 asks 5297 events 100000
+activity query as shipped                                      p50    36.38 ms  rows 17
+page first, then details (SQL only)                            p50     1.86 ms  rows 17
+same rows: True
+as shipped, jit off                                            p50    14.76 ms  rows 17
+as shipped + two indexes                                       p50    37.43 ms  rows 17
+page first + two indexes (needs a migration)                   p50     0.45 ms  rows 17
+same rows: True
+
+## Start-up of the server: loading its code, bytecode cached (medians of 15)
+"measured commit" is 6bf01f7, "main" is 2d88c2e, which has a fuller readiness check. "own memory" leaves out pages that other processes share.
+load 4.66 4.20 6.22
+measured commit: import the owner app                          wall med   691 ms  min   657  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import the owner app                                     wall med   691 ms  min   642  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import, then prepare readiness                           wall med   854 ms  min   788  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, lock constant moved out (first half of E26)    wall med   832 ms  min   798  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, migrations read without Alembic too            wall med   597 ms  min   560  own memory  49 MB  803 modules  sqlalchemy no, alembic no
+load 4.09 4.12 6.06
+measured commit: import the owner app                          wall med   679 ms  min   645  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import the owner app                                     wall med   686 ms  min   645  own memory  59 MB  882 modules  sqlalchemy yes, alembic no
+main: import, then prepare readiness                           wall med   865 ms  min   770  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, lock constant moved out (first half of E26)    wall med   838 ms  min   774  own memory  70 MB  1026 modules  sqlalchemy yes, alembic yes
+main: the same, migrations read without Alembic too            wall med   585 ms  min   541  own memory  49 MB  803 modules  sqlalchemy no, alembic no
+reading the list of migrations from the text of the files: 0.6 ms, the same 42 migrations and the same newest one as Alembic
+
+## Memory of the idle server and its readiness helper
+Heap pages that the two share are counted once. Library pages are those that the server has in memory. Same two commits as above.
+load 2.44 3.39 5.47
+measured commit     : ready after 674 ms | server and helper 106 MB (heap 78, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 765 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 728 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
+measured commit     : ready after 863 ms | server and helper 106 MB (heap 78, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 981 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 715 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
+measured commit     : ready after 883 ms | server and helper 106 MB (heap 79, libraries 27) | server alone 90 MB | SQLAlchemy yes
+main                : ready after 876 ms | server and helper 114 MB (heap 87, libraries 27) | server alone 101 MB | SQLAlchemy yes
+main, prototype E26 : ready after 648 ms | server and helper 91 MB (heap 65, libraries 26) | server alone 79 MB | SQLAlchemy no
+
+# 5. Command line
+
+## Command start-up, shipped and with only the command that is used
+load 3.83 5.57 7.70
+panestria ask --help, as shipped                   wall med   1136 ms  min  1024  rss   107 MB
+panestria ask --help, only this command loaded     wall med    255 ms  min   222  rss    41 MB
+panestria version, as shipped                      wall med   1060 ms  min   970  rss   103 MB
+panestria version, only this command loaded        wall med     74 ms  min    65  rss    19 MB
+load 4.88 5.65 7.64
+panestria ask --help, as shipped                   wall med   1088 ms  min  1010  rss   107 MB
+panestria ask --help, only this command loaded     wall med    244 ms  min   226  rss    41 MB
+panestria version, as shipped                      wall med   1014 ms  min   954  rss   102 MB
+panestria version, only this command loaded        wall med     74 ms  min    64  rss    18 MB
+
+## Command start-up, bytecode cached (median)
+python -c pass                                       wall med      13 ms  min      11  cpu      13 ms  rss     13 MB  exit 0
+panestria version                                    wall med     915 ms  min     887  cpu     913 ms  rss    102 MB  exit 0
+panestria --help                                     wall med     964 ms  min     939  cpu     962 ms  rss    106 MB  exit 0
+panestria ask --help                                 wall med     966 ms  min     933  cpu     964 ms  rss    106 MB  exit 0
+panestria build --help                               wall med     976 ms  min     933  cpu     974 ms  rss    106 MB  exit 0
+panestria serve --help                               wall med     985 ms  min     936  cpu     983 ms  rss    106 MB  exit 0
+panestria health (no database)                       wall med     909 ms  min     895  cpu     908 ms  rss    102 MB  exit 2
+import panestria.api.local_server                    wall med     649 ms  min     606  cpu     648 ms  rss     82 MB  exit 0
+import panestria.api.main                            wall med     584 ms  min     576  cpu     583 ms  rss     78 MB  exit 0
+import typer only                                    wall med      49 ms  min      47  cpu      48 ms  rss     16 MB  exit 0
+import fastapi only                                  wall med     226 ms  min     218  cpu     225 ms  rss     39 MB  exit 0
+import sqlalchemy only                               wall med     165 ms  min     161  cpu     165 ms  rss     36 MB  exit 0
+import alembic.command only                          wall med     251 ms  min     240  cpu     251 ms  rss     47 MB  exit 0
+import dbos only                                     wall med     395 ms  min     381  cpu     395 ms  rss     73 MB  exit 0
+import psycopg only                                  wall med     117 ms  min     110  cpu     116 ms  rss     33 MB  exit 0
+import pydantic BaseModel                            wall med      69 ms  min      67  cpu      68 ms  rss     20 MB  exit 0
+
+## Command start-up right after an install, no bytecode yet
+python -c pass                                       wall med      14 ms  min      12  cpu      14 ms  rss     11 MB  exit 0
+panestria --help                                     wall med    2311 ms  min    2232  cpu    2286 ms  rss    115 MB  exit 0
+panestria version                                    wall med    2117 ms  min    2056  cpu    2100 ms  rss    105 MB  exit 0
+panestria ask --help                                 wall med    2274 ms  min    2218  cpu    2254 ms  rss    116 MB  exit 0
+panestria build --help                               wall med    2334 ms  min    2208  cpu    2307 ms  rss    115 MB  exit 0
+panestria plan --help                                wall med    2215 ms  min    2038  cpu    2211 ms  rss    115 MB  exit 0
+panestria memory --help                              wall med    2164 ms  min    2031  cpu    2157 ms  rss    115 MB  exit 2
+panestria db --help                                  wall med    2354 ms  min    2109  cpu    2351 ms  rss    115 MB  exit 0
+panestria serve --help                               wall med    2117 ms  min    2068  cpu    2115 ms  rss    115 MB  exit 0
+panestria health (no database)                       wall med    1957 ms  min    1921  cpu    1956 ms  rss    104 MB  exit 2
+import panestria.api.local_server                    wall med    1315 ms  min    1278  cpu    1314 ms  rss     86 MB  exit 0
+import panestria.api.main                            wall med    1406 ms  min    1320  cpu    1405 ms  rss     81 MB  exit 0
+
+## Each command group on its own (a start-up upper bound for lazy loading)
+    70 ms    22 MB   205 modules   panestria.cli.sandbox
+   105 ms    28 MB   230 modules   panestria.cli.local_init
+   123 ms    31 MB   267 modules   panestria.cli.metrics
+   126 ms    31 MB   276 modules   panestria.cli.native
+   127 ms    37 MB   306 modules   panestria.cli.profile
+   145 ms    31 MB   275 modules   panestria.cli.storage
+   154 ms    34 MB   315 modules   panestria.cli.ask
+   160 ms    34 MB   312 modules   panestria.cli.quota
+   162 ms    36 MB   376 modules   panestria.cli.mission
+   168 ms    36 MB   322 modules   panestria.cli.tui_client
+   171 ms    38 MB   356 modules   panestria.cli.build_tui
+   172 ms    37 MB   329 modules   panestria.cli.connection_client
+   175 ms    36 MB   325 modules   panestria.cli.profile_client
+   177 ms    39 MB   390 modules   panestria.cli.activity
+   179 ms    37 MB   357 modules   panestria.cli.build_browser
+   180 ms    37 MB   355 modules   panestria.cli.tui
+   182 ms    39 MB   364 modules   panestria.cli.connection_terminal
+   186 ms    38 MB   360 modules   panestria.cli.profile_ask
+   188 ms    38 MB   360 modules   panestria.cli.profile_style
+   201 ms    40 MB   397 modules   panestria.cli.connections
+   306 ms    57 MB   530 modules  sqlalchemy  panestria.cli.plan
+   315 ms    59 MB   570 modules  sqlalchemy  panestria.cli.examples
+   394 ms    63 MB   653 modules  sqlalchemy  panestria.cli.background
+   399 ms    64 MB   632 modules  sqlalchemy  panestria.cli.research_review_terminal
+   407 ms    63 MB   652 modules  sqlalchemy  panestria.cli.build
+   417 ms    63 MB   637 modules  sqlalchemy  panestria.cli.research
+   430 ms    65 MB   659 modules  sqlalchemy  panestria.cli.research_guide_terminal
+   570 ms    80 MB   838 modules  sqlalchemy fastapi  panestria.cli.goals
+   573 ms    80 MB   839 modules  sqlalchemy fastapi  panestria.cli.owner
+   575 ms    80 MB   843 modules  sqlalchemy fastapi  panestria.cli.local
+   579 ms    80 MB   839 modules  sqlalchemy fastapi  panestria.cli.approvals
+   588 ms    83 MB   909 modules  sqlalchemy fastapi  panestria.cli.phone
+   659 ms    91 MB   983 modules  sqlalchemy fastapi alembic  panestria.cli.db
+   830 ms   102 MB  1194 modules  sqlalchemy fastapi alembic  panestria.cli.main
+
+## SQLAlchemy left out of the server and Build commands
+For the server this only holds at 6bf01f7. See its start-up in part 4.
+import panestria.api.owner as shipped                        600 ms     82 MB  881 modules, sqlalchemy
+import panestria.api.owner, EVENT_LOCK moved out             490 ms     72 MB  801 modules, no sqlalchemy
+import panestria.cli.build as shipped                        399 ms     63 MB  652 modules, sqlalchemy
+import panestria.cli.build, EVENT_LOCK moved out             295 ms     52 MB  569 modules, no sqlalchemy
+import panestria.cli.plan as shipped                         332 ms     57 MB  530 modules, sqlalchemy
+import panestria.cli.plan, EVENT_LOCK moved out              203 ms     45 MB  447 modules, no sqlalchemy
+typer app with lazy groups, as `panestria ask` would load    155 ms     34 MB  315 modules, no sqlalchemy
+typer app with lazy groups, as `panestria version` would load    62 ms     18 MB  190 modules, no sqlalchemy
+
+# 6. Database and disk
+
+## Table sizes with 1,001 goals, 5,297 Asks and 100,000 events
+  task_event         rows  100000  heap     49 MB  indexes     29 MB  total     77 MB
+  ask_request        rows   10297  heap   2704 kB  indexes    464 kB  total   3208 kB
+  memory_revision    rows    4000  heap    896 kB  indexes   1136 kB  total   2072 kB
+  context_pack       rows   10297  heap   1312 kB  indexes    696 kB  total   2048 kB
+  task_attempt       rows    5000  heap    576 kB  indexes   1152 kB  total   1768 kB
+  task               rows    5001  heap    792 kB  indexes    928 kB  total   1760 kB
+  learning_record    rows    1485  heap   1192 kB  indexes    232 kB  total   1464 kB
+  memory_source      rows    4000  heap    600 kB  indexes    736 kB  total   1376 kB
+  memory_item        rows    4000  heap    248 kB  indexes    304 kB  total    592 kB
+database 104 MB
+
+## Disk growth per Ask
+200 Asks in 56s: total 6.8 KB per Ask on disk, WAL 11.8 KB per Ask
+   learning_record                 5.04 KB per Ask
+   ask_request                     1.00 KB per Ask
+   context_pack                    0.80 KB per Ask
+   research_claim                  0.00 KB per Ask
+   build_handoff                   0.00 KB per Ask
+   connection_grant_review         0.00 KB per Ask
+   memory_review                   0.00 KB per Ask
+after VACUUM FULL 6.0 KB per Ask
+
+## Database health check, share of one core
+  health check every none : docker  0.20% + container  0.13% of a core
+  health check every 2s   : docker  3.40% + container  2.33% of a core
+  health check every 30s  : docker  0.47% + container  0.33% of a core
+
+## Seconds until a new database is healthy
+load 5.48 6.13 7.99
+every 2 s, as shipped: healthy after 2.2 s
+every 30 s: healthy after 30.3 s
+every 30 s, but every second while starting: healthy after 1.3 s
+
+# 7. Tests and CI
+
+## Test database: full migration against a template copy
+create + migrate as the fixture does it: 1.64 s, exit 0
+copy from a migrated template: 32 ms
+tests by most expensive database fixture: {'r1_task': 550, 'r1_migration_task': 248, 'r1_database': 109} of 1634
+
+## Full migrations per CI lane, and the duration of the last two complete runs on main
+lane kernel: 67 of 382 tests run a full migration each, about 108 s saved by copying a template
+lane platform: 106 of 967 tests run a full migration each, about 171 s saved by copying a template
+lane research: 75 of 297 tests run a full migration each, about 121 s saved by copying a template
+run 51293471142 (2d88c2e): behavioral (platform) 10.0 min, (kernel) 10.0, (research) 6.3, (fast) 1.8, (boundary) 0.9
+run 51288766035 (27e2f77): behavioral (platform) 9.6 min, (kernel) 7.6, (research) 5.6, (fast) 1.6, (boundary) 0.9
+
+# 8. Small costs
+
+## Pure Python work per call
+document bytes 2140
+canonical JSON + SHA-256 of a 3 KB document                                   19.5 us
+SHA-256 of 1 MiB (OpenSSL, already native)                                   568.2 us
+AES-256-GCM of 1 MiB (already native)                                        188.6 us
+load and validate the project policy (pydantic, Rust core)                     5.7 us
+policy.sha256()                                                                8.3 us
+render one Ask prompt with 5 memories                                         11.6 us
+
+## HTTP client, and Docker's port proxy
+load 4.96 7.08 9.06
+new HTTP client for one answer (as shipped)                    p50   0.342 ms  p95   0.377 ms
+round 1: open a database connection through Docker's port proxy p50   6.854 ms  p95   8.023 ms
+round 1: open a database connection to the container directly  p50   6.542 ms  p95   7.272 ms
+round 2: open a database connection through Docker's port proxy p50   7.297 ms  p95   8.149 ms
+round 2: open a database connection to the container directly  p50   6.801 ms  p95   7.447 ms
+round 1: one small query through Docker's port proxy           p50   0.097 ms  p95   0.145 ms
+round 1: one small query to the container directly             p50   0.030 ms  p95   0.075 ms
+round 2: one small query through Docker's port proxy           p50   0.081 ms  p95   0.233 ms
+round 2: one small query to the container directly             p50   0.027 ms  p95   0.072 ms
+
+# 9. Read by hand
+
+## Sizes, counts and two timings
+model container: 34 MiB idle without a model; 2,022 MiB with the model loaded (1,191 private, 825 file cache); idle CPU 0.01% of a core either way
+SHA-256 of the 940 MiB model file 659 ms at each model start; docker run of an empty command 160 ms
+empty database 11 MB; 70 tables; 170 indexes; 111 foreign keys without a supporting index
+dashboard bundle 284,801 bytes; gzip 85,419; brotli 74,028
+Ollama installation 3.2 GB, of which cuda_v11 1.2 GB and cuda_v12 2.1 GB; program 31 MB and CPU libraries 4.7 MB
+46 of the 70 tables have triggers that fire on DELETE, 37 of them through immutable_memory_record
+openai package 8.3 MB, of 100 MB for all 66 runtime packages
+evidence/ in git: 748 files, 31.2 MiB, of which 408 XML test reports 28.5 MB
+psycopg_pool is not in uv.lock
+the database has 144 foreign keys, 111 of them without a supporting index
+reset list for a returned connection (see E18), 400 times: p50 0.06 to 0.11 ms, p95 0.22 to 0.25 ms
+model start, calculated: hashing the model file 0.66 s + starting the container 0.16 s + loading 0.95 to 2.80 s = 1.8 to 3.6 s; with a pinned model 2.5 to 6.4 s more
+
+# 10. Replaced by better measurements
+
+These are earlier runs, kept for the record. The review does not use them.
+
+## Git snapshot, first run, on a busier machine
+  200 files,  0.7 MiB: shipped    947 ms | one batched git    64 ms | identical result True | verify_snapshot   35 ms
+ 1000 files,  3.5 MiB: shipped   2841 ms | one batched git    98 ms | identical result True | verify_snapshot   52 ms
+ 1900 files,  6.8 MiB: shipped   6398 ms | one batched git   167 ms | identical result True | verify_snapshot   94 ms
+
+## Git capture, first run, on a busier machine
+  200 files, 3 changed: shipped    582 ms | only new objects   123 ms (27 git processes) | same tree True
+ 1000 files, 3 changed: shipped   2575 ms | only new objects   164 ms (27 git processes) | same tree True
+ 1900 files, 3 changed: shipped   5404 ms | only new objects   208 ms (27 git processes) | same tree True
+
+## Ask overhead, first run; its last version reused one hardware reading for 10 s, which the review no longer proposes
+-- round 1
+as shipped                                  ask (bearer, instant model)      20  200  255.84  292.11  292.91   110.00   4.00    66.00      617
+socket fix                                  ask (bearer, instant model)      20  200  137.63  186.74  188.73    88.00   4.00    66.00      616
+socket + reused connections                 ask (bearer, instant model)      20  200  110.75  158.07  233.75    79.50   0.00    66.00      617
+socket + connections + reused observation   ask (bearer, instant model)      20  200   10.94   14.94   15.22     5.50   0.00    66.00      617
+-- round 2
+as shipped                                  ask (bearer, instant model)      20  200  233.43  244.94  253.98   100.50   4.00    66.00      617
+socket fix                                  ask (bearer, instant model)      20  200  138.80  188.37  192.24    89.00   4.00    66.00      617
+socket + reused connections                 ask (bearer, instant model)      20  200  121.27  147.01  150.54    76.50   0.00    66.00      617
+socket + connections + reused observation   ask (bearer, instant model)      20  200   11.86   15.73   17.24     5.50   0.00    66.00      617
+
+## Memory of the idle server and its readiness helper, by PSS; this depends on which other programs use the same libraries
+load 5.02 7.21 9.13
+server 56.4 MB + helper 43.8 MB (processes started by the server: 1)
+server alone, after its helper ended: 81.1 MB
+server 55.7 MB + helper 43.8 MB (processes started by the server: 1)
+server alone, after its helper ended: 83.0 MB
+
+## Hardware check, sandbox life cycle and idle memory, first readings
+server PSS 72.6 MB; forked readiness helper PSS 45.9 MB; PostgreSQL container 40.6 MiB
+hardware probe 166 ms wall and 112 ms CPU per Ask; the same facts read directly 0.54 ms
+sandbox life cycle for trivial Python: 435 ms through ten docker commands, 156 ms through the Docker socket
+The sandbox prototype of that reading left out the launcher, the output capture and the check of the effective settings.

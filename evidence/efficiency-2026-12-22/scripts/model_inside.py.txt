@@ -1,0 +1,37 @@
+# started by model_run.sh
+"""Runs inside the network-none container: talks to ollama on its own loopback only."""
+import http.client, json, os, statistics as st, subprocess, sys, time
+threads = [int(x) for x in sys.argv[1].split(",")]; gpu = int(sys.argv[2])
+env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "OLLAMA_MODELS": "/models", "OLLAMA_HOST": "127.0.0.1:11434", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_NUM_PARALLEL": "1",
+       "OLLAMA_NOHISTORY": "1", "OLLAMA_CONTEXT_LENGTH": "2048", "LD_LIBRARY_PATH": "/driver:/usr/local/lib/ollama/cuda_v12:/usr/local/lib/ollama", **({"OLLAMA_FLASH_ATTENTION": "1"} if os.environ.get("FA") else {})}
+child = subprocess.Popen(["/usr/local/bin/ollama", "serve"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+MODEL = "qwen2.5:1.5b-instruct"
+def call(path, body=None):
+    c = http.client.HTTPConnection("127.0.0.1", 11434, timeout=180); t0 = time.monotonic(); first = None; last = None
+    c.request("POST" if body is not None else "GET", path, body=None if body is None else json.dumps(body), headers={"Content-Type": "application/json"}); r = c.getresponse()
+    for line in iter(r.readline, b""):
+        if line.strip():
+            last = json.loads(line)
+            if first is None and last.get("response"): first = time.monotonic() - t0
+    c.close(); return last, first, time.monotonic() - t0
+t0 = time.monotonic()
+while True:
+    try: call("/api/tags"); break
+    except OSError: time.sleep(0.05)
+print(f"ollama serve ready after {time.monotonic()-t0:.2f}s", flush=True)
+facts = [f"[{i}] On day {i*3} the owner decided that component {chr(65+i%26)} keeps its data in PostgreSQL and is rebuilt when check {i*7%13} fails." for i in range(22)]
+def prompt(q, seed): return "You answer from the reference data only. Be brief and factual.\n" + "\n".join(facts[seed:] + facts[:seed]) + f"\n\nQuestion: {q}\nAnswer:"
+def gen(p, n, th): return call("/api/generate", {"model": MODEL, "prompt": p, "stream": True, "keep_alive": "5m", "options": {"num_ctx": 2048, "num_predict": n, "temperature": 0, "seed": 7, "num_thread": th, "num_gpu": -1 if gpu else 0}})
+for th in threads:
+    call("/api/generate", {"model": MODEL, "keep_alive": 0, "stream": False}); time.sleep(1.0)
+    last, first, total = gen(prompt("Which component uses PostgreSQL?", 0), 96, th)
+    print(f"threads {th:2}: after unload   first token {first:5.2f}s  whole answer {total:5.2f}s  load {last['load_duration']/1e9:4.2f}s", flush=True)
+    rows = []
+    for k in range(1, 5):
+        last, first, total = gen(prompt("List what the owner decided and why, in full sentences.", k * 3), 128, th)
+        rows.append((first, total, last["prompt_eval_count"] / (last["prompt_eval_duration"] / 1e9), last["eval_count"] / (last["eval_duration"] / 1e9), last["prompt_eval_count"], last["eval_count"]))
+    m = [st.median(c) for c in zip(*rows)]
+    print(f"            model loaded, new context   first token {m[0]:5.2f}s  whole answer {m[1]:5.2f}s  prompt {m[2]:6.0f} tok/s ({m[4]:.0f} tok)  output {m[3]:5.1f} tok/s ({m[5]:.0f} tok)", flush=True)
+    p = prompt("What was decided about component C?", 0); gen(p, 8, th); last, first, total = gen(p.replace("component C?", "component D, and when?"), 64, th)
+    print(f"            model loaded, same context  first token {first:5.2f}s (prompt prefix reused)", flush=True)
+child.terminate(); child.wait()

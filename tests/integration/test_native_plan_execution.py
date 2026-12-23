@@ -6,6 +6,7 @@ transport drives the actual MCP/gateway and independent verification boundaries.
 
 import json
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -28,8 +29,12 @@ from panestria.contracts.plan import PlanNode, PlanProposal
 from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.kernel.errors import KernelDenied
+from panestria.kernel.invocations import InvocationService
+from panestria.kernel.plan_lifecycle import PlanLifecycle
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.plan_submission import PlanSubmissionService
+from panestria.kernel.repositories.events import EVENT_LOCK
+from panestria.kernel.repositories.tasks import append_event
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import PROBE_SHA256, HardwareProbe
 
@@ -230,6 +235,89 @@ def test_two_scoped_workers_and_create_only_node_reach_exact_owner_review(native
         assert c.execute("SELECT status FROM panestria.goal WHERE id=%s", (plan.goal_id,)).fetchone() == ("ACTIVE",)
 
 
+def test_worker_claim_waits_for_another_commit_on_the_event_sequence_lock(native_plan, monkeypatch):
+    # Every task event takes one database-wide lock until its transaction
+    # commits. A worker's invocation claim queued behind another transaction's
+    # 0.6 s event commit is ordinary contention, not lost authority. It once
+    # hit the worker's 300 ms statement timeout and stopped the plan (seen at
+    # low host load as database_statement_timeout).
+    owner, runner, plan, state = native_plan
+    original = InvocationService.claim
+    holders: list[threading.Thread] = []
+    guard = threading.Lock()
+
+    def claim_behind_slow_event_commit(service, uow, actor, binding, identity):
+        if binding.kind == "native-proposal":
+            with guard:
+                first = not holders
+                if first:
+                    held = threading.Event()
+
+                    def hold():
+                        with psycopg.connect(owner.dsn) as other:
+                            other.execute("SELECT pg_advisory_xact_lock(%s, %s)", EVENT_LOCK)
+                            held.set()
+                            time.sleep(0.6)
+
+                    holders.append(threading.Thread(target=hold))
+                    holders[0].start()
+            if first:
+                assert held.wait(5)
+        return original(service, uow, actor, binding, identity)
+
+    monkeypatch.setattr(InvocationService, "claim", claim_behind_slow_event_commit)
+    result = runner.run(plan.plan_id, public_subscription_run=True)
+    for holder in holders:
+        holder.join()
+    assert len(holders) == 1
+    assert result["status"] == "WAITING_APPROVAL", result
+    assert state["launches"] == state["peak"] == 2
+
+
+def test_only_locked_worker_transactions_have_the_longer_limits(native_plan, monkeypatch):
+    # Both worker monitors read authority without locks. They keep 300 ms, so a
+    # stalled read is soon a stop and frees its connection. Claims, checks and
+    # receipts wait behind other commits, so they have the owner Build limits.
+    _owner, runner, plan, _state = native_plan
+    limits: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    monitored = threading.Event()
+
+    def recorded(operation):
+        original = getattr(InvocationService, operation)
+
+        def record(service, uow, actor, binding, *args, **kwargs):
+            seen = uow.execute(
+                "SELECT current_setting('statement_timeout'),current_setting('lock_timeout'),"
+                "current_setting('transaction_read_only')"
+            ).fetchone()
+            limits.setdefault((binding.kind, operation), set()).add(seen)
+            if (binding.kind, operation) == ("native-proposal", "observe"):
+                monitored.set()
+            return original(service, uow, actor, binding, *args, **kwargs)
+
+        monkeypatch.setattr(InvocationService, operation, record)
+
+    for operation in ("prepare", "claim", "check", "observe", "finish"):
+        recorded(operation)
+    transport = ClaudeScopedBashAdapter.build_public
+
+    def monitored_transport(adapter, session, **kwargs):
+        observation = transport(adapter, session, **kwargs)
+        assert monitored.wait(10)
+        return observation
+
+    monkeypatch.setattr(ClaudeScopedBashAdapter, "build_public", monitored_transport)
+    result = runner.run(plan.plan_id, public_subscription_run=True)
+    assert result["status"] == "WAITING_APPROVAL", result
+    observed = {key: limits.pop(key) for key in [key for key in limits if key[1] == "observe"]}
+    assert observed == {
+        ("native-proposal", "observe"): {("300ms", "300ms", "on")},  # The native build monitor.
+        ("native-tool", "observe"): {("300ms", "300ms", "on")},  # The tool gateway's probe.
+    }
+    assert {("native-proposal", "claim"), ("native-tool", "claim"), ("native-tool", "check")} <= set(limits)
+    assert set().union(*limits.values()) == {("2s", "1s", "off")}, limits
+
+
 @pytest.mark.parametrize(
     "error,code",
     [
@@ -334,6 +422,141 @@ def test_plan_cancel_fences_both_running_calls_and_keeps_uncertain_capacity(nati
         assert c.execute(
             "SELECT count(*) FROM panestria.build_active_worker_claim WHERE plan_id=%s", (plan.plan_id,)
         ).fetchone() == (2,)
+
+
+@pytest.mark.parametrize("record", ["invocation.unknown", "retry.exhausted"])
+def test_plan_cancel_and_a_stopping_workers_record_both_commit(native_plan, monkeypatch, record):
+    # A stopping worker locks its task row, then appends an event whose foreign
+    # key needs a key-share lock on the goal. The plan cancel locks the goal,
+    # then waits for that task row. A goal lock that refuses the key share makes
+    # a deadlock, and PostgreSQL fails one of the two. The worker's former 300 ms
+    # limit ended it in the cancel's favour; its 1 s limit can cost the cancel.
+    owner, runner, plan, state = native_plan
+    state["block"] = True
+    held: dict[str, object] = {}
+    cancel_pid: list[int] = []
+    guard, holding, release = threading.Lock(), threading.Event(), threading.Event()
+
+    def append_once_the_cancel_waits(uow, **event):
+        with guard:
+            first = event["kind"] == record and not held
+            if first:
+                held.update(pid=uow.connection.info.backend_pid, task=event["task_id"])
+        if first:
+            holding.set()
+            assert release.wait(20)
+        return append_event(uow, **event)
+
+    monkeypatch.setattr("panestria.kernel.invocations.append_event", append_once_the_cancel_waits)
+    monkeypatch.setattr("panestria.kernel.retries.append_event", append_once_the_cancel_waits)
+
+    def cancel():
+        with psycopg.connect(owner.dsn) as c:  # No time limit, so only a deadlock can fail the cancel.
+            cancel_pid.append(c.info.backend_pid)
+            return PlanLifecycle().cancel(UnitOfWork(c), owner.actor, plan.plan_id, plan.sha256())
+
+    with ThreadPoolExecutor(max_workers=2) as pool, psycopg.connect(owner.dsn, autocommit=True) as observer:
+        run = pool.submit(runner.run, plan.plan_id, public_subscription_run=True)
+        try:
+            assert state["started"].wait(10)
+            runner.cancel.set()
+            assert holding.wait(10)  # The worker holds its task row and is about to append.
+            stop = pool.submit(cancel)
+            deadline = time.monotonic() + 10
+            while (
+                not cancel_pid
+                or held["pid"] not in observer.execute("SELECT pg_blocking_pids(%s)", (cancel_pid[0],)).fetchone()[0]
+            ):
+                assert time.monotonic() < deadline, "the cancel did not reach the worker's task row"
+                time.sleep(0.01)
+        finally:
+            release.set()
+        assert stop.result(timeout=20).status == "CANCEL_REQUESTED"
+        assert run.result(timeout=20)["status"] == "STOPPED"
+    with owner.connect() as c:
+        assert c.execute(
+            "SELECT count(*) FROM panestria.task_event WHERE task_id=%s AND kind=%s", (held["task"], record)
+        ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("waits_first", ["handoff", "stop-record"])
+def test_handoff_and_another_workers_stop_record_are_both_stored(native_plan, monkeypatch, waits_first):
+    # Both transactions end with an event: each takes the database-wide event
+    # lock, then inserts a row whose foreign key needs a key-share lock on the
+    # goal. The handoff has already locked that goal. If its lock refuses the key
+    # share, each waits for the other, and one of the two records is lost.
+    owner, runner, plan, state = native_plan
+    pids: dict[str, int] = {}
+    handoff_ready, stop_has_event_lock = threading.Event(), threading.Event()
+    observer = psycopg.connect(owner.dsn, autocommit=True)
+    transport = ClaudeScopedBashAdapter.build_public
+
+    def one_worker_fails_during_the_handoff(adapter, session, **kwargs):
+        if "notes/build.txt" not in json.loads(kwargs["public_context"])["assignment"]["paths"]:
+            return transport(adapter, session, **kwargs)
+        kwargs["before_launch"]()
+        state["barrier"].wait(timeout=10)
+        assert handoff_ready.wait(30)
+        raise RuntimeError("synthetic worker failure")
+
+    def waits(waiting, blocker):
+        row = observer.execute("SELECT pg_blocking_pids(%s)", (pids.get(waiting, 0),)).fetchone()
+        return pids[blocker] in row[0]
+
+    def stop_is_stored():
+        return observer.execute(
+            "SELECT 1 FROM panestria.task_event WHERE goal_id=%s AND kind='invocation.unknown'", (plan.goal_id,)
+        ).fetchone()
+
+    def until(reached):
+        deadline = time.monotonic() + 10
+        while not reached():
+            assert time.monotonic() < deadline, "the two transactions did not meet"
+            time.sleep(0.01)
+
+    def append_handoff(uow, **event):
+        if event["kind"] == "build.plan.handoff":
+            uow.execute("SET LOCAL lock_timeout=0")  # No time limits, so only
+            uow.execute("SET LOCAL statement_timeout=0")  # a deadlock can fail it.
+            pids["handoff"] = uow.connection.info.backend_pid
+            handoff_ready.set()  # It holds the goal lock and is about to append.
+            if waits_first == "handoff":
+                assert stop_has_event_lock.wait(30)
+            else:
+                until(lambda: stop_is_stored() or waits("stop-record", "handoff"))
+        return append_event(uow, **event)
+
+    def append_stop_record(uow, **event):
+        if event["kind"] == "invocation.unknown":
+            pids["stop-record"] = uow.connection.info.backend_pid
+            if waits_first == "handoff":
+                uow.execute("SELECT pg_advisory_xact_lock(%s, %s)", EVENT_LOCK)
+                stop_has_event_lock.set()
+                until(lambda: waits("handoff", "stop-record"))
+        return append_event(uow, **event)
+
+    monkeypatch.setattr(ClaudeScopedBashAdapter, "build_public", one_worker_fails_during_the_handoff)
+    monkeypatch.setattr("panestria.kernel.plan_store.append_event", append_handoff)
+    monkeypatch.setattr("panestria.kernel.invocations.append_event", append_stop_record)
+    with observer:
+        result = runner.run(plan.plan_id, public_subscription_run=True)
+    with owner.connect() as c:
+        # The stop record comes first in both orders: the handoff is still open.
+        assert c.execute(
+            "SELECT kind FROM panestria.task_event WHERE goal_id=%s "
+            "AND kind IN ('build.plan.handoff','invocation.unknown') ORDER BY seq",
+            (plan.goal_id,),
+        ).fetchall() == [("invocation.unknown",), ("build.plan.handoff",)]
+        assert c.execute(
+            "SELECT count(*) FROM panestria.build_handoff WHERE plan_id=%s", (plan.plan_id,)
+        ).fetchone() == (1,)
+        assert c.execute(
+            "SELECT count(*) FROM panestria.worker_invocation i JOIN panestria.task t ON t.id=i.task_id "
+            "WHERE t.goal_id=%s AND i.state='UNKNOWN'",
+            (plan.goal_id,),
+        ).fetchone() == (1,)
+    assert result["status"] == "STOPPED"
+    assert sorted(o["status"] for o in result["worker_observations"]) == ["NODE_VERIFIED", "UNAVAILABLE"]
 
 
 @pytest.mark.live

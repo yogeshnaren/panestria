@@ -266,10 +266,12 @@ def create_template(server_dsn: str) -> None:
 def migrated_copy(server_dsn: str, label: str) -> Iterator[MigrationDatabase]:
     """Create a database at head by copying the session's template, and always drop it.
 
-    Copying takes about 30 ms, running every migration more than a second. It
+    Copying takes less than 0.1 s, running every migration more than a second. It
     proves nothing about migrations: tests of those use ``disposable_database``.
     """
     name = f"panestria_{label}_{uuid4().hex}"
+    if len(name) > 63:
+        raise ValueError("database label too long")
     with psycopg.connect(server_dsn, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE {}").format(sql.Identifier(name), sql.Identifier(TEMPLATE)))
         try:

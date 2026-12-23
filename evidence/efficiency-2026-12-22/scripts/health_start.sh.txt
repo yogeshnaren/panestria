@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# usage: health_start.sh -> seconds until Docker reports a new PostgreSQL as healthy, for three settings
+# seconds until Docker reports a new PostgreSQL as healthy, for three health check settings
+IMAGE="postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"; CMD="pg_isready -U panestria_synthetic -d panestria_synthetic"
+for s in "every 2 s, as shipped|--health-interval 2s" "every 30 s|--health-interval 30s" "every 30 s, but every second while starting|--health-interval 30s --health-start-period 30s --health-start-interval 1s"; do
+  N="panestria-perf-health-$$-$RANDOM"; A=$(date +%s%N)
+  docker run -d --name $N --label panestria.purpose=efficiency-measurement --pull never --env POSTGRES_USER=panestria_synthetic --env POSTGRES_PASSWORD=placeholder-not-a-secret --env POSTGRES_DB=panestria_synthetic --health-cmd "$CMD" --health-timeout 2s --health-retries 30 ${s#*|} $IMAGE >/dev/null
+  until [ "$(docker inspect -f '{{.State.Health.Status}}' $N)" = healthy ]; do sleep 0.1; done; printf "%s: healthy after %.1f s\n" "${s%%|*}" "$(( ($(date +%s%N) - A) / 1000000 ))e-3"; docker rm -fv $N >/dev/null
+done

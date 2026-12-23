@@ -1,0 +1,11 @@
+"""usage: ask_db_time.py BENCH -> the time PostgreSQL itself spends on one Ask (server must be running)"""
+import sys, time
+from pathlib import Path
+B = Path(sys.argv[1]); src = (B / "client.py").read_text().split("cases = [")[0]; sys.argv = ["client.py", str(B), "1"]; exec(src)
+for _ in range(5): c.request("POST", "/v1/ask", ask_body(), bearer)
+db.execute("ALTER SYSTEM SET pg_stat_statements.track_planning = on"); db.execute("SELECT pg_reload_conf()"); time.sleep(1)
+for r in (1, 2):
+    db.execute("SELECT pg_stat_statements_reset()"); n = 25
+    for _ in range(n): s, d, _x = c.request("POST", "/v1/ask", ask_body(), bearer); assert s == 200, (s, d)
+    time.sleep(0.6); calls, plan, run = db.execute("SELECT sum(calls), sum(total_plan_time), sum(total_exec_time) FROM pg_stat_statements s JOIN pg_database d ON d.oid=s.dbid WHERE datname=current_database() AND toplevel AND query NOT LIKE '%pg_stat%'").fetchone()
+    print(f"round {r}: {float(calls) / n:.0f} statements per Ask, planning {plan / n:.2f} ms, execution {run / n:.2f} ms")

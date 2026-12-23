@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# usage: run_server.sh REPO BENCH WORK build|ask  -> writes server.pid, server.log
+set -euo pipefail
+REPO=$1; B=$2; WORK=$3; MODE=$4
+. "$B/env"; export PERF_BENCH="$B" PERF_DSN PERF_ASSETS
+unset PYTHONDONTWRITEBYTECODE; export PYTHONPYCACHEPREFIX="$B/pyc"
+nohup "$REPO/.venv/bin/python" "$B/server.py" "$REPO" "$WORK" "$MODE" >"$B/server.log" 2>&1 &
+echo $! > "$B/server.pid"

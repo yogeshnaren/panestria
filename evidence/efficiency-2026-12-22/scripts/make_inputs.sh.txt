@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# usage: make_inputs.sh REPO BENCH -> the input of the model scripts: prompts.json, golden.json, memory.json and quality.json
+set -euo pipefail
+REPO=$(realpath "$1"); B=$(realpath "$2"); PY=$REPO/.venv/bin/python; cd "$REPO"
+$PY "$B/make_prompts.py" "$B/prompts.json" > /dev/null; $PY "$B/golden_prompts.py" "$B/golden.json"; $PY "$B/memory_questions.py" "$B/memory.json"
+D=$B/; $PY - "$D" <<'PYEOF'
+import json, sys
+items = [i for name in ("golden", "memory") for i in json.load(open(f"{sys.argv[1]}{name}.json"))["items"] if i["layout"] != "short_ids_only"]
+json.dump({"items": items}, open(sys.argv[1] + "quality.json", "w")); print(len(items), "prompts for quality_run.sh")
+PYEOF

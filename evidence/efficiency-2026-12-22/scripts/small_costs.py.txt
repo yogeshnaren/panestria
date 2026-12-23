@@ -1,0 +1,14 @@
+"""usage: small_costs.py DSN CONTAINER_ADDRESS -> costs behind "Checked and not worth changing" """
+import statistics as st, sys, time
+import httpx2 as httpx, psycopg
+def bench(label, fn, n=200):
+    fn(); t = []
+    for _ in range(n): a = time.perf_counter(); fn(); t.append((time.perf_counter() - a) * 1000)
+    print(f"{label:62} p50 {st.median(t):7.3f} ms  p95 {sorted(t)[int(n * .95) - 1]:7.3f} ms")
+bench("new HTTP client for one answer (as shipped)", lambda: httpx.AsyncClient(base_url="http://local-model", transport=httpx.AsyncHTTPTransport(uds="/tmp/none.sock", retries=0, trust_env=False), trust_env=False, timeout=5))
+dsn, address = sys.argv[1:]; direct = dsn[:dsn.index("@") + 1] + address + ":5432" + dsn[dsn.rindex("/"):]
+def opened(d): return lambda: psycopg.connect(d, connect_timeout=2).close()
+for r in (1, 2): bench(f"round {r}: open a database connection through Docker's port proxy", opened(dsn), 100); bench(f"round {r}: open a database connection to the container directly", opened(direct), 100)
+def query(d):
+    c = psycopg.connect(d, autocommit=True); return lambda: c.execute("SELECT 1").fetchone()
+for r in (1, 2): bench(f"round {r}: one small query through Docker's port proxy", query(dsn), 1000); bench(f"round {r}: one small query to the container directly", query(direct), 1000)

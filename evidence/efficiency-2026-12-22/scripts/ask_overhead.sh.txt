@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# usage: ask_overhead.sh REPO BENCH WORK ROUNDS -> what the server adds to one Ask, with an instant model, for four versions of the server
+REPO=$1; B=$2; W=$3; . "$B/env"
+for r in $(seq 1 $4); do echo "-- round $r, load $(cut -d' ' -f1-3 /proc/loadavg)"
+  for v in "as shipped|" "socket fix|PERF_NODELAY=1" "socket fix + direct hardware reading|PERF_NODELAY=1 PERF_DIRECT=1" "socket fix + direct reading + reused connections|PERF_NODELAY=1 PERF_DIRECT=1 PERF_POOL=1"; do
+    env ${v#*|} bash "$B/run_server.sh" "$REPO" "$B" "$W" build; PID=$(cat "$B/server.pid"); PORT=$(python3 -c "import json;print(json.load(open('$W/local.json'))['bind_port'])")
+    for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:$PORT/healthz && break; sleep 0.5; done
+    printf '%-50s' "${v%%|*}"; "$REPO/.venv/bin/python" "$B/client.py" "$B" 80 ask | grep '^ask'
+    kill $PID; while kill -0 $PID 2>/dev/null; do sleep 0.1; done
+  done; done

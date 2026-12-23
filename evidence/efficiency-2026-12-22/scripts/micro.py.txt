@@ -1,0 +1,23 @@
+# usage: micro.py -> CPU cost of pure Python work
+"""CPU cost of the pure-Python work a rewrite would target, per typical call."""
+import hashlib, hmac, json, os, statistics as st, time
+def bench(label, fn, n=300):
+    fn(); t = []
+    for _ in range(n): a = time.perf_counter(); fn(); t.append((time.perf_counter() - a) * 1e6)
+    print(f"{label:72} {st.median(t):9.1f} us")
+doc = {"goal": "x" * 200, "nodes": [{"id": i, "paths": [f"src/a{i}.py"], "keys": {"k": i, "v": "y" * 40}} for i in range(20)], "policy": {"a": 1, "b": [1, 2, 3]}}
+raw = json.dumps(doc, sort_keys=True, separators=(",", ":")).encode(); print("document bytes", len(raw))
+bench("canonical JSON + SHA-256 of a 3 KB document", lambda: hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":")).encode()).hexdigest())
+try:
+    import orjson; bench("  same with orjson (Rust)", lambda: hashlib.sha256(orjson.dumps(doc, option=orjson.OPT_SORT_KEYS)).hexdigest())
+except ImportError: print("  orjson not installed (not needed for this comparison)")
+big = os.urandom(1 << 20); bench("SHA-256 of 1 MiB (OpenSSL, already native)", lambda: hashlib.sha256(big).hexdigest(), 60)
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+g = AESGCM(os.urandom(32)); bench("AES-256-GCM of 1 MiB (already native)", lambda: g.encrypt(b"0" * 12, big, None), 60)
+from panestria.kernel.local_setup import offline_policy; from panestria.kernel.goals import Actor
+p = offline_policy(Actor("344c2297-af32-41f4-8b97-0af28ea5e8a2", "f72dbdb6-c4a1-4e9d-af78-9055b04722fb")); pj = p.model_dump_json()
+bench("load and validate the project policy (pydantic, Rust core)", lambda: type(p).model_validate_json(pj)); bench("policy.sha256()", p.sha256)
+from panestria.contracts.activity import ActivityEntry
+from panestria.memory.context import ContextCompiler, reference_entry
+refs = [reference_entry(str(i) * 36, str(i) * 36, "a" * 64, "body " * 20, None) for i in range(5)]; cc = ContextCompiler(include_charter=True)
+bench("render one Ask prompt with 5 memories", lambda: cc.render("Why?", refs))

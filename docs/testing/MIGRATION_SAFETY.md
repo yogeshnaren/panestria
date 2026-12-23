@@ -116,13 +116,15 @@ directory it already has.
 
 ## Tests that only need a migrated database
 
-Use `r1_migration_task`, or `migrated_copy` from the harness. The session's
-database is migrated once and kept as a template, and each test gets a copy of
-it in about 30 ms instead of running every migration. A test compares the copy
-with a migrated database: schema, rows, sequences and what PostgreSQL does not
-copy, such as database settings. A copy proves nothing about a migration, so
-tests of migrations keep using `disposable_database` and
-`upgrade_from_previous_head`.
+Use `r1_migration_task`, or `migrated_copy` from the harness. The session
+migrates one database and keeps a copy of it as a template. Each test then gets
+its own copy in less than 0.1 s instead of running every migration. A test
+compares such a copy with a migrated database: schema, rows, sequences and what
+PostgreSQL does not copy, such as database settings.
+
+A copy proves nothing about how a migration treats data. Tests of that use
+`disposable_database` or `upgrade_from_previous_head`, or start from a copy and
+run the migrations down and up again themselves.
 
 The R0 tests and `tests/e2e` do the same through `fresh_database` in
 `tests/stack_support.py`. They share one server for the whole run, and each test

@@ -22,7 +22,10 @@ from panestria.kernel.build import BuildEvidenceService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.leases import LeaseService
 from panestria.kernel.policy import PolicyService
+from panestria.kernel.repositories.events import EVENT_LOCK
+from panestria.kernel.sandbox_launches import SandboxLaunchService
 from panestria.kernel.uow import UnitOfWork
+from panestria.sandbox.native_tool_gateway import NativeToolGateway, ToolReceipt
 from panestria.verification.candidate import capture_candidate
 from panestria.verification.git_snapshot import SnapshotRejected
 from panestria.verification.registry import CommandRegistry, RegisteredCommand
@@ -226,6 +229,71 @@ def test_independent_check_uses_remaining_wall_budget_before_publication(build):
         assert c.execute(
             "SELECT count(*) FROM panestria.approval_request WHERE task_id=%s", (task["task"],)
         ).fetchone() == (0,)
+
+
+def test_launch_record_waits_for_another_commit_on_the_event_sequence_lock(build, monkeypatch):
+    # A launch record appends a task event, so it waits for the database-wide
+    # event-sequence lock like any other writer. Giving up after 300 ms left the
+    # claimed invocation UNKNOWN and the script never ran.
+    task, args, _cid, _policy = build
+    controller = ScopedBashController(*args)
+    original = SandboxLaunchService.record
+    holders: list[threading.Thread] = []
+
+    def record_behind_slow_event_commit(service, uow, *record):
+        waiter = uow.connection.info.backend_pid
+        held = threading.Event()
+
+        def hold():
+            with psycopg.connect(controller.dsn) as other:
+                other.execute("SELECT pg_advisory_xact_lock(%s, %s)", EVENT_LOCK)
+                held.set()
+                deadline = time.monotonic() + 10
+                while not other.execute("SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))", (waiter,)).fetchone()[0]:
+                    assert time.monotonic() < deadline, "the launch record did not reach the event lock"
+                    time.sleep(0.01)
+                time.sleep(0.5)  # Past the former 300 ms limit, inside the 1 s lock limit.
+
+        holders.append(threading.Thread(target=hold))
+        holders[-1].start()
+        assert held.wait(5)
+        return original(service, uow, *record)
+
+    monkeypatch.setattr(SandboxLaunchService, "record", record_behind_slow_event_commit)
+    receipt = execute(controller, "printf 'value = 43\\n' > calculator.py")
+    for holder in holders:
+        holder.join()
+    assert len(holders) == 1
+    assert receipt.outcome == "COMPLETED", controller.last_failure_code
+    assert rows(task) == [("RETURNED", receipt.report_sha256)]
+
+
+def test_script_that_outruns_its_wall_budget_is_stopped_and_named_a_deadline(build):
+    task, args, _cid, _policy = build
+    controller = ScopedBashController(*args)
+    # The per-script budget is 30 s; 10 s keeps the stop quick while leaving
+    # container creation well inside it, so the deadline lands on the script.
+    controller.wall_seconds = 10
+    started = time.monotonic()
+    assert execute(controller, "sleep 60; printf 'value = 44\\n' > calculator.py").outcome == "UNKNOWN"
+    assert time.monotonic() - started < 40
+    # A budget overrun, not a revoked lease, policy or invocation.
+    assert controller.last_failure_code == "scoped_gateway_deadline_exceeded"
+    assert rows(task) == [("UNKNOWN", None)]
+    assert (controller.workspace / "calculator.py").read_text() == "value = 42\n"
+
+
+@pytest.mark.parametrize("outcome", ["authority_revoked", "cancelled"])
+def test_gateway_stop_is_named_in_the_stop_reason(build, monkeypatch, outcome):
+    task, args, _cid, _policy = build
+    controller = ScopedBashController(*args)
+
+    def stopped(gateway, request, permit, *, cancel=None):
+        return ToolReceipt(request.sha256(), permit.scope.sha256(), gateway.registry.sha256(), outcome, None)
+
+    monkeypatch.setattr(NativeToolGateway, "execute", stopped)
+    assert execute(controller, "true").outcome == "UNKNOWN"
+    assert controller.last_failure_code == "scoped_gateway_" + outcome
 
 
 @pytest.mark.parametrize("revoke", ["lease", "policy", "cancel"])

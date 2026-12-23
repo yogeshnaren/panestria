@@ -1,0 +1,11 @@
+"""usage: engine_files.py MODELS cold|warm -> what describing the pinned model reads in each new process.
+cold drops these files from the page cache first (no root needed); warm leaves them in memory."""
+import os, sys, time
+from pathlib import Path
+from panestria.inference.manifest import describe_cpu_model
+models = Path(sys.argv[1]); files = {p.resolve() for p in Path("/usr/local/lib/ollama").rglob("*") if p.is_file()} | {Path("/usr/local/bin/ollama").resolve()}  # the model file itself is not read here
+if sys.argv[2] == "cold":
+    for p in files:
+        with p.open("rb") as f: os.posix_fadvise(f.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+a = time.perf_counter(); describe_cpu_model(models); b = time.perf_counter(); describe_cpu_model(models); c = time.perf_counter()
+print(f"{sys.argv[2]}: first call in this process {b - a:.2f} s, second call {c - b:.3f} s, {sum(p.stat().st_size for p in files) / 1e9:.2f} GB in {len(files)} files")
