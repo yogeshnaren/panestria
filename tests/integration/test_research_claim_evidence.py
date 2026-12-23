@@ -1,6 +1,7 @@
 """Real PG/CAS/reader claim checks; transport is explicitly synthetic, no entailment model."""
 
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 from uuid import uuid4
@@ -70,6 +71,23 @@ def test_retained_exact_quote_is_evidence_only_and_unrelated_claim_is_never_supp
         for table in ("research_claim", "research_claim_passage"):
             with pytest.raises(psycopg.Error), c.transaction():
                 c.execute(f"DELETE FROM panestria.{table}")
+
+
+def test_claim_row_stores_the_seq_of_its_recorded_event(claim_context):
+    # RP 1.7 (ARCH-P2-5): the side row's seq is its event's seq, allocated under the ADR 0002 lock.
+    dsn, _, request, store, ref, pair, _ = claim_context
+    with psycopg.connect(dsn) as c:
+        receipt = record(c, request, store, draft(ref, quote=pair[1].text.get_secret_value()))
+    with psycopg.connect(dsn) as c:
+        stored = c.execute("SELECT seq FROM panestria.research_claim WHERE id=%s", (receipt.claim_id,)).fetchone()
+        event = c.execute(
+            "SELECT seq FROM panestria.task_event WHERE kind='research.claim.recorded' AND payload->>'claim_id'=%s",
+            (receipt.claim_id,),
+        ).fetchone()
+        assert c.execute(
+            "SELECT count(*) FROM panestria.research_claim_passage WHERE claim_id=%s", (receipt.claim_id,)
+        ).fetchone() == (1,)
+    assert stored == event == (receipt.seq,)
 
 
 def test_no_citations_remain_no_evidence_and_draft_kind_cannot_bypass_support(claim_context):
@@ -238,25 +256,37 @@ def test_concurrent_claim_creation_cannot_oversubscribe_final_count_slot(claim_c
         assert c.execute("SELECT count(*) FROM panestria.research_claim").fetchone() == (64,)
 
 
-def test_claim_all_entity_writes_precede_global_event_lock(claim_context):
-    dsn, _, request, store, ref, _, _ = claim_context
+def test_only_the_claim_and_its_passages_follow_the_global_event_lock(claim_context):
+    # ADR 0002 (RP 1.7 note): blob-backed artifact rows precede the lock; after it come only the
+    # event, the claim that stores its seq and that claim's passages.
+    dsn, _, request, store, ref, pair, _ = claim_context
 
     class EventLast(UnitOfWork):
-        event_seen = False
+        def __init__(self, connection):
+            super().__init__(connection)
+            self.event_seen, self.before, self.after = False, [], []
 
         def execute(self, query, params=()):
             if "pg_advisory_xact_lock" in query:
                 self.event_seen = True
-            if self.event_seen and query.lstrip().startswith(("INSERT", "UPDATE", "DELETE")):
-                assert "panestria.task_event" in query
+            if query.lstrip().startswith(("INSERT", "UPDATE", "DELETE")):
+                written = re.match(r"\s*(?:INSERT INTO|UPDATE|DELETE FROM)\s+panestria\.(\w+)", query)
+                table = written[1] if written else query.strip()[:60]
+                if table != "task_event":
+                    (self.after if self.event_seen else self.before).append(table)
             return super().execute(query, params)
 
     with psycopg.connect(dsn) as c:
         uow = EventLast(c)
         store.record(
-            uow, request_id=request.request_id, task_id=request.scope.task_id, draft=draft(ref), input_label="PUBLIC"
+            uow,
+            request_id=request.request_id,
+            task_id=request.scope.task_id,
+            draft=draft(ref, quote=pair[1].text.get_secret_value()),
+            input_label="PUBLIC",
         )
-        assert uow.event_seen
+        assert uow.event_seen and uow.before == ["artifact", "artifact"]
+        assert uow.after == ["research_claim", "research_claim_passage"]
 
 
 def test_database_rejects_claim_scope_pin_support_and_missing_passage_forgeries(claim_context):

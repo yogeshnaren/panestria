@@ -17,7 +17,7 @@ from panestria.contracts.classification import CanonicalClass, classification_ra
 from panestria.contracts.research import ResearchArtifactRef, SourceSnapshotEvidence
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
-from panestria.kernel.repositories.tasks import append_event
+from panestria.kernel.repositories.tasks import append_event, lock_event_sequence
 from panestria.kernel.research_blobs import ResearchBlobStore, ResearchBlobUnavailable
 from panestria.kernel.uow import UnitOfWork
 
@@ -66,17 +66,20 @@ def _references(evidence: SourceSnapshotEvidence) -> list[tuple[str, int, Resear
 
 class SourceRecordService:
     def commit(self, uow: UnitOfWork, actor: Actor, evidence: SourceSnapshotEvidence) -> SourceRecordReceipt:
-        receipt, validated = self._insert(uow, actor, evidence)
-        self._publish(uow, actor, validated, receipt)
-        return receipt
+        validated, digest = self._validate(uow, actor, evidence)
+        return self._insert(uow, actor, validated, digest)
 
-    def _insert(
+    def _validate(
         self,
         uow: UnitOfWork,
         actor: Actor,
         evidence: SourceSnapshotEvidence,
-    ) -> tuple[SourceRecordReceipt, SourceSnapshotEvidence]:
-        """Trusted composite commands must finish entity writes, then call _publish before commit."""
+    ) -> tuple[SourceSnapshotEvidence, str]:
+        """Check scope, request limits and labels and return the body digest. Writes nothing.
+
+        Locks the request row FOR KEY SHARE: the snapshot references it, and ``_insert`` runs
+        under the global event lock, where awaiting a row lock could deadlock.
+        """
         if uow.connection.autocommit and uow.connection.info.transaction_status != TransactionStatus.INTRANS:
             raise KernelDenied("research_caller_transaction_required")
         try:
@@ -88,7 +91,7 @@ class SourceRecordService:
             raise KernelDenied("not_found")
         request = uow.execute(
             "SELECT privacy_class,max_source_bytes,max_redirects FROM panestria.research_request "
-            "WHERE id=%s AND owner_id=%s AND project_id=%s AND goal_id=%s AND task_id=%s",
+            "WHERE id=%s AND owner_id=%s AND project_id=%s AND goal_id=%s AND task_id=%s FOR KEY SHARE",
             (snapshot.request_id, actor.owner_id, actor.project_id, scope.goal_id, scope.task_id),
         ).fetchone()
         if request is None:
@@ -99,13 +102,49 @@ class SourceRecordService:
             or len(snapshot.redirect_receipts) > int(request[2])
         ):
             raise KernelDenied("source_request_limits_or_label_mismatch")
-        digest = canonical_sha256(evidence.model_dump(mode="json"))
+        return evidence, canonical_sha256(evidence.model_dump(mode="json"))
+
+    def _insert(
+        self,
+        uow: UnitOfWork,
+        actor: Actor,
+        evidence: SourceSnapshotEvidence,
+        digest: str,
+    ) -> SourceRecordReceipt:
+        """Append research.source.recorded, then insert the snapshot with that event's seq (ADR 0002).
+
+        ``evidence`` and ``digest`` come from ``_validate`` in this transaction. A trusted composite
+        command finishes its other writes first; afterward it writes only rows that store the seq
+        of an event it appends.
+        """
+        snapshot, scope = evidence.snapshot, evidence.snapshot.scope
+        # Every writer checks under the event lock: a concurrent first attempt has committed or not begun.
+        lock_event_sequence(uow)
+        if uow.execute(
+            "SELECT 1 FROM panestria.research_source_snapshot WHERE id=%s", (snapshot.snapshot_id,)
+        ).fetchone():
+            old = self.read(uow, actor, snapshot.snapshot_id, request_id=snapshot.request_id, task_id=scope.task_id)
+            if old.body_sha256 != digest:
+                raise KernelDenied("source_record_conflict")
+            return SourceRecordReceipt(snapshot.snapshot_id, digest, old.seq, True)
+        seq = append_event(
+            uow,
+            goal_id=scope.goal_id,
+            task_id=scope.task_id,
+            kind="research.source.recorded",
+            actor=actor.owner_id,
+            payload={
+                "snapshot_id": snapshot.snapshot_id,
+                "body_sha256": digest,
+                "completeness": snapshot.completeness,
+            },
+        )
         try:
-            row = uow.execute(
+            uow.execute(
                 "INSERT INTO panestria.research_source_snapshot "
                 "(id,request_id,owner_id,project_id,goal_id,task_id,schema_version,body,"
-                "body_sha256,privacy_class,completeness) "
-                "VALUES (%s,%s,%s,%s,%s,%s,1,%s::jsonb,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING seq",
+                "body_sha256,privacy_class,completeness,seq) "
+                "VALUES (%s,%s,%s,%s,%s,%s,1,%s::jsonb,%s,%s,%s,%s)",
                 (
                     snapshot.snapshot_id,
                     snapshot.request_id,
@@ -117,13 +156,9 @@ class SourceRecordService:
                     digest,
                     evidence.privacy_label,
                     snapshot.completeness,
+                    seq,
                 ),
-            ).fetchone()
-            if row is None:
-                old = self.read(uow, actor, snapshot.snapshot_id, request_id=snapshot.request_id, task_id=scope.task_id)
-                if old.body_sha256 != digest:
-                    raise KernelDenied("source_record_conflict")
-                return SourceRecordReceipt(snapshot.snapshot_id, digest, old.seq, True), evidence
+            )
             for role, index, reference in _references(evidence):
                 uow.execute(
                     "INSERT INTO panestria.research_source_artifact(snapshot_id,role,ordinal,reference) "
@@ -131,31 +166,9 @@ class SourceRecordService:
                     (snapshot.snapshot_id, role, index, reference.model_dump_json()),
                 )
         except ForeignKeyViolation:
+            # Caller must roll back, discarding the event; never continue an aborted transaction.
             raise KernelDenied("source_artifact_or_scope_mismatch") from None
-        return SourceRecordReceipt(snapshot.snapshot_id, digest, int(row[0]), False), evidence
-
-    def _publish(
-        self,
-        uow: UnitOfWork,
-        actor: Actor,
-        evidence: SourceSnapshotEvidence,
-        receipt: SourceRecordReceipt,
-    ) -> None:
-        if receipt.replayed:
-            return
-        snapshot, scope = evidence.snapshot, evidence.snapshot.scope
-        append_event(
-            uow,
-            goal_id=scope.goal_id,
-            task_id=scope.task_id,
-            kind="research.source.recorded",
-            actor=actor.owner_id,
-            payload={
-                "snapshot_id": snapshot.snapshot_id,
-                "body_sha256": receipt.body_sha256,
-                "completeness": snapshot.completeness,
-            },
-        )
+        return SourceRecordReceipt(snapshot.snapshot_id, digest, seq, False)
 
     def read(
         self,

@@ -23,7 +23,7 @@ def append_domain_event(
     payload: dict[str, Any],
     trace_id: str | None = None,
 ) -> int:
-    """Allocate the next global seq. Callers must not write afterward."""
+    """Allocate the next global seq. Callers must not write afterward, except rows storing that seq (ADR 0002)."""
     trace_id = current_trace_id() or trace_id
     connection.execute(
         sa.text("SELECT pg_advisory_xact_lock(:classid, :objid)"),

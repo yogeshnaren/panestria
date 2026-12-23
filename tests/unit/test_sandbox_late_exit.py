@@ -66,7 +66,8 @@ def test_exit_within_budget_with_late_attach_eof_keeps_the_workers_own_failure(t
     children, launched = late_attach(
         monkeypatch, "import os,sys,time;time.sleep(1.0);os.write(1,b'LATE_OUTPUT');time.sleep(0.2);sys.exit(7)"
     )
-    sandbox = ReportedState(tmp_path, lambda: exited(7, docker_time(launched[0])))
+    # A real exit comes after the launch; equal times could round to before the budget's start.
+    sandbox = ReportedState(tmp_path, lambda: exited(7, docker_time(launched[0] + 0.01)))
     try:
         receipt = sandbox._execute(CID, SandboxProfile(wall_seconds=WALL), "cd" * 32)
     finally:
