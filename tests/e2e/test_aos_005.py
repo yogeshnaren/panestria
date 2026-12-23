@@ -36,7 +36,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria_devkit.execution.synthetic_journey import SyntheticJourney
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "docs" / "fixtures" / "synthetic-goal-contract.json"
@@ -61,18 +61,7 @@ def _properties(record_property: pytest.RecordProperty) -> None:
 
 def _database() -> None:
     os.environ["PANESTRIA_DATABASE_URL"] = DATABASE_URL
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run([*COMPOSE, "up", "-d", "--wait"], cwd=ROOT, text=True, capture_output=True, check=False)
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
     with psycopg.connect(DATABASE_URL) as connection:
         connection.execute(
             "INSERT INTO panestria.principal (id, display_name) VALUES (%s, 'owner')",
@@ -255,7 +244,7 @@ def test_loopback_submit_scope_and_replay(record_property: pytest.RecordProperty
         )
         assert refused.exit_code == 2
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 GOAL = "00000000-0000-4000-8000-0000000000a1"
@@ -623,7 +612,7 @@ def test_approval_digest_actor_expiry(record_property: pytest.RecordProperty) ->
         )
         assert refused.exit_code == 2
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def _case(record_property: pytest.RecordProperty, case_id: str, lane: str) -> None:
@@ -708,7 +697,7 @@ def test_r0_positive_journey(record_property: pytest.RecordProperty, tmp_path: P
             _status, view = read_status(base_url="http://127.0.0.1", token=TOKEN, goal_id=goal_id, send=sender)
             assert view["status"] == "COMPLETED"
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def test_corrupted_check_report_prepares_no_merge(record_property: pytest.RecordProperty, tmp_path: Path) -> None:
@@ -786,7 +775,7 @@ def test_corrupted_check_report_prepares_no_merge(record_property: pytest.Record
             )
             assert after.stdout == before.stdout
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def _approve(sender: Any, approval_id: str | None, digest: str, version: int, key: str) -> None:
@@ -942,7 +931,7 @@ def test_decision_race_idempotency(record_property: pytest.RecordProperty) -> No
                 changed = exc.code
         assert changed == "idempotency_conflict"
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def _copy_contract(path: Path, goal_id: str) -> Path:
@@ -1104,7 +1093,7 @@ def test_wait_restart_continuation(record_property: pytest.RecordProperty, tmp_p
             assert again.goal_status == "CANCELLED"
             assert again.attempts == 0
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 _REQUIRED_ROUTES = {

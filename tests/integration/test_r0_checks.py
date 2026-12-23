@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -18,7 +17,7 @@ from panestria.kernel.goals import Actor, GoalService
 from panestria.kernel.repositories.approvals import required_verdicts
 from panestria.kernel.uow import UnitOfWork
 from panestria_devkit.execution.synthetic_journey import SyntheticJourney, _evidence_files_match
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "docs" / "fixtures" / "synthetic-goal-contract.json"
@@ -32,18 +31,7 @@ OTHER = "cd" * 32
 
 def _database() -> None:
     os.environ["PANESTRIA_DATABASE_URL"] = DATABASE_URL
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run([*COMPOSE, "up", "-d", "--wait"], cwd=ROOT, text=True, capture_output=True, check=False)
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
 
 
 def _stamp(delta: timedelta) -> str:
@@ -223,7 +211,7 @@ def test_newer_failure_and_unbound_evidence_prepare_no_merge(record_property: py
             connection.commit()
             assert required_verdicts(UnitOfWork(connection), mismatched, SHA) == [("synthetic-required", None)]
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def test_unknown_command_and_narrow_paths_do_not_complete(
@@ -256,7 +244,7 @@ def test_unknown_command_and_narrow_paths_do_not_complete(
                 assert goal is not None and goal[0] != "COMPLETED"
                 assert effect is not None and int(effect[0]) == 0
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def _rewritten(goal_id: str, kind: str) -> dict[str, object]:

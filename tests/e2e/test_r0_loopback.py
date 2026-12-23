@@ -17,7 +17,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "docs" / "fixtures" / "synthetic-goal-contract.json"
@@ -46,20 +46,9 @@ def _properties(record_property: pytest.RecordProperty, case_id: str, lane: str 
 @pytest.fixture(scope="module")
 def database() -> None:
     os.environ["PANESTRIA_DATABASE_URL"] = DATABASE_URL
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run([*COMPOSE, "up", "-d", "--wait"], cwd=ROOT, text=True, capture_output=True, check=False)
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
     yield
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
+    drop_database()
 
 
 def _server(sandbox: Path) -> subprocess.Popen[str]:
