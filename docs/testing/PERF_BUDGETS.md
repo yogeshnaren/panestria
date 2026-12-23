@@ -50,9 +50,10 @@ The reviewer has to do that.
 - **Sandbox command:** the test uses a real container. The runner asks again whether the container still runs
   when Docker reports the exit late. How often depends on the machine, so the test waits until Docker has
   recorded the exit, and counts the shortest way.
-- **Packages:** a new process with an almost empty environment runs the command. Modules of Python itself and
-  of Panestria do not count. The first differ between Python versions, and with the second every new source
-  file would need a reason. The number belongs to the packages in `uv.lock` on Linux.
+- **Packages:** a new process with an almost empty environment runs the command. What the machine's own Python
+  loads at its start does not count. Modules of Python itself do not count either, because they differ between
+  versions, and nor do Panestria's own, because every new source file would need a reason. The number belongs
+  to the packages in `uv.lock` on Linux.
 - **Dashboard:** all files in `dist`, not compressed, rounded up to the next 10 kB so that small changes pass.
 
 ## Not counted

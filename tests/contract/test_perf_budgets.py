@@ -93,15 +93,17 @@ def test_git_processes_per_snapshot_and_capture(tmp_path: Path) -> None:
     check({"Capture of 12 files: git processes": len(capture), "Snapshot of 12 files: git processes": len(snapshot)})
 
 
-# The same start as the installed `panestria` program, which then prints what is loaded when it exits.
-COMMAND = """
-import atexit, json, sys
-atexit.register(lambda: print("\\n" + json.dumps(sorted({name.partition(".")[0] for name in sys.modules}))))
-sys.argv[0] = "panestria"
-from panestria.cli.main import app
-app()
+# Prints what the rest of the program loads. The machine's own start-up hooks, such as the
+# sitecustomize of Ubuntu's Python, are already loaded before it and do not count.
+REPORT = """
+import sys
+before = set(sys.modules)
+import atexit, json
+atexit.register(lambda: print("\\n" + json.dumps(sorted({n.partition(".")[0] for n in set(sys.modules) - before}))))
 """
-SERVER = "import json, sys, panestria.api.owner; print(json.dumps(sorted({n.partition('.')[0] for n in sys.modules})))"
+# The same start as the installed `panestria` program.
+COMMAND = REPORT + "sys.argv[0] = 'panestria'\nfrom panestria.cli.main import app\napp()"
+SERVER = REPORT + "import panestria.api.owner"
 PROGRAMS = {
     "panestria version": (COMMAND, "version"),
     "panestria ask --help": (COMMAND, "ask", "--help"),
