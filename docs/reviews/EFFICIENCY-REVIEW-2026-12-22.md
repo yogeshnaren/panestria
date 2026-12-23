@@ -1,6 +1,6 @@
 # Efficiency review: latency, CPU, memory and disk
 
-**Date:** 2026-12-22, corrected on 2026-12-23 after an [independent review](#corrections-after-the-independent-review). **Source:** `main` at `6bf01f7`; the server's start and idle memory at `2d88c2e`, because its readiness check changed in between. **Plan:** [Efficiency plan](../project/EFFICIENCY-PLAN.md). **Raw results:** [`evidence/efficiency-2026-12-22/`](../../evidence/efficiency-2026-12-22/RESULTS.txt).
+**Date:** 2026-12-22, corrected on 2026-12-23 after an [independent review](#corrections-after-the-independent-review). **Source:** `main` at `6bf01f7`; the server's start and idle memory at `2d88c2e`, because its readiness check changed in between. **Plan:** [Efficiency plan](../project/EFFICIENCY-PLAN.md). **Raw results:** [`evidence/efficiency-2026-12-22/`](../../evidence/efficiency-2026-12-22/README.md).
 
 ## Summary
 
@@ -169,7 +169,7 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 - *Reset:* a returned connection must carry nothing over. A rollback and `RESET ALL` are not enough, because the role, advisory locks, temporary tables and listeners stay. Use a rollback, then `SET SESSION AUTHORIZATION DEFAULT; RESET ALL; CLOSE ALL; UNLISTEN *; SELECT pg_advisory_unlock_all(); DISCARD TEMP`, which takes about 0.2 ms. `DISCARD ALL` would break the driver's prepared statements.
 - *Dependency:* `psycopg_pool` is not installed today. It needs your approval, or a small pool of our own.
 
-**E19. Activity query.** `kernel/activity.py` works out eight details for every goal and then keeps 17 rows. Choosing the 17 rows first gives the same rows. PostgreSQL also spends about 20 ms compiling this query each time, so switch its JIT compiler off for these short queries.
+**E19. Activity query.** `kernel/activity.py` works out eight details for every goal and then keeps 17 rows. Choosing the 17 rows first gives the same rows. PostgreSQL also spends about 20 ms compiling this query each time, so switch its JIT compiler off for these short queries. With E17, this brings the whole view from about 130 to 35 ms. Reused connections (E18) then bring it to about 6 ms.
 
 **E20. Session checks.**
 - *Cause:* activity and the review inbox open three connections per request, and the goal event page opens four. The first check runs on the server's main loop, where it holds up every other request.

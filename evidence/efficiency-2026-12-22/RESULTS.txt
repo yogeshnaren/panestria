@@ -376,6 +376,17 @@ readyz                           15  503   20.26   23.82   24.56     2.00   1.00
 ask (bearer, instant model)      15  200  161.51  190.49  191.75    94.00   0.00    66.00      618
 rss 101.5 MB
 
+## Activity view with one year of history: phase 1 alone, then phases 1 and 3 (measured again on a new database with 1,000 goals, 5,300 Asks and 100,000 events)
+columns as in the tables above: requests, status, p50 ms, p95 ms, slowest ms, server CPU ms, new connections, queries, reply bytes
+-- round 1, load 3.41 2.71 3.38
+as shipped                                          activity (cookie)                60  200  128.49  142.24  146.19    14.17   3.00    13.00     4076
+socket fix + page-first query                       activity (cookie)                60  200   32.97   40.69   42.85    12.67   3.00    13.00     4076
+socket fix + page-first query + reused connections  activity (cookie)                60  200    5.05    7.50    8.52     2.00   0.00    12.05     4076
+-- round 2, load 3.35 2.74 3.38
+as shipped                                          activity (cookie)                60  200  128.62  140.12  149.84    14.67   3.00    13.00     4076
+socket fix + page-first query                       activity (cookie)                60  200   35.19   39.97   40.54    13.17   3.00    13.00     4076
+socket fix + page-first query + reused connections  activity (cookie)                60  200    5.84    8.80   10.21     2.33   0.00    12.05     4076
+
 ## curl on one reused connection and on new connections; idle event streams as shipped
 == fixed listener
 curl, one connection reused (ms per request):

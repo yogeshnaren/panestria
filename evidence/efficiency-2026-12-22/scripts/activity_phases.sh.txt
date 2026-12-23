@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# usage: activity_phases.sh REPO BENCH WORK ROUNDS -> the activity view with one year of history, as shipped and with the changes of phase 1, then of phases 1 and 3
+REPO=$1; B=$2; W=$3; . "$B/env"
+for r in $(seq 1 $4); do echo "-- round $r, load $(cut -d' ' -f1-3 /proc/loadavg)"
+  for v in "as shipped|" "socket fix + page-first query|PERF_NODELAY=1 PERF_SQL=1" "socket fix + page-first query + reused connections|PERF_NODELAY=1 PERF_SQL=1 PERF_POOL=1"; do
+    env ${v#*|} bash "$B/run_server.sh" "$REPO" "$B" "$W" build; PID=$(cat "$B/server.pid"); PORT=$(python3 -c "import json;print(json.load(open('$W/local.json'))['bind_port'])")
+    for i in $(seq 1 60); do curl -s -o /dev/null http://127.0.0.1:$PORT/healthz && break; sleep 0.5; done
+    printf '%-52s' "${v%%|*}"; "$REPO/.venv/bin/python" "$B/client.py" "$B" 60 'activity (cookie)' | grep '^activity (cookie)'
+    kill $PID; while kill -0 $PID 2>/dev/null; do sleep 0.1; done
+  done; done

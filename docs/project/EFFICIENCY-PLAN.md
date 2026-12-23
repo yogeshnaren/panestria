@@ -76,7 +76,7 @@ Each phase fills in the last column with values measured on the same machine as 
 | First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | |
 | Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | |
 | Second reply on one connection | 45 ms | 3 ms or less | 1 | |
-| Activity view with one year of history | 147 ms | 10 ms or less | 1 and 3 | |
+| Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | |
 | New database connections for one idle event stream | 15.4 per second | 0 | 3 | |
 | CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | |
 | Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | |
@@ -108,7 +108,7 @@ Each phase fills in the last column with values measured on the same machine as 
 
 Without this, later gains cannot be proven and can quietly disappear.
 
-1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture (with few and many folders), one sandbox check, command start-up, idle memory and the database's health check. It writes one JSON file and prints a table. Start from the scripts in `evidence/efficiency-2026-12-22/scripts/`.
+1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture (with few and many folders), one sandbox check, command start-up, idle memory and the database's health check. It writes one JSON file and prints a table. Start from the scripts that `evidence/efficiency-2026-12-22/README.md` describes.
 2. **Model benchmark.** `make perf-ask` measures real answers with the locally cached model, after a break and without one, and records CPU time. It uses the default settings. It never downloads anything, and it stays out of CI.
 3. **CI check on counts, not times.** Shared CI machines are too noisy for timings. Check counts that do not vary: database connections and queries per request, git processes per snapshot, `docker` processes per sandbox command, modules loaded per command, dashboard file size. Limits live in one reviewed JSON file and may only go down without a written reason.
 4. **Faster tests (E36).** Create one migrated template database per test session and copy it. Tests that check migrations keep running them.
