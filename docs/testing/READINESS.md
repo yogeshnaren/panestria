@@ -12,7 +12,7 @@ Every response lists the same five checks, in this order:
 | Check | Ready when | Not ready reasons |
 |---|---|---|
 | `database` | PostgreSQL at `PANESTRIA_DATABASE_URL` answers. | `database_unavailable`, `not_probed` (no URL), `deadline_exceeded` |
-| `schema` | Its revision is the head this package ships, the comparison `panestria db status` makes. | `database_schema_behind_package` (behind, or never migrated): run `panestria db upgrade`. `database_schema_newer_than_package`: a newer release migrated it; install that release or restore the backup taken before it. `not_probed` when the database could not be read. |
+| `schema` | Its revision is the head this package ships, the comparison `panestria db status` makes. | `database_schema_behind_package` (behind, or never migrated): run `panestria db upgrade`. `database_schema_newer_than_package`: a newer release migrated it; install that release or restore the backup taken before it. `not_probed` when the database could not be reached. `deadline_exceeded` when the query waited too long, for example for a lock. `probe_failed` when the database refused the query. |
 | `model` | Ask's owned model socket accepts a connection. Its bridge creates the socket only once the model answers. | `model_unavailable`, `deadline_exceeded` |
 | `docker` | The Docker daemon answers `docker version`, which Build runs need. | `docker_unavailable`, `deadline_exceeded` |
 | `executor` | Never. The worker heartbeat arrives with the worker (plan 2.3). | Always `not_configured` / `not_implemented`, and it never blocks readiness. |
@@ -43,7 +43,12 @@ bound: `deadline_exceeded` after `PANESTRIA_READINESS_BUDGET_MS` (default 500,
 50-2000), `probe_busy` when another poll is still running, or `probe_failed`.
 The probe runs in one killable child process; a stuck probe is killed, never
 queued. The kill takes the child's whole process group, so a `docker` command
-that hangs is stopped with it and does not pile up across polls.
+that hangs is stopped with it and does not pile up across polls. PostgreSQL
+gets the same limit, so a query that waits for a lock ends there too and does
+not keep its connection.
+
+A dependency that hangs therefore makes every required check report
+`deadline_exceeded`, not only its own.
 
 The response holds only these names and reason codes. It never contains the
 database URL, the model socket path or Docker's output; a response that would

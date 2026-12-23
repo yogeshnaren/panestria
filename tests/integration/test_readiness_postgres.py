@@ -9,8 +9,12 @@ session container that `r1_database` starts.
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta, timezone
 
+import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
@@ -99,3 +103,72 @@ def test_a_database_not_at_the_packaged_head_is_not_ready(
         assert _checks(observed)["schema"] == ("unavailable", reason)
     assert _PASSWORD not in text
     assert "9999_from_a_newer_release" not in text
+
+
+def _waits_for_a_lock(watcher: psycopg.Connection[tuple[object, ...]], expected: int, within: float = 5.0) -> bool:
+    """True once exactly ``expected`` other backends of this database wait for a lock."""
+    deadline = time.monotonic() + within
+    while True:
+        row = watcher.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        ).fetchone()
+        if row == (expected,):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+
+
+def test_a_poll_that_waits_for_a_lock_leaves_no_backend_behind(
+    r1_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Killing the probe child does not end its query: PostgreSQL notices a lost client only once the
+    # lock is free. Without a limit on the server, every poll would hold one more connection until then.
+    with disposable_database(r1_database, "head", label="ready_locked") as db:
+        monkeypatch.setenv("PANESTRIA_DATABASE_URL", db.dsn)
+        app = create_app(Settings(database_url=db.dsn, readiness_budget_ms=int(_BUDGET_MS)), default_readiness_probe)
+        with (
+            psycopg.connect(db.dsn, autocommit=True) as watcher,
+            psycopg.connect(db.dsn) as holder,
+            TestClient(app) as client,
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            holder.execute("LOCK TABLE public.alembic_version IN ACCESS EXCLUSIVE MODE")
+            poll = pool.submit(client.get, "/readyz")
+            assert _waits_for_a_lock(watcher, 1)
+            response = poll.result(timeout=10)
+            assert _waits_for_a_lock(watcher, 0)  # The lock is still held.
+            holder.rollback()
+            assert client.get("/readyz").status_code == 200
+    assert response.status_code == 503
+    assert _checks(Readiness.model_validate_json(response.text))["schema"] == ("unavailable", "deadline_exceeded")
+
+
+def test_the_probe_ends_by_itself_when_nobody_stops_it(r1_database: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    # A server killed during a poll cannot stop its probe child, which also holds the listening socket.
+    with disposable_database(r1_database, "head", label="ready_orphan") as db:
+        monkeypatch.setenv("PANESTRIA_DATABASE_URL", db.dsn)
+        with psycopg.connect(db.dsn) as holder, ThreadPoolExecutor(max_workers=1) as pool:
+            holder.execute("LOCK TABLE public.alembic_version IN ACCESS EXCLUSIVE MODE")
+            probe = pool.submit(default_readiness_probe, datetime.now(timezone.utc) + timedelta(seconds=1))
+            try:
+                observed = probe.result(timeout=5)
+            finally:
+                holder.rollback()
+    assert {check.name: (check.status, check.reason) for check in observed.checks} == {
+        "database": ("ready", "ready"),
+        "schema": ("unavailable", "deadline_exceeded"),
+    }
+
+
+def test_a_database_that_answers_but_refuses_the_revision_is_available(
+    r1_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with disposable_database(r1_database, "head", label="ready_refused") as db:
+        with db.connect() as c:
+            c.execute("ALTER TABLE public.alembic_version RENAME COLUMN version_num TO unexpected")
+        status, body, exit_code, cli, _text = _readiness(monkeypatch, db.dsn)
+    assert (status, exit_code) == (503, 1)
+    for observed in (body, cli):
+        assert _checks(observed)["database"] == ("ready", "ready")
+        assert _checks(observed)["schema"] == ("unavailable", "probe_failed")

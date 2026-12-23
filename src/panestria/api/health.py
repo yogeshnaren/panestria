@@ -31,6 +31,8 @@ Probe policy:
   probe started (the Docker check) cannot outlive it.
   ``shutdown()`` also finishes within ``PROBE_SHUTDOWN_BUDGET_SECONDS`` (1s),
   which is the extra time a timed-out readiness call may spend after the deadline.
+- PostgreSQL gets the same limit as ``statement_timeout``. Without it, the query
+  of a killed child would keep its connection for as long as it waits for a lock.
 - Public reason codes are the finite set ``PUBLIC_HEALTH_REASONS``. Any other
   probe text is replaced with ``probe_failed`` and is not copied into the response.
 - Without ``os.fork``, readiness does not run the probe in-process. It reports
@@ -597,6 +599,7 @@ class DependencyProbe:
 def _database_and_schema(deadline: datetime) -> tuple[ProbeCheck, ProbeCheck]:
     """Open PostgreSQL when a URL is configured and compare its revision with the packaged head."""
     unread = ProbeCheck(name="schema", status="unavailable", reason="not_probed")
+    database = ProbeCheck(name="database", status="ready", reason="ready")  # Reported once it has answered.
     remaining = _remaining(deadline)
     url = os.environ.get("PANESTRIA_DATABASE_URL", "").strip()
     if url == "":
@@ -606,14 +609,23 @@ def _database_and_schema(deadline: datetime) -> tuple[ProbeCheck, ProbeCheck]:
     try:
         import psycopg
 
-        with psycopg.connect(url, connect_timeout=max(1, int(remaining)), autocommit=True) as connection:
+        with psycopg.connect(
+            url,
+            connect_timeout=max(1, int(remaining)),
+            autocommit=True,
+            # Killing this child does not end its query, so PostgreSQL has to give up on time as well.
+            options=f"-c statement_timeout={max(1, int(remaining * 1000))}",
+        ) as connection:
             try:
                 row = connection.execute("SELECT version_num FROM alembic_version").fetchone()
             except psycopg.errors.UndefinedTable:
                 row = None  # Never migrated.
+            except psycopg.errors.QueryCanceled:  # It waited too long, for example for a lock.
+                return database, ProbeCheck(name="schema", status="unavailable", reason="deadline_exceeded")
+            except psycopg.ProgrammingError:  # Refused, for example without permission to read the table.
+                return database, ProbeCheck(name="schema", status="unavailable", reason="probe_failed")
     except Exception:
         return ProbeCheck(name="database", status="unavailable", reason="database_unavailable"), unread
-    database = ProbeCheck(name="database", status="ready", reason="ready")
     try:
         from panestria.schema_revision import packaged_script, schema_position
 
