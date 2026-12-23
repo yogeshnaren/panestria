@@ -22,7 +22,7 @@ Run these commands from the repository root. `B` is a new, empty folder outside 
    bash "$B/set_up.sh" "$PWD" "$B"; set -a; . "$B/env"; set +a
    ```
 
-4. For the server scripts, start the server. `ask_overhead.sh`, `activity_phases.sh` and `idle_memory.sh` start and stop it themselves, but only after it has run once. `scale.py` adds a year of history to its database.
+4. For the server scripts, start the server. `ask_overhead.sh`, `activity_phases.sh` and `idle_memory.sh` start and stop it themselves, but only after it has run once. `scale.py` adds a year of history to its database. Its memories have no valid checksum, so Ask refuses them; run `memories.py "$B" 200` before you measure Asks again.
 
    ```bash
    bash "$B/run_server.sh" "$PWD" "$B" "$B/work" build; sleep 5

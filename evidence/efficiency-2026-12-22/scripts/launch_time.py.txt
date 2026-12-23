@@ -15,5 +15,5 @@ b("no launcher", ["/bin/true"])
 '''
 for cpus in ("0.5", "1"):
     print(f"  {cpus} CPU", flush=True)
-    subprocess.run(["docker","run","--rm","--label","panestria.purpose=efficiency-measurement","--network","none","--user","1000:1000","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges=true","--cpus",cpus,"--memory","256m","--tmpfs","/tmp","--env","PYTHONDONTWRITEBYTECODE=1",
+    subprocess.run(["docker","run","--rm","--pull","never","--label","panestria.purpose=efficiency-measurement","--network","none","--user","1000:1000","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges=true","--cpus",cpus,"--memory","256m","--tmpfs","/tmp","--env","PYTHONDONTWRITEBYTECODE=1",
       "--mount",f"type=bind,src={B}/launcher,dst=/runtime/launcher,readonly","--mount",f"type=bind,src={B}/pyc312,dst=/runtime/pyc,readonly","--mount",f"type=bind,src={Path('src/panestria/sandbox/no_network.py').resolve()},dst=/runtime/nn.py,readonly","--entrypoint","/usr/local/bin/python",I,"-c",code],check=True)
