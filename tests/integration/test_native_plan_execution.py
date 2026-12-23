@@ -274,6 +274,50 @@ def test_worker_claim_waits_for_another_commit_on_the_event_sequence_lock(native
     assert state["launches"] == state["peak"] == 2
 
 
+def test_only_locked_worker_transactions_have_the_longer_limits(native_plan, monkeypatch):
+    # Both worker monitors read authority without locks. They keep 300 ms, so a
+    # stalled read is soon a stop and frees its connection. Claims, checks and
+    # receipts wait behind other commits, so they have the owner Build limits.
+    _owner, runner, plan, _state = native_plan
+    limits: dict[tuple[str, str], set[tuple[str, ...]]] = {}
+    monitored = threading.Event()
+
+    def recorded(operation):
+        original = getattr(InvocationService, operation)
+
+        def record(service, uow, actor, binding, *args, **kwargs):
+            seen = uow.execute(
+                "SELECT current_setting('statement_timeout'),current_setting('lock_timeout'),"
+                "current_setting('transaction_read_only')"
+            ).fetchone()
+            limits.setdefault((binding.kind, operation), set()).add(seen)
+            if (binding.kind, operation) == ("native-proposal", "observe"):
+                monitored.set()
+            return original(service, uow, actor, binding, *args, **kwargs)
+
+        monkeypatch.setattr(InvocationService, operation, record)
+
+    for operation in ("prepare", "claim", "check", "observe", "finish"):
+        recorded(operation)
+    transport = ClaudeScopedBashAdapter.build_public
+
+    def monitored_transport(adapter, session, **kwargs):
+        observation = transport(adapter, session, **kwargs)
+        assert monitored.wait(10)
+        return observation
+
+    monkeypatch.setattr(ClaudeScopedBashAdapter, "build_public", monitored_transport)
+    result = runner.run(plan.plan_id, public_subscription_run=True)
+    assert result["status"] == "WAITING_APPROVAL", result
+    observed = {key: limits.pop(key) for key in [key for key in limits if key[1] == "observe"]}
+    assert observed == {
+        ("native-proposal", "observe"): {("300ms", "300ms", "on")},  # The native build monitor.
+        ("native-tool", "observe"): {("300ms", "300ms", "on")},  # The tool gateway's probe.
+    }
+    assert {("native-proposal", "claim"), ("native-tool", "claim"), ("native-tool", "check")} <= set(limits)
+    assert set().union(*limits.values()) == {("2s", "1s", "off")}, limits
+
+
 @pytest.mark.parametrize(
     "error,code",
     [

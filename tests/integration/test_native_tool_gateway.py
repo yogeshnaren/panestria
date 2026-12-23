@@ -429,6 +429,41 @@ def test_slowly_reaped_stop_keeps_its_first_cause_and_stops_observing(tmp_path: 
     assert len(probes_while_reaping) <= 1
 
 
+def test_cancel_keeps_its_name_when_the_deadline_passes_while_the_worker_is_reaped(tmp_path: Path) -> None:
+    # The gateway still reads the caller's cancel and the deadline after a stop.
+    # Each new stop cause must leave the first one in place: this worker was
+    # cancelled in time, and only its reaping ran past the deadline.
+    registry, request, permit, authority = setup(tmp_path, seconds=2)
+    cancelled_by_owner = threading.Event()
+    stopped_at: list[float] = []
+
+    class ReapedPastItsDeadlineRunner(FakeRunner):
+        def run(
+            self,
+            workspace: Path,
+            argv: tuple[str, ...],
+            profile: SandboxProfile,
+            *,
+            attempt_id: str | None = None,
+            cancel: threading.Event | None = None,
+            input_frame: bytes | None = None,
+        ) -> SandboxReceipt:
+            self.started = True
+            cancelled_by_owner.set()
+            assert cancel is not None and cancel.wait(timeout=5)  # The gateway's own stop.
+            stopped_at.append(time.monotonic())
+            while time.monotonic() <= permit.deadline_monotonic:
+                time.sleep(0.02)
+            return SandboxReceipt("ef" * 32, profile.sha256(), "cd" * 32, 137, "cancelled", b"", 2.0, False)
+
+    receipt = NativeToolGateway(
+        permit.workspace.parent, registry, authority, runner_factory=ReapedPastItsDeadlineRunner
+    ).execute(request, permit, cancel=cancelled_by_owner)
+    assert stopped_at and stopped_at[0] < permit.deadline_monotonic  # The cancel came first.
+    assert receipt.outcome == "cancelled"
+    assert receipt.unconfirmed_reason is None and receipt.sandbox is not None
+
+
 @pytest.mark.docker_boundary
 @pytest.mark.live
 @pytest.mark.parametrize("edit", [False, True])
