@@ -1,0 +1,62 @@
+# Benchmark
+
+`make perf` measures how fast Panestria is on your computer and what it uses. Use it before and after a change that should make something faster.
+
+The benchmark never runs in CI, because shared machines are too noisy for times. One test in the boundary lane runs it with tiny amounts, to prove that it still works.
+
+## Run it
+
+You need Docker with the two pinned images (PostgreSQL from `compose.yaml` and the sandbox's Python), Git, and Linux with cgroup v2. Nothing is downloaded. Close other programs first, and use mains power.
+
+```bash
+make perf
+```
+
+It prints a table and writes one JSON file to `.panestria-metrics/`, which Git ignores. The file holds the commit, the machine, the load and every measure with its range.
+
+To compare with an earlier run on the same computer:
+
+```bash
+make perf PERF="--compare .panestria-metrics/perf-20261223-190000.json"
+```
+
+To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are `commands`, `server`, `git`, `sandbox` and `health`.
+
+## What it measures
+
+| Name in the JSON file | What it is |
+|---|---|
+| `version`, `ask_help` | Start-up of two commands, with compiled files already written |
+| `server_code` | Loading the owner app and its readiness check in a new process |
+| `server_ready` | From the start of the server until its first reply |
+| `idle_memory` | Memory of the idle server and its helper. Shared pages count once |
+| `second_reply` | A reply without any work, on a connection that is already open |
+| `activity`, `review_list`, `build_events`, `capabilities`, `local_status` | Five views, with one year of history: 1,000 Builds, 100,000 events and 5,000 Asks |
+| `ask_work` | A whole Ask with a model that answers at once, so this is what the server adds. Four saved memories go into the prompt |
+| `stream_cpu`, `stream_connections` | One open Build page in which nothing happens: CPU of the server, the database and Docker's port proxy, and new database connections |
+| `snapshot_few`, `snapshot_many` | Git snapshot of 1,900 files in 20 folders, and in about 290 |
+| `capture_few`, `capture_many` | Capture of the same files after three changes |
+| `sandbox_worker`, `sandbox_final` | One trivial test in a sandbox, with a worker's limits and with those of the final check |
+| `sandbox_launcher` | The step before every sandbox command that blocks the network |
+| `health_check` | CPU that the database's health check uses all day |
+
+While it measures, it keeps one core in six busy. An idle laptop slows its processor down to save power, and then short work takes up to twice as long. Without this, results would depend on what else is running.
+
+The value of a measure is the median of its samples. Repeated runs differ by up to 25% while other programs run, so measure at least twice before you trust a small change.
+
+## What it does not touch
+
+It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. Ctrl+C is safe.
+
+After `kill -9`, its server still ends by itself. Remove the rest with:
+
+```bash
+docker rm -f -v $(docker ps -aq --filter label=panestria.purpose=perf)
+rm -rf /tmp/panestria-perf-*
+```
+
+If it was measuring the sandbox, a stopped container whose name starts with `panestria-worker-` can remain too.
+
+## Change it
+
+The code is in `tools/perf/`. It measures the product through the same functions that the product uses, so most changes need no work here. If you rename or add a measure, change the table above too; a test compares them. The data that fills the database is written with SQL in `history.py`, so a migration of those tables may need a change there.
