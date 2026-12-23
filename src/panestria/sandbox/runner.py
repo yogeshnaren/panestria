@@ -11,7 +11,7 @@ import selectors
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -111,42 +111,86 @@ class _CgroupOomWatch:
     The host reads it while the cgroup exists, quickly while the file changes;
     the cgroup is removed before Docker reports the exit.
 
+    Docker names the cgroup by the full container ID, but the daemon chooses
+    its parent, and no Docker command shows a parent set for the whole daemon.
+    So a cgroup that is in neither default place is searched for by that name.
+
     ``kills`` is the latest count read, or None when no reading was made (no
-    host view of cgroup v2, another cgroup layout, or the cgroup was removed
-    before it was found).
+    host view of cgroup v2, or the cgroup was removed before it was found).
     """
 
     # Sample every millisecond this long after a change, the first read included.
     _PRESSURE_SECONDS = 0.25
+    # Levels of parents to search. Rootless Docker needs all of them:
+    # user.slice/user-N.slice/user@N.service/user.slice.
+    _PARENT_LEVELS = 4
+    # systemd units that hold only their own processes, so no Docker parent.
+    _LEAF_UNITS = (".service", ".scope", ".mount", ".socket", ".swap")
+    # Docker's default parents with the systemd and the cgroupfs driver.
+    _DEFAULT_PARENTS = ("system.slice", "docker")
+    # Tried before any search; the parent that a search found last comes first.
+    _parents: tuple[str, ...] = _DEFAULT_PARENTS
 
     def __init__(self, container_id: str) -> None:
-        self._paths = (
-            CGROUP_ROOT / "system.slice" / f"docker-{container_id}.scope" / "memory.events",  # systemd driver
-            CGROUP_ROOT / "docker" / container_id / "memory.events",  # cgroupfs driver
-        )
+        # A scope with the systemd driver, a plain directory with cgroupfs.
+        self._names = (f"docker-{container_id}.scope", container_id)
         self.kills: int | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="panestria-oom-watch", daemon=True)
         self._thread.start()
 
-    def _open(self) -> int | None:
-        delay = 0.001
-        while not self._stop.is_set():
-            for path in self._paths:
+    def _open_under(self, parents: Iterable[str]) -> int | None:
+        for parent in parents:
+            for name in self._names:
                 try:
-                    descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+                    descriptor = os.open(f"{CGROUP_ROOT}/{parent}/{name}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
                 except OSError:
                     continue
+                if parent not in self._parents:
+                    _CgroupOomWatch._parents = (parent, *self._DEFAULT_PARENTS)
+                return descriptor
+        return None
+
+    def _search(self) -> int | None:
+        """Look under every possible parent, such as /actions_job on a GitHub-hosted runner."""
+        level = [""]
+        for _ in range(self._PARENT_LEVELS):
+            below = []
+            for parent in level:
+                try:
+                    with os.scandir(f"{CGROUP_ROOT}/{parent}") as entries:
+                        names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+                except OSError:
+                    continue  # Removed meanwhile.
+                below += [
+                    os.path.join(parent, name)
+                    for name in names
+                    # user@N.service is a user's own systemd, with slices of its own.
+                    if not name.endswith(self._LEAF_UNITS) or name.startswith("user@")
+                ]
+            descriptor = self._open_under(below)
+            if descriptor is not None:
+                return descriptor
+            level = below
+        return None
+
+    def _open(self) -> int | None:
+        started, delay = time.monotonic(), 0.001
+        while not self._stop.is_set():
+            descriptor = self._open_under(self._parents)
+            if descriptor is None and delay >= 0.02:
+                descriptor = self._search()
+            if descriptor is not None:
                 return descriptor
             self._stop.wait(delay)
-            delay = min(2 * delay, 0.02)
+            # Look less often the longer the start takes, or if there is nothing to find.
+            delay = max(min(2 * delay, 0.02), (time.monotonic() - started) / 50)
         return None
 
     @staticmethod
     def _read(descriptor: int) -> bytes | None:
         try:
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            return os.read(descriptor, 4096)
+            return os.pread(descriptor, 4096, 0)
         except OSError:
             return None  # The cgroup was removed.
 

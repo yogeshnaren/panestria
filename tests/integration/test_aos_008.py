@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from panestria.sandbox.profiles import SandboxProfile, SandboxRejected
-from panestria.sandbox.runner import DockerSandbox
+from panestria.sandbox.runner import CGROUP_ROOT, DockerSandbox, _CgroupOomWatch
 
 
 @pytest.mark.parametrize(
@@ -154,11 +155,55 @@ finally:
     receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", programs[pressure]), profile)
     # Which source saw a kill: Docker's OOMKilled, the kernel's cgroup count, or both.
     record_property("oom_sources", json.dumps([receipt.oom_killed, receipt.cgroup_oom_kills]))
+    if pressure in {"memory", "time"} and (CGROUP_ROOT / "cgroup.controllers").is_file():
+        # The watch really read this host's count. The other two cases may stop too soon for that.
+        assert receipt.cgroup_oom_kills is not None, receipt
     assert receipt.reason == expected, receipt
     assert len(receipt.output) <= profile.output_bytes and receipt.elapsed_seconds < profile.wall_seconds + 10
     if pressure == "pids":
         assert b"pids-bounded" in receipt.output
     assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+
+
+@pytest.mark.docker_boundary
+@pytest.mark.live
+def test_oom_count_is_found_wherever_docker_puts_a_container(record_property: pytest.RecordProperty) -> None:
+    """The search ends in the same cgroup that the kernel names for the container's first process."""
+    record_property("gate_case_id", "AOS-008-TC03")
+    record_property("execution_mode", "OS_BOUNDARY")
+    if not (CGROUP_ROOT / "cgroup.controllers").is_file():
+        pytest.skip("this host has no cgroup v2")
+
+    def docker(*args: str) -> str:
+        return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()
+
+    driver, parents = docker("info", "--format", "{{.CgroupDriver}}"), [[]]
+    if driver == "systemd":  # A slice that every such host has. A new parent would outlive the test.
+        parents.append(["--cgroup-parent", "user.slice"])
+    locations = []
+    for parent in parents:
+        create = ["create", "--pull", "never", "--network", "none", "--entrypoint", "/usr/local/bin/python", *parent]
+        container = docker(*create, SandboxProfile().image, "-c", "import time; time.sleep(60)")
+        try:
+            docker("start", container)
+            pid = docker("inspect", "--format", "{{.State.Pid}}", container)
+            expected = CGROUP_ROOT / Path(f"/proc/{pid}/cgroup").read_text().strip().removeprefix("0::/")
+            watch = _CgroupOomWatch(container)
+            try:
+                descriptor = watch._search()
+                assert descriptor is not None, expected
+                found = Path(os.readlink(f"/proc/self/fd/{descriptor}"))
+                os.close(descriptor)
+                deadline = time.monotonic() + 5
+                while watch.kills is None and time.monotonic() < deadline:
+                    time.sleep(0.01)
+            finally:
+                watch.stop()
+            assert found == expected / "memory.events" and watch.kills == 0
+            locations.append(str(expected.parent.relative_to(CGROUP_ROOT)))
+        finally:
+            docker("rm", "--force", container)
+    record_property("cgroup_locations", json.dumps([driver, locations]))
 
 
 def test_mount_symlink_proc_escape(tmp_path: Path, record_property: pytest.RecordProperty) -> None:

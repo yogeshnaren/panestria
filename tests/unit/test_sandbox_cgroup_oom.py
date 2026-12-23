@@ -27,6 +27,10 @@ SLEEP = "import time;time.sleep(60)"
 LAYOUTS = {
     "systemd": ("system.slice", f"docker-{CID}.scope"),
     "cgroupfs": ("docker", CID),
+    # GitHub-hosted runners start dockerd with "cgroup-parent": "/actions_job".
+    "github-hosted": ("actions_job", CID),
+    "custom-slice": ("build.slice", "build-agents.slice", f"docker-{CID}.scope"),
+    "rootless": ("user.slice", "user-1000.slice", "user@1000.service", "user.slice", f"docker-{CID}.scope"),
 }
 
 
@@ -38,6 +42,7 @@ def events(oom_kill: int) -> str:
 def cgroup(tmp_path, monkeypatch):
     root = tmp_path / "cgroup"
     monkeypatch.setattr(runner, "CGROUP_ROOT", root)
+    monkeypatch.setattr(runner._CgroupOomWatch, "_parents", runner._CgroupOomWatch._DEFAULT_PARENTS)
     monkeypatch.setattr(runner, "OOM_SETTLE_DELAYS", (0.01,))
 
     def create(oom_kill: int, layout: str = "systemd"):
@@ -104,6 +109,22 @@ def test_lost_docker_oom_event_is_classified_from_the_cgroup_count(tmp_path, mon
     assert receipt.cgroup_oom_kills == 1 and receipt.reason == "memory_limit"
 
 
+def test_a_found_parent_is_tried_first_for_the_next_container(tmp_path, monkeypatch, cgroup):
+    cgroup(1, "github-hosted")
+    assert run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2)).cgroup_oom_kills == 1
+    monkeypatch.setattr(runner._CgroupOomWatch, "_search", lambda self: pytest.fail("searched again"))
+    assert run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2)).cgroup_oom_kills == 1
+
+
+def test_another_containers_count_is_never_used(tmp_path, monkeypatch, cgroup):
+    for other in (("system.slice", f"docker-{'cd' * 32}.scope"), ("docker", "cd" * 32), ("actions_job", CID[:63])):
+        path = runner.CGROUP_ROOT.joinpath(*other, "memory.events")
+        path.parent.mkdir(parents=True)
+        path.write_text(events(1))
+    receipt = run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2))
+    assert receipt.cgroup_oom_kills is None and receipt.reason == "process_failed"
+
+
 def test_count_is_read_while_the_worker_runs(tmp_path, monkeypatch, cgroup):
     path = cgroup(0)
     timer = threading.Timer(0.2, path.write_text, (events(1),))
@@ -138,8 +159,10 @@ def test_runner_kills_keep_their_reasons(tmp_path, monkeypatch, cgroup, count, s
     assert time.monotonic() - started < 3
 
 
-def test_watch_thread_does_not_outlive_the_run(tmp_path, monkeypatch, cgroup):
-    cgroup(1)
+@pytest.mark.parametrize("found", [True, False])
+def test_watch_thread_does_not_outlive_the_run(tmp_path, monkeypatch, cgroup, found):
+    if found:
+        cgroup(1)
     before = {thread.ident for thread in threading.enumerate()}
     run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.1))
     assert {thread.ident for thread in threading.enumerate()} <= before
