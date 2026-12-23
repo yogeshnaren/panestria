@@ -312,7 +312,7 @@ def _record_downgrade(
 
 # What CREATE DATABASE ... TEMPLATE does not copy. A migration that sets one of these needs another way to copy.
 DATABASE_LEVEL = """
-SELECT d.datacl::text, shobj_description(d.oid, 'pg_database'),
+SELECT d.datdba::regrole::text, d.datconnlimit, d.datacl::text, shobj_description(d.oid, 'pg_database'),
        (SELECT array_agg(setconfig::text) FROM pg_db_role_setting WHERE setdatabase = d.oid)
 FROM pg_database d WHERE d.datname = current_database()
 """

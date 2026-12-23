@@ -10,6 +10,7 @@
     "tests/conftest.py",
     "tests/integration/conftest.py",
     "tests/*_support.py",
+    "tests/migration_harness.py",
     "tests/fixtures/compose*",
     "compose*.yaml",
     "pyproject.toml",
