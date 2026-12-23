@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-from argparse import Namespace
 from typing import Annotated
 
 import psycopg
@@ -24,6 +23,7 @@ from alembic.util import CommandError
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.assets import AssetUnavailable, migrations
 from panestria.config import ProfileRejected, Settings
+from panestria.schema_revision import migrations_config, packaged_head, schema_position
 
 db_app = typer.Typer(
     no_args_is_help=True,
@@ -47,16 +47,7 @@ def _database_url() -> str:
 
 
 def _alembic(*, lock_timeout: str | None = None, statement_timeout: str | None = None) -> Config:
-    script = migrations()
-    given = (("lock_timeout", lock_timeout), ("statement_timeout", statement_timeout))
-    config = Config(cmd_opts=Namespace(x=[f"{name}={value}" for name, value in given if value is not None]))
-    config.set_main_option("script_location", str(script))
-    # Revisions import the shared guard from the script directory itself.
-    config.set_main_option("path_separator", "os")
-    config.set_main_option("prepend_sys_path", str(script))
-    # migrations/env.py reads PANESTRIA_DATABASE_URL; this placeholder is never used.
-    config.set_main_option("sqlalchemy.url", "postgresql+psycopg://invalid:invalid@127.0.0.1:1/invalid")
-    return config
+    return migrations_config(migrations(), lock_timeout=lock_timeout, statement_timeout=statement_timeout)
 
 
 def _current(url: str) -> str | None:
@@ -70,16 +61,11 @@ def _current(url: str) -> str | None:
 
 def _state(config: Config, url: str) -> tuple[str | None, str]:
     script = ScriptDirectory.from_config(config)
-    head = script.get_current_head()
-    if head is None:
-        raise _Refused("packaged_asset_missing")
+    head = packaged_head(script)
     current = _current(url)
-    if current is not None:
-        try:
-            script.get_revision(current)
-        except CommandError:
-            # A newer release migrated this database; this package cannot read it.
-            raise _Refused("database_schema_newer_than_package") from None
+    if schema_position(script, current) == "newer":
+        # A newer release migrated this database; this package cannot read it.
+        raise _Refused("database_schema_newer_than_package")
     return current, head
 
 
