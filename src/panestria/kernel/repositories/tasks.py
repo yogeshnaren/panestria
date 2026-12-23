@@ -9,11 +9,10 @@ import json
 from typing import Any
 from uuid import uuid4
 
-from panestria.kernel.repositories.events import EVENT_LOCK
 from panestria.kernel.uow import UnitOfWork
 from panestria.telemetry.tracing import current_trace_id
 
-_EVENT_LOCK = EVENT_LOCK
+EVENT_LOCK = (106971, 1)  # Here and not in events.py, which loads SQLAlchemy.
 TASKS_BY_GOAL_SQL = "SELECT id::text FROM panestria.task WHERE goal_id = %s ORDER BY id FOR UPDATE"
 
 
@@ -44,7 +43,7 @@ def lock_event_sequence(uow: UnitOfWork) -> None:
     concurrent first attempt has either committed or not yet begun. Lock the side row's foreign-key
     parents before calling this: a row lock awaited under the event lock can deadlock.
     """
-    uow.execute("SELECT pg_advisory_xact_lock(%s, %s)", _EVENT_LOCK)
+    uow.execute("SELECT pg_advisory_xact_lock(%s, %s)", EVENT_LOCK)
 
 
 def append_event(

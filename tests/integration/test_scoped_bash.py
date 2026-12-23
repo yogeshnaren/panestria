@@ -22,7 +22,7 @@ from panestria.kernel.build import BuildEvidenceService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.leases import LeaseService
 from panestria.kernel.policy import PolicyService
-from panestria.kernel.repositories.events import EVENT_LOCK
+from panestria.kernel.repositories.tasks import EVENT_LOCK
 from panestria.kernel.sandbox_launches import SandboxLaunchService
 from panestria.kernel.uow import UnitOfWork
 from panestria.sandbox.native_tool_gateway import NativeToolGateway, ToolReceipt

@@ -576,13 +576,14 @@ class DependencyProbe:
     dependencies: ReadinessDependencies = field(default_factory=ReadinessDependencies)
 
     def prepare(self) -> None:
-        """Import the driver and load the packaged revisions before the fork, so the child need not."""
+        """Import the driver and read the packaged revisions before the fork, so the child need not."""
         try:
             import psycopg  # noqa: F401
 
-            from panestria.schema_revision import packaged_script
+            from panestria.assets import migrations
+            from panestria.schema_revision import packaged_revisions
 
-            packaged_script()
+            packaged_revisions(migrations())
         except Exception:
             # The child tries again; if that fails too, it reports the schema check as probe_failed.
             return
@@ -627,9 +628,10 @@ def _database_and_schema(deadline: datetime) -> tuple[ProbeCheck, ProbeCheck]:
     except Exception:
         return ProbeCheck(name="database", status="unavailable", reason="database_unavailable"), unread
     try:
-        from panestria.schema_revision import packaged_script, schema_position
+        from panestria.assets import migrations
+        from panestria.schema_revision import packaged_revisions, schema_position
 
-        position = schema_position(packaged_script(), None if row is None else str(row[0]))
+        position = schema_position(packaged_revisions(migrations()), None if row is None else str(row[0]))
     except Exception:
         return database, ProbeCheck(name="schema", status="unavailable", reason="probe_failed")
     if position == "current":

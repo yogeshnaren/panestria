@@ -17,8 +17,8 @@ from panestria.kernel.connections import ConnectionReviewService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.policy import PolicyService
-from panestria.kernel.repositories.events import EVENT_LOCK
 from panestria.kernel.repositories.policy import active_policy_ref
+from panestria.kernel.repositories.tasks import EVENT_LOCK
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from schema_support import current_schema_revision

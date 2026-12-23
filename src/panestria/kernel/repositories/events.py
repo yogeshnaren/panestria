@@ -8,9 +8,8 @@ from uuid import uuid4
 
 import sqlalchemy as sa
 
+from panestria.kernel.repositories.tasks import EVENT_LOCK
 from panestria.telemetry.tracing import current_trace_id
-
-EVENT_LOCK = (106971, 1)
 
 
 def append_domain_event(

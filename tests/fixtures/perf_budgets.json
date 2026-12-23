@@ -26,10 +26,10 @@
     "Snapshot of 12 files: git processes": {"limit": 17, "counts": "git processes that `materialize` starts for 12 files in three folders."},
     "Capture of 12 files: git processes": {"limit": 19, "counts": "git processes that `capture_candidate` starts for the same files, one of them changed."},
     "One sandbox command: docker processes": {"limit": 10, "counts": "docker processes that `DockerSandbox.run` starts for one command that succeeds, without repeated questions whether it still runs."},
-    "panestria version: third-party packages": {"limit": 30, "counts": "Packages that the command has loaded when it ends."},
-    "panestria ask --help: third-party packages": {"limit": 33, "counts": "Packages that the command has loaded when it ends."},
-    "panestria db status --help: third-party packages": {"limit": 33, "counts": "Packages that the command has loaded when it ends."},
-    "Server start: third-party packages": {"limit": 28, "counts": "Packages that the server's code and the preparation of its readiness check load."},
+    "panestria version: third-party packages": {"limit": 25, "counts": "Packages that the command has loaded when it ends."},
+    "panestria ask --help: third-party packages": {"limit": 29, "counts": "Packages that the command has loaded when it ends."},
+    "panestria db status --help: third-party packages": {"limit": 29, "counts": "Packages that the command has loaded when it ends."},
+    "Server start: third-party packages": {"limit": 23, "counts": "Packages that the server's code and the preparation of its readiness check load."},
     "Dashboard files: kB": {"limit": 290, "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
   }
 }
