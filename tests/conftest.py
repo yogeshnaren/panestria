@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 from hypothesis import HealthCheck, settings
 
+import stack_support
 from browser_support import browser_node
 from stack_support import COMPOSE, DATABASE_URL, TEST_DATABASE_PORT
 
@@ -50,10 +51,9 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_regression_stack(request: pytest.FixtureRequest) -> Iterator[None]:
-    modules = {item.module for item in request.session.items}
-    uses_stack = any(getattr(m, "COMPOSE", None) == COMPOSE or hasattr(m, "fresh_database") for m in modules)
+    uses_stack = any(getattr(item.module, "COMPOSE", None) == COMPOSE for item in request.session.items)
     try:
         yield
     finally:
-        if uses_stack:
+        if uses_stack or stack_support.started:
             subprocess.run([*COMPOSE, "down", "-v"], check=True, capture_output=True, timeout=30)

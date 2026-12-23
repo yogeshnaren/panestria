@@ -39,6 +39,7 @@ DATABASE_URL = (
     f"postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:{TEST_DATABASE_PORT}/panestria_synthetic"
 )
 _SERVER, _NAME = DATABASE_URL.rsplit("/", 1)
+started = False  # This process has started the shared server, and has to remove it.
 
 
 def drop_database() -> None:
@@ -55,7 +56,9 @@ def fresh_database() -> None:
     removes the server at the end. A test that needs its own server, or that removes
     this one, only makes the next call start a new one.
     """
-    if not _template_exists():
+    global started
+    if not (started and _template_exists()):
+        started = True
         subprocess.run([*COMPOSE, "down", "-v"], cwd=ROOT, check=False, capture_output=True)
         up = subprocess.run([*COMPOSE, "up", "-d", "--wait"], cwd=ROOT, text=True, capture_output=True, check=False)
         assert up.returncode == 0, up.stderr
