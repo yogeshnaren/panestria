@@ -40,17 +40,19 @@ To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are
 | `sandbox_launcher` | The step before every sandbox command that blocks the network |
 | `health_check` | CPU that the database's health check uses all day |
 
+While it measures, it keeps one core in six busy. An idle laptop slows its processor down to save power, and then short work takes up to twice as long. Without this, results would depend on what else is running.
+
 The value of a measure is the median of its samples. Repeated runs differ by up to 25% while other programs run, so measure at least twice before you trust a small change.
 
 ## What it does not touch
 
-It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. Ctrl+C is safe at any time.
+It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. Ctrl+C is safe.
 
 After `kill -9`, its server still ends by itself. Remove the rest with:
 
 ```bash
 docker rm -f -v $(docker ps -aq --filter label=panestria.purpose=perf)
-rm -r /tmp/panestria-perf-*
+rm -rf /tmp/panestria-perf-*
 ```
 
 If it was measuring the sandbox, a stopped container whose name starts with `panestria-worker-` can remain too.
