@@ -44,7 +44,7 @@ from panestria.execution.task_workflow import (
 )
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import COMPOSE, DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -81,30 +81,11 @@ def _properties(record_property: pytest.RecordProperty, case_id: str) -> None:
 
 @pytest.fixture(scope="module")
 def database_url() -> str:
-    env = os.environ.copy()
-    env["PANESTRIA_DATABASE_URL"] = DATABASE_URL
-    _run([*COMPOSE, "down", "-v"])
-    up = _run([*COMPOSE, "up", "-d", "--wait"], env=env)
-    assert up.returncode == 0, up.stderr
-    deadline = time.monotonic() + 30
-    while True:
-        try:
-            with psycopg.connect(DATABASE_URL, connect_timeout=2) as connection:
-                connection.execute("SELECT 1")
-            break
-        except psycopg.Error:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.5)
-    upgraded = _run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        env=env,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
     try:
         yield DATABASE_URL
     finally:
-        _run([*COMPOSE, "down", "-v"])
+        drop_database()
 
 
 def _seed(connection: sa.Connection) -> None:

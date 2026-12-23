@@ -126,6 +126,12 @@ A copy proves nothing about how a migration treats data. Tests of that use
 `disposable_database` or `upgrade_from_previous_head`, or start from a copy and
 run the migrations down and up again themselves.
 
+Most R0 tests, and those in `tests/e2e`, do the same through `fresh_database` in
+`tests/stack_support.py`. They share one server for the whole run. Each test, or
+each file with a module fixture, gets a new copy at the same address. A test that
+must stop or remove the server may do so: the next call starts a new one. So may a
+file that needs a server of its own.
+
 ## Running
 
 The tests need Docker and the pinned PostgreSQL image. Each test creates and

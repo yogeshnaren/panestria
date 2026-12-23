@@ -30,7 +30,7 @@ from panestria_devkit.execution.synthetic_journey import (
     _record_report,
     snapshot_artifact,
 )
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = "alpha"
@@ -284,27 +284,6 @@ ARTIFACT = "00000000-0000-4000-8000-0000000000f3"
 CHECK = "00000000-0000-4000-8000-0000000000f4"
 
 
-def _database() -> None:
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run(
-        [*COMPOSE, "up", "-d", "--wait"],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
-
-
 def _seed_store_task(connection: psycopg.Connection[object]) -> None:
     digest = "ab" * 32
     connection.execute("INSERT INTO panestria.principal (id, display_name) VALUES (%s, 'owner')", (OWNER,))
@@ -385,7 +364,7 @@ def _race_epoch(ingress: ArtifactIngress, kept: ArtifactRef) -> None:
 
 def test_artifact_partial_publish(record_property: pytest.RecordProperty, tmp_path: Path) -> None:
     _properties(record_property, "AOS-004-TC04", "chaos")
-    _database()
+    fresh_database()
     try:
         manifest = WorktreeManager().create(tmp_path / "store-case", "attempt-store", SEED)
         worktree = Path(manifest.worktree)
@@ -508,7 +487,7 @@ def test_artifact_partial_publish(record_property: pytest.RecordProperty, tmp_pa
         assert target.read_text() == "stay\n"
         assert ingress.recheck(kept) is False
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def test_expired_worktree_cleanup_does_not_follow_symlinks(
@@ -623,7 +602,7 @@ def test_scripted_events_name_the_attempt_and_stay_unaccepted(
 
 def test_journey_publication_uses_the_stored_epoch(record_property: pytest.RecordProperty, tmp_path: Path) -> None:
     _properties(record_property, "AOS-004-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-000000000196"
     contract = "00000000-0000-4000-8000-000000000197"
     task = "00000000-0000-4000-8000-000000000198"
@@ -701,7 +680,7 @@ def test_journey_publication_uses_the_stored_epoch(record_property: pytest.Recor
 
 def test_stale_attempt_is_not_reused(record_property: pytest.RecordProperty, tmp_path: Path) -> None:
     _properties(record_property, "AOS-004-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-0000000001b0"
     contract = "00000000-0000-4000-8000-0000000001b1"
     task = "00000000-0000-4000-8000-0000000001b2"
@@ -755,7 +734,7 @@ def test_old_candidate_does_not_stand_in_for_the_current_attempt(
     record_property: pytest.RecordProperty,
 ) -> None:
     _properties(record_property, "AOS-004-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-0000000001c0"
     contract = "00000000-0000-4000-8000-0000000001c1"
     task = "00000000-0000-4000-8000-0000000001c2"
@@ -826,7 +805,7 @@ def test_old_candidate_does_not_stand_in_for_the_current_attempt(
 
 def test_latest_approval_request_wins(record_property: pytest.RecordProperty) -> None:
     _properties(record_property, "AOS-005-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-0000000001d0"
     contract = "00000000-0000-4000-8000-0000000001d1"
     task = "00000000-0000-4000-8000-0000000001d2"
@@ -901,7 +880,7 @@ def test_latest_approval_request_wins(record_property: pytest.RecordProperty) ->
 
 def test_observation_does_not_hide_a_prepared_effect(record_property: pytest.RecordProperty) -> None:
     _properties(record_property, "AOS-005-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-0000000001e0"
     contract = "00000000-0000-4000-8000-0000000001e1"
     task = "00000000-0000-4000-8000-0000000001e2"
@@ -982,7 +961,7 @@ def test_observation_does_not_hide_a_prepared_effect(record_property: pytest.Rec
 
 def test_old_effect_does_not_stand_in_for_the_current_approval(record_property: pytest.RecordProperty) -> None:
     _properties(record_property, "AOS-005-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-0000000001f0"
     contract = "00000000-0000-4000-8000-0000000001f1"
     task = "00000000-0000-4000-8000-0000000001f2"
@@ -1054,7 +1033,7 @@ def test_old_effect_does_not_stand_in_for_the_current_approval(record_property: 
 
 def test_stored_pass_does_not_merge_a_different_commit(record_property: pytest.RecordProperty, tmp_path: Path) -> None:
     _properties(record_property, "AOS-004-TC02", "security")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-000000000210"
     contract_id = "00000000-0000-4000-8000-000000000211"
     task = "00000000-0000-4000-8000-000000000212"
@@ -1152,7 +1131,7 @@ def test_global_scope_denies_a_commit_without_a_path_check(
     record_property: pytest.RecordProperty, tmp_path: Path
 ) -> None:
     _properties(record_property, "AOS-004-TC02", "security")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-000000000250"
     contract_id = "00000000-0000-4000-8000-000000000251"
     task = "00000000-0000-4000-8000-000000000252"
@@ -1251,7 +1230,7 @@ def test_journey_contract_follows_the_task_or_the_latest_version(
     record_property: pytest.RecordProperty,
 ) -> None:
     _properties(record_property, "AOS-005-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-000000000220"
     older = "00000000-0000-4000-8000-000000000221"
     newer = "00000000-0000-4000-8000-000000000222"
@@ -1307,7 +1286,7 @@ def test_stale_snapshot_does_not_complete_a_different_approval(
     for name in ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"):
         monkeypatch.delenv(name, raising=False)
     _properties(record_property, "AOS-005-TC04", "chaos")
-    _database()
+    fresh_database()
     goal = "00000000-0000-4000-8000-000000000240"
     contract = "00000000-0000-4000-8000-000000000241"
     task = "00000000-0000-4000-8000-000000000242"

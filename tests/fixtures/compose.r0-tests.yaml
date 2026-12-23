@@ -13,7 +13,7 @@ services:
     volumes:
       - regression_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U panestria_synthetic -d panestria_synthetic"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U panestria_synthetic -d panestria_synthetic"]
       interval: 2s
       timeout: 2s
       retries: 30
