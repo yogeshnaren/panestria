@@ -924,7 +924,7 @@ def test_cli_health_exits_zero_only_when_ready(
 ) -> None:
     sentinel = str(FIXTURE["secret_sentinel"])
     monkeypatch.setenv("PANESTRIA_DATABASE_URL", _database_url(sentinel))
-    monkeypatch.setattr("panestria.cli.main.default_readiness_probe", _observed(database=_READY, schema=schema))
+    monkeypatch.setattr("panestria.cli.health.default_readiness_probe", _observed(database=_READY, schema=schema))
     health = CliRunner().invoke(cli_app, ["health"])
     assert health.exit_code == exit_code, health.stdout
     body = Readiness.model_validate_json(health.stdout)

@@ -17,6 +17,7 @@ from panestria.api.auth import MAX_BODY_BYTES
 from panestria.api.views import ArtifactBody, CancelResult, EventPage, GoalStatus, GoalSubmission
 
 goal_app = typer.Typer(no_args_is_help=True)
+artifact_app = typer.Typer(no_args_is_help=True)
 _LOOPBACK = frozenset({"127.0.0.1", "localhost"})
 _CONTRACT = typer.Option(..., "--contract", exists=True, dir_okay=False)
 _KEY = typer.Option(..., "--idempotency-key")
@@ -232,4 +233,15 @@ def cancel_command(
         expected_version=expected_version,
         reason=reason,
     )
+    typer.echo(json.dumps(body))
+
+
+@artifact_app.command("show")
+def artifact_show(
+    artifact_id: str = typer.Argument(...),
+    base_url: str = typer.Option(..., "--base-url"),
+    token: str = typer.Option(..., "--token"),
+) -> None:
+    """Print one artifact hash and its check verdicts."""
+    _status, body = show_artifact(base_url=base_url, token=token, artifact_id=artifact_id)
     typer.echo(json.dumps(body))
