@@ -1,6 +1,7 @@
 """Measure how fast Panestria is and what it uses on this computer.
 
-    make perf
+    make perf                          every part except the model
+    make perf-ask                      real answers with the local model
     uv run --frozen python tools/perf server git --compare earlier.json
 
 It works in disposable containers and a temporary folder, and it leaves the
@@ -19,6 +20,7 @@ from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
+import ask
 import build
 import server
 import start
@@ -30,6 +32,7 @@ PARTS = {
     "git": build.measure_git,
     "sandbox": build.measure_sandbox,
     "health": start.measure_health_check,
+    "ask": ask.measure,
 }
 
 SOURCES = ("src", "migrations", "tools/perf", "compose.yaml", "pyproject.toml", "uv.lock")
@@ -39,7 +42,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="tools/perf", description=__doc__, formatter_class=argparse.RawTextHelpFormatter
     )
-    parser.add_argument("parts", nargs="*", metavar="PART", help=f"{', '.join(PARTS)} (default: all)")
+    parser.add_argument("parts", nargs="*", metavar="PART", help=f"{', '.join(PARTS)} (default: all except ask)")
     parser.add_argument("--quick", action="store_true", help="tiny amounts; shows that it works, not how fast it is")
     parser.add_argument("--output", type=Path, help="the JSON file to write (default: a new one in .panestria-metrics)")
     parser.add_argument("--compare", type=Path, help="the JSON file of an earlier run on the same computer")
@@ -68,10 +71,10 @@ def main(arguments: list[str] | None = None) -> int:
             "load_before": [round(each, 2) for each in os.getloadavg()],
         }
         with tempfile.TemporaryDirectory(prefix="panestria-perf-") as folder:
-            for part in dict.fromkeys(chosen.parts or PARTS):
+            for part in dict.fromkeys(chosen.parts or [name for name in PARTS if name != "ask"]):
                 own = Path(folder, part)
                 own.mkdir()
-                with nullcontext() if chosen.quick else steady_clock():
+                with nullcontext() if chosen.quick or part == "ask" else steady_clock():  # A model keeps its own busy.
                     PARTS[part](report, own, chosen.quick)
     except CannotMeasure as reason:
         print(f"Cannot measure: {reason}", file=sys.stderr)

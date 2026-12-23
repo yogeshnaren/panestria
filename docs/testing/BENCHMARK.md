@@ -1,6 +1,6 @@
 # Benchmark
 
-`make perf` measures how fast Panestria is on your computer and what it uses. Use it before and after a change that should make something faster.
+`make perf` measures how fast Panestria is on your computer and what it uses. `make perf-ask` measures real answers with the local model. Use both before and after a change that should make something faster.
 
 The benchmark never runs in CI, because shared machines are too noisy for times. One test in the boundary lane runs it with tiny amounts, to prove that it still works.
 
@@ -10,9 +10,10 @@ You need Docker with the two pinned images (PostgreSQL from `compose.yaml` and t
 
 ```bash
 make perf
+make perf-ask
 ```
 
-It prints a table and writes one JSON file to `.panestria-metrics/`, which Git ignores. The file holds the commit, the machine, the load and every measure with its range.
+Each command prints a table and writes one JSON file to `.panestria-metrics/`, which Git ignores. The file holds the commit, the machine, the load and every measure with its range.
 
 To compare with an earlier run on the same computer:
 
@@ -20,7 +21,9 @@ To compare with an earlier run on the same computer:
 make perf PERF="--compare .panestria-metrics/perf-20261223-190000.json"
 ```
 
-To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are `commands`, `server`, `git`, `sandbox` and `health`.
+To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are `commands`, `server`, `git`, `sandbox`, `health` and `ask`.
+
+`make perf-ask` needs the pinned model in `.panestria-runtime/models`, or in the folder that `PERF_MODELS` names. It also needs Ollama where the product expects it: `/usr/local/bin/ollama` and `/usr/local/lib/ollama`. It uses only the CPU and the product's default settings, except for a time limit of 60 s, so that a slow computer gets a result too. Stop Panestria first if it is running with its model.
 
 ## What it measures
 
@@ -39,8 +42,10 @@ To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are
 | `sandbox_worker`, `sandbox_final` | One trivial test in a sandbox, with a worker's limits and with those of the final check |
 | `sandbox_launcher` | The step before every sandbox command that blocks the network |
 | `health_check` | CPU that the database's health check uses all day |
+| `answer`, `answer_cpu` | An answer of 60 tokens to a new question with three memories, and its CPU time. Answers have other lengths, so the time and CPU of the missing or extra tokens are added or taken off, at the speed of that answer |
+| `answer_after_break`, `answer_after_break_cpu` | The same after the model was unloaded |
 
-While it measures, it keeps one core in six busy. An idle laptop slows its processor down to save power, and then short work takes up to twice as long. Without this, results would depend on what else is running.
+While `make perf` measures, it keeps one core in six busy. An idle laptop slows its processor down to save power, and then short work takes up to twice as long. Without this, results would depend on what else is running.
 
 The value of a measure is the median of its samples. Repeated runs differ by up to 25% while other programs run, so measure at least twice before you trust a small change.
 
