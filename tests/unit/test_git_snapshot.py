@@ -7,8 +7,11 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -303,3 +306,63 @@ def test_a_capture_without_room_for_copies_is_refused(tmp_path: Path, monkeypatc
     monkeypatch.setattr(capture.tempfile, "TemporaryDirectory", full)
     with pytest.raises(SnapshotRejected, match="candidate_capture_unavailable"):
         capture_candidate(tmp_path.resolve() / "protected.git", base, workspace)
+
+
+def before_storing(monkeypatch: pytest.MonkeyPatch, action: Callable[[Path], None]) -> None:
+    """Run ``action`` on the folder of private copies just before Git reads them."""
+    real = capture.protected_git
+
+    def watched(repository: Path, args: tuple[str, ...], **options: Any) -> bytes:
+        if args[0] == "hash-object":
+            action(Path(os.fsdecode(options["input_data"]).split("\n", 1)[0]).parent)
+        return real(repository, args, **options)
+
+    monkeypatch.setattr(capture, "protected_git", watched)
+
+
+def test_a_capture_runs_no_filter_of_the_repository(tmp_path: Path) -> None:
+    repository, ran = tmp_path / "protected.git", tmp_path / "filter-ran"
+    base = commit(repository, {})
+    git(repository, "config", "filter.synthetic.clean", f"touch '{ran}'; tr a-z A-Z")
+    (repository / "info").mkdir(exist_ok=True)
+    (repository / "info" / "attributes").write_text("* text eol=crlf filter=synthetic\n")
+    content = b"stays as it is\r\n"
+    # The filter does apply when nobody forbids it. Otherwise this test would prove nothing.
+    filtered = git(repository, "hash-object", "--path=a.txt", "--stdin", data=content)
+    assert ran.exists() and filtered != git(repository, "hash-object", "--no-filters", "--stdin", data=content)
+    ran.unlink()
+
+    candidate = capture_candidate(repository, base, fill(tmp_path / "work", {"a.txt": content}))
+    assert git(repository, "cat-file", "blob", f"{candidate}:a.txt") == content
+    assert not ran.exists()
+
+
+def test_a_worker_file_that_changes_after_it_was_read_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = tmp_path / "protected.git"
+    base = commit(repository, {})
+    workspace = fill(tmp_path / "work", {"a.txt": b"as it was read"})
+    seen = []
+
+    def change(copies: Path) -> None:
+        seen.append((copies, copies.stat().st_mode & 0o777))
+        (workspace / "a.txt").write_bytes(b"changed afterwards")
+
+    before_storing(monkeypatch, change)
+    candidate = capture_candidate(repository, base, workspace)
+    assert git(repository, "cat-file", "blob", f"{candidate}:a.txt") == b"as it was read"
+    ((copies, mode),) = seen
+    assert mode == 0o700  # No other user can read or change the copies,
+    assert not copies.exists()  # and none stay behind.
+
+
+def test_a_capture_works_with_any_name_of_the_temporary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repository = tmp_path / "protected.git"
+    base = commit(repository, {})
+    folder = Path(os.fsdecode(os.fsencode(tmp_path) + b'/not utf-8 \xff and "quoted"'))
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    candidate = capture_candidate(repository, base, fill(tmp_path / "work", FILES))
+    assert {name: git(repository, "cat-file", "blob", f"{candidate}:{name}") for name in FILES} == FILES
+    assert list(folder.iterdir()) == []

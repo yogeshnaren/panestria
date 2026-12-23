@@ -87,7 +87,9 @@ def capture_candidate(repository: Path, base: str, workspace: Path, *, deadline:
         with tempfile.TemporaryDirectory(prefix="panestria-candidate-") as copies:
             for number, (_, raw, _) in enumerate(files):
                 Path(copies, str(number)).write_bytes(raw)
-            paths = "".join(f"{copies}/{number}\n" for number in range(len(files))).encode()
+            paths = b"".join(os.fsencode(f"{copies}/{number}\n") for number in range(len(files)))
+            # Git gets a name with each file, so without --no-filters it could run a command that the
+            # repository's own settings name for such files.
             stored = git(("hash-object", "-w", "--no-filters", "--stdin-paths"), input_data=paths)
     except OSError:
         raise SnapshotRejected("candidate_capture_unavailable") from None
