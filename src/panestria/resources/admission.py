@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from uuid import uuid4
 
 from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.resources.storage import GIB, capacity
 
 
 @dataclass(frozen=True)
@@ -23,7 +26,22 @@ class Admission:
     gpu_foreground_reserve_gib: float = 1.0
 
 
-def admit(manifest: HardwareManifest, *, gpu: bool, foreground_active: bool = True) -> Admission:
+def on_volumes(manifest: HardwareManifest, volumes: Sequence[Path]) -> HardwareManifest:
+    """``manifest`` with ``disk_free_gib`` measured on ``volumes``: the least space free among them.
+
+    The pinned probe measures free space in its own temporary home, not on the
+    filesystems Panestria uses. A volume that is missing or cannot be measured,
+    or no volume at all, leaves the capacity unknown.
+    """
+    free = [capacity(path).available_bytes for path in volumes]
+    known = [value for value in free if value is not None]
+    disk = min(known) / GIB if known and len(known) == len(free) else None
+    return manifest.model_copy(update={"disk_free_gib": disk})
+
+
+def admit(
+    manifest: HardwareManifest, *, gpu: bool, foreground_active: bool = True, require_ac_power: bool = False
+) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
     # when absent; total RAM cannot substitute for currently available capacity.
     headroom = 2.0 if foreground_active else 1.0
@@ -33,10 +51,13 @@ def admit(manifest: HardwareManifest, *, gpu: bool, foreground_active: bool = Tr
         return Admission("WAIT", ("foreground_ram_pressure",))
     if manifest.disk_free_gib < 2.0:
         return Admission("WAIT", ("disk_pressure",))
-    if manifest.on_ac_power is not True:
+    if manifest.on_ac_power is False:
         return Admission("UNAVAILABLE", ("battery_or_power_unknown",))
-    if manifest.thermal_state == "HOT":
-        return Admission("WAIT", ("thermal_pressure",))
+    # A desktop without a battery or a VM shows no mains supply, so its power is
+    # unknown (None). That runs unless the owner requires observed AC power.
+    if manifest.on_ac_power is None and require_ac_power:
+        return Admission("UNAVAILABLE", ("power_unknown_ac_required",))
+    # thermal_state is not read: no probe observes it (see HardwareManifest).
     if manifest.logical_cores is None or manifest.logical_cores < 4:
         return Admission("UNAVAILABLE", ("cpu_headroom_unknown_or_insufficient",))
     # Reserve the complete model profile plus foreground VRAM even if the primary

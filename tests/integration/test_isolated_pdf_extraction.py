@@ -37,7 +37,18 @@ def pdf(pages=(b"Hello static PDF",), *, feature=None, compressed=False):
     if feature == "encrypted":
         writer.encrypt("synthetic-password")
     elif feature == "action":
-        writer.add_js("app.alert('SYNTHETIC_NEVER_EXECUTE')")
+        # Document-level JavaScript through the name tree, not /OpenAction as in the next case.
+        script = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Action"),
+                NameObject("/S"): NameObject("/JavaScript"),
+                NameObject("/JS"): TextStringObject("app.alert('SYNTHETIC_NEVER_EXECUTE')"),
+            }
+        )
+        names = ArrayObject([TextStringObject("synthetic"), writer._add_object(script)])
+        root[NameObject("/Names")] = DictionaryObject(
+            {NameObject("/JavaScript"): DictionaryObject({NameObject("/Names"): names})}
+        )
     elif feature == "open-action":
         root[NameObject("/OpenAction")] = DictionaryObject(
             {NameObject("/S"): NameObject("/Launch"), NameObject("/F"): TextStringObject("/tmp/never-execute")}
@@ -155,6 +166,18 @@ def test_actual_small_compressed_pdf_cannot_expand_beyond_stream_bound():
     assert len(raw) < 16 * 1024
     result = read(raw)
     assert result.outcome == "ERROR" and result.text is None, result
+
+
+@pytest.mark.parametrize("extra,outcome", [(5, "COMPLETE"), (10_000, "ERROR")])
+def test_actual_damaged_object_table_is_rebuilt_only_up_to_a_bound(extra, outcome):
+    # Strict parsing still rebuilds a table whose size is not a number, from every object in the file.
+    raw = pdf()
+    body = raw[: raw.index(b"xref\n0 ")]
+    body += b"".join(b"%d 0 obj\nnull\nendobj\n" % (1000 + number) for number in range(extra))
+    trailer = raw[raw.index(b"trailer") : raw.index(b"startxref")]
+    result = read(body + b"xref\n0 /Damaged\n" + trailer + b"startxref\n%d\n%%%%EOF\n" % len(body))
+    assert result.outcome == outcome, result
+    assert (result.text is None) == (outcome == "ERROR")
 
 
 def test_actual_table_like_text_keeps_layout_limitations_not_structured_cells():
