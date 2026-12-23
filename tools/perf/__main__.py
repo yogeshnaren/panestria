@@ -74,7 +74,7 @@ def main(arguments: list[str] | None = None) -> int:
             for part in dict.fromkeys(chosen.parts or [name for name in PARTS if name != "ask"]):
                 own = Path(folder, part)
                 own.mkdir()
-                with nullcontext() if chosen.quick else steady_clock():
+                with nullcontext() if chosen.quick or part == "ask" else steady_clock():  # A model keeps its own busy.
                     PARTS[part](report, own, chosen.quick)
     except CannotMeasure as reason:
         print(f"Cannot measure: {reason}", file=sys.stderr)
