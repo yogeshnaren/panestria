@@ -124,6 +124,11 @@ copy, such as database settings. A copy proves nothing about a migration, so
 tests of migrations keep using `disposable_database` and
 `upgrade_from_previous_head`.
 
+The R0 tests and `tests/e2e` do the same through `fresh_database` in
+`tests/stack_support.py`. They share one server for the whole run, and each test
+gets a new copy at the same address. A test that must stop or remove its server
+may do so: the next call starts a new one.
+
 ## Running
 
 The tests need Docker and the pinned PostgreSQL image. Each test creates and

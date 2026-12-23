@@ -17,7 +17,7 @@ from panestria.kernel.approvals import ApprovalService
 from panestria.kernel.goals import Actor, GoalService
 from panestria.kernel.uow import UnitOfWork
 from panestria_devkit.execution.synthetic_journey import SyntheticJourney
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = ROOT / "docs" / "fixtures" / "synthetic-goal-contract.json"
@@ -29,18 +29,7 @@ PROJECT = "00000000-0000-4000-8000-000000000003"
 
 def _database() -> None:
     os.environ["PANESTRIA_DATABASE_URL"] = DATABASE_URL
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run([*COMPOSE, "up", "-d", "--wait"], cwd=ROOT, text=True, capture_output=True, check=False)
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
 
 
 def _submit(connection: psycopg.Connection[object], goals: GoalService, goal_id: str) -> str:
@@ -211,7 +200,7 @@ def test_admitted_queue_restarts_at_transaction_worker_and_verification(
             assert effects is not None and int(effects[0]) == 0
     finally:
         os.environ.pop("PANESTRIA_DEFER_CONSUME", None)
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def test_repeated_recovery_stops_and_fails_the_task(tmp_path: Path, record_property: pytest.RecordProperty) -> None:
@@ -288,4 +277,4 @@ def test_repeated_recovery_stops_and_fails_the_task(tmp_path: Path, record_prope
         assert int(row[3]) == 1
     finally:
         os.environ.pop("PANESTRIA_DEFER_CONSUME", None)
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()

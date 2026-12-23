@@ -30,7 +30,7 @@ from panestria_devkit.execution.synthetic_journey import (
     _record_report,
     snapshot_artifact,
 )
-from stack_support import COMPOSE, DATABASE_URL
+from stack_support import DATABASE_URL, drop_database, fresh_database
 
 ROOT = Path(__file__).resolve().parents[2]
 SEED = "alpha"
@@ -285,24 +285,7 @@ CHECK = "00000000-0000-4000-8000-0000000000f4"
 
 
 def _database() -> None:
-    subprocess.run([*COMPOSE, "down", "-v"], check=False)
-    up = subprocess.run(
-        [*COMPOSE, "up", "-d", "--wait"],
-        cwd=ROOT,
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert up.returncode == 0, up.stderr
-    upgraded = subprocess.run(
-        ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "upgrade", "head"],
-        cwd=ROOT,
-        env={**os.environ, "PANESTRIA_DATABASE_URL": DATABASE_URL},
-        text=True,
-        capture_output=True,
-        check=False,
-    )
-    assert upgraded.returncode == 0, upgraded.stderr
+    fresh_database()
 
 
 def _seed_store_task(connection: psycopg.Connection[object]) -> None:
@@ -508,7 +491,7 @@ def test_artifact_partial_publish(record_property: pytest.RecordProperty, tmp_pa
         assert target.read_text() == "stay\n"
         assert ingress.recheck(kept) is False
     finally:
-        subprocess.run([*COMPOSE, "down", "-v"], check=False)
+        drop_database()
 
 
 def test_expired_worktree_cleanup_does_not_follow_symlinks(

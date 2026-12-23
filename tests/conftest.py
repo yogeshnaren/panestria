@@ -50,7 +50,8 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 
 @pytest.fixture(scope="session", autouse=True)
 def _cleanup_regression_stack(request: pytest.FixtureRequest) -> Iterator[None]:
-    uses_stack = any(getattr(item.module, "COMPOSE", None) == COMPOSE for item in request.session.items)
+    modules = {item.module for item in request.session.items}
+    uses_stack = any(getattr(m, "COMPOSE", None) == COMPOSE or hasattr(m, "fresh_database") for m in modules)
     try:
         yield
     finally:
