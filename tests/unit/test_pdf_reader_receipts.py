@@ -1,8 +1,10 @@
 """Injected PDF protocol guards only; these do not qualify actual OS isolation."""
 
+import ast
 import base64
 import hashlib
 import json
+from dataclasses import fields
 from pathlib import Path
 
 import pytest
@@ -111,9 +113,28 @@ def test_in_container_worker_pins_match_the_host_bundle() -> None:
     assert f'"extractor_version": "{PDF_EXTRACTOR}"' in source
 
 
+def test_worker_bounds_every_decoder_the_pinned_version_has() -> None:
+    # A new version can add a decoder with its own, much larger default limit.
+    import pypdf
+
+    from panestria.brokers.research import pdf_worker
+
+    call = next(
+        node
+        for node in ast.walk(ast.parse(Path(pdf_worker.__file__).read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call) and ast.unparse(node.func) == "pypdf.Configuration"
+    )
+    bounded = {keyword.arg for keyword in call.keywords if ast.unparse(keyword.value) == "limit"}
+    offered = {field.name for field in fields(pypdf.Configuration) if field.name.endswith("_maximum_output_length")}
+    assert offered and offered <= bounded, sorted(offered - bounded)
+
+
 def test_receipts_from_the_previous_pinned_extractor_stay_verifiable() -> None:
     from panestria.brokers.research.pdf_bundle import PDF_EXTRACTOR_BUNDLES
 
+    assert PDF_EXTRACTOR_BUNDLES["pypdf-6.21.4-text-v1"] == (
+        "319015189871cc344f4e43062aef1c7b6eaf9139391780573ce3b8fc34969f00"
+    )
     assert PDF_EXTRACTOR_BUNDLES["pypdf-6.21.2-text-v1"] == (
         "d990ef5d2b271b795faa3c37345890cb9dfaa914d4532d7364f8825d021508a1"
     )

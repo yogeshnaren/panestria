@@ -114,6 +114,26 @@ def _unavailable(reason: str) -> Callable[[datetime], ProbeObservation]:
     return probe
 
 
+_READY = ("ready", "ready")
+_NOT_ENABLED = {"status": "not_configured", "reason": "not_enabled"}
+_EXECUTOR = {"name": "executor", "status": "not_configured", "reason": "not_implemented"}
+
+
+def _observed(**states: tuple[str, str]) -> Callable[[datetime], ProbeObservation]:
+    """A probe that reports one (status, reason) per named dependency, in the given order."""
+
+    def probe(deadline: datetime) -> ProbeObservation:
+        del deadline
+        checks = [{"name": name, "status": status, "reason": reason} for name, (status, reason) in states.items()]
+        return ProbeObservation.model_validate({"checks": checks})
+
+    return probe
+
+
+def _checks(body: Readiness) -> dict[str, tuple[str, str]]:
+    return {check.name: (check.status, check.reason) for check in body.checks}
+
+
 def _future(seconds: float = 1.0) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
@@ -348,7 +368,11 @@ def test_unavailable_database_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> N
         "status": "not_ready",
         "checks": [
             {"name": "database", "status": "unavailable", "reason": "database_unavailable"},
-            {"name": "executor", "status": "not_configured", "reason": "not_implemented"},
+            # A probe that cannot read the database has not read its schema revision.
+            {"name": "schema", "status": "unavailable", "reason": "not_probed"},
+            {"name": "model", **_NOT_ENABLED},
+            {"name": "docker", **_NOT_ENABLED},
+            _EXECUTOR,
         ],
     }
     assert sentinel not in ready.text
@@ -357,35 +381,134 @@ def test_unavailable_database_is_not_ready(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 @pytest.mark.unit
-def test_degraded_database_stays_unready_executor() -> None:
-    def degraded(deadline: datetime) -> ProbeObservation:
-        del deadline
-        return ProbeObservation(checks=[ProbeCheck(name="database", status="degraded", reason="capacity_unknown")])
-
-    with _service(degraded) as service:
-        body = service.readiness(_future())
-    assert body.status == "degraded"
-    assert body.checks[0].status == "degraded"
-    assert body.checks[1].status == "not_configured"
-    assert body.checks[1].reason == "not_implemented"
+def test_healthy_dependencies_are_ready_with_200() -> None:
+    with TestClient(create_app(_validated(), _observed(database=_READY, schema=_READY))) as client:
+        ready = client.get("/readyz")
+    assert ready.status_code == 200
+    assert ready.json() == {
+        "schema_version": 1,
+        "status": "ready",
+        "checks": [
+            {"name": "database", "status": "ready", "reason": "ready"},
+            {"name": "schema", "status": "ready", "reason": "ready"},
+            # This server mounts neither Ask nor Build, so neither blocks readiness.
+            {"name": "model", **_NOT_ENABLED},
+            {"name": "docker", **_NOT_ENABLED},
+            # The worker heartbeat arrives with plan 2.3; until then it never blocks readiness.
+            _EXECUTOR,
+        ],
+    }
+    assert str(FIXTURE["secret_sentinel"]) not in ready.text
 
 
 @pytest.mark.unit
-def test_executor_ready_claim_is_ignored() -> None:
-    def lying(deadline: datetime) -> ProbeObservation:
-        del deadline
-        return ProbeObservation(
-            checks=[
-                ProbeCheck(name="database", status="ready", reason="ready"),
-                ProbeCheck(name="executor", status="ready", reason="ready"),
-            ]
-        )
+@pytest.mark.parametrize(
+    "reason", ["database_schema_behind_package", "database_schema_newer_than_package", "not_probed"]
+)
+def test_a_schema_not_at_the_packaged_head_is_not_ready(reason: str) -> None:
+    probe = _observed(database=_READY, schema=("unavailable", reason))
+    with TestClient(create_app(_validated(), probe)) as client:
+        ready = client.get("/readyz")
+    assert ready.status_code == 503
+    body = Readiness.model_validate(ready.json())
+    assert body.status == "not_ready"
+    assert _checks(body)["database"] == ("ready", "ready")
+    assert _checks(body)["schema"] == ("unavailable", reason)
 
-    with _service(lying) as service:
+
+@pytest.mark.unit
+def test_a_missing_schema_observation_is_never_ready() -> None:
+    with _service(_observed(database=_READY)) as service:
         body = service.readiness(_future())
     assert body.status == "not_ready"
+    assert _checks(body)["schema"] == ("unavailable", "not_probed")
+
+
+@pytest.mark.unit
+def test_an_unused_dependency_does_not_block_readiness() -> None:
+    # The probe claims Ask's model and Build's Docker are down, but this server
+    # uses neither: they are reported as not enabled and ignored.
+    probe = _observed(
+        database=_READY,
+        schema=_READY,
+        model=("unavailable", "model_unavailable"),
+        docker=("unavailable", "docker_unavailable"),
+    )
+    with _service(probe) as service:
+        body = service.readiness(_future())
+        assert service.configured_dependencies == ("database", "schema")
+    assert body.status == "ready"
+    assert _checks(body)["model"] == ("not_configured", "not_enabled")
+    assert _checks(body)["docker"] == ("not_configured", "not_enabled")
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("model", "docker", "status"),
+    [
+        (_READY, _READY, "ready"),
+        (("unavailable", "model_unavailable"), _READY, "not_ready"),
+        (_READY, ("unavailable", "docker_unavailable"), "not_ready"),
+        (_READY, ("unavailable", "deadline_exceeded"), "not_ready"),
+        (_READY, ("degraded", "capacity_unknown"), "degraded"),
+    ],
+)
+def test_a_dependency_the_server_uses_must_be_ready(
+    model: tuple[str, str], docker: tuple[str, str], status: str
+) -> None:
+    probe = _observed(database=_READY, schema=_READY, model=model, docker=docker)
+    with _service(probe) as service:
+        service.require(model_socket=Path("/nonexistent/panestria-health/model.sock"))
+        service.require(docker=True)
+        assert service.configured_dependencies == ("database", "schema", "model", "docker")
+        body = service.readiness(_future())
+    assert body.status == status
+    assert _checks(body)["model"] == model
+    assert _checks(body)["docker"] == docker
+    assert "/nonexistent" not in body.model_dump_json()
+
+
+@pytest.mark.unit
+def test_a_used_dependency_the_probe_did_not_report_is_not_ready() -> None:
+    claims_unused = _observed(database=_READY, schema=_READY, docker=("not_configured", "not_enabled"))
+    with _service(claims_unused) as service:
+        service.require(model_socket=Path("/nonexistent/panestria-health/model.sock"), docker=True)
+        body = service.readiness(_future())
+    assert body.status == "not_ready"
+    assert _checks(body)["model"] == ("unavailable", "not_probed")
+    assert _checks(body)["docker"] == ("unavailable", "probe_failed")
+
+
+@pytest.mark.unit
+def test_one_model_socket_per_server() -> None:
+    with _service(_observed(database=_READY, schema=_READY)) as service:
+        service.require(model_socket=Path("/nonexistent/a/model.sock"))
+        service.require(model_socket=Path("/nonexistent/a/model.sock"))
+        with pytest.raises(ValueError, match="readiness_model_socket_conflict"):
+            service.require(model_socket=Path("/nonexistent/b/model.sock"))
+        assert service.configured_dependencies == ("database", "schema", "model")
+
+
+@pytest.mark.unit
+def test_degraded_database_stays_unready_executor() -> None:
+    with _service(_observed(database=("degraded", "capacity_unknown"), schema=_READY)) as service:
+        body = service.readiness(_future())
+    assert body.status == "degraded"
+    assert body.checks[0].status == "degraded"
+    assert body.checks[-1].name == "executor"
+    assert body.checks[-1].status == "not_configured"
+    assert body.checks[-1].reason == "not_implemented"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("executor", [_READY, ("unavailable", "probe_failed")])
+def test_executor_claim_is_ignored(executor: tuple[str, str]) -> None:
+    # Neither a ready nor an unavailable executor claim counts before the worker exists.
+    with _service(_observed(database=_READY, schema=_READY, executor=executor)) as service:
+        body = service.readiness(_future())
+    assert body.status == "ready"
     assert body.checks[0].status == "ready"
-    assert body.checks[1].status == "not_configured"
+    assert _checks(body)["executor"] == ("not_configured", "not_implemented")
 
 
 @pytest.mark.unit
@@ -403,6 +526,16 @@ def test_duplicate_database_check_is_probe_failed() -> None:
         body = service.readiness(_future())
     assert body.checks[0].reason == "probe_failed"
 
+    def duplicate_schema(deadline: datetime) -> ProbeObservation:
+        ready = _observed(database=_READY, schema=_READY)(deadline).checks
+        second = ProbeCheck.model_validate({**ready[1].model_dump(), "status": "unavailable"})
+        return ProbeObservation(checks=[*ready, second])
+
+    with _service(duplicate_schema) as service:
+        body = service.readiness(_future())
+    assert body.status == "not_ready"
+    assert body.checks[0].reason == "probe_failed"
+
 
 @pytest.mark.unit
 def test_expired_deadline_does_not_invoke_probe(tmp_path: Path) -> None:
@@ -416,9 +549,20 @@ def test_expired_deadline_does_not_invoke_probe(tmp_path: Path) -> None:
         body = service.readiness(datetime.now(timezone.utc) - timedelta(seconds=5))
         with pytest.raises(ProfileRejected) as naive:
             service.readiness(datetime.now())
+        service.require(docker=True)
+        used = service.readiness(datetime.now(timezone.utc) - timedelta(seconds=5))
     assert not marker.exists()
     assert body.checks[0].reason == "deadline_exceeded"
     assert naive.value.code == "invalid_deadline"
+    # Every dependency the server uses reports the bound; unused ones stay not enabled.
+    assert used.status == "not_ready"
+    assert _checks(used) == {
+        "database": ("unavailable", "deadline_exceeded"),
+        "schema": ("unavailable", "deadline_exceeded"),
+        "model": ("not_configured", "not_enabled"),
+        "docker": ("unavailable", "deadline_exceeded"),
+        "executor": ("not_configured", "not_implemented"),
+    }
 
 
 @pytest.mark.unit
@@ -446,6 +590,70 @@ def test_repeated_timeouts_keep_workers_bounded(tmp_path: Path) -> None:
         assert time.monotonic() - started <= PROBE_SHUTDOWN_BUDGET_SECONDS
     assert not finished.exists()
     assert threading.active_count() == threads_before
+
+
+def _alive(pid: int) -> bool:
+    """False once the process is gone or only a zombie awaiting its reaper."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+    except (FileNotFoundError, ProcessLookupError):
+        return False
+
+
+def _gone(pid: int, within: float = 5.0) -> bool:
+    deadline = time.monotonic() + within
+    while _alive(pid) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return not _alive(pid)
+
+
+@pytest.mark.unit
+def test_a_killed_probe_takes_the_commands_it_started_with_it(tmp_path: Path) -> None:
+    # The Docker check runs a command. A probe killed at its deadline while that
+    # command hangs must not leave it running, or every poll would leave one more.
+    started = tmp_path / "command.pid"
+
+    def hang(deadline: datetime) -> ProbeObservation:
+        del deadline
+        command = subprocess.Popen(["sleep", "60"])
+        started.write_text(str(command.pid))
+        time.sleep(30)
+        return _unavailable("database_unavailable")(datetime.now(timezone.utc))
+
+    with _service(hang) as service:
+        body = service.readiness(_future(1.0))
+        assert body.checks[0].reason == "deadline_exceeded"
+        command = int(started.read_text())
+        try:
+            assert _gone(command)
+        finally:
+            if _alive(command):
+                os.kill(command, 9)
+
+
+@pytest.mark.unit
+def test_a_hung_docker_command_does_not_outlive_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    from panestria.api.health import default_readiness_probe
+
+    monkeypatch.delenv("PANESTRIA_DATABASE_URL", raising=False)
+    with tempfile.TemporaryDirectory() as raw:
+        directory = Path(raw)
+        script = directory / "docker"
+        # A daemon that accepts the request and never answers.
+        script.write_text(f'#!/bin/sh\necho $$ > "{directory}/pid"\nexec sleep 60\n', encoding="utf-8")
+        script.chmod(0o700)
+        monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+        with _service(default_readiness_probe) as service:
+            service.require(docker=True)
+            body = service.readiness(_future(1.0))
+            command = int((directory / "pid").read_text())
+            try:
+                assert _gone(command)
+            finally:
+                if _alive(command):
+                    os.kill(command, 9)
+    assert body.status == "not_ready"
+    assert _checks(body)["docker"] == ("unavailable", "deadline_exceeded")
 
 
 @pytest.mark.unit
@@ -607,6 +815,122 @@ def test_cli_reports_safe_configuration_errors(monkeypatch: pytest.MonkeyPatch) 
         assert "syntheticsecret" not in text
         assert "Traceback" not in text
         assert "ValueError" not in text
+
+
+def _fake_docker(directory: Path, exit_code: int) -> None:
+    """A ``docker`` on PATH that records its arguments, prints host details and exits ``exit_code``."""
+    script = directory / "docker"
+    script.write_text(
+        "#!/bin/sh\n"
+        f'printf "%s\\n" "$@" > "{directory}/argv"\n'
+        f'echo "{directory}/private-host-detail"\n'
+        f'echo "{directory}/private-host-error" >&2\n'
+        f"exit {exit_code}\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o700)
+
+
+@pytest.mark.unit
+def test_default_probe_checks_only_what_the_server_uses(monkeypatch: pytest.MonkeyPatch) -> None:
+    from panestria.api.health import DependencyProbe, ReadinessDependencies
+
+    monkeypatch.delenv("PANESTRIA_DATABASE_URL", raising=False)
+    with tempfile.TemporaryDirectory() as raw:
+        directory = Path(raw)
+        _fake_docker(directory, 0)
+        monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+        socket_path = directory / "model.sock"
+        unused = DependencyProbe()(_future())
+        # No database URL: nothing to open, and no schema revision to read.
+        assert {check.name: (check.status, check.reason) for check in unused.checks} == {
+            "database": ("unavailable", "not_probed"),
+            "schema": ("unavailable", "not_probed"),
+        }
+        assert not (directory / "argv").exists()
+
+        used = DependencyProbe(ReadinessDependencies(model_socket=socket_path, docker=True))
+        absent = used(_future())
+        assert {check.name: (check.status, check.reason) for check in absent.checks}["model"] == (
+            "unavailable",
+            "model_unavailable",
+        )
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+            listener.bind(str(socket_path))
+            listener.listen(1)
+            present = used(_future())
+        observed = {check.name: (check.status, check.reason) for check in present.checks}
+        assert observed["model"] == _READY
+        assert observed["docker"] == _READY
+        assert (directory / "argv").read_text(encoding="utf-8").split() == [
+            "version",
+            "--format",
+            "{{.Server.Version}}",
+        ]
+        _fake_docker(directory, 1)
+        refused = {check.name: (check.status, check.reason) for check in used(_future()).checks}
+        assert refused["docker"] == ("unavailable", "docker_unavailable")
+        monkeypatch.setenv("PATH", str(directory / "empty"))
+        missing = {check.name: (check.status, check.reason) for check in used(_future()).checks}
+        assert missing["docker"] == ("unavailable", "docker_unavailable")
+        expired = used(datetime.now(timezone.utc) - timedelta(seconds=1))
+        for text in (present, absent, expired):
+            assert raw not in text.model_dump_json()
+        assert {check.reason for check in expired.checks} <= {"deadline_exceeded", "not_probed"}
+        assert {check.name for check in expired.checks} == {"database", "schema", "model", "docker"}
+
+
+@pytest.mark.unit
+def test_a_feature_names_its_dependency_and_the_default_probe_follows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from panestria.api.health import default_readiness_probe
+
+    monkeypatch.delenv("PANESTRIA_DATABASE_URL", raising=False)
+    with tempfile.TemporaryDirectory() as raw:
+        directory = Path(raw)
+        _fake_docker(directory, 0)
+        monkeypatch.setenv("PATH", f"{directory}{os.pathsep}{os.environ['PATH']}")
+        unrelated = set(_child_pids())
+        with _service(default_readiness_probe) as service:
+            first = set(_child_pids()) - unrelated
+            before = service.readiness(_future(2))
+            assert not (directory / "argv").exists()
+            service.require(docker=True)
+            # The old child is reaped and exactly one new one replaces it, before any poll.
+            restarted = set(_child_pids()) - unrelated
+            after = service.readiness(_future(2))
+            assert set(_child_pids()) - unrelated == restarted
+            service.require(docker=True)
+            assert set(_child_pids()) - unrelated == restarted  # Nothing new to check: no restart.
+        assert len(first) == len(restarted) == 1
+        assert first != restarted
+    assert _checks(before)["docker"] == ("not_configured", "not_enabled")
+    # The restarted probe child now runs Docker's check; the database URL is still missing.
+    assert _checks(after)["docker"] == _READY
+    assert _checks(after)["database"] == ("unavailable", "not_probed")
+    assert after.status == "not_ready"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("schema", "exit_code", "status"),
+    [
+        (_READY, 0, "ready"),
+        (("unavailable", "database_schema_behind_package"), 1, "not_ready"),
+        (("unavailable", "database_schema_newer_than_package"), 1, "not_ready"),
+    ],
+)
+def test_cli_health_exits_zero_only_when_ready(
+    monkeypatch: pytest.MonkeyPatch, schema: tuple[str, str], exit_code: int, status: str
+) -> None:
+    sentinel = str(FIXTURE["secret_sentinel"])
+    monkeypatch.setenv("PANESTRIA_DATABASE_URL", _database_url(sentinel))
+    monkeypatch.setattr("panestria.cli.main.default_readiness_probe", _observed(database=_READY, schema=schema))
+    health = CliRunner().invoke(cli_app, ["health"])
+    assert health.exit_code == exit_code, health.stdout
+    body = Readiness.model_validate_json(health.stdout)
+    assert body.status == status
+    assert _checks(body)["schema"] == schema
+    assert sentinel not in f"{health.stdout}{health.stderr}"
 
 
 _PROVIDER_KEYS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "GEMINI_API_KEY")

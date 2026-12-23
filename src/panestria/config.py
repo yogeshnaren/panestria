@@ -58,8 +58,13 @@ _KNOWN_ENV = frozenset(
 PUBLIC_HEALTH_REASONS = frozenset(
     {
         "capacity_unknown",
+        "database_schema_behind_package",
+        "database_schema_newer_than_package",
         "database_unavailable",
         "deadline_exceeded",
+        "docker_unavailable",
+        "model_unavailable",
+        "not_enabled",
         "not_implemented",
         "not_probed",
         "probe_busy",

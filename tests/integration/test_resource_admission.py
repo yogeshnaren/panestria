@@ -3,32 +3,129 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.resources.admission import RuntimeGovernor, admit
-from panestria.resources.hardware import HardwareProbe
+from panestria.resources.admission import RuntimeGovernor, admit, on_volumes
+from panestria.resources.hardware import PRESETS, HardwareProbe
 
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
+GIB = 1024**3
+
+
+def preset():
+    return HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
 
 
 def test_headroom_never_selects_cloud() -> None:
-    manifest = HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
+    manifest = preset()
     assert admit(manifest, gpu=True).decision == "PERMIT"
     for changes, reason in [
         ({"ram_available_gib": 4.0}, "foreground_ram_pressure"),
         ({"disk_free_gib": 0.5}, "disk_pressure"),
         ({"accelerators": ()}, "gpu_pressure_or_unknown"),
-        ({"thermal_state": "HOT"}, "thermal_pressure"),
         ({"ram_available_gib": None}, "capacity_unknown"),
+        ({"disk_free_gib": None}, "capacity_unknown"),
+        ({"logical_cores": 2}, "cpu_headroom_unknown_or_insufficient"),
+        ({"logical_cores": None}, "cpu_headroom_unknown_or_insufficient"),
         ({"on_ac_power": False}, "battery_or_power_unknown"),
     ]:
         decision = admit(manifest.model_copy(update=changes), gpu=True)
         assert reason in decision.reasons and decision.decision in {"WAIT", "UNAVAILABLE"}
         assert not decision.gpu_partition_guaranteed
     assert admit(manifest.model_copy(update={"accelerators": ()}), gpu=False).decision == "PERMIT"
+
+
+@pytest.mark.parametrize("gpu", [True, False])
+def test_unknown_power_is_permitted_on_desktops_and_vms_by_default(gpu: bool) -> None:
+    # A desktop without a battery or a VM exposes no mains supply: the probe reports None.
+    manifest = preset().model_copy(update={"on_ac_power": None})
+    decision = admit(manifest, gpu=gpu)
+    assert decision == admit(manifest.model_copy(update={"on_ac_power": True}), gpu=gpu)
+    assert decision.decision == "PERMIT"
+
+
+def test_required_ac_power_refuses_unknown_power_with_its_own_reason() -> None:
+    manifest = preset().model_copy(update={"on_ac_power": None})
+    decision = admit(manifest, gpu=True, require_ac_power=True)
+    assert (decision.decision, decision.reasons) == ("UNAVAILABLE", ("power_unknown_ac_required",))
+    observed = manifest.model_copy(update={"on_ac_power": True})
+    assert admit(observed, gpu=True, require_ac_power=True).decision == "PERMIT"
+
+
+@pytest.mark.parametrize("require_ac_power", [False, True])
+def test_observed_battery_is_refused_in_either_mode(require_ac_power: bool) -> None:
+    manifest = preset().model_copy(update={"on_ac_power": False})
+    decision = admit(manifest, gpu=True, require_ac_power=require_ac_power)
+    assert (decision.decision, decision.reasons) == ("UNAVAILABLE", ("battery_or_power_unknown",))
+
+
+def test_unobserved_thermal_state_does_not_decide_admission() -> None:
+    # Nothing observes temperature: the pinned probe has no thermal reading, so every
+    # manifest it produces says UNKNOWN and admission must not pretend otherwise.
+    assert {HardwareProbe(ARCHIVE).collect(preset=name).thermal_state for name in PRESETS} == {"UNKNOWN"}
+    manifest = preset()
+    for gpu in (True, False):
+        decisions = {admit(manifest.model_copy(update={"thermal_state": s}), gpu=gpu) for s in ("NORMAL", "HOT")}
+        assert decisions == {admit(manifest, gpu=gpu)}
+
+
+def volumes_with_free_space(monkeypatch: pytest.MonkeyPatch, free_gib: dict[Path, float]) -> None:
+    """Report ``free_gib`` for the given directories through ``os.statvfs``; others stay real."""
+    real = os.statvfs
+
+    def statvfs(path: os.PathLike[str] | str) -> object:
+        selected = free_gib.get(Path(path))
+        if selected is None:
+            return real(path)
+        blocks = int(selected * GIB) // 4096
+        return SimpleNamespace(f_frsize=4096, f_blocks=blocks + 1_000_000, f_bfree=blocks, f_bavail=blocks)
+
+    monkeypatch.setattr(os, "statvfs", statvfs)
+
+
+def test_disk_is_measured_on_the_data_and_model_volumes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    data, models = tmp_path / "runtime", tmp_path / "models"
+    data.mkdir()
+    models.mkdir()
+    # The probe's single number describes its own temporary home, not these volumes.
+    manifest = preset().model_copy(update={"disk_free_gib": 400.0})
+    free = {data: 40.0, models: 1.5}
+    volumes_with_free_space(monkeypatch, free)
+    nearly_full = on_volumes(manifest, (data, models))
+    assert nearly_full.disk_free_gib == pytest.approx(1.5, abs=0.01)
+    assert admit(nearly_full, gpu=True).reasons == ("disk_pressure",)
+    free.update({data: 1.0, models: 30.0})
+    assert admit(on_volumes(manifest, (data, models)), gpu=True).reasons == ("disk_pressure",)
+    free[data] = 12.0
+    measured = on_volumes(manifest, (data, models))
+    assert measured.disk_free_gib == pytest.approx(12.0, abs=0.01)
+    assert admit(measured, gpu=True).decision == "PERMIT"
+    # Everything else the probe observed is kept.
+    assert measured.model_copy(update={"disk_free_gib": 400.0}) == manifest
+
+
+def test_a_missing_or_unmeasurable_volume_leaves_capacity_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest = preset()
+    for volumes in ((tmp_path, tmp_path / "absent"), ()):
+        unknown = on_volumes(manifest, volumes)
+        assert unknown.disk_free_gib is None
+        assert admit(unknown, gpu=True).reasons == ("capacity_unknown",)
+    real = os.statvfs
+
+    def denied(path: os.PathLike[str] | str) -> object:
+        if Path(path) == tmp_path:
+            raise PermissionError(path)
+        return real(path)
+
+    monkeypatch.setattr(os, "statvfs", denied)
+    assert on_volumes(manifest, (tmp_path,)).disk_free_gib is None
 
 
 def test_bounded_fifo_cancel_and_stop(record_property: pytest.RecordProperty) -> None:

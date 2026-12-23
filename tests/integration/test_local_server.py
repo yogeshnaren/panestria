@@ -15,6 +15,7 @@ import pytest
 import uvicorn
 from fastapi.testclient import TestClient
 from test_local_provider import transport, valid_frames
+from test_resource_admission import volumes_with_free_space
 
 from panestria.api import local_server
 from panestria.api.local_protocol import LocalHttpProtocol
@@ -30,6 +31,8 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import HardwareProbe
+
+ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
 
 
 def configuration(root, *, port=8766):
@@ -66,6 +69,9 @@ def configuration(root, *, port=8766):
         {"enable_profiles": True},
         {"provider": "anthropic-api"},
         {"workers": 2},
+        {"require_ac_power": "true"},
+        {"require_ac_power": 1},
+        {"require_ac_power": None},
     ],
 )
 def test_configuration_rejects_authority_and_version_overrides(tmp_path, mutation):
@@ -99,6 +105,14 @@ def test_configuration_and_token_are_private_and_never_overwritten(tmp_path):
     (config.model_cache / "private-not-model-data").write_text("SYNTHETIC_PRIVATE")
     with pytest.raises(LocalApplicationRejected, match="dedicated_model_cache_required"):
         load_local_settings(path)
+
+
+def test_required_ac_power_is_an_explicit_boolean_that_defaults_off(tmp_path):
+    path, body = configuration(tmp_path)
+    assert load_local_settings(path)[0].require_ac_power is False
+    for required in (True, False):
+        path.write_text(json.dumps({**body, "require_ac_power": required}))
+        assert load_local_settings(path)[0].require_ac_power is required
 
 
 def test_port_conflict_preserves_original_listener(tmp_path):
@@ -215,6 +229,9 @@ def test_unconfigured_policy_stops_before_model_start(configured):
         ("schema", "local_schema_migration_required"),
         ("runtime_permissions", "local_runtime_directory_not_private"),
         ("resources", "capacity_unknown"),
+        ("battery", "battery_or_power_unknown"),
+        ("model_volume_full", "disk_pressure"),
+        ("data_volume_full", "disk_pressure"),
         ("model", "model_missing_or_digest_mismatch"),
     ],
 )
@@ -228,6 +245,14 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
     elif fault == "resources":
         manifest = app.state.ask_api.probe().model_copy(update={"ram_available_gib": None})
         monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: manifest)
+    elif fault == "battery":
+        battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
+        monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: battery)
+    elif fault == "model_volume_full":
+        # The probe's own number stays ample; only the model cache's filesystem is nearly full.
+        volumes_with_free_space(monkeypatch, {config.model_cache: 1.0})
+    elif fault == "data_volume_full":
+        volumes_with_free_space(monkeypatch, {config.runtime_directory: 1.0})
     else:
 
         def missing():
@@ -241,6 +266,48 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
         pass
     assert app.state.local_failure == code and app.state.local_model.stopped_fixture
     assert not calls and not app.state.local_model.socket_path.exists()
+
+
+def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
+    """A battery-less desktop or a VM shows no mains supply, so the probe reports unknown power."""
+    config, token, settings, app, calls = configured
+    desktop = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": None})
+    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: desktop)
+    with TestClient(app, base_url=config.origin) as client:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "UNKNOWN_ALLOWED"
+        payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+        response = client.post("/v1/ask", json=payload, headers=headers)
+        assert response.status_code == 200 and response.json()["text"] == "READY", response.text
+    assert app.state.local_failure is None and sum(r.method == "POST" for r in calls) == 1
+
+
+def test_required_ac_power_refuses_unknown_power_before_and_during_service(configured, monkeypatch):
+    config, token, settings, previous, _ = configured
+    previous.state.health.shutdown()
+    strict = config.model_copy(update={"require_ac_power": True})
+    desktop = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": None})
+    observed = {"manifest": desktop}
+    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: observed["manifest"])
+    app = local_server.build_local_app(strict, settings, token)
+    with pytest.raises(InferenceUnavailable, match="^power_unknown_ac_required$"), TestClient(app):
+        pass
+    assert app.state.local_failure == "power_unknown_ac_required"
+    assert not hasattr(app.state.local_model, "started_fixture") and app.state.local_model.stopped_fixture
+    # Observed mains power starts it; power that becomes unknown refuses the next Ask with no model call.
+    app.state.health.shutdown()
+    observed["manifest"] = desktop.model_copy(update={"on_ac_power": True})
+    app = local_server.build_local_app(strict, settings, token)
+    mocked, calls = transport(valid_frames())
+    app.state.ask_api.provider.transport = mocked
+    with TestClient(app, base_url=strict.origin) as client:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "AC_REQUIRED"
+        observed["manifest"] = desktop
+        payload = {"request_id": str(uuid4()), "project_id": str(strict.project_id), "question": "Say READY"}
+        response = client.post("/v1/ask", json=payload, headers=headers)
+        assert response.status_code == 503 and response.json()["code"] == "power_unknown_ac_required"
+    assert not calls
 
 
 def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeypatch):
