@@ -1,8 +1,8 @@
-.PHONY: help bootstrap lint typecheck test test-critical ci-full compat db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
+.PHONY: help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
 
 SYNTHETIC_URL := postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:55432/panestria_synthetic
 COMPOSE := docker compose -f compose.yaml -p panestria-s3
-KNOWN := help bootstrap lint typecheck test test-critical ci-full compat db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
+KNOWN := help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
 
 ifneq ($(filter-out $(KNOWN),$(MAKECMDGOALS)),)
 $(error unsupported_target)
@@ -37,6 +37,14 @@ ci-full:
 compat:
 	uv run --frozen python tools/compat.py cli-surface --check
 	uv run --frozen python tools/compat.py check --baseline evidence/regression-baseline-2026-10-28/snapshot.json
+
+# How fast Panestria is on this computer; see docs/testing/BENCHMARK.md. Options go in PERF, for example
+# make perf PERF="--compare earlier.json". perf-ask uses the local model and never downloads it.
+perf:
+	uv run --frozen python tools/perf $(PERF)
+
+perf-ask:
+	uv run --frozen python tools/perf ask $(PERF)
 
 db-up:
 	$(COMPOSE) up -d --wait
