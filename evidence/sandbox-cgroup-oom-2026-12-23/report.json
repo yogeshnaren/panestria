@@ -768,66 +768,9 @@
    }
   }
  },
- "hosted_runner": {
-  "note": "What the boundary job of this pull request recorded in its JUnit file on a GitHub-hosted runner. One run; the runner image may change.",
-  "run_id": 51298933206,
-  "job": "behavioral (boundary)",
-  "head_commit": "5c8027a12dbca52027d0a1dc469ce60ac2a1b9bf",
-  "test_merge_commit": "75f0fa24fd84d151b470eb25c6ee065562a232ce",
-  "test_oom_count_is_found_wherever_docker_puts_a_container": {
-   "cgroup_locations": [
-    "systemd",
-    [
-     "system.slice",
-     "user.slice"
-    ]
-   ],
-   "meaning": "Docker's cgroup driver, then the parent of a container without and with --cgroup-parent user.slice"
-  },
-  "test_resource_pressure_is_contained oom_sources, as [docker_oom_killed, cgroup_oom_kills]": {
-   "memory": [
-    true,
-    1
-   ],
-   "output": [
-    false,
-    0
-   ],
-   "time": [
-    false,
-    0
-   ],
-   "pids": [
-    false,
-    0
-   ]
-  },
-  "runner_image": "ubuntu-24.04, version 20261129.29.1, from the job's log"
- },
- "hosted_failures_before_this_change": {
-  "note": "Jobs named 'behavioral (boundary)' of ci.yml with a result, all attempts, read with the GitHub API on 2026-12-23. Every failed one failed only test_resource_pressure_is_contained[memory-memory_limit].",
-  "2026-11-24 to 2026-11-27": {
-   "jobs": 70,
-   "failed": 7
-  },
-  "2026-11-28 to 2026-12-23": {
-   "jobs": 41,
-   "failed": 1
-  },
-  "failed_run_ids": [
-   45358174326,
-   45361765262,
-   45469716459,
-   45586438548,
-   45770095553,
-   45953363336,
-   45964637499,
-   49458524300
-  ]
- },
  "limits": [
   "Docker's own flag was set in every one of these memory kills, so no result here depended on the count. The case where Docker misses the kill is covered by the unit tests and by one observed kill in ../sandbox-cgroup-oom-2026-11-26/report.json.",
-  "The batches are local workstation observations. The hosted runner is one run.",
+  "The batches are local workstation observations. What hosted CI showed is in hosted.json.",
   "No live AOS-008 gate, release gate or R1/G1 evidence is claimed."
  ]
 }

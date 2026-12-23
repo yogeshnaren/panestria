@@ -117,8 +117,10 @@ class _CgroupOomWatch:
     Any local user can make a directory with that name in their own slice, so
     only a cgroup made by root or by this user (rootless Docker) is read.
 
-    ``kills`` is the latest count read, or None when no reading was made (no
-    host view of cgroup v2, or the cgroup was removed before it was found).
+    ``kills`` is the latest count read, or None when no reading was made: no
+    host view of cgroup v2, a user namespace that does not map root (Docker's
+    cgroups have an unknown owner there), or a cgroup that was removed before
+    it was found.
     """
 
     # Sample every millisecond this long after a change, the first read included.

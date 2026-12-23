@@ -1,0 +1,63 @@
+{
+ "schema_version": 1,
+ "outcome": "HOSTED_CI_OBSERVATIONS_NOT_LIVE_GATE",
+ "hosted_runner": {
+  "note": "What the boundary job of this pull request recorded in its JUnit file on a GitHub-hosted runner. One run; the runner image may change.",
+  "run_id": 51298933206,
+  "job": "behavioral (boundary)",
+  "head_commit": "5c8027a12dbca52027d0a1dc469ce60ac2a1b9bf",
+  "test_merge_commit": "75f0fa24fd84d151b470eb25c6ee065562a232ce",
+  "test_oom_count_is_found_wherever_docker_puts_a_container": {
+   "cgroup_locations": [
+    "systemd",
+    [
+     "system.slice",
+     "user.slice"
+    ]
+   ],
+   "meaning": "Docker's cgroup driver, then the parent of a container without and with --cgroup-parent user.slice"
+  },
+  "test_resource_pressure_is_contained oom_sources, as [docker_oom_killed, cgroup_oom_kills]": {
+   "memory": [
+    true,
+    1
+   ],
+   "output": [
+    false,
+    0
+   ],
+   "time": [
+    false,
+    0
+   ],
+   "pids": [
+    false,
+    0
+   ]
+  },
+  "runner_image": "ubuntu-24.04, version 20261129.29.1, from the job's log"
+ },
+ "hosted_failures_without_this_change": {
+  "note": "Jobs named 'behavioral (boundary)' of ci.yml with a result, all attempts, read with the GitHub API. Three more jobs ran on this pull request's own branch, with the change, and passed. Every failed job failed only test_resource_pressure_is_contained[memory-memory_limit].",
+  "counted_at": "2026-12-23 11:21 UTC",
+  "2026-11-24 to 2026-11-27": {
+   "jobs": 69,
+   "failed": 7
+  },
+  "2026-11-28 to 2026-12-23": {
+   "jobs": 43,
+   "failed": 2
+  },
+  "failed_run_ids": [
+   45358174326,
+   45361765262,
+   45469716459,
+   45586438548,
+   45770095553,
+   45953363336,
+   45964637499,
+   49458524300,
+   51313829921
+  ]
+ }
+}

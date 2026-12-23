@@ -33,15 +33,15 @@ terminal feature. Historical failed CI is never relabeled passed.
 
 ## Kernel cgroup OOM count (2026-11-26, revised 2026-12-23)
 
-Hosted CI failed the AOS-008 memory case in 8 of 111 runs from 2026-11-24 to
-2026-12-23, 7 of them by 2026-11-27 (for example run 45953363336: exit137,
-OOMKilled=false, process_failed after the bounded re-read). A local
-reproduction found the cause upstream of Docker's state. In real memory-limit
-kills with the case's limits on a loaded workstation, Docker reported
-OOMKilled=false and emitted no `oom` event, even 1.5-2 s later, in 6 of 30 and
-4 of 30 runs. (Those two batches were exploration: their rows were not kept.) A
-host poller read the container's own cgroup v2 `memory.events` in every run and
-saw `oom_kill 1`, including in the four Docker missed. The cgroup was removed a
+Without this change, hosted CI failed the AOS-008 memory case in 9 of 112 runs
+from 2026-11-24 to 2026-12-23 11:21 UTC, 7 of them by 2026-11-27 (for example
+run 45953363336: exit137, OOMKilled=false, process_failed after the bounded
+re-read). A local reproduction found the cause upstream of Docker's state. In
+real memory-limit kills with the case's limits on a loaded workstation, Docker
+reported OOMKilled=false and emitted no `oom` event, even 1.5-2 s later, in 6
+of 30 and 4 of 30 runs. (Those two batches were exploration: their rows were not
+kept.) A host poller read the container's own cgroup v2 `memory.events` in every
+run and saw `oom_kill 1`, including in the four Docker missed. The cgroup was removed a
 few to tens of milliseconds after the count appeared, always before `docker
 start --attach` returned. A later Docker re-read therefore cannot recover the
 kill. containerd's cgroup v2 watcher reads `memory.events` only on inotify
@@ -56,8 +56,9 @@ chooses the parent. The controller first tries `system.slice/docker-<id>.scope`
 then searches the other slices and parents for the same name, four levels deep.
 That covers a parent set for the whole daemon and rootless Docker. The hosted
 run checked here (51298933206) used the systemd driver and `system.slice`, and
-the count was read there. (The older report names `/actions_job` for
-GitHub-hosted runners. That came from public reports and was not checked.)
+the count was read there. (An earlier revision of this section and of the code
+named `/actions_job` as the parent on GitHub-hosted runners. That came from
+public reports and was not checked.)
 
 Another container's count is never used. The controller matches the full ID,
 does not enter another container's cgroup, and reads only a cgroup that root or
@@ -70,9 +71,11 @@ increments it. Docker kill, deadline, cancellation, output/workspace stops and
 self-SIGKILL leave it at zero, so those cases keep their reasons. Exit137 alone
 still proves nothing. The receipt keeps `oom_killed` as Docker's own flag and
 records the kernel count separately as `cgroup_oom_kills`. That field is None
-when no reading was made (no host view of cgroup v2, or the cgroup was gone
-before it was found). Either source gives memory_limit. process_failed remains
-when neither saw a kill. This replaces the earlier requirement of an explicit
+when no reading was made: no host view of cgroup v2, a controller in a user
+namespace that does not map root (Docker's cgroups have an unknown owner there,
+so they are not read), or a cgroup that was gone before it was found. Then
+Docker's flag alone decides, as before. Either source gives memory_limit.
+process_failed remains when neither saw a kill. This replaces the earlier requirement of an explicit
 Docker flag for the real memory cases. Those cases still require memory_limit
 and record which source saw the kill. On a host with cgroup v2 the time and
 memory cases also require that the count was read, so a parent the controller
@@ -105,5 +108,6 @@ Observations, limits and diagnostic scripts:
 [2026-12-23](../../evidence/sandbox-cgroup-oom-2026-12-23/report.json), for the
 present watcher and the last change to it, and
 [2026-11-26](../../evidence/sandbox-cgroup-oom-2026-11-26/report.json), for the
-first one. The batches are local workstation evidence. Neither report is live
-gate evidence.
+first one. Both are local workstation evidence.
+[What hosted CI showed](../../evidence/sandbox-cgroup-oom-2026-12-23/hosted.json)
+is in a file of its own. None of them is live gate evidence.
