@@ -114,6 +114,8 @@ class _CgroupOomWatch:
     Docker names the cgroup by the full container ID, but the daemon chooses
     its parent, and no Docker command shows a parent set for the whole daemon.
     So a cgroup that is in neither default place is searched for by that name.
+    Any local user can make a directory with that name in their own slice, so
+    only a cgroup made by root or by this user (rootless Docker) is read.
 
     ``kills`` is the latest count read, or None when no reading was made (no
     host view of cgroup v2, or the cgroup was removed before it was found).
@@ -126,6 +128,8 @@ class _CgroupOomWatch:
     _PARENT_LEVELS = 4
     # systemd units that hold only their own processes, so no Docker parent.
     _LEAF_UNITS = (".service", ".scope", ".mount", ".socket", ".swap")
+    # Another container's own cgroup, with the cgroupfs driver.
+    _CONTAINER = re.compile(r"[0-9a-f]{64}")
     # Docker's default parents with the systemd and the cgroupfs driver.
     _DEFAULT_PARENTS = ("system.slice", "docker")
     # Tried before any search; the parent that a search found last comes first.
@@ -146,13 +150,21 @@ class _CgroupOomWatch:
                     descriptor = os.open(f"{CGROUP_ROOT}/{parent}/{name}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
                 except OSError:
                     continue
+                if os.fstat(descriptor).st_uid not in (0, os.geteuid()):
+                    os.close(descriptor)  # Not made by Docker.
+                    continue
                 if parent not in self._parents:
                     _CgroupOomWatch._parents = (parent, *self._DEFAULT_PARENTS)
                 return descriptor
         return None
 
+    def _can_be_parent(self, name: str) -> bool:
+        if name.startswith("user@"):
+            return True  # user@N.service is a user's own systemd, with slices of its own.
+        return not name.endswith(self._LEAF_UNITS) and self._CONTAINER.fullmatch(name) is None
+
     def _search(self) -> int | None:
-        """Look under every possible parent, such as /actions_job on a GitHub-hosted runner."""
+        """Look under every cgroup that can be a container's parent, level by level."""
         level = [""]
         for _ in range(self._PARENT_LEVELS):
             below = []
@@ -162,12 +174,7 @@ class _CgroupOomWatch:
                         names = [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
                 except OSError:
                     continue  # Removed meanwhile.
-                below += [
-                    os.path.join(parent, name)
-                    for name in names
-                    # user@N.service is a user's own systemd, with slices of its own.
-                    if not name.endswith(self._LEAF_UNITS) or name.startswith("user@")
-                ]
+                below += [os.path.join(parent, name) for name in names if self._can_be_parent(name)]
             descriptor = self._open_under(below)
             if descriptor is not None:
                 return descriptor
@@ -698,8 +705,8 @@ class DockerSandbox:
         input_open = process.stdin is not None
         output_open = True
         late_output_until: float | None = None
-        watch = _WorkspaceWatch(workspace, profile.workspace_bytes) if workspace is not None else None
-        oom_watch = _CgroupOomWatch(container_id)
+        watch: _WorkspaceWatch | None = None
+        oom_watch: _CgroupOomWatch | None = None
 
         def close_input() -> None:
             nonlocal input_open
@@ -715,6 +722,9 @@ class DockerSandbox:
                 input_open = False
 
         try:
+            if workspace is not None:
+                watch = _WorkspaceWatch(workspace, profile.workspace_bytes)
+            oom_watch = _CgroupOomWatch(container_id)
             os.set_blocking(process.stdout.fileno(), False)
             selector.register(process.stdout, selectors.EVENT_READ, "output")
             if process.stdin is not None:
@@ -845,7 +855,8 @@ class DockerSandbox:
         finally:
             if watch is not None:
                 watch.stop()
-            oom_watch.stop()
+            if oom_watch is not None:
+                oom_watch.stop()
             close_input()
             selector.close()
             process.stdout.close()

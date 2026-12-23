@@ -8,6 +8,7 @@ import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -165,14 +166,51 @@ finally:
     assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
 
 
+@pytest.fixture
+def no_remembered_parent(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Start with Docker's default places only, and forget what this test finds."""
+    if not (CGROUP_ROOT / "cgroup.controllers").is_file():
+        pytest.skip("this host has no cgroup v2")
+    monkeypatch.setattr(_CgroupOomWatch, "_parents", _CgroupOomWatch._DEFAULT_PARENTS)
+
+
 @pytest.mark.docker_boundary
 @pytest.mark.live
-def test_oom_count_is_found_wherever_docker_puts_a_container(record_property: pytest.RecordProperty) -> None:
+def test_memory_kill_is_counted_under_another_parent(
+    tmp_path: Path, no_remembered_parent: None, record_property: pytest.RecordProperty
+) -> None:
+    """The runner itself finds the count of a real kill that is in neither default place."""
+    record_property("gate_case_id", "AOS-008-TC03")
+    record_property("execution_mode", "OS_BOUNDARY")
+    driver = ["docker", "info", "--format", "{{.CgroupDriver}}"]
+    if subprocess.run(driver, check=True, capture_output=True, text=True, timeout=30).stdout.strip() != "systemd":
+        pytest.skip("without the systemd driver, a new parent would outlive the test")
+
+    class UnderAnotherParent(DockerSandbox):
+        def _docker(self, args: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
+            if args[0] == "create":  # As a daemon with this "cgroup-parent" does.
+                args = ["create", "--cgroup-parent", "user.slice", *args[1:]]
+            return super()._docker(args, **options)
+
+    root = tmp_path / "attempts"
+    worker = root / "worker"
+    worker.mkdir(parents=True)
+    profile = SandboxProfile(uid=os.getuid(), gid=os.getgid(), memory_bytes=128 * 1024**2, wall_seconds=20)
+    program = ("/usr/local/bin/python", "-c", "x=bytearray(384*1024*1024)")
+    receipt = UnderAnotherParent(root).run(worker, program, profile)
+    record_property("oom_sources", json.dumps([receipt.oom_killed, receipt.cgroup_oom_kills]))
+    assert receipt.reason == "memory_limit" and receipt.cgroup_oom_kills is not None, receipt
+    assert _CgroupOomWatch._parents[0] == "user.slice"
+
+
+@pytest.mark.docker_boundary
+@pytest.mark.live
+def test_oom_count_is_found_wherever_docker_puts_a_container(
+    no_remembered_parent: None, record_property: pytest.RecordProperty
+) -> None:
     """The search ends in the same cgroup that the kernel names for the container's first process."""
     record_property("gate_case_id", "AOS-008-TC03")
     record_property("execution_mode", "OS_BOUNDARY")
-    if not (CGROUP_ROOT / "cgroup.controllers").is_file():
-        pytest.skip("this host has no cgroup v2")
 
     def docker(*args: str) -> str:
         return subprocess.run(["docker", *args], check=True, capture_output=True, text=True, timeout=30).stdout.strip()

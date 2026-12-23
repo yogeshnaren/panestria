@@ -10,6 +10,7 @@ Docker state always reports OOMKilled false, as on the failing hosts.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -21,21 +22,33 @@ import panestria.sandbox.runner as runner
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox
 
-CID = "ab" * 32
+CID, OTHER = "ab" * 32, "cd" * 32
 SELF_KILL = "import os,signal,time;time.sleep({delay});os.kill(os.getpid(),signal.SIGKILL)"
 SLEEP = "import time;time.sleep(60)"
 LAYOUTS = {
     "systemd": ("system.slice", f"docker-{CID}.scope"),
     "cgroupfs": ("docker", CID),
-    # GitHub-hosted runners start dockerd with "cgroup-parent": "/actions_job".
-    "github-hosted": ("actions_job", CID),
+    # A "cgroup-parent" set for the whole daemon.
+    "daemon-parent": ("actions_job", CID),
     "custom-slice": ("build.slice", "build-agents.slice", f"docker-{CID}.scope"),
     "rootless": ("user.slice", "user-1000.slice", "user@1000.service", "user.slice", f"docker-{CID}.scope"),
 }
 
 
 def events(oom_kill: int) -> str:
-    return f"low 0\nhigh 0\nmax {35 if oom_kill else 0}\noom {oom_kill}\noom_kill {oom_kill}\noom_group_kill 0\n"
+    # The other counters differ, so only oom_kill gives the right count.
+    return f"low 0\nhigh 0\nmax 35\noom {oom_kill + 2}\noom_kill {oom_kill}\noom_group_kill {oom_kill + 3}\n"
+
+
+def open_counts() -> list[str]:
+    """The memory.events files that this process still has open."""
+    names = []
+    for descriptor in os.listdir("/proc/self/fd"):
+        try:
+            names.append(os.readlink(f"/proc/self/fd/{descriptor}"))
+        except FileNotFoundError:
+            continue  # The descriptor of this listing.
+    return [name for name in names if name.endswith("memory.events")]
 
 
 @pytest.fixture
@@ -54,7 +67,7 @@ def cgroup(tmp_path, monkeypatch):
     return create
 
 
-def run(tmp_path, monkeypatch, program: str, *, wall_seconds: float = 5, cancel_after: float | None = None):
+def run(tmp_path, monkeypatch, program: str, *, wall_seconds: float = 5, cancel_after: float | None = None, **options):
     """Run a real child as the attach process; Docker never reports an OOM."""
     real_popen = subprocess.Popen
     children: list[subprocess.Popen[bytes]] = []
@@ -91,14 +104,17 @@ def run(tmp_path, monkeypatch, program: str, *, wall_seconds: float = 5, cancel_
     if timer:
         timer.start()
     try:
-        return Unreported(tmp_path)._execute(CID, SandboxProfile(wall_seconds=wall_seconds), "cd" * 32, cancel=cancel)
+        profile = SandboxProfile(wall_seconds=wall_seconds)
+        return Unreported(tmp_path)._execute(CID, profile, "cd" * 32, cancel=cancel, **options)
     finally:
         if timer:
             timer.cancel()
+        running = [child for child in children if child.poll() is None]
         for child in children:
             if child.poll() is None:
                 child.kill()
             child.wait(timeout=3)
+        assert not running, "the attach client outlived the run"
 
 
 @pytest.mark.parametrize("layout", sorted(LAYOUTS))
@@ -110,19 +126,42 @@ def test_lost_docker_oom_event_is_classified_from_the_cgroup_count(tmp_path, mon
 
 
 def test_a_found_parent_is_tried_first_for_the_next_container(tmp_path, monkeypatch, cgroup):
-    cgroup(1, "github-hosted")
+    cgroup(1, "daemon-parent")
     assert run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2)).cgroup_oom_kills == 1
     monkeypatch.setattr(runner._CgroupOomWatch, "_search", lambda self: pytest.fail("searched again"))
     assert run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2)).cgroup_oom_kills == 1
 
 
-def test_another_containers_count_is_never_used(tmp_path, monkeypatch, cgroup):
-    for other in (("system.slice", f"docker-{'cd' * 32}.scope"), ("docker", "cd" * 32), ("actions_job", CID[:63])):
-        path = runner.CGROUP_ROOT.joinpath(*other, "memory.events")
-        path.parent.mkdir(parents=True)
-        path.write_text(events(1))
+@pytest.mark.parametrize(
+    "place",
+    [
+        ("system.slice", f"docker-{OTHER}.scope"),
+        ("docker", OTHER),
+        ("actions_job", CID[:63]),
+        # Our container's name, but inside another container or a unit that is no Docker parent.
+        ("docker", OTHER, CID),
+        ("system.slice", f"docker-{OTHER}.scope", CID),
+        ("system.slice", "app.service", CID),
+    ],
+)
+def test_another_cgroups_count_is_never_used(tmp_path, monkeypatch, cgroup, place):
+    path = runner.CGROUP_ROOT.joinpath(*place, "memory.events")
+    path.parent.mkdir(parents=True)
+    path.write_text(events(1))
     receipt = run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.2))
     assert receipt.cgroup_oom_kills is None and receipt.reason == "process_failed"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root makes every cgroup here")
+@pytest.mark.parametrize("layout", ["systemd", "daemon-parent", "rootless"])
+def test_a_cgroup_that_another_user_made_is_never_used(tmp_path, monkeypatch, cgroup, layout):
+    """Any local user can make a directory with the container's name in their own slice."""
+    cgroup(1, layout)
+    me = os.geteuid()
+    monkeypatch.setattr(runner.os, "geteuid", lambda: me + 1)
+    receipt = run(tmp_path, monkeypatch, "import time; time.sleep(0.2)")
+    assert receipt.cgroup_oom_kills is None and receipt.reason == "completed"
+    assert runner._CgroupOomWatch._parents == runner._CgroupOomWatch._DEFAULT_PARENTS and open_counts() == []
 
 
 def test_count_is_read_while_the_worker_runs(tmp_path, monkeypatch, cgroup):
@@ -160,9 +199,19 @@ def test_runner_kills_keep_their_reasons(tmp_path, monkeypatch, cgroup, count, s
 
 
 @pytest.mark.parametrize("found", [True, False])
-def test_watch_thread_does_not_outlive_the_run(tmp_path, monkeypatch, cgroup, found):
+def test_watch_leaves_no_thread_and_no_open_file(tmp_path, monkeypatch, cgroup, found):
     if found:
         cgroup(1)
     before = {thread.ident for thread in threading.enumerate()}
     run(tmp_path, monkeypatch, SELF_KILL.format(delay=0.1))
-    assert {thread.ident for thread in threading.enumerate()} <= before
+    assert {thread.ident for thread in threading.enumerate()} <= before and open_counts() == []
+
+
+def test_a_watch_that_cannot_start_leaves_nothing_running(tmp_path, monkeypatch, cgroup):
+    def refuse(container_id):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(runner, "_CgroupOomWatch", refuse)
+    with pytest.raises(RuntimeError, match="can't start new thread"):
+        run(tmp_path, monkeypatch, SLEEP, workspace=tmp_path)
+    assert "panestria-workspace-watch" not in {thread.name for thread in threading.enumerate()}
