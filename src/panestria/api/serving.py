@@ -44,9 +44,18 @@ Send = Callable[[Message], Awaitable[None]]
 ASGIApp = Callable[[Scope, Receive, Send], Awaitable[None]]
 
 
+def tcp_socket(family: socket.AddressFamily) -> socket.socket:
+    """A socket for a listener that names TCP.
+
+    asyncio sends small replies at once (TCP_NODELAY) only on such sockets. Without the name,
+    Linux holds back every reply after the first on a connection for about 40 ms.
+    """
+    return socket.socket(family, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+
+
 def owned_socket(host: str, port: int) -> socket.socket:
     """Bind and listen before startup, so no other process can take the port meanwhile."""
-    listener = socket.socket(socket.AF_INET6 if host == "::1" else socket.AF_INET, socket.SOCK_STREAM)
+    listener = tcp_socket(socket.AF_INET6 if host == "::1" else socket.AF_INET)
     try:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         if host == "::1":
