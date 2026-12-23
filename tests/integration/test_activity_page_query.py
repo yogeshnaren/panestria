@@ -167,24 +167,25 @@ def add_goal(c: psycopg.Connection[Any], chance: random.Random, actor: Actor, id
 
 
 @pytest.fixture
-def history(r1_migration_task: dict[str, str]) -> tuple[str, Actor, Actor, Actor]:
-    """Two projects that share request IDs, and an empty one. Many rows have the same time."""
+def history(r1_migration_task: dict[str, str]) -> tuple[str, dict[str, Actor]]:
+    """Two projects that share request IDs, and smaller ones. Many rows have the same time."""
     url, owner = r1_migration_task["dsn"], str(uuid4())
-    actors = tuple(Actor(owner, str(uuid4())) for _ in range(3))
+    actors = {name: Actor(owner, str(uuid4())) for name in ("first", "second", "only requests", "only goals", "empty")}
     chance = random.Random(19)
     with psycopg.connect(url, autocommit=True) as c:
         # The rows need no parents here, so foreign keys are not checked while loading.
         c.execute("SET session_replication_role = replica")
-        for actor in actors:
+        for actor in actors.values():
             insert(c, "project", id=actor.project_id, owner_id=owner)
         for _ in range(60):
             at = NOW - timedelta(minutes=chance.randrange(12))
             shared = str(uuid4())
-            for actor in actors[:2]:
-                add_ask(c, chance, actor, shared, at)
-            add_goal(c, chance, actors[0], shared if chance.random() < 0.3 else str(uuid4()), at)
-            add_goal(c, chance, actors[1], str(uuid4()), at)
-    return url, *actors
+            for name in ("first", "second", "only requests"):
+                add_ask(c, chance, actors[name], shared, at)
+            add_goal(c, chance, actors["first"], shared if chance.random() < 0.3 else str(uuid4()), at)
+            for name in ("second", "only goals"):
+                add_goal(c, chance, actors[name], str(uuid4()), at)
+    return url, actors
 
 
 def every_page(url: str, actor: Actor, limit: int) -> list[tuple[object, ...]]:
@@ -221,17 +222,20 @@ def every_page(url: str, actor: Actor, limit: int) -> list[tuple[object, ...]]:
 
 
 @pytest.mark.parametrize("limit", (1, 7, 16, 32))
-def test_every_page_equals_the_query_that_read_everything(history: tuple[str, Actor, Actor, Actor], limit: int) -> None:
-    url, first, second, empty = history
-    rows = every_page(url, first, limit)
+def test_every_page_equals_the_query_that_read_everything(history: tuple[str, dict[str, Actor]], limit: int) -> None:
+    url, actors = history
+    rows = every_page(url, actors["first"], limit)
     assert len(rows) == len({(row[2], row[0]) for row in rows}) == 120
     # The data has every kind of row, or the comparison would prove little.
     assert {row[3] for row in rows} == {"ASK", "DELEGATE", "BUILD", "KERNEL"}
     assert {bool(row[7]) for row in rows if row[3] == "BUILD"} == {True, False}
     assert {row[8] for row in rows} == {True, False} and any(row[5] for row in rows) and any(row[6] for row in rows)
     assert len({row[0] for row in rows}) < 120, "No goal has the ID of a request"
-    assert len(every_page(url, second, limit)) == 120
-    assert every_page(url, empty, limit) == []
+    assert len(every_page(url, actors["second"], limit)) == 120
+    # With one kind of row only, nothing of the other kind hides that a page stops too early.
+    assert len(every_page(url, actors["only requests"], limit)) == 60
+    assert len(every_page(url, actors["only goals"], limit)) == 60
+    assert every_page(url, actors["empty"], limit) == []
 
 
 def test_requests_run_without_jit(r1_migration_task: dict[str, str]) -> None:
