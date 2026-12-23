@@ -10,7 +10,8 @@ database, model or network. The snapshot records, per mode:
   the same fingerprint;
 - what a fixed set of probe requests receives (status, error code, headers),
   plus the bearer-authenticated Mission Control capabilities;
-- the operations and component schemas the mode would publish in OpenAPI.
+- the operations and component schemas the mode would publish in OpenAPI;
+- the dependencies its readiness requires (``/readyz`` checks the rest as not enabled).
 
 A deliberate surface change regenerates the file and shows up in review:
 
@@ -327,6 +328,7 @@ def snapshot(name: str, env: Env, schemas: dict[str, str]) -> dict[str, Any]:
             "browser": _browser(app),
             "probes": _probes(app, _origin(name, env)),
             "openapi": _openapi(app, schemas),
+            "readiness": list(app.state.health.configured_dependencies),
         }
     finally:
         app.state.health.shutdown()
@@ -359,6 +361,18 @@ def test_modes_with_different_session_namespaces_never_share_a_session_key() -> 
             namespaces_by_key.setdefault(session["key_fingerprint"], set()).add(session["namespace"])
     assert len(namespaces_by_key) > 1
     assert all(len(namespaces) == 1 for namespaces in namespaces_by_key.values()), namespaces_by_key
+
+
+def test_readiness_requires_only_what_each_mode_uses() -> None:
+    # Ask's owned model and Build's Docker block readiness only where they are mounted.
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["profiles"]
+    required = {name: tuple(profile["readiness"]) for name, profile in golden.items()}
+    base = ("database", "schema")
+    expected = dict.fromkeys(golden, base)
+    expected.update(dict.fromkeys(("ask-web", "ask-profiles", "ask-mission"), (*base, "model")))
+    expected["mission-build-run"] = (*base, "docker")
+    expected["owner"] = (*base, "model", "docker")
+    assert required == expected
 
 
 _ASSETS = ("/", "/ui/mission.js", "/ui/mission.css")

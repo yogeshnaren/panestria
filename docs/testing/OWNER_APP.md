@@ -26,8 +26,18 @@ then starts the model, as `local serve` does. Ctrl+C stops the server and its
 model. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2.
 
-`panestria ask` and `panestria tui` work against it with the same `--config`;
-they use the bearer token.
+`panestria tui --config` works against it with the same `local.json`.
+`panestria ask` takes the project, the token file and the origin instead of
+`--config`; both use the bearer token:
+
+```sh
+panestria ask "Name three prime numbers below 10." \
+  --project PROJECT_UUID --token-file "$HOME/panestria-local-ask/local.token" \
+  --base-url http://127.0.0.1:8768
+```
+
+`PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
+the `STARTING` line. Add `--json` for the receipt and usage.
 
 ## Browser sessions
 
@@ -71,9 +81,10 @@ ended or was refused` otherwise. The other sessions stay paired.
 
 CSRF tokens are never stored, so after a reload every scope shows **Not paired
 in this tab**. A session cookie that is still valid keeps reading activity and
-receipts; pair the scope again to submit, decide or log out. A page that names
-different scopes from the server's capabilities shows nothing and asks to be
-reloaded.
+receipts; pair the scope again to submit, decide or log out. The page shows
+nothing and asks to be reloaded if it names different scopes from the server's
+capabilities, or if the server reports Build features that differ from whether
+the `build` scope is named.
 
 ## Ask after Build setup
 

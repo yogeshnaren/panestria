@@ -34,6 +34,7 @@ from panestria.assets import skills_archive
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_activity import ActivitySettings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
+from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.inference.local import LocalProvider
@@ -43,7 +44,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
-from panestria.resources.admission import admit
+from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable
 
 SCHEMA_HEAD = "0042_task_event_kind_indexes"
@@ -68,7 +69,6 @@ class AskRuntime:
     actor: Actor
     model: ModelRuntime
     provider: LocalProvider
-    probe: HardwareProbe
     ask: AskApi
 
     @classmethod
@@ -76,14 +76,21 @@ class AskRuntime:
         model = ModelRuntime(config.model_cache, config.runtime_directory / "model", preserve_existing=True)
         provider = LocalProvider(model.socket_path)
         probe = HardwareProbe(skills_archive())
+        volumes = (config.runtime_directory, config.model_cache)
+
+        def observe() -> HardwareManifest:
+            # Admit disk on the volumes Ask uses, not on the probe's temporary home.
+            return on_volumes(probe.collect_cpu(), volumes)
+
         ask = AskApi(
             provider,
-            probe.collect_cpu,
+            observe,
             include_charter=config.assistant_charter,
             lossless_presentation=config.lossless_presentation,
             pin_model_manifest=config.pin_model_manifest,
+            require_ac_power=config.require_ac_power,
         )
-        return cls(Actor(str(config.owner_id), str(config.project_id)), model, provider, probe, ask)
+        return cls(Actor(str(config.owner_id), str(config.project_id)), model, provider, ask)
 
     def lifecycle(
         self,
@@ -102,7 +109,6 @@ class AskRuntime:
             api,
             self.model,
             self.provider,
-            self.probe,
             self.ask,
             profiles_enabled=profiles_enabled,
             scope=scope,
@@ -168,7 +174,6 @@ class LocalAskRuntime:
     api: GoalApi = field(repr=False)
     model: ModelRuntime
     provider: LocalProvider
-    probe: HardwareProbe
     ask: AskApi
     profiles_enabled: bool = False
     scope: tuple[SessionScope, ...] = ()
@@ -177,10 +182,12 @@ class LocalAskRuntime:
 
     def mount(self, app: FastAPI) -> None:
         config, settings, actor, api = self.config, self.settings, self.actor, self.api
-        model, provider, probe, ask = self.model, self.provider, self.probe, self.ask
+        model, provider, ask = self.model, self.provider, self.ask
         profiles_enabled, successor = self.profiles_enabled, self.accept_successor_policy
         app.state.local_model = model
         app.state.local_failure = None
+        # Ask answers only while the owned model's socket does.
+        app.state.health.require(model_socket=model.socket_path)
         base_lifespan = app.router.lifespan_context
 
         @asynccontextmanager
@@ -191,7 +198,10 @@ class LocalAskRuntime:
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
-                admission = admit(await asyncio.to_thread(probe.collect_cpu), gpu=False)
+                # The same observation every Ask is admitted on.
+                admission = admit(
+                    await asyncio.to_thread(ask.probe), gpu=False, require_ac_power=config.require_ac_power
+                )
                 if admission.decision != "PERMIT":
                     raise InferenceUnavailable(admission.reasons[0])
                 await asyncio.to_thread(model.start)
@@ -249,6 +259,7 @@ class LocalAskRuntime:
                         else None,
                         "cloud_routes": "UNMOUNTED",
                         "resource_headroom": "rechecked_per_inference",
+                        "power_admission": "AC_REQUIRED" if config.require_ac_power else "UNKNOWN_ALLOWED",
                         "release_gate": "NOT_EVALUATED",
                     }
                 )
