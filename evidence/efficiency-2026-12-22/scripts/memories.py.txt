@@ -1,0 +1,15 @@
+import json, os, sys, time, psycopg
+from pathlib import Path
+B = Path(sys.argv[1]); n = int(sys.argv[2]); task = json.loads((B/"work/state.json").read_text())["task"]; o, p = task["owner"], task["project"]
+c = psycopg.connect(os.environ["PERF_DSN"], autocommit=True)
+with c.transaction():
+    c.execute("SET LOCAL session_replication_role = replica")
+    for t in ("memory_use_event", "memory_classification", "memory_revision", "memory_item", "memory_source"): c.execute(f"DELETE FROM panestria.{t}")
+t0 = time.time()
+with c.transaction():
+    body = "'Decision '||n||': the '||(ARRAY['build','release','review','deploy','storage','policy','sandbox'])[1+n%%7]||' path uses '||(ARRAY['postgres','docker','python','rust','react','ollama'])[1+n%%6]||' because we measured option '||(n%%97)||' and wrote it down on day '||(n%%365)"
+    c.execute("CREATE TEMP TABLE m ON COMMIT DROP AS SELECT gen_random_uuid() id, gen_random_uuid() rev, gen_random_uuid() src, n, " + body.replace("%%", "%") + " AS body FROM generate_series(1," + str(n) + ") n")
+    c.execute("INSERT INTO panestria.memory_source(id,owner_id,project_id,source_uri,body,sha256,privacy_label,consented_by) SELECT src,%s,%s,'note:'||n,body,encode(sha256(convert_to(body,'UTF8')),'hex'),'PRIVATE',%s FROM m", (o, p, o))
+    c.execute("INSERT INTO panestria.memory_item(id,owner_id,project_id,kind) SELECT id,%s,%s,'fact' FROM m", (o, p))
+    c.execute("INSERT INTO panestria.memory_revision(id,item_id,owner_id,project_id,version,source_id,body,sha256) SELECT rev,id,%s,%s,1,src,body,encode(sha256(convert_to(body,'UTF8')),'hex') FROM m", (o, p))
+print(n, "memories in", round(time.time()-t0, 1), "s"); c.execute("VACUUM ANALYZE")

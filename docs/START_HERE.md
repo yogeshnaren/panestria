@@ -8,6 +8,8 @@ Read the phased plan and [active personal-platform specification](specification/
 
 **Proposed (2026-11-23):** a [self-hosted Release 1 production-readiness plan](project/PRODUCTION-READINESS-PLAN.md) and [ADR 0016](../adr/0016-self-hosted-release-1-scope.md), based on a 2026-11-23 production-readiness review whose detailed record the owner keeps private until its security items are fixed. They change nothing above until the owner accepts the ADR.
 
+**Proposed (2026-12-22):** an [efficiency plan](project/EFFICIENCY-PLAN.md) in seven phases, based on a [measured review](reviews/EFFICIENCY-REVIEW-2026-12-22.md) of latency, CPU, memory and disk. It changes nothing above until the owner starts a phase.
+
 ## Build navigation
 
 For the supported offline Ask application, use [owner setup](testing/LOCAL_ASK_SETUP.md),

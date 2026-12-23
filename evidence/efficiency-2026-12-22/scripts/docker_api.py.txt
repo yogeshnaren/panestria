@@ -1,0 +1,23 @@
+"""Same container life cycle through the Engine API on the local socket, instead of ten CLI processes."""
+import http.client, json, socket, statistics as st, sys, time
+from pathlib import Path
+B = Path(sys.argv[1]); ws = B / "sandbox-root/ws"; IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
+class U(http.client.HTTPConnection):
+    def __init__(self): super().__init__("docker", timeout=60)
+    def connect(self): self.sock = socket.socket(socket.AF_UNIX); self.sock.connect("/var/run/docker.sock")
+conn = U(); parts = {}
+def api(name, method, path, body=None):
+    a = time.perf_counter(); conn.request(method, "/v1.44" + path, None if body is None else json.dumps(body), {"Content-Type": "application/json"} if body is not None else {})
+    r = conn.getresponse(); data = r.read(); parts.setdefault(name, []).append((time.perf_counter() - a) * 1000); assert r.status < 300 or r.status == 304, (name, r.status, data[:200])
+    return json.loads(data) if data[:1] in b"{[" and data else data
+def once(cmd, cpus):
+    a = time.perf_counter(); api("image inspect", "GET", f"/images/{IMAGE}/json")
+    cid = api("create", "POST", "/containers/create", {"Image": IMAGE, "Entrypoint": cmd, "User": "1000:1000", "WorkingDir": "/workspace", "Labels": {"panestria.purpose": "efficiency-measurement"}, "Env": ["HOME=/tmp/home", "PYTHONDONTWRITEBYTECODE=1"],
+        "AttachStdout": True, "AttachStderr": True, "HostConfig": {"NetworkMode": "none", "ReadonlyRootfs": True, "CapDrop": ["ALL"], "SecurityOpt": ["no-new-privileges=true"], "Memory": 268435456, "MemorySwap": 268435456, "NanoCpus": int(cpus * 1e9), "PidsLimit": 32, "Init": True, "LogConfig": {"Type": "none"},
+        "Tmpfs": {"/tmp": "rw,nosuid,nodev,size=33554432,mode=1777"}, "Mounts": [{"Type": "bind", "Source": str(ws), "Target": "/workspace"}]}})["Id"]
+    try:
+        api("inspect", "GET", f"/containers/{cid}/json"); api("start", "POST", f"/containers/{cid}/start"); api("wait for exit", "POST", f"/containers/{cid}/wait"); api("inspect", "GET", f"/containers/{cid}/json")
+    finally: api("remove", "DELETE", f"/containers/{cid}?force=1&v=1"); api("confirm gone", "GET", '/containers/json?all=1&filters=%7B%22id%22%3A%5B%22' + cid + '%22%5D%7D')
+    return (time.perf_counter() - a) * 1000
+once(["/bin/true"], 0.5); parts.clear(); t = [once(["/usr/local/bin/python", "-S", "-c", "pass"], 0.5) for _ in range(12)]
+print(f"Engine API on the socket: p50 {st.median(t):.0f} ms total | " + ", ".join(f"{k} {len(v)//12}x{st.median(v):.1f}ms" for k, v in parts.items()))

@@ -1,0 +1,25 @@
+import json, os, re, statistics as st, sys, time, psycopg
+from pathlib import Path
+B = Path(sys.argv[1]); task = json.loads((B / "work/state.json").read_text())["task"]; o, p = task["owner"], task["project"]
+src = Path("src/panestria/kernel/activity.py").read_text(); shipped = re.search(r'"""(WITH entries AS.*?)"""', src, re.S)[1]
+A = shipped.split("UNION ALL")[0].split("WITH entries AS (")[1]; G = shipped.split("UNION ALL")[1].split(") SELECT * FROM entries")[0]
+page = """WITH page AS (
+  (SELECT a.id,a.created_at,'ASK'::text AS source FROM panestria.ask_request a WHERE a.owner_id=%s AND a.project_id=%s
+     AND (%s::timestamptz IS NULL OR (a.created_at,a.id,'ASK'::text)<(%s::timestamptz,%s::uuid,%s::text)) ORDER BY a.created_at DESC,a.id DESC LIMIT %s)
+  UNION ALL
+  (SELECT g.id,g.created_at,'GOAL'::text FROM panestria.goal g WHERE g.owner_id=%s AND g.project_id=%s
+     AND (%s::timestamptz IS NULL OR (g.created_at,g.id,'GOAL'::text)<(%s::timestamptz,%s::uuid,%s::text)) ORDER BY g.created_at DESC,g.id DESC LIMIT %s)
+  ORDER BY 2 DESC,1 DESC,3 DESC LIMIT %s), entries AS (""" + A.replace("WHERE a.owner_id=%s AND a.project_id=%s", "JOIN page ON page.id=a.id AND page.source='ASK' WHERE a.owner_id=%s AND a.project_id=%s") + " UNION ALL " + G.replace("FROM panestria.goal g WHERE g.owner_id=%s AND g.project_id=%s", "FROM panestria.goal g JOIN page ON page.id=g.id AND page.source='GOAL' WHERE g.owner_id=%s AND g.project_id=%s") + ") SELECT * FROM entries ORDER BY created_at DESC,id DESC,source DESC"
+none = (None, None, None, None); L = 17
+c = psycopg.connect(os.environ["PERF_DSN"], autocommit=True)
+def bench(label, q, a, n=30):
+    c.execute(q, a).fetchall(); t = []
+    for _ in range(n): s = time.perf_counter(); rows = c.execute(q, a).fetchall(); t.append((time.perf_counter() - s) * 1000)
+    print(f"{label:62} p50 {st.median(t):8.2f} ms  rows {len(rows)}"); return rows
+s_args = (o, p, o, p, *none, L); p_args = (o, p, *none, L, o, p, *none, L, L, o, p, o, p)
+print("goals", c.execute("select count(*) from panestria.goal").fetchone()[0], "asks", c.execute("select count(*) from panestria.ask_request").fetchone()[0], "events", c.execute("select count(*) from panestria.task_event").fetchone()[0])
+r1 = bench("activity query as shipped", shipped, s_args); r2 = bench("page first, then details (SQL only)", page, p_args); print("same rows:", r1 == r2)
+c.execute("SET jit = off"); bench("as shipped, jit off", shipped, s_args); c.execute("RESET jit")
+c.execute("BEGIN"); c.execute("CREATE INDEX ON panestria.ask_request(owner_id,project_id,created_at DESC,id DESC)"); c.execute("CREATE INDEX ON panestria.goal(owner_id,project_id,created_at DESC,id DESC)"); c.execute("ANALYZE panestria.ask_request"); c.execute("ANALYZE panestria.goal")
+bench("as shipped + two indexes", shipped, s_args); r3 = bench("page first + two indexes (needs a migration)", page, p_args); print("same rows:", r1 == r3); c.execute("ROLLBACK")
+if "-v" in sys.argv: print("\n".join(r[0] for r in c.execute("EXPLAIN (ANALYZE, BUFFERS, COSTS OFF) " + shipped, s_args).fetchall()))

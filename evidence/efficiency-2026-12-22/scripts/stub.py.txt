@@ -1,0 +1,13 @@
+import os, statistics as st, subprocess, sys, time
+STUB = "import sys,types; m=types.ModuleType('panestria.kernel.repositories.events'); m.EVENT_LOCK=(106971,1); sys.modules[m.__name__]=m\n"
+def run(label, code):
+    t, rss = [], 0
+    for _ in range(9):
+        a = time.perf_counter(); p = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True); out = p.stdout.read(); _, status, ru = os.wait4(p.pid, 0); t.append((time.perf_counter() - a) * 1000); rss = ru.ru_maxrss / 1024
+        assert status == 0, code
+    print(f"{label:58} {st.median(t):5.0f} ms  {rss:5.0f} MB  {out.strip()}")
+tail = "\nimport sys; print(len(sys.modules), 'modules, sqlalchemy' if 'sqlalchemy' in sys.modules else 'modules, no sqlalchemy')"
+for name in ("panestria.api.owner", "panestria.cli.build", "panestria.cli.plan"):
+    run(f"import {name} as shipped", f"import {name}" + tail); run(f"import {name}, EVENT_LOCK moved out", STUB + f"import {name}" + tail)
+run("typer app with lazy groups, as `panestria ask` would load", "import typer, panestria.cli.ask" + tail)
+run("typer app with lazy groups, as `panestria version` would load", "import typer, panestria" + tail)

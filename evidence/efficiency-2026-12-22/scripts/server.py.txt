@@ -1,0 +1,97 @@
+"""Run the real owner app as its own process against the disposable database.
+
+Only the model is replaced (a socket plus a mock transport that answers at once),
+so what is measured is everything except inference. The hardware probe is real.
+"""
+import json, os, socket, sys, time
+from pathlib import Path
+T0 = time.perf_counter()
+REPO = Path(sys.argv[1]); WORK = Path(sys.argv[2]); BUILD = sys.argv[3] == "build"
+sys.path[:0] = [str(REPO / "tests/integration"), str(REPO / "src")]
+os.environ["PANESTRIA_DATABASE_URL"] = os.environ["PERF_DSN"]
+import pytest  # test helpers import it; excluded from the product's own import figures below
+T1 = time.perf_counter()
+from panestria.api import local_server, owner
+T2 = time.perf_counter()
+from test_local_server import ModelFixture, configuration
+from test_local_provider import transport, valid_frames
+from test_ask_policy import offline
+from test_owner_sessions import _StubRun
+from conftest import _seed_r1_task
+import panestria.execution.mission_run, panestria.api.routes.mission_run
+WORK.mkdir(mode=0o700, parents=True, exist_ok=True)
+state = WORK / "state.json"
+if state.exists():
+    saved = json.loads(state.read_text()); path = Path(saved["path"]); task = saved["task"]
+    model_dir = WORK / "runtime" / "model"
+    if model_dir.exists():
+        for item in model_dir.iterdir(): item.unlink()
+        model_dir.rmdir()
+else:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]
+    path, body = configuration(WORK, port=port)
+    task = _seed_r1_task(os.environ["PERF_DSN"])
+    path.write_text(json.dumps({**body, "owner_id": task["owner"], "project_id": task["project"], "require_ac_power": False}))
+    offline(task)
+    state.write_text(json.dumps({"path": str(path), "task": task}))
+review = WORK / "review"; (review / "reports").mkdir(parents=True, mode=0o700, exist_ok=True); review.chmod(0o700)
+_StubRun.root = review
+panestria.execution.mission_run.MissionRunService = _StubRun
+panestria.api.routes.mission_run.MissionRunService = _StubRun
+local_server.ModelRuntime = ModelFixture
+original = owner.build_app
+def patched(profile):
+    app = original(profile)
+    app.state.ask_api.provider.transport = transport(valid_frames())[0]
+    return app
+owner.build_app = patched
+if os.environ.get("PERF_NODELAY") == "1":
+    def listener(config):
+        l = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
+        l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); l.bind((config.bind_host, config.bind_port)); l.listen(16); l.setblocking(False)
+        return l
+    owner.owned_listener = listener
+if os.environ.get("PERF_POOL") == "1":
+    # Benchmark-only stand-in for a real pool: idle connections are reused, always handed out clean.
+    import queue, psycopg
+    from panestria.api import db as _db
+    _idle = queue.LifoQueue(); _open = _db.open_database
+    class _Pooled:
+        def __init__(self, url): self.url = url
+        def __enter__(self):
+            try: self.c = _idle.get_nowait()
+            except queue.Empty: self.c = _open(self.url)
+            return self.c
+        def __exit__(self, kind, value, tb):
+            (self.c.rollback if kind else self.c.commit)()
+            _idle.put(self.c) if not self.c.closed else None
+        def __getattr__(self, name): return getattr(_open(self.url), name)
+    for _m in list(sys.modules.values()):
+        if getattr(_m, "open_database", None) is _open and (_m.__name__ or "").startswith("panestria"): _m.open_database = _Pooled
+if os.environ.get("PERF_PROBE") == "1":
+    # Benchmark-only: one real observation reused for 10 s (the scheduler already accepts 30 s old ones).
+    import time as _t
+    from panestria.resources.hardware import HardwareProbe as _H
+    _real, _kept = _H.collect_cpu, {}
+    def _cached(self):
+        at, value = _kept.get("v", (0, None))
+        if value is None or _t.monotonic() - at > 10: value = _real(self); _kept["v"] = (_t.monotonic(), value)
+        return value
+    _H.collect_cpu = _cached
+if os.environ.get("PERF_SQL") == "1":
+    # Benchmark-only: the page-first activity query (same rows), and JIT off for these short queries.
+    from panestria.kernel import activity as _act
+    import runpy, re as _re
+    src = (Path(os.environ["PERF_BENCH"]) / "activity_sql.py").read_text(); ns = {"re": _re, "Path": Path}
+    exec(src[src.index("src = Path("):src.index("none = (")], ns)
+    _shipped, _page = ns["shipped"], ns["page"]
+    from panestria.kernel.uow import UnitOfWork as _U
+    _execute = _U.execute
+    def execute(self, query, params=None, *a, **k):
+        if query == _shipped:
+            o, p, _, _, x0, x1, x2, x3, lim = params; return _execute(self, _page, (o, p, x0, x1, x2, x3, lim, o, p, x0, x1, x2, x3, lim, lim, o, p, o, p), *a, **k)
+        return _execute(self, query, params, *a, **k) if params is not None else _execute(self, query, *a, **k)
+    _U.execute = execute
+print(json.dumps({"pid": os.getpid(), "product_import_ms": round((T2 - T1) * 1000), "path": str(path)}), flush=True)
+owner.serve_owner(path, build_run=(WORK / "build.json") if BUILD else None, assets=Path(os.environ["PERF_ASSETS"]))

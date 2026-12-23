@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# usage: model_run.sh BENCH CPUS THREADS GPU
+set -euo pipefail
+B=$1; CPUS=$2; THREADS=$3; GPU=$4; M=${PERF_MODELS:?set to the pinned model cache}
+IMAGE="python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"; DEV=()
+if [ "$GPU" = 1 ]; then for d in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools; do DEV+=(--device $d); done; for l in libcuda.so.1 libnvidia-ml.so.1; do DEV+=(--mount "type=bind,src=$(readlink -f /usr/lib/x86_64-linux-gnu/$l),dst=/driver/$l,readonly"); done; fi
+docker run --rm --name "panestria-perf-model-$$" --label panestria.purpose=efficiency-measurement --pull never --network none --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \
+  --security-opt no-new-privileges=true --memory 2684354560 --memory-swap 2684354560 --cpus "$CPUS" --pids-limit 256 --init --tmpfs /tmp:rw,nosuid,nodev,size=64m --ulimit core=0:0 ${FA:+--env FA=1} \
+  --mount type=bind,src=/usr/local/bin/ollama,dst=/usr/local/bin/ollama,readonly --mount type=bind,src=/usr/local/lib/ollama,dst=/usr/local/lib/ollama,readonly \
+  --mount "type=bind,src=$M,dst=/models,readonly" --mount "type=bind,src=$B/combined_inside.py,dst=/bench.py,readonly" "${DEV[@]}" --mount "type=bind,src=$B/prompts.json,dst=/prompts.json,readonly" --entrypoint /usr/local/bin/python "$IMAGE" -I /bench.py "$THREADS" "$GPU"

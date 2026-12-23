@@ -1,0 +1,36 @@
+"""Runs inside the network-none container: talks to ollama on its own loopback only."""
+import http.client, json, os, statistics as st, subprocess, sys, time
+threads = [int(x) for x in sys.argv[1].split(",")]; gpu = int(sys.argv[2])
+env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/tmp", "OLLAMA_MODELS": "/models", "OLLAMA_HOST": "127.0.0.1:11434", "OLLAMA_MAX_LOADED_MODELS": "1", "OLLAMA_NUM_PARALLEL": "1",
+       "OLLAMA_NOHISTORY": "1", "OLLAMA_CONTEXT_LENGTH": "2048", "LD_LIBRARY_PATH": "/driver:/usr/local/lib/ollama/cuda_v12:/usr/local/lib/ollama", **({"OLLAMA_FLASH_ATTENTION": "1"} if os.environ.get("FA") else {})}
+child = subprocess.Popen(["/usr/local/bin/ollama", "serve"], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+MODEL = "qwen2.5:1.5b-instruct"
+def call(path, body=None):
+    c = http.client.HTTPConnection("127.0.0.1", 11434, timeout=180); t0 = time.monotonic(); first = None; last = None
+    c.request("POST" if body is not None else "GET", path, body=None if body is None else json.dumps(body), headers={"Content-Type": "application/json"}); r = c.getresponse()
+    for line in iter(r.readline, b""):
+        if line.strip():
+            last = json.loads(line)
+            if first is None and last.get("response"): first = time.monotonic() - t0
+    c.close(); return last, first, time.monotonic() - t0
+t0 = time.monotonic()
+while True:
+    try: call("/api/tags"); break
+    except OSError: time.sleep(0.05)
+print(f"ollama serve ready after {time.monotonic()-t0:.2f}s", flush=True)
+facts = [f"[{i}] On day {i*3} the owner decided that component {chr(65+i%26)} keeps its data in PostgreSQL and is rebuilt when check {i*7%13} fails." for i in range(22)]
+def prompt(q, seed): return "You answer from the reference data only. Be brief and factual.\n" + "\n".join(facts[seed:] + facts[:seed]) + f"\n\nQuestion: {q}\nAnswer:"
+def gen(p, n, th): return call("/api/generate", {"model": MODEL, "prompt": p, "stream": True, "keep_alive": "5m", "options": {"num_ctx": 2048, "num_predict": n, "temperature": 0, "seed": 7, "num_thread": th, "num_gpu": -1 if gpu else 0}})
+
+def mem(label):
+    st_ = dict(l.split() for l in open("/sys/fs/cgroup/memory.stat")); cur = int(open("/sys/fs/cgroup/memory.current").read())
+    rss = 0
+    for p in os.listdir("/proc"):
+        if p.isdigit():
+            try: rss += sum(int(l.split()[1]) for l in open(f"/proc/{p}/status") if l.startswith("RssAnon"))
+            except OSError: pass
+    print(f"{label:44} container {cur/2**20:6.0f} MiB = private {int(st_['anon'])/2**20:5.0f} + file cache {int(st_['file'])/2**20:5.0f}", flush=True)
+def cpu(): return int(open("/sys/fs/cgroup/cpu.stat").read().split()[1]) / 1e6
+time.sleep(1); mem("runtime started, no model loaded"); a, t = cpu(), time.monotonic(); time.sleep(10); print(f"   idle CPU without a model: {100*(cpu()-a)/(time.monotonic()-t):.2f}% of a core", flush=True)
+gen(prompt("Which component uses PostgreSQL?", 0), 32, threads[0]); mem("model loaded, context 2048"); a, t = cpu(), time.monotonic(); time.sleep(10); print(f"   idle CPU with the model loaded: {100*(cpu()-a)/(time.monotonic()-t):.2f}% of a core", flush=True)
+child.terminate(); child.wait()

@@ -1,0 +1,28 @@
+import os, statistics as st, time, psycopg, resource
+dsn = os.environ["PERF_DSN"]
+def cpu(): r = resource.getrusage(resource.RUSAGE_SELF); return (r.ru_utime + r.ru_stime) * 1000
+def bench(label, fn, n=150):
+    fn(); t, c = [], cpu()
+    for _ in range(n): a = time.perf_counter(); fn(); t.append((time.perf_counter() - a) * 1000)
+    print(f"{label:58} p50 {st.median(t):7.3f} ms  p95 {sorted(t)[int(n*.95)-1]:7.3f} ms  client CPU {(cpu()-c)/n:6.3f} ms")
+opt = "-c statement_timeout=2000 -c lock_timeout=2000"
+def full():
+    with psycopg.connect(dsn, connect_timeout=2, options=opt) as c: c.execute("SELECT 1").fetchone()
+bench("open + SELECT 1 + commit + close (what each call does)", full)
+def only():
+    psycopg.connect(dsn, connect_timeout=2, options=opt).close()
+bench("open + close only", only)
+c = psycopg.connect(dsn, options=opt)
+def tx():
+    with c.transaction(): c.execute("SELECT 1").fetchone()
+bench("reused connection: BEGIN, SELECT 1, COMMIT", tx)
+c.autocommit = True
+bench("reused connection: SELECT 1", lambda: c.execute("SELECT 1").fetchone())
+c.prepare_threshold = None; bench("reused connection: RESET ALL + ROLLBACK (pool reset)", lambda: (c.execute("RESET ALL"), c.rollback())); c.prepare_threshold = 5
+def pipe():
+    with c.pipeline(): 
+        for _ in range(7): c.execute("SELECT 1")
+bench("reused connection: 7 queries in one pipeline", pipe)
+def seven():
+    for _ in range(7): c.execute("SELECT 1").fetchone()
+bench("reused connection: 7 queries one by one", seven)

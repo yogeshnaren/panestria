@@ -1,0 +1,65 @@
+"""Per-endpoint latency, server CPU, database connections and queries. Reads only its own server and database."""
+import http.client, itertools, json, os, re, statistics, sys, time
+from pathlib import Path
+from uuid import uuid4
+import psycopg
+B = Path(sys.argv[1]); N = int(sys.argv[2]) if len(sys.argv) > 2 else 100
+only = sys.argv[3] if len(sys.argv) > 3 else ""
+env = dict(line.split("=", 1) for line in (B / "env").read_text().split())
+state = json.loads((B / "work/state.json").read_text()); config = json.loads(Path(state["path"]).read_text())
+token = Path(config["token_file"]).read_text().strip(); port = config["bind_port"]; pid = int((B / "server.pid").read_text())
+if token.startswith("{"): token = json.loads(token)["token"]
+origin = f"http://127.0.0.1:{port}"
+db = psycopg.connect(env["PERF_DSN"], autocommit=True)
+import random; Z = random.randrange(1, 250); TICK = os.sysconf("SC_CLK_TCK"); addresses = (f"127.{Z}.{a}.{b}" for a in range(1, 250) for b in range(1, 250))
+def cpu():
+    f = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split(); return (int(f[11]) + int(f[12]) + int(f[13]) + int(f[14])) * 1000 / TICK
+def rss(): return int(re.search(r"VmRSS:\s+(\d+)", Path(f"/proc/{pid}/status").read_text())[1]) / 1024
+def sessions():
+    db.execute("SELECT pg_stat_clear_snapshot()"); return db.execute("SELECT sessions FROM pg_stat_database WHERE datname=current_database()").fetchone()[0]
+class Client:
+    """Keep-alive; a fresh loopback source address every 100 requests stays under the per-client limit."""
+    def __init__(self): self.count = 0; self.conn = None
+    def request(self, method, path, body=None, headers=None):
+        if self.count % 100 == 0:
+            if self.conn: self.conn.close()
+            self.conn = http.client.HTTPConnection("127.0.0.1", port, source_address=(next(addresses), 0), timeout=30)
+        self.count += 1
+        h = {"Host": f"127.0.0.1:{port}", **(headers or {})}
+        if body is not None: h["Content-Type"] = "application/json"
+        self.conn.request(method, path, body=None if body is None else json.dumps(body), headers=h)
+        r = self.conn.getresponse(); return r.status, r.read(), r
+c = Client(); bearer = {"Authorization": "Bearer " + token}
+def pair(scope):
+    s, b, _ = c.request("POST", f"/v1/session/{scope}/code", {}, bearer); assert s == 200, (s, b)
+    s, b, r = c.request("POST", f"/v1/session/{scope}/pair", {"code": json.loads(b)["code"]}, {"Origin": origin}); assert s == 200, (s, b)
+    cookies = [v.split(";", 1)[0] for v in r.msg.get_all("set-cookie")]; return {"Cookie": next(v for v in cookies if not v.endswith('=""') and not v.endswith("="))}, json.loads(b)["csrf_token"]
+cookie, csrf = pair("activity"); goal = state["task"]["goal"]
+ask_cookie, ask_csrf = pair("ask")
+def ask_body(): return {"request_id": str(uuid4()), "project_id": config["project_id"], "question": "What did we decide about the build release review yesterday?"}
+cases = [
+ ("healthz", "GET", "/healthz", None, {}),
+ ("static mission.js", "GET", "/ui/mission.js", None, {}),
+ ("capabilities (bearer)", "GET", "/v1/mission/capabilities", None, bearer),
+ ("capabilities (cookie)", "GET", "/v1/mission/capabilities", None, cookie),
+ ("activity (bearer)", "GET", "/v1/activity?limit=16", None, bearer),
+ ("activity (cookie)", "GET", "/v1/activity?limit=16", None, cookie),
+ ("reviews inbox (cookie)", "GET", "/v1/activity/reviews", None, cookie),
+ ("goal events page (cookie)", "GET", f"/v1/activity/goals/{goal}/events", None, cookie),
+ ("local status (bearer)", "GET", "/v1/local/status", None, bearer),
+ ("readyz", "GET", "/readyz", None, {}),
+ ("ask (bearer, instant model)", "POST", "/v1/ask", ask_body, bearer),
+]
+print(f"{'endpoint':30} {'n':>4} {'st':>4} {'p50ms':>7} {'p95ms':>7} {'max':>7} {'cpu/req':>8} {'conns':>6} {'queries':>8} {'bytes':>8}")
+for name, method, path, body, headers in cases:
+    if only and only not in name: continue
+    n = max(8, N // 4) if name.startswith("ask") or name == "readyz" else N
+    for _ in range(3): c.request(method, path, body() if callable(body) else body, headers)
+    db.execute("SELECT pg_stat_statements_reset()"); s0, c0, t = sessions(), cpu(), []
+    for _ in range(n):
+        b = body() if callable(body) else body; t0 = time.perf_counter(); st, data, _ = c.request(method, path, b, headers); t.append((time.perf_counter() - t0) * 1000)
+    c1 = cpu(); time.sleep(0.6); s1 = sessions()
+    q = db.execute("SELECT coalesce(sum(calls),0) FROM pg_stat_statements s JOIN pg_database d ON d.oid=s.dbid WHERE datname=current_database() AND query NOT LIKE '%pg_stat%'").fetchone()[0]
+    t.sort(); print(f"{name:30} {n:4} {st:4} {statistics.median(t):7.2f} {t[int(len(t)*.95)-1]:7.2f} {t[-1]:7.2f} {(c1-c0)/n:8.2f} {(s1-s0)/n:6.2f} {float(q)/n:8.2f} {len(data):8}")
+    if st >= 400: print("   ", data[:200])
+print(f"rss {rss():.1f} MB")

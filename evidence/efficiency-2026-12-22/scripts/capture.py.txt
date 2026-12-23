@@ -1,0 +1,29 @@
+"""capture_candidate as shipped, against computing object IDs in-process and writing only new objects. Checks tree IDs match."""
+import hashlib, os, shutil, statistics as st, subprocess, sys, time
+from pathlib import Path
+from panestria.verification import candidate as cand, git_snapshot as g
+B = Path(sys.argv[1]); real = g.protected_git
+def smart(repository, base, workspace):
+    known = set(); spawned = [0]
+    def git(repo, args, **kw):
+        if args[:2] == ("hash-object", "-w"):
+            raw = kw["input_data"]; oid = hashlib.sha1(b"blob %d\0" % len(raw) + raw).hexdigest()
+            if oid in known: return oid.encode()
+            out = real(repo, args, **kw); assert out.decode().strip() == oid; spawned[0] += 1; known.add(oid); return out
+        spawned[0] += 1; return real(repo, args, **kw)
+    for e in real(repository, ("ls-tree", "-r", "-z", base)).split(b"\0"):
+        if e: known.add(e.split(b"\t")[0].split()[2].decode())
+    cand.protected_git = git
+    try: return cand.capture_candidate(repository, base, workspace), spawned[0]
+    finally: cand.protected_git = real
+tree = lambda repo, c: subprocess.run(["git", "--git-dir", str(repo), "rev-parse", c + "^{tree}"], capture_output=True, text=True).stdout.strip()
+for n in (200, 1000, 1900):
+    bare = (B / f"synthetic-{n}.git").resolve(); base = subprocess.run(["git", "--git-dir", str(bare), "rev-parse", "HEAD~1"], capture_output=True, text=True).stdout.strip()
+    ws = (B / "capture-ws").resolve(); shutil.rmtree(ws, ignore_errors=True); g.materialize(bare, base, base, ws)
+    for p in ws.rglob("*.py"): p.chmod(0o600)
+    for i in range(3): (ws / f"pkg{i}/mod{i}.py").write_text(f"changed = {i}\n")
+    t = []
+    for _ in range(3): a = time.perf_counter(); c1 = cand.capture_candidate(bare, base, ws); t.append(time.perf_counter() - a)
+    t2 = []
+    for _ in range(3): a = time.perf_counter(); c2, k = smart(bare, base, ws); t2.append(time.perf_counter() - a)
+    print(f"{n:5} files, 3 changed: shipped {st.median(t)*1000:6.0f} ms | only new objects {st.median(t2)*1000:5.0f} ms ({k} git processes) | same tree {tree(bare, c1) == tree(bare, c2)}")

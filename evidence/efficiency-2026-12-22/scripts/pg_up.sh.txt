@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Disposable PostgreSQL for efficiency measurements. Same pinned image as the tests.
+set -euo pipefail
+B=$1
+IMAGE="postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"
+NAME="panestria-perf-$(head -c6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+docker run -d --name "$NAME" --label panestria.purpose=efficiency-measurement \
+  --publish 127.0.0.1::5432 \
+  --env POSTGRES_USER=panestria_synthetic --env POSTGRES_PASSWORD=placeholder-not-a-secret --env POSTGRES_DB=panestria_synthetic \
+  "$IMAGE" -c shared_preload_libraries=pg_stat_statements -c pg_stat_statements.track=all -c track_io_timing=on -c pg_stat_statements.max=10000 >/dev/null
+PORT=$(docker port "$NAME" 5432/tcp | head -1 | sed 's/.*://')
+echo "PERF_PG_NAME=$NAME" > "$B/env"
+echo "PERF_DSN=postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:$PORT/panestria_synthetic" >> "$B/env"
+for i in $(seq 1 100); do docker exec "$NAME" pg_isready -U panestria_synthetic -h 127.0.0.1 >/dev/null 2>&1 && break; sleep 0.2; done
+cat "$B/env" | sed 's/:placeholder[^@]*@/:***@/'
