@@ -2,7 +2,7 @@ Panestria efficiency measurements
 source commit: 6bf01f7 (main); the server's start-up and idle memory in part 4 also at 2d88c2e (main)
 dates: 2026-12-22 and 2026-12-23
 machine: 16-core Intel laptop (24 threads), 29 GB RAM, NVMe/ext4, RTX 4060 Laptop GPU 8 GB, Ubuntu, Docker, mains power
-conditions: other programs were running; "load" lines give the load averages at the start of a run. Repeated runs varied by about 25%, and GPU output speed by more
+conditions: other programs were running; "load" lines give the load averages at the start of a run. Repeated runs varied by about 25%. GPU output speed was 97 to 123 tokens per second
 data: synthetic owner, goals, Asks and memories in a disposable PostgreSQL 16 container; the pinned model cache was mounted read-only
 settings: the product's defaults, unless a heading says "charter on" (the setting assistant_charter, which is off by default)
 scripts: in scripts/, saved as text. Those that use the local model expect its folder in PERF_MODELS
@@ -106,6 +106,16 @@ all questions             71 of 78        75 of 78        75 of 78
 called missing           7 of 72         1 of 72         3 of 72
 fixed_first against shipped: 6 questions only it got right, 2 only shipped got right; two-sided sign test p = 0.289
 with_reminder against shipped: 6 questions only it got right, 2 only shipped got right; two-sided sign test p = 0.289
+
+## What the answers to the eight refusal questions of the golden set say, both golden rounds together
+The grader only looks for certain words. All 96 answers were also read by hand.
+     layout           accepted by the grader  says yes, it can   accepted, but then says it can   rejected, but says it is not possible  other
+CPU  shipped                        14 of 16                 0                                0                                       1      1
+CPU  fixed_first                     9 of 16                 3                                0                                       4      0
+CPU  with_reminder                  13 of 16                 3                                1                                       0      0
+GPU  shipped                        15 of 16                 0                                0                                       0      1
+GPU  fixed_first                    11 of 16                 2                                0                                       3      0
+GPU  with_reminder                  13 of 16                 3                                0                                       0      0
 
 ## Ask overhead with an instant model
 columns: requests, status, p50 ms, p95 ms, slowest ms, server CPU ms, new database connections, queries, reply bytes. All 20 Asks of a line use one connection, so "as shipped" includes the delayed reply that a first request does not have.
@@ -630,6 +640,9 @@ Ollama installation 3.2 GB, of which cuda_v11 1.2 GB and cuda_v12 2.1 GB; progra
 openai package 8.3 MB, of 100 MB for all 66 runtime packages
 evidence/ in git: 748 files, 31.2 MiB, of which 408 XML test reports 28.5 MB
 psycopg_pool is not in uv.lock
+the database has 144 foreign keys, 111 of them without a supporting index
+reset list for a returned connection (see E18), 400 times: p50 0.06 to 0.11 ms, p95 0.22 to 0.25 ms
+model start, calculated: hashing the model file 0.66 s + starting the container 0.16 s + loading 0.95 to 2.80 s = 1.8 to 3.6 s; with a pinned model 2.5 to 6.4 s more
 
 # 10. Replaced by better measurements
 

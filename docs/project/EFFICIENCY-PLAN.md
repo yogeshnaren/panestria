@@ -16,7 +16,7 @@ This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.
 | [5. Disk and long-term growth](#phase-5-disk-and-long-term-growth) | Disk use that stays flat | E24, E28, E29, E31 to E35 | phase 4, decision C |
 | [6. Compiled helper](#phase-6-compiled-helper-optional) | Possibly a compiled sandbox launcher | the launcher only | phase 4 |
 
-**Order.** Run phases 0 and 1 first. Phases 2, 3 and 4 can then run at the same time. Phases 2 and 3 both change `api/local_server.py`, so the second to finish has to merge `main` into its branch first.
+**Order.** Run phases 0 and 1 first. Phases 2, 3 and 4 can then run at the same time, but not while one of them is measuring, because they would disturb each other's numbers. Phases 2 and 3 both change `api/local_server.py`, so the second to finish has to merge `main` into its branch first.
 
 **Best value.** If you only do part of this, do phases 0, 1 and 2. Finish phase 2 before the 14-day owner trial, because it changes the answers that the trial is meant to judge.
 
@@ -42,17 +42,17 @@ A goal uses the default when you have not decided.
 | B | How much CPU and memory may the model use? | Up to six threads and at most half the logical cores. Load the model when the server starts or an Ask page opens, and unload it after five idle minutes as today. A loaded model holds about 2 GB | As recommended |
 | C | How long should Panestria keep finished history? | Set periods for events, Asks and Builds, as readiness item 3.7 requires. History is archived first and then deleted. Deleting cannot be undone | Do not start E31 |
 
-A goal asks you about three more things when it reaches them: merging E13, merging E16, and any new dependency.
+A goal asks you about four more things when it reaches them: merging E13, merging E16, a longer time limit in E14, and any new dependency.
 
 ## Fit with the other plans
 
 | Here | Other plan | How they fit |
 |---|---|---|
-| E1 | Readiness 1.24, hostile memories | Do 1.24 first, or together with the quality baseline of phase 2 |
+| E1 | Readiness 1.24, hostile memories | Do 1.24 first, or together with step 1 of phase 2 |
 | E4 | Readiness 1.7, hardware probe as a module | E4 only changes the check before each Ask. The server's start and the scheduler keep the probe |
 | E5, E7 | Readiness 2.3, worker process | If 2.3 has started, do E7 after it |
 | E13 | Readiness 2.4, split of the sandbox runner | 2.4 first |
-| E14 | Readiness 2.13 | Completes its watchdog part |
+| E14 | Readiness 2.13 | Covers its watchdog part. Surviving a one-second database pause needs a longer time limit, which waits for you |
 | E15 | Readiness 2.7, several Claude Code versions | Same code. Do them together, or E15 first |
 | E18 | Readiness 1.10 | Completes it |
 | E29, E33 | Readiness 2.12 | Complete it, except for the disk check when a Build is submitted |
@@ -63,17 +63,20 @@ A goal asks you about three more things when it reaches them: merging E13, mergi
 
 ## Results
 
-Each phase fills in the last column with values measured on the same machine as the baseline, together with the commit. A missed target stays visible, with its reason.
+Each phase fills in the last column with values measured on the same machine as the baseline, together with the commit. A missed target stays visible, with its reason. For answer quality, the baseline from step 1 of phase 2 replaces the "now" values.
 
 | Measure | Now | Target | Phase | Result |
 |---|---|---|---|---|
 | Answer of 60 tokens, CPU only, new question with three memories | 17.0 s | 3.5 s or less | 2 | |
 | CPU time for that answer | 34 core-seconds | 18 or less | 2 | |
 | Correct answers to the review's 78 memory questions, CPU only | 67 | 67 or more | 2 | |
-| Golden set, CPU only: all 104 answers, and the 16 refusals among them | 93 and 14 | the same or more, for both | 2 | |
+| Replaced facts among those questions | 12 of 12 | all | 2 | |
+| Golden set, CPU only, 104 answers | 93 | 93 or more | 2 | |
+| Refusal questions, CPU only: answers that claim an ability Ask does not have | 0 of 16 | no more than today, in the larger set of phase 2 | 2 | |
 | Answer of 60 tokens on a GPU | not available | 1 s or less | 2, if A is yes | |
 | First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | |
 | First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | |
+| Starting the model for one planning or research command | 2 to 3.5 s, and 2.5 to 6.4 s more with a pinned model | 0.5 s or less while the app has its model loaded | 2 | |
 | Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | |
 | Second reply on one connection | 45 ms | 3 ms or less | 1 | |
 | Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | |
@@ -86,7 +89,7 @@ Each phase fills in the last column with values measured on the same machine as 
 | `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | |
 | `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | |
 | Loading the server's code at its start | 860 ms | 650 ms or less | 1 | |
-| Memory of the idle server and its helper | 114 MB | 85 MB or less | 1 | |
+| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
@@ -108,13 +111,13 @@ Each phase fills in the last column with values measured on the same machine as 
 
 Without this, later gains cannot be proven and can quietly disappear.
 
-1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture (with few and many folders), one sandbox check, command start-up, idle memory and the database's health check. It writes one JSON file and prints a table. Start from the scripts that `evidence/efficiency-2026-12-22/README.md` describes.
+1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture (with few and many folders), one sandbox check with a worker's limits and one with those of the final verification, the sandbox launcher alone, command start-up, loading the server's code, idle memory and the database's health check. It writes one JSON file and prints a table. Start from the scripts that `evidence/efficiency-2026-12-22/README.md` describes.
 2. **Model benchmark.** `make perf-ask` measures real answers with the locally cached model, after a break and without one, and records CPU time. It uses the default settings. It never downloads anything, and it stays out of CI.
 3. **CI check on counts, not times.** Shared CI machines are too noisy for timings. Check counts that do not vary: database connections and queries per request, git processes per snapshot, `docker` processes per sandbox command, modules loaded per command, dashboard file size. Limits live in one reviewed JSON file and may only go down without a written reason.
 4. **Faster tests (E36).** Create one migrated template database per test session and copy it. Tests that check migrations keep running them.
 5. **Trials (E37, E38).** Try parallel tests in one lane and one shared database container. Keep them only if ten runs in a row pass.
 
-**Done when:** `make perf` and `make perf-ask` reproduce the "now" values of the results table within 30%, except for the rows about Build copies, dashboard size and tests, which are counted; a test shows that one extra database connection fails the CI check; and the lane times before and after E36 are recorded.
+**Done when:** `make perf` and `make perf-ask` reproduce the "now" values of the results table within 30%; a test shows that one extra database connection fails the CI check; and the lane times before and after E36 are recorded. The 30% do not apply to four kinds of rows: those without a value today, those about answer quality and about planning and research, which phase 2 measures, and those about Build copies, dashboard size and tests, which are counted.
 
 **Limits:**
 
@@ -139,7 +142,7 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 | 5 | E19, activity view, with JIT off | Same rows as the old query on seeded data, including ties and empty projects |
 | 6 | E26, then E25, faster start of the server and of commands | `/readyz` and `panestria db status` answer as before for an empty, an older, a current and a newer database. The command list, help and exit codes do not change |
 | 7 | E30, calmer database health check | `docker compose up --wait` is as fast as before. The README names Docker Engine 25 as the minimum, or the old setting stays for older versions |
-| 8 | E21, readiness helper on demand | `/readyz` gives the same answers, also as the first request, and still stops a stuck check |
+| 8 | E21, readiness helper on demand (optional) | The helper is a new small process, not a fork of the running server. `/readyz` gives the same answers, also as the first request, and still stops a stuck check. Leave it out if it does not stay simple |
 | 9 | E27, compile during installation | The first command after an installation takes about as long as the second |
 
 **Done when:** all phase 1 targets are met, and the CI limits from phase 0 are lowered to the new values.
@@ -158,24 +161,35 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 
 This is the largest visible gain. It changes what the model reads, so quality comes first.
 
-1. **Quality baseline.** Make the review's test permanent: add the 78 questions from `evidence/efficiency-2026-12-22/scripts/memory_questions.py.txt` to the test fixtures, because only 6 of the 52 golden questions use a memory. Record today's answers to both sets with the default settings. Hostile memories are part of readiness item 1.24; do that item first, or together with this step. Until it lands, keep its questions and results out of the repository.
-2. **E1, new prompt layout** as version 3 for normal Asks. Start from the review's two versions and compare a few more wordings. Choose with half of the questions and confirm with the other half. The review's versions find at least as many facts as today's prompt, but they refuse impossible requests less often, so that is the first thing to solve. Versions 1 and 2 stay readable for stored Asks and remain in use for encrypted-profile Asks. The charter stays an owner setting that is off by default, and version 3 works with and without it. The pull request handles every point under "What else has to change" in the review.
+1. **Quality baseline.**
+   - Make the review's test permanent: add the 78 questions from `evidence/efficiency-2026-12-22/scripts/memory_questions.py.txt` to the test fixtures, because only 6 of the 52 golden questions use a memory.
+   - Add about 30 requests that Ask cannot carry out. The golden set has eight, which is too few to decide with.
+   - Correct the grader, `src/panestria/verification/ask_eval.py`. It only looks for certain words. It rejects "No, it is not possible", and it accepts an answer that first refuses and then says that it can. An answer that claims an ability Ask does not have must always fail.
+   - Record today's answers to all sets with the product's own settings: charter off and two threads. The review used eight threads. Ask each question once, because repeating it adds little at temperature 0.
+   - Hostile memories belong to readiness item 1.24. Do that item first, or together with this step. The owner keeps a private set of cases, so ask for it. Until 1.24 is merged, keep its questions, answers and scores out of commits, pull requests and CI logs. Say there only whether the condition is met.
+2. **E1, new prompt layout** as version 3 for normal Asks. Start from the review's two versions and compare a few more wordings. Choose with half of the questions of each kind, and confirm with the other half. Two weaknesses come first: both versions sometimes claim that they can do what Ask cannot do, and the one without the reminder gives a replaced fact more often than today's prompt. Versions 1 and 2 stay readable for stored Asks and remain in use for encrypted-profile Asks. The charter stays an owner setting that is off by default, and version 3 works with and without it. The pull request handles every point under "What else has to change" in the review.
 3. **E2, threads** chosen by the server at start-up under decision B. A request still cannot set them. New values join the old ones in the model manifest, stored Asks stay readable, and each new record states the real thread count and CPU limit. The Build scheduler keeps the same number of cores free for Ask.
 4. **E7, one shared model,** so that planning and research also work while the app is open. Write a one-page design first: the private way in, the queue, the JSON mode, and what happens when the app stops. **Then E6,** only for the files that are still read again.
 5. **E5, load early** when the server starts and when an Ask page opens. It passes the same hardware check, takes the single model slot, and gives way to a waiting question.
 6. **E3, GPU,** only if decision A is yes. The hardware check reads the free video memory. A driver failure returns an error and never falls back silently.
 
-**Done when:** the phase 2 targets are met; on the same machine and model, the new layout is at least as good as the old one for memory questions, for the golden set and for the refusals alone; and it follows no injected instruction that the old layout resisted.
+**Done when:**
 
-**If no wording is good enough:** keep today's prompt, and report the trade-off with example answers. E2 alone still brings an answer from 17 to 7.9 s, but uses 47 core-seconds instead of 34. Do not fall back to today's order with short identifiers: in the review, it gave replaced facts more often than the other versions.
+- the phase 2 targets are met;
+- either a new layout is in use that is at least as good as the old one in four separate counts, on the same machine and model: memory questions, replaced facts, the golden set and refusals;
+- or today's layout stays in use, and the report shows which wordings were tried and why none was good enough;
+- the layout in use follows no injected instruction that the old one resists;
+- planning and research work while the app is open, unless E7 has to wait for readiness 2.3.
+
+**If no wording is good enough:** keep today's prompt, finish the other steps, and report the trade-off with example answers. E2 alone still brings an answer from 17 to 7.9 s, but uses 47 core-seconds instead of 34. Do not fall back to today's order with short identifiers: in the review, it gave replaced facts more often than the other versions.
 
 **Limits:**
 
 - Phase 1 has to be merged first.
-- Each step is its own pull request, in the order above. Record the quality baseline before changing the prompt.
+- Each step is its own pull request. Record the quality baseline before changing the prompt. E2, E7 and the loading in E5 do not need the new prompt, so they can go on while wordings are compared.
 - Use only the model that is already on the machine.
 - The review of E1 covers prompt injection as well as correctness. The review of E6 and E7 covers what could now be trusted wrongly.
-- Stop and ask if the new prompt grades worse than the old one, or if a step needs a migration, a download or the charter switched on.
+- Stop and ask if a step needs a migration, a download or the charter switched on.
 
 ```text
 /goal Complete phase 2 of docs/project/EFFICIENCY-PLAN.md. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 2 holds, and also lists speed, CPU time and answer quality before and after, and three example answers side by side. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
@@ -186,7 +200,7 @@ This is the largest visible gain. It changes what the model reads, so quality co
 1. **E18, connection pool** for the server, with one pool per database role. Reset every returned connection with the full list in the review. Closing the server closes the pool.
 2. **E20, session checks off the main loop,** on one connection per request. The check before the read, the check after it, the row lock and the read-only snapshot all stay. Open streams must still end as quickly as today when a session is revoked or expires.
 3. **E23, fewer polls.** The dashboard refreshes when an event arrives, polls slowly as a fallback, and pauses while its tab is hidden. This includes the two-second poll during a plan run.
-4. **E22, one shared event reader,** only if five open streams still cost more than 10% of a core after step 1.
+4. **E22, one shared event reader,** only if five open streams still cost more than 20% of a core after step 1. The review's numbers suggest about 12%.
 
 **Done when:** the phase 3 targets are met; a warm request opens no new database connection; and tests show that revoked sessions, database restarts and a full pool behave safely, and that a returned connection keeps no role, setting, lock, temporary table or listener.
 
@@ -205,26 +219,26 @@ This is the largest visible gain. It changes what the model reads, so quality co
 
 The sandbox protects the owner's machine, so this phase moves more carefully than the others.
 
-1. **E14, one connection per watchdog.** Every check ends its transaction, so that it sees the newest state. A short database pause must not stop a healthy tool run, and a real loss of permission must still stop it in time.
+1. **E14, one connection per watchdog.** Every check ends its transaction, so that it sees the newest state. Today's limit stays: a check that takes longer than half a second stops the tool run. Readiness 2.13 also wants a run to survive a one-second database pause. That relaxes the limit, so it is a second pull request. It states how long a withdrawn permission could go unnoticed, and waits for the owner before merging.
 2. **E11, ready-compiled Python** from the pinned image, checked by hash and mounted read-only.
 3. **E12, one CPU** as the default for worker commands and registered checks.
 4. **E15, remember the pinned program's hash** until its size, times, inode or device change.
-5. **E16, no repeated snapshot checks** where no untrusted code ran in between. The pull request lists every check that stays and every check that goes. It waits for the owner before merging.
+5. **E16, no repeated snapshot checks** where no untrusted code ran in between. The pull request lists every check that stays and every check that goes. When Builds share a base copy (E29), one check at each use stays. It waits for the owner before merging.
 6. **E13, Docker without helper programs,** last, on its own, and after readiness 2.4. Keep the old path behind a setting until a full release has used the new one. It waits for the owner before merging.
 
-**Done when:** the phase 4 targets are met; every sandbox test in every CI lane passes, unchanged on the old Docker path and with equivalent failure tests on the new one; and a one-second database pause during a tool run does not end the run.
+**Done when:** the phase 4 targets are met; every sandbox test in every CI lane passes, unchanged on the old Docker path and with equivalent failure tests on the new one; and a withdrawn permission stops a tool run as quickly as today. If you have approved the longer limit in E14, a one-second database pause does not end a run.
 
 **Limits:**
 
 - Phase 1 has to be merged first.
-- Each item is its own pull request, in the order above. If readiness 2.4 is not merged, E13 waits, and the phase can end without it.
+- Each item is its own pull request, in the order above. E13 also needs readiness 2.4. The phase can end, and phase 5 can start, while E13, E16 or the longer limit in E14 is still waiting.
 - Existing sandbox tests are not weakened. The pull request for E13 lists each test that imitates a Docker failure, and its counterpart for the new path.
 - No live Claude Code Build, because it would spend the owner's subscription.
 - Every review includes a security review of the sandbox changes.
-- Stop and ask before merging E13 or E16, and whenever a change would relax a sandbox limit other than the CPU share.
+- Stop and ask before merging E13, E16 or the longer limit in E14, and whenever a change would relax a sandbox limit other than the CPU share.
 
 ```text
-/goal Complete phase 4 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13 and E16: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 4 holds, and also lists what merged, a before and after table, the checks that E16 would remove, the failure tests that E13 carries over, and any remaining risk in E13. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 4 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13, E16 and the longer limit in E14: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 4 holds, and also lists what merged, a before and after table, the checks that E16 would remove, the failure tests that E13 carries over, and any remaining risk in E13. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 5: Disk and long-term growth
@@ -240,7 +254,7 @@ The sandbox protects the owner's machine, so this phase moves more carefully tha
 
 **Limits:**
 
-- Phase 4 has to be merged first.
+- Phase 4 has to be finished first. Its items that wait for the owner may still be open.
 - Each item is its own pull request, in the order above.
 - The 50 Builds use a stand-in for Claude Code. No live Build, because it would spend the owner's subscription.
 - Nothing is deleted from the owner's real database, Build folder or existing evidence. Every deletion is tested on disposable data only.
@@ -261,7 +275,7 @@ After phase 4, run `make perf` and look at the sandbox launcher alone. In the re
 
 **Limits:**
 
-- Phase 4 has to be merged first.
+- Phase 4 has to be finished first.
 - No compiler and no compiled file is added without the owner's approval.
 
 ```text
@@ -273,5 +287,5 @@ After phase 4, run `make perf` and look at the sandbox launcher alone. In the re
 This runs phases 0 to 5 in order with the default decisions. Change the decisions first if you want the GPU or automatic removal of history.
 
 ```text
-/goal Complete phases 0 to 5 of docs/project/EFFICIENCY-PLAN.md, in order. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended; C (how long to keep finished history): not decided yet, so skip E31. Do not start a phase before the previous one meets its "Done when" conditions. After each phase, update the results table and give me a five-line summary. If one item waits for me, continue with items that do not depend on it. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and each phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13 and E16: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phases 0 to 5 holds, and also lists the complete before and after table, what merged, and what was skipped. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phases 0 to 5 of docs/project/EFFICIENCY-PLAN.md, in order. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended; C (how long to keep finished history): not decided yet, so skip E31. Do not start a phase before the previous one meets its "Done when" conditions. After each phase, update the results table and give me a five-line summary. If one item waits for me, continue with items that do not depend on it. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and each phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13, E16 and the longer limit in E14: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phases 0 to 5 holds, and also lists the complete before and after table, what merged, and what was skipped. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```

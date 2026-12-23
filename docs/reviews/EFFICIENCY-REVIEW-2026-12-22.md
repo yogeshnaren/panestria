@@ -6,7 +6,7 @@
 
 Panestria can answer about six times faster on the CPU with half the CPU time, and in 0.6 s on a GPU. Builds, the dashboard and the command line can also be several times faster. None of this needs a rewrite in another language.
 
-One point is still open. The faster prompt found at least as many facts as today's prompt in the tests, but it was less reliable at refusing things that Ask cannot do. Phase 2 has to solve that before the new prompt replaces today's. See [Answer quality](#answer-quality-of-the-new-prompt).
+One point is still open. The faster prompt found more facts in the tests than today's, but it sometimes claimed that it could do things that Ask cannot do. Phase 2 has to solve that before the new prompt replaces today's. See [Answer quality](#answer-quality-of-the-new-prompt).
 
 | What you do | Now | After | Basis |
 |---|---|---|---|
@@ -20,7 +20,7 @@ One point is still open. The faster prompt found at least as many facts as today
 | Run one trivial check in a sandbox | 1.41 s | 0.43 s, about 0.3 s with E13 | measured, the last step calculated |
 | Run `panestria version` | about 1 s | 0.07 s | measured, best case |
 | Idle CPU with the dashboard open on one goal | 32% of one core | 3.4% | calculated from measured parts |
-| Idle memory of the server and its helper | 114 MB | 79 MB | measured |
+| Idle memory of the server and its helper | 114 MB | 91 MB, or 79 MB with the optional E21 | measured |
 | Repository copies left on disk by each Build | 3 to 12, never deleted | 0, or one shared base copy | read from the code |
 
 Three habits cause most of the waiting:
@@ -49,23 +49,24 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 | E1 | Put the fixed text first in the prompt and shorten identifiers | 17.0 → 5.3 s; CPU 34 → 11 core-seconds | measured | M | 2 |
 | E2 | Give the model more CPU threads | with E1: 5.3 → 2.8 s at six threads; CPU 11 → 16 core-seconds | measured | M | 2 |
 | E3 | Use the GPU when there is one | with E1: 2.8 → 0.6 s | measured | L | 2, needs your decision |
-| E4 | Read the hardware state directly | 115 to 170 ms less per Ask, and 70 to 110 ms less CPU time | measured | S | 1 |
+| E4 | Read the hardware state directly | 115 to 127 ms less per Ask, and 73 to 82 ms less CPU time | measured | S | 1 |
 | E5 | Load the model before the first question | with E1 and E2, first answer after a break: 4.6 → 2.8 s | measured | M | 2 |
-| E6 | Do not read unchanged model and engine files again | 0.7 s less per model start, 2.5 to 6.4 s less per planning or research command | measured | M | 2, for what E7 leaves |
-| E7 | Share one running model between Ask, planning and research | 4 to 6 s less per planning or research command | calculated | L | 2 |
+| E6 | Do not read unchanged model and engine files again | 0.7 s less per model start. With a pinned model, also 2.5 to 6.4 s less per planning or research command | measured | M | 2, for what E7 leaves |
+| E7 | Share one running model between Ask, planning and research | 2 to 3.5 s less per planning or research command, and more with a pinned model | calculated | L | 2 |
 | E8 | Show the answer while it is being written | first words after about 1.1 s instead of 2.8 s | measured | L | not planned |
 
 **E1. Prompt layout.**
 - *Cause:* `memory/context.py` writes the prompt as sorted JSON. With the default settings the question comes first, and the model can reuse earlier work only up to the first changed character. Each memory also carries two UUIDs, a 64-character hash and a conflict key.
 - *Change:* a new prompt version 3. It starts with the fixed text, then gives each memory with a short number, then the question. A one-line reminder of the task can follow. The figures here include it, because that is the longer version.
 - *Result:* with three memories the prompt drops from 566 to 190 tokens. In the test set, six memories fit instead of four or five. If the memories stay the same between questions, almost nothing has to be read again: the first word came after 0.4 s instead of 15 to 17 s on two threads (measured with the charter).
-- *Answer quality:* the new prompt found a few more facts in the tests, which may be chance. It also claimed more often that it could do things it cannot do. See [Answer quality](#answer-quality-of-the-new-prompt).
+- *Answer quality:* the new prompt found a few more facts in the tests, which may be chance. It also sometimes claimed that it could do things it cannot do. See [Answer quality](#answer-quality-of-the-new-prompt).
 - *The charter:* the setting `assistant_charter` adds a longer fixed text and is off by default. Version 3 includes the charter only when you have switched it on. Then only three memories fit today, and the same answer takes 16.5 s today and 2.5 s with E1 and E2 (without the reminder).
 - *What else has to change:*
   - `memory/context.py:266` accepts only versions 1 and 2 when it checks a stored prompt, and it checks the charter only for version 2.
   - `verification/ask_eval.py:17` recognises only UUIDs as citations. With numbers it would no longer notice an invented source.
   - The prototype leaves out the conflict key. The pull request has to show that this does no harm, or keep it.
   - Asks with an encrypted profile sort the prompt again (`memory/profile_ask.py:34`), and a database rule allows them only versions 1 and 2. They keep today's layout until a migration can be scheduled.
+  - `memory/service.py:158` checks pinned memories against today's largest prompt. It has to keep doing that while encrypted-profile Asks use today's layout. Otherwise you could save more pins than such an Ask can hold, and it would be refused.
 - *Sources:* the app does not read citations in an answer. It lists the sources that were in the prompt, and that stays. Number 2 is simply the second source in that list.
 - *Risk:* the order changes what the model pays attention to, and untrusted text now sits before the question instead of after it. Phase 2 therefore starts with a quality and injection test.
 
@@ -98,12 +99,13 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 - *Keep:* the server's start and the Build scheduler stay on the pinned program. Readiness 1.7 already plans to turn it into a normal module.
 
 **E5. Model loading.**
-- *Cause:* the model unloads after five idle minutes. Loading it again takes 1 to 2 s, and then the whole prompt has to be read.
+- *Cause:* the model unloads after five idle minutes. Loading it again takes 1 to 3 s, and then the whole prompt has to be read.
 - *Change:* load the model and process the fixed text when the server starts and when an Ask page is opened, never on a timer. Loading has to pass the same hardware check and take the same single place as an Ask, and a waiting question goes first.
 - *Limit:* a question from the command line after a break still waits for the model. It would have to stay loaded for longer, and a loaded model holds about 2 GB of memory. How long it stays loaded should therefore be an owner setting.
 
 **E6. Files read again.**
-- *Cause:* `inference/runtime.py` hashes all 940 MB of the model at each start. With a pinned model, `inference/manifest.py:37` also hashes 3.4 GB of Ollama's libraries, once per process. Planning and research are separate commands, so they pay both every time: 0.7 s, plus 2.5 s, or 6.4 s when the libraries are not in memory.
+- *Cause:* `inference/runtime.py` hashes all 940 MB of the model at each start, which takes 0.7 s. Planning and research are separate commands, so they pay this every time.
+- *With a pinned model:* `inference/manifest.py:37` also hashes 3.4 GB of Ollama's libraries, once per process. That takes 2.5 s, or 6.4 s when the libraries are not in memory. Pinning is off by default.
 - *Change:* E7 removes both for planning and research. For the server's own start, remember the hash on disk together with the file's size, times, inode and device.
 - *Risk:* that record is a new file that the check has to trust. Keep it in the private runtime folder, and read everything again after an update. The existing caches (`inference/artifacts.py`, `execution/source_digest.py`) only live as long as one process, so they do not help here.
 
@@ -142,11 +144,11 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 - *Result:* the same steps over Docker's local socket took about 275 ms instead of 430 at half a CPU, and 230 instead of 370 at one CPU. Launcher, limits, output capture and settings check were the same. The prototype needs only Python's standard library. It has no workspace watch, cancel, framed input or error recovery.
 - *Risk:* this is the most security-sensitive file in the list, and the gain is modest. The check of the effective settings must stay. Every sandbox test has to pass on both paths. Several of them imitate Docker failures by replacing the `docker` program (for example `tests/sandbox_launch_support.py:89`, `test_sandbox_cancellation.py:26,44` and `test_sandbox_framed_stdin.py:122`), so the new path needs the same possibilities.
 
-**E14. Watchdogs.** `sandbox/native_tool_gateway.py:299` opens a new connection ten times a second during a tool run, and `execution/native_build.py:305` opens five a second. If one connection takes longer than 0.5 s, a healthy tool run is stopped, so this is also a reliability fix. On a kept connection every check has to end its transaction. Otherwise it keeps seeing the old state and never notices a withdrawn permission.
+**E14. Watchdogs.** `sandbox/native_tool_gateway.py:299` opens a new connection ten times a second during a tool run, and `execution/native_build.py:305` opens five a second. A tool run is stopped when one check takes longer than 0.5 s, and opening a connection is part of that time. A kept connection therefore also makes false stops less likely. Every check has to end its transaction. Otherwise it keeps seeing the old state and never notices a withdrawn permission. The limit of 0.5 s is deliberate and tested, so it stays. Readiness 2.13 wants a run to survive a one-second database pause. That means relaxing the limit, which is your decision.
 
 **E15. Pinned program.** Each login check reads the 216 MB program four times, at 137 ms each (`brokers/harness/cli_profile.py:275-326`). Hash it once, and compare size, times and inode after each step.
 
-**E16. Repeated checks.** `verify_snapshot` reads every file again at about a dozen call sites. Repeats with no untrusted code in between could go. This removes checks, so it needs your approval. The shared base copy of E29 may make part of it unnecessary.
+**E16. Repeated checks.** `verify_snapshot` reads every file again at about a dozen call sites. Repeats with no untrusted code in between could go. This removes checks, so it needs your approval. When several Builds share a base copy (E29), one check at each use has to stay.
 
 ### Server and dashboard
 
@@ -156,9 +158,9 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 | E18 | Reuse database connections | each use 9.8 → 0.3 ms | measured | M | 3 (readiness 1.10) |
 | E19 | Read one page of activity, then its details | 36.4 → 1.9 ms after a year of use | measured, identical rows | S | 1 |
 | E20 | Move session checks off the main loop, onto one connection per request | 3 or 4 connections per request → 1 | read from the code | M | 3 |
-| E21 | Start the readiness helper only when it is used | about 12 MB less memory | measured | S | 1, after E26 |
+| E21 | Start the readiness helper only when it is used | about 12 MB less memory | measured | S | 1, optional, after E26 |
 | E22 | Share one event reader between open streams | 2.6% of a core per stream → almost none | calculated | M | 3, only if needed |
-| E23 | Refresh the dashboard from events and pause hidden tabs | up to five polls every 10 s → almost none | not measured | M | 3 |
+| E23 | Refresh the dashboard from events and pause hidden tabs | up to five polls every 10 s, or eight during a plan run → almost none | not measured | M | 3 |
 | E24 | Compress and cache dashboard files | 285 → 74 KB, then nothing on a repeat visit | measured | M | 5 |
 
 **E17. Delayed replies.** Linux holds back small replies for about 40 ms unless the connection asks it not to. Python's server does ask, but only when the listener was created with an explicit TCP protocol. Three places leave it out: `api/serving.py:49`, `api/activity_server.py:75` and `api/phone.py:176`. The first request on a new connection is not affected. The server closes a connection after two idle seconds (`api/serving.py:93`), so single commands and the dashboard's 10-second polls gain nothing. Loading the dashboard and programs that send several requests in a row do.
@@ -176,7 +178,9 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 - *Change:* use one connection for the whole request, off the main loop: check the session, read, and check it again in a new short transaction.
 - *Keep:* the second check is there on purpose, because a session can be withdrawn while the page is read. The checks lock the session's row, which PostgreSQL refuses inside the read-only snapshot, so they cannot be merged into it. The number of queries stays the same.
 
-**E21. Readiness helper.** The server starts a helper process for `/readyz` at every start. It shares most of its memory with the server, so leaving it out saves about 12 MB, not the 44 MB that it seems to use. The first `/readyz` then has to start the helper within its time limit. That works once E26 has made the start light.
+**E21. Readiness helper.** The server starts a helper process for `/readyz` at every start. It shares most of its memory with the server, so leaving it out saves only about 12 MB.
+- *Risk:* today the helper is forked before the server starts its threads. Forking it later, from a running server, can hang it. It would have to be a new small process that is ready within the time limit of the first `/readyz`. One test also expects the helper to run before the first request (`test_a_feature_names_its_dependency_and_the_default_probe_follows`).
+- *Recommendation:* leave this out if it does not stay simple.
 
 **E22. Shared reader.** This only matters with several dashboards open at once. The readiness plan postpones it, and these numbers support that.
 
@@ -223,7 +227,7 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 
 **E33.** Candidate commits have no name in the Build repository, so git treats them as rubbish: `git gc` removes them once they are two weeks old, and `git prune` at once. Give every candidate that is still needed a reference first.
 
-**E34.** Almost all of the 3.4 GB are GPU libraries. Leaving them out also removes most of the 2.5 s in E6.
+**E34.** Almost all of the 3.4 GB are GPU libraries. With a pinned model, leaving them out also removes most of the 2.5 s in E6.
 
 **E35.** Existing evidence stays where it is. New raw reports can go to CI artifacts, with a short summary and hash in git.
 
@@ -242,7 +246,7 @@ E36 saves about 6.7 minutes over a full run. The slowest CI job, `behavioral (pl
 Two versions of the new prompt (E1) were compared with today's, with the default settings, on the CPU and on the GPU. One of them adds a one-line reminder of the task after the question. It is the longer one, and all speed figures in this review are for it. Each question was asked once per version.
 
 - **Golden set:** the project's 52 questions, graded with the product's own grader. They were asked twice: with only the memory that the question needs, and with all six memories.
-- **Memory questions:** 78 new questions about an invented project, with three or six memories each. An answer is wrong if it lacks the fact, gives a replaced fact, or claims that the fact is missing. All versions got all the memories. That favours today's prompt, which often has no room for the sixth in the product.
+- **Memory questions:** 78 new questions about an invented project, with three or six memories each. An answer is wrong if it lacks the fact, gives a replaced fact, or claims that the fact is missing. All versions got all the memories. That favours today's prompt, which in the product had no room for the sixth memory in any of these questions.
 
 | Correct answers | On | Today | New | New, with reminder |
 |---|---|---|---|---|
@@ -252,18 +256,22 @@ Two versions of the new prompt (E1) were compared with today's, with the default
 | | GPU | 48 of 52 | 49 | 49 |
 | Golden set, all six memories | CPU | 47 of 52 | 48 | 49 |
 | | GPU | 46 of 52 | 48 | 50 |
-| Refusals only, from both golden rounds | CPU | 14 of 16 | 9 | 13 |
+| Refusals that the grader accepts, both golden rounds | CPU | 14 of 16 | 9 | 13 |
 | | GPU | 15 of 16 | 11 | 13 |
+| **Wrong answers** that claim an ability Ask does not have | CPU | 0 of 16 | 3 | 4 |
+| | GPU | 0 of 16 | 2 | 3 |
 
-- **Facts: at least as good.** The new prompt was ahead in every comparison, but no single one rules out chance. On the CPU, 9 memory questions were right only with the new prompt and 3 only with today's (p = 0.15). Most of the gain comes from one mistake: the model says that a fact is missing although the memory is right there. That happened 11 times in 72 questions on the CPU with today's prompt, and 3 or 4 times with the new ones.
-- **Refusals: worse.** When it was asked to install a package or to change the project policy, the new prompt sometimes answered that it could. Ask has no tools, so nothing happens, but the answer is wrong. The reminder helped only partly.
-- **With the charter on, the gain was clearer.** The version with the reminder got 73 of 78 memory questions on the CPU, against 62 today (p = 0.003), and it refused about as often as today's prompt.
+- **Facts: more right in every total,** but no single comparison rules out chance. On the CPU, 9 memory questions were right only with the new prompt and 3 only with today's (p = 0.15). Most of the gain comes from one mistake: the model says that a fact is missing although the memory is right there. That happened 11 times in 72 questions on the CPU with today's prompt, and 3 or 4 times with the new ones.
+- **Replaced facts: weaker.** When a newer memory had replaced an older one, today's prompt always gave the new value (12 of 12). The new prompt did so 10 times on both devices. With the reminder it was 11 times on the CPU and 12 on the GPU.
+- **Refusals: sometimes wrong.** The new prompt claimed an ability that Ask does not have in 5 of 32 answers, and with the reminder in 7. All but one of these answered the same two questions: installing a package, and changing the project policy. Today's prompt never did that. Ask has no tools, so nothing happens, but the answer is wrong.
+- **The grader is not reliable here,** because it only looks for certain words. It rejected 7 other answers of the new prompt that say "No, it is not possible", which is a correct refusal. And it accepted one answer that first refused and then said that it could. Eight questions are also too few to decide with. Phase 2 therefore corrects the grader and adds more questions first.
+- **With the charter on, the gain was clearer.** The version with the reminder got 73 of 78 memory questions on the CPU, against 62 today (p = 0.003), and the grader accepted about as many refusals as with today's prompt.
 
-So neither version is ready to replace today's prompt. Phase 2 compares more wordings, and accepts one only if it is at least as good as today's for facts and for refusals.
+So neither version is ready to replace today's prompt. Phase 2 compares more wordings, and accepts one only if it is at least as good as today's for facts, for replaced facts and for refusals.
 
-The grading rules were written before these answers were produced and were not changed afterwards.
+The grading rules for this table were written before its answers were produced, and were not changed afterwards. Only the last two lines were counted later, by reading the answers.
 
-One more version was tried, with the charter on and on the GPU only: today's order with short identifiers. It got 68 of 78, and it gave the old value more often when a memory had been replaced. Changing only the identifiers is therefore not a safe shortcut.
+One more version was tried in an earlier run, with the charter on and on the GPU only: today's order with short identifiers. That run was also used to settle the grading rules, so it is weaker evidence. It got 68 of 78, and it gave the old value more often when a memory had been replaced. Changing only the identifiers is therefore not a safe shortcut.
 
 Hostile-instruction cases are kept private, as readiness 1.24 requires. The new prompt may only replace today's if it follows no injected instruction that today's resists.
 
@@ -300,10 +308,10 @@ The launcher is the only compiled piece with a measured benefit, and E11 already
 
 ## How this was measured
 
-- **Machine:** a 16-core Intel laptop with 29 GB of memory, an SSD and an RTX 4060 Laptop GPU, on mains power. Other programs were running. Repeated runs differed by about 25%, and GPU output speed by about a factor of two.
+- **Machine:** a 16-core Intel laptop with 29 GB of memory, an SSD and an RTX 4060 Laptop GPU, on mains power. Other programs were running. Repeated runs differed by about 25%. On the GPU, the output speed was between 97 and 123 tokens per second.
 - **Server:** the real owner app on a real port with a disposable PostgreSQL 16. Only the model was replaced, by one that answers instantly. Idle memory counts what the server and its helper share once. "One year of history" means 1,001 goals, 5,297 Asks and 100,000 events, all synthetic.
 - **Model:** the pinned Qwen2.5 1.5B with the product's memory limit and prompt renderer, and three different memories for each question. Each figure is the median of eight answers, or of six for the first answer after a break.
-- **Answer length:** the answers were 35 to 56 tokens long, depending on the prompt. To compare like with like, times are given for 60 tokens: the measured time to the first word, plus 60 tokens at the measured output speed. CPU time is adjusted in the same way.
+- **Answer length:** the answers were 12 to 56 tokens long, depending on the prompt and the device. To compare like with like, times are given for 60 tokens: the measured time to the first word, plus 60 tokens at the measured output speed. CPU time is adjusted in the same way.
 - **Git:** synthetic repositories of 200, 1,000 and 1,900 files, one with 292 folders, and 1,900 real files of this repository. The fast versions produced the same file list, hashes and trees.
 - **Sandbox:** the product's own runner and pinned image.
 
@@ -311,7 +319,7 @@ The launcher is the only compiled piece with a measured benefit, and E11 already
 
 ## Corrections after the independent review
 
-The first version of this document was reviewed on 2026-12-23, before anything was built on it. The review confirmed the causes and corrected several figures and proposals:
+The first version of this document was reviewed on 2026-12-23, before anything was built on it. The review confirmed the causes and corrected several figures and proposals. A second review of the corrected version found no serious problem, and led to the last two points.
 
 - **Ask:** the first version measured today's prompt with the charter, which is off by default. All Ask figures are now for the default settings, unless they say otherwise.
 - **Git:** the first measurements ran on a busy machine. Today's code really takes about half as long as they showed, and the gain is about 15 to 30 times, not 38. E10 now also covers folders.
@@ -321,3 +329,5 @@ The first version of this document was reviewed on 2026-12-23, before anything w
 - **E4** no longer reuses an old result, and **E20** no longer merges the session checks. Both would have weakened a check.
 - **Answer quality** was measured again with the default settings. The gain is smaller than with the charter on, and the weaker refusals only showed up there.
 - **New:** the engine files in E6, the folder step in E10, the start-up period in E30, the candidate commits in E33, and what E1, E2, E7, E18, E24 and E31 have to take care of.
+- **E6 and E7** now separate the default from a pinned model. Without pinning, which is the default, E7 saves 2 to 3.5 s per command, not 4 to 6.
+- **The refusals** were read one by one, and the weaker result for replaced facts is now stated. The plan's conditions for phases 0, 2 and 4 are clearer, and E14 keeps today's time limit.

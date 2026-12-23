@@ -20,7 +20,7 @@ Everything runs against synthetic data. Remove the database container afterwards
 |---|---|
 | **Set-up** | `pg_up.sh`: database. `server.py`, `run_server.sh`: the real owner app with an instant model. `scale.py`: a year of history. `memories.py`: saved memories |
 | **1 and 2. Ask, speed** | `make_prompts.py`, `prompt_sizes.py`: the prompts. `combined_run.sh`, `all_speed.sh`: each prompt by thread count and on the GPU. `cold_run.sh`: first answer after unloading. `model_run.sh`, `prompts_run.sh`, `changing_run.sh`: earlier runs. Each `*_run.sh` starts the `*_inside.py` of the same name in a container without network |
-| **1 and 2. Ask, quality** | `golden_prompts.py`, `memory_questions.py`: the questions. `quality_run.sh`: the answers. `golden_grade.py`, `memory_grade.py`, `quality_section.sh`: the grades |
+| **1 and 2. Ask, quality** | `golden_prompts.py`, `memory_questions.py`: the questions. `quality_run.sh`: the answers. `golden_grade.py`, `memory_grade.py`, `quality_section.sh`: the grades. `refusal_kinds.py`: what the refusals really say |
 | **1. Ask, server work** | `ask_overhead.sh`, `ask_db_time.py`, `headroom.py` (hardware check), `engine_files.py` (reading the pinned model) |
 | **3. Build** | `snapshot.py`, `capture.py`: Git copies. `sandbox_parts.py`, `docker_api.py`: one sandbox command. `launch_time.py`, `launcher.c`: the launcher. `runtime_parts.py`: hashing |
 | **4. Server** | `client.py`: every endpoint. `activity_sql.py`, `activity_phases.sh`: the activity view. `sse.py`: idle event streams. `conn.py`: database connections. `server_start.py`: start-up. `idle_server.py`, `idle_pair.sh`: idle memory |
