@@ -86,6 +86,14 @@ for the goal row. With 300 ms the worker gave up first and lost its record. With
 `FOR NO KEY UPDATE`, as `CancellationService` already did. Foreign-key checks no
 longer wait for that lock, so the worker's record and the cancel both commit.
 
+The same deadlock remains in a worker's handoff, which still locks the goal
+`FOR UPDATE` before it appends its event. Another worker's stop record can hold
+the event sequence lock at that moment, and then each waits for the other. With
+300 ms the stop record gave up. Now whichever waits first gives up after 1 s. If
+that is the handoff, a verified worker ends `UNCONFIRMED` with
+`database_lock_timeout` and stores no handoff. This was seen only with a forced
+order; how often it happens in real runs is unknown.
+
 Runtime versions include a digest of every `src/panestria/**/*.py`. Editing
 those files in a checkout while its tests run is a runtime change. Preflight
 then refuses with `public_native_plan_not_eligible`, running workers stop with
