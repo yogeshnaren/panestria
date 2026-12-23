@@ -96,6 +96,22 @@ def machine() -> dict[str, Any]:
     }
 
 
+@contextmanager
+def steady_clock() -> Iterator[None]:
+    """Keep one core in six busy.
+
+    An idle laptop slows its processor down between short pieces of work, which then take up to twice as long.
+    """
+    command = ["setpriv", "--pdeathsig", "TERM", "sha256sum", "/dev/zero"]
+    busy = [subprocess.Popen(command) for _ in range(max(1, (os.cpu_count() or 1) // 6))]
+    try:
+        yield
+    finally:
+        for process in busy:
+            process.kill()
+            process.wait()
+
+
 def compose_database() -> dict[str, Any]:
     """The database service of compose.yaml: its pinned image, settings and health check."""
     service: dict[str, Any] = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]["postgres"]

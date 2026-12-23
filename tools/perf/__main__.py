@@ -16,6 +16,7 @@ import os
 import signal
 import sys
 import tempfile
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -23,7 +24,7 @@ import ask
 import build
 import server
 import start
-from common import ROOT, CannotMeasure, Report, machine, output, row, save
+from common import ROOT, CannotMeasure, Report, machine, output, row, save, steady_clock
 
 PARTS = {
     "commands": start.measure_commands,
@@ -73,7 +74,8 @@ def main(arguments: list[str] | None = None) -> int:
             for part in dict.fromkeys(chosen.parts or [name for name in PARTS if name != "ask"]):
                 own = Path(folder, part)
                 own.mkdir()
-                PARTS[part](report, own, chosen.quick)
+                with nullcontext() if chosen.quick else steady_clock():
+                    PARTS[part](report, own, chosen.quick)
     except CannotMeasure as reason:
         print(f"Cannot measure: {reason}", file=sys.stderr)
         return 1
