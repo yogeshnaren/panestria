@@ -1,3 +1,4 @@
+# usage: conn.py -> cost of a new and of a reused database connection (PERF_DSN)
 import os, statistics as st, time, psycopg, resource
 dsn = os.environ["PERF_DSN"]
 def cpu(): r = resource.getrusage(resource.RUSAGE_SELF); return (r.ru_utime + r.ru_stime) * 1000

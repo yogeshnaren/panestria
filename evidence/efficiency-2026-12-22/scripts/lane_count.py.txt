@@ -1,3 +1,4 @@
+# usage: lane_count.py -> how many tests in each CI lane run a full migration
 import collections, sys, pytest
 sys.path.insert(0, "tools")
 from ci_tests import partition

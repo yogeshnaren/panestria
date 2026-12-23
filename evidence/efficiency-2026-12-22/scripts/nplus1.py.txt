@@ -1,3 +1,4 @@
+# usage: nplus1.py -> database calls and process starts inside loops
 """AST scan: database calls and process starts inside loops or comprehensions, by function."""
 import ast, sys
 from pathlib import Path

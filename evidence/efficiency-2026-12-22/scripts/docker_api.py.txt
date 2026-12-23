@@ -1,3 +1,4 @@
+# usage: docker_api.py BENCH -> one sandbox command through the product's runner and over Docker's socket
 """One sandbox command through the product's runner, and the same steps over the Engine API on the local socket.
 
 Both use the network-blocking launcher, the same limits and mounts, capture the output under a deadline and an output

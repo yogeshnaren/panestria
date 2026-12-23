@@ -1,3 +1,4 @@
+# usage: launch_time.py BENCH -> the sandbox launcher in Python, with compiled files, and in C (needs sandbox_files.sh)
 import statistics as st, subprocess, sys, time
 from pathlib import Path
 B = Path(sys.argv[1]).resolve(); I = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"

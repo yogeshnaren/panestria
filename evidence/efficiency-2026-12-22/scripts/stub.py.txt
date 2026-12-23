@@ -1,3 +1,4 @@
+# usage: stub.py -> imports with and without SQLAlchemy
 import os, statistics as st, subprocess, sys, time
 STUB = "import sys,types; m=types.ModuleType('panestria.kernel.repositories.events'); m.EVENT_LOCK=(106971,1); sys.modules[m.__name__]=m\n"
 def run(label, code):

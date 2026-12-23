@@ -1,3 +1,4 @@
+# usage: sse.py BENCH SECONDS -> cost of 0, 1 and 3 idle event streams (the server must be running)
 """Cost of one idle goal stream and of one idle dashboard tab."""
 import http.client, json, os, re, socket, subprocess, sys, threading, time
 from pathlib import Path

@@ -1,3 +1,4 @@
+# usage: snapshot.py BENCH NAME... -> makes repositories and reads them in two ways. NAME is a number of files, such as 1900, or 1900-folders, or tracked
 """Product snapshot/verify against one batched git process, on synthetic repositories. Checks the results are identical."""
 import hashlib, json, os, random, shutil, statistics as st, subprocess, sys, time
 from pathlib import Path

@@ -1,3 +1,4 @@
+# usage: growth.py BENCH ASKS -> disk and log growth per Ask (the server must be running)
 import sys
 from pathlib import Path
 B = Path(sys.argv[1]); COUNT = int(sys.argv[2]); src = (B / "client.py").read_text().split("cases = [")[0]; sys.argv = ["client.py", str(B), "1"]; exec(src); N = COUNT

@@ -1,3 +1,4 @@
+# usage: activity_sql.py BENCH -> the activity query as shipped, page first, and with the two indexes (PERF_DSN; run it from the repository root)
 import json, os, re, statistics as st, sys, time, psycopg
 from pathlib import Path
 B = Path(sys.argv[1]); task = json.loads((B / "work/state.json").read_text())["task"]; o, p = task["owner"], task["project"]

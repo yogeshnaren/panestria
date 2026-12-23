@@ -1,3 +1,4 @@
+# usage: golden_grade.py ANSWERS.jsonl -> grades of the golden questions
 """Grades recorded answers with the product's own grader."""
 import collections, json, sys
 from pathlib import Path

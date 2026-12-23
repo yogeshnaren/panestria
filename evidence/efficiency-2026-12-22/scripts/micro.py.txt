@@ -1,3 +1,4 @@
+# usage: micro.py -> CPU cost of pure Python work
 """CPU cost of the pure-Python work a rewrite would target, per typical call."""
 import hashlib, hmac, json, os, statistics as st, time
 def bench(label, fn, n=300):

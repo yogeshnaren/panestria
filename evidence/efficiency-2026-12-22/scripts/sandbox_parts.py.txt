@@ -1,3 +1,4 @@
+# usage: sandbox_parts.py BENCH -> parts of one sandbox command (needs sandbox_files.sh)
 """The product's real sandbox runner, timed end to end, and what each part costs."""
 import collections, http.client, json, os, shutil, socket, statistics as st, subprocess, sys, time
 from pathlib import Path

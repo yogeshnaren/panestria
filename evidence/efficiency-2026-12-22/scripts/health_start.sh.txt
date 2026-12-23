@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# usage: health_start.sh -> seconds until Docker reports a new PostgreSQL as healthy, for three settings
 # seconds until Docker reports a new PostgreSQL as healthy, for three health check settings
 IMAGE="postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"; CMD="pg_isready -U panestria_synthetic -d panestria_synthetic"
 for s in "every 2 s, as shipped|--health-interval 2s" "every 30 s|--health-interval 30s" "every 30 s, but every second while starting|--health-interval 30s --health-start-period 30s --health-start-interval 1s"; do

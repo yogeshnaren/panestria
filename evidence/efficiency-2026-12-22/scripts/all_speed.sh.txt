@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
+# usage: all_speed.sh BENCH -> combined_run.sh for 2, 4, 6 and 8 threads and on the GPU, then quality_run.sh on the GPU
 # speed on the CPU by thread count (CPU limit = threads), then on the GPU; then answer quality on the GPU
 B=$1; O=$B
 for t in 2 4 6 8; do
   echo "load $(cut -d' ' -f1-3 /proc/loadavg)"
   L=shipped_three,candidate_changing,reminder_changing; [ $t = 2 ] && L=shipped_changing,$L
-  $O/combined_run.sh $B $t $t 0 $L | grep -v 'serve ready'
+  bash $O/combined_run.sh $B $t $t 0 $L | grep -v 'serve ready'
 done
 echo "load $(cut -d' ' -f1-3 /proc/loadavg)"
-$O/combined_run.sh $B 2 2 1 shipped_changing,shipped_three,candidate_changing,reminder_changing | grep -v 'serve ready'
+bash $O/combined_run.sh $B 2 2 1 shipped_changing,shipped_three,candidate_changing,reminder_changing | grep -v 'serve ready'
 echo "speed done $(date +%T)"
-$O/quality_run.sh $B 2 2 1 > $O/quality_gpu.jsonl
+bash $O/quality_run.sh $B 2 2 1 > $O/quality_gpu.jsonl
 echo "gpu quality done $(date +%T) $(grep -c '^{' $O/quality_gpu.jsonl)"

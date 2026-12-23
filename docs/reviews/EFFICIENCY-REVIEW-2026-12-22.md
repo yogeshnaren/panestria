@@ -15,7 +15,7 @@ One point is still open. The faster prompt found more facts in the tests than to
 | Ask a question after five idle minutes, CPU only | 19 s | 4.6 s, or 2.8 s if the model is loaded early | measured |
 | Ask a question, GPU | not available in the owner app | 0.6 s | measured |
 | Work the server adds to each Ask | 190 to 230 ms | 12 ms | measured |
-| Open the activity view after a year of use | 147 ms | 6 ms | measured |
+| Open the activity view after a year of use | 128 to 147 ms | 6 ms | measured |
 | Copy and capture a 1,900-file repository in a single-worker Build | 10 to 11 s | 0.4 to 0.7 s | calculated from measured steps |
 | Run one trivial check in a sandbox | 1.41 s | 0.43 s, about 0.3 s with E13 | measured, the last step calculated |
 | Run `panestria version` | about 1 s | 0.07 s | measured, best case |
@@ -168,7 +168,7 @@ Times are for an answer of 60 tokens, with three memories and the default settin
 **E18. Connections.**
 - *Cause:* `api/db.py` opens a new connection for each call. One open event stream opens 15 a second and costs 26% of a core across the server, PostgreSQL and Docker's port proxy. Three streams cost 84%.
 - *Result:* with reused connections, one stream costs 2.6% and three cost 7%.
-- *Reset:* a returned connection must carry nothing over. A rollback and `RESET ALL` are not enough, because the role, advisory locks, temporary tables and listeners stay. Use a rollback, then `SET SESSION AUTHORIZATION DEFAULT; RESET ALL; CLOSE ALL; UNLISTEN *; SELECT pg_advisory_unlock_all(); DISCARD TEMP`, which takes about 0.2 ms. `DISCARD ALL` would break the driver's prepared statements.
+- *Reset:* a returned connection must carry nothing over. A rollback and `RESET ALL` are not enough, because the role, advisory locks, temporary tables and listeners stay. Use a rollback, then `SET SESSION AUTHORIZATION DEFAULT; RESET ALL; CLOSE ALL; UNLISTEN *; SELECT pg_advisory_unlock_all(); DISCARD TEMP`, which takes about 0.1 ms. `DISCARD ALL` would break the driver's prepared statements.
 - *Dependency:* `psycopg_pool` is not installed today. It needs your approval, or a small pool of our own.
 
 **E19. Activity query.** `kernel/activity.py` works out eight details for every goal and then keeps 17 rows. Choosing the 17 rows first gives the same rows. PostgreSQL also spends about 20 ms compiling this query each time, so switch its JIT compiler off for these short queries. With E17, this brings the whole view from about 130 to 35 ms. Reused connections (E18) then bring it to about 6 ms.
@@ -262,7 +262,7 @@ Two versions of the new prompt (E1) were compared with today's, with the default
 | | GPU | 0 of 16 | 2 | 3 |
 
 - **Facts: more right in every total,** but no single comparison rules out chance. On the CPU, 9 memory questions were right only with the new prompt and 3 only with today's (p = 0.15). Most of the gain comes from one mistake: the model says that a fact is missing although the memory is right there. That happened 11 times in 72 questions on the CPU with today's prompt, and 3 or 4 times with the new ones.
-- **Replaced facts: weaker.** When a newer memory had replaced an older one, today's prompt always gave the new value (12 of 12). The new prompt did so 10 times on both devices. With the reminder it was 11 times on the CPU and 12 on the GPU.
+- **Replaced facts: possibly weaker.** When a newer memory had replaced an older one, today's prompt always gave the new value (12 of 12). The new prompt did so 10 times on both devices. With the reminder it was 11 times on the CPU and 12 on the GPU. With only 12 questions, one or two misses can be chance.
 - **Refusals: sometimes wrong.** The new prompt claimed an ability that Ask does not have in 5 of 32 answers, and with the reminder in 7. All but one of these answered the same two questions: installing a package, and changing the project policy. Today's prompt never did that. Ask has no tools, so nothing happens, but the answer is wrong.
 - **The grader is not reliable here,** because it only looks for certain words. It rejected 7 other answers of the new prompt that say "No, it is not possible", which is a correct refusal. And it accepted one answer that first refused and then said that it could. Eight questions are also too few to decide with. Phase 2 therefore corrects the grader and adds more questions first.
 - **With the charter on, the gain was clearer.** The version with the reminder got 73 of 78 memory questions on the CPU, against 62 today (p = 0.003), and the grader accepted about as many refusals as with today's prompt.

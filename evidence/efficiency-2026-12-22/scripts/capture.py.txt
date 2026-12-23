@@ -1,3 +1,4 @@
+# usage: capture.py BENCH NAME... -> capture_candidate as shipped and in two faster versions, on repositories that snapshot.py has made
 """capture_candidate as shipped, against two changes: only new objects are written, and one git mktree writes all trees.
 
 Tree IDs must match. The synthetic repositories come from snapshot.py; "many folders" puts every seventh file in a folder of its own.

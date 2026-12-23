@@ -1,3 +1,4 @@
+# usage: golden_prompts.py OUT.json -> prompts of the golden questions
 """Golden-set prompts in four layouts, from the product's own renderer and rules."""
 import hashlib, json, os, sys
 from uuid import NAMESPACE_URL, uuid5

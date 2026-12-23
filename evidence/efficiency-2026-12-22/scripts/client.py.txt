@@ -1,3 +1,4 @@
+# usage: client.py BENCH [REQUESTS] [NAME] -> time, CPU, connections and queries for every endpoint, or for those whose name contains NAME (the server must be running)
 """Per-endpoint latency, server CPU, database connections and queries. Reads only its own server and database."""
 import http.client, itertools, json, os, re, statistics, sys, time
 from pathlib import Path

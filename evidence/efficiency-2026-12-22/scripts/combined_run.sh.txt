@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: model_run.sh BENCH CPUS THREADS GPU
+# usage: combined_run.sh BENCH CPUS THREADS GPU LAYOUTS -> speed and CPU time of the named prompt layouts, for example shipped_three,reminder_changing
 set -euo pipefail
 B=$1; CPUS=$2; THREADS=$3; GPU=$4; M=${PERF_MODELS:?set to the folder of the pinned model}
 if [ "$GPU" = 1 ]; then # the graphics card must be idle: another program's work would distort the timings, and this would slow that program

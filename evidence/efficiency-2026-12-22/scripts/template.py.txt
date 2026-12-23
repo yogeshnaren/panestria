@@ -1,3 +1,4 @@
+# usage: template.py -> a full migration against a copy of a migrated database (PERF_DSN)
 import os, statistics as st, subprocess, time, psycopg
 from psycopg import sql
 dsn = os.environ["PERF_DSN"]; base = dsn.rsplit("/", 1)[0]

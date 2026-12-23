@@ -1,3 +1,4 @@
+# usage: memories.py BENCH COUNT -> replaces the saved memories by COUNT synthetic ones (PERF_DSN)
 import json, os, sys, time, psycopg
 from pathlib import Path
 B = Path(sys.argv[1]); n = int(sys.argv[2]); task = json.loads((B/"work/state.json").read_text())["task"]; o, p = task["owner"], task["project"]

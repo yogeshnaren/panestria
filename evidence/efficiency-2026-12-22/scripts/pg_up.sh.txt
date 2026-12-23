@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# usage: pg_up.sh BENCH -> starts the throwaway database and writes BENCH/env (set_up.sh does this and more)
 # Disposable PostgreSQL for efficiency measurements. Same pinned image as the tests.
 set -euo pipefail
 B=$1

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# usage: model_run.sh BENCH CPUS THREADS GPU
+# usage: prompts_run.sh BENCH CPUS THREADS GPU -> prompt layouts with repeated and with changing memories (recorded with the charter on: CHARTER=1 for make_prompts.py)
 set -euo pipefail
 B=$1; CPUS=$2; THREADS=$3; GPU=$4; M=${PERF_MODELS:?set to the folder of the pinned model}
 IMAGE="python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"; DEV=()

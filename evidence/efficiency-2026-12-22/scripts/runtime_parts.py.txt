@@ -1,3 +1,4 @@
+# usage: runtime_parts.py -> parts of a model start (PERF_MODELS)
 import hashlib, os, statistics as st, subprocess, sys, time, resource, asyncio
 from pathlib import Path
 M = Path(os.environ["PERF_MODELS"])

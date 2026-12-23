@@ -1,3 +1,4 @@
+# usage: memory_questions.py OUT.json [PRIVATE_CASES.json] -> the 78 memory questions and their prompts
 """Memory questions about an invented project, in three prompt layouts. Every word group in `expect` has to appear in the answer."""
 import hashlib, json, os, random, sys
 from pathlib import Path

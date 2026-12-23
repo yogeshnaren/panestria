@@ -1,3 +1,4 @@
+# usage: make_prompts.py OUT.json -> the prompts of the speed runs
 """Real prompts from the product's own renderer, plus candidate layouts with the same facts."""
 import hashlib, json, os, sys
 from uuid import uuid5, NAMESPACE_URL

@@ -1,3 +1,4 @@
+# started by run_server.sh
 """Run the real owner app as its own process against the disposable database.
 
 Only the model is replaced (a socket plus a mock transport that answers at once),

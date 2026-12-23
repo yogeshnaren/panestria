@@ -1,3 +1,4 @@
+# usage: headroom.py -> the hardware check before each Ask, as shipped and read directly
 """What an Ask's hardware check costs: the pinned probe as shipped, and the same facts read directly from the kernel."""
 import os, resource, statistics as st, time
 from pathlib import Path
