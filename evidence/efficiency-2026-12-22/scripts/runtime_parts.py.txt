@@ -1,6 +1,6 @@
-import hashlib, statistics as st, subprocess, sys, time, resource, asyncio
+import hashlib, os, statistics as st, subprocess, sys, time, resource, asyncio
 from pathlib import Path
-M = Path("PERF_MODELS")
+M = Path(os.environ["PERF_MODELS"])
 def cpu(): r = resource.getrusage(resource.RUSAGE_SELF); return (r.ru_utime + r.ru_stime) * 1000
 def bench(label, fn, n):
     fn(); t, c = [], cpu()

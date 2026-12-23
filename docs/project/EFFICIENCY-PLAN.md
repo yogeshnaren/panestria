@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22. No phase has started.
+**Status:** proposed 2026-12-22, corrected 2026-12-23. No phase has started.
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -9,18 +9,16 @@ This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.
 | Phase | What you get | Items | Needs first |
 |---|---|---|---|
 | [0. Measure and protect](#phase-0-measure-and-protect) | A repeatable benchmark, a CI check against slowdowns, faster tests | E36, E37, E38 | nothing |
-| [1. Quick fixes](#phase-1-quick-fixes) | Snapshots about 38 times faster, fast replies, fast commands | E4, E9, E10, E17, E19, E21, E25, E26, E27, E30 | phase 0 |
+| [1. Quick fixes](#phase-1-quick-fixes) | Snapshots about 15 times faster, fast replies, fast commands | E4, E9, E10, E17, E19, E21, E25, E26, E27, E30 | phase 0 |
 | [2. Fast answers](#phase-2-fast-answers) | Answers in about 3 s on the CPU, under 1 s on a GPU | E1, E2, E3, E5, E6, E7 | phase 1, decisions A and B |
 | [3. Connections and live updates](#phase-3-connections-and-live-updates) | A dashboard that costs almost nothing while idle | E18, E20, E23, and E22 if needed | phase 1 |
-| [4. Fast Builds](#phase-4-fast-builds) | Sandbox commands at least three times faster | E11 to E16 | phase 1 |
+| [4. Fast Builds](#phase-4-fast-builds) | Sandbox commands that start about three times faster | E11 to E16 | phase 1 |
 | [5. Disk and long-term growth](#phase-5-disk-and-long-term-growth) | Disk use that stays flat | E24, E28, E29, E31 to E35 | phase 4, decision C |
 | [6. Compiled helper](#phase-6-compiled-helper-optional) | Possibly a compiled sandbox launcher | the launcher only | phase 4 |
 
 **Order.** Run phases 0 and 1 first. Phases 2, 3 and 4 can then run at the same time. Phases 2 and 3 both change `api/local_server.py`, so the second to finish has to merge `main` into its branch first.
 
 **Best value.** If you only do part of this, do phases 0, 1 and 2. Finish phase 2 before the 14-day owner trial, because it changes the answers that the trial is meant to judge.
-
-**Fit with other plans.** Phase 3 completes readiness item 1.10. Phase 4 completes the watchdog part of 2.13. Phase 2 needs the hostile-memory cases of 1.24. Phase 5 completes 2.12 and part of 3.7. No phase starts R4 to R7 work.
 
 ## How to start a phase
 
@@ -30,6 +28,8 @@ This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.
 
 Claude then keeps working until the goal is met. `/goal` alone shows the progress, and `/goal clear` stops it.
 
+**Sending a goal line gives permission.** It allows Claude to push branches, and to merge them under the conditions in the line. Without it, `docs/TASK_PR_WORKFLOW.md` applies, and nothing is merged automatically.
+
 After every turn, a second model reads the conversation and decides whether the goal is met. It cannot open files or run commands, so every goal asks for proof in the final report. To limit a run, add words such as "or stop after 50 turns". [How goals work](https://code.claude.com/docs/en/goal).
 
 ## Decisions for the owner
@@ -38,9 +38,28 @@ A goal uses the default when you have not decided.
 
 | | Question | Recommendation | Default |
 |---|---|---|---|
-| A | May Ask use the GPU? | Yes, as a setting that is off until you turn it on. It is the largest single gain, but Release 1 is only qualified on the CPU | Skip E3 |
-| B | How much CPU and memory may the model use? | Up to six threads and at most half the logical cores. Load the model when a session opens, and unload it after five idle minutes as today. A loaded model holds about 2 GB | As recommended |
-| C | How long should Panestria keep finished history? | Set periods for events, Asks and Builds, as readiness item 3.7 requires. Deleting history cannot be undone | Do not start E31 |
+| A | May Ask use the GPU? | Yes, as a setting that is off until you turn it on. Even with today's prompt it brings an answer from 17 s to 0.7 s. But Release 1 is only qualified on the CPU | Skip E3 |
+| B | How much CPU and memory may the model use? | Up to six threads and at most half the logical cores. Load the model when the server starts or an Ask page opens, and unload it after five idle minutes as today. A loaded model holds about 2 GB | As recommended |
+| C | How long should Panestria keep finished history? | Set periods for events, Asks and Builds, as readiness item 3.7 requires. History is archived first and then deleted. Deleting cannot be undone | Do not start E31 |
+
+A goal asks you about three more things when it reaches them: merging E13, merging E16, and any new dependency.
+
+## Fit with the other plans
+
+| Here | Other plan | How they fit |
+|---|---|---|
+| E1 | Readiness 1.24, hostile memories | Do 1.24 first, or together with the quality baseline of phase 2 |
+| E4 | Readiness 1.7, hardware probe as a module | E4 only changes the check before each Ask. The server's start and the scheduler keep the probe |
+| E5, E7 | Readiness 2.3, worker process | If 2.3 has started, do E7 after it |
+| E13 | Readiness 2.4, split of the sandbox runner | 2.4 first |
+| E14 | Readiness 2.13 | Completes its watchdog part |
+| E15 | Readiness 2.7, several Claude Code versions | Same code. Do them together, or E15 first |
+| E18 | Readiness 1.10 | Completes it |
+| E29, E33 | Readiness 2.12 | Complete it, except for the disk check when a Build is submitted |
+| E31 | Readiness 3.7 | A part of it, under the same rules |
+| E31, E32 | Order of migrations | They join at the end, after the ones that the readiness plan lists. One migration is in review at a time, and it also moves `SCHEMA_HEAD` in `src/panestria/api/local_server.py` |
+
+**Releases 4 to 7.** No phase starts that work. Release 4 compares engines, models and compression, and schedules them by cost. This plan keeps the engine, the model file and the single model slot, and changes only the prompt, the number of threads and, if you want it, the device. If you see the GPU as Release 4 work, leave decision A at "no".
 
 ## Results
 
@@ -48,24 +67,27 @@ Each phase fills in the last column with values measured on the same machine as 
 
 | Measure | Now | Target | Phase | Result |
 |---|---|---|---|---|
-| Whole answer, CPU only, new question with three memories | 16.2 s | 3.5 s or less | 2 | |
-| CPU time for that answer | 32.4 core-seconds | 18 or less | 2 | |
-| Correct answers to the review's 78 memory questions, CPU only | 62 | 70 or more | 2 | |
-| The same answer on a GPU | not available | 1 s or less | 2, if A is yes | |
-| First answer after a long break, CPU only | 19.1 s | 5.5 s or less | 2 | |
-| Work the server adds to each Ask | 245 ms | 60 ms, then 20 ms or less | 1, then 3 | |
-| Reply on a reused connection | 45 ms | 3 ms or less | 1 | |
+| Answer of 60 tokens, CPU only, new question with three memories | 17.0 s | 3.5 s or less | 2 | |
+| CPU time for that answer | 34 core-seconds | 18 or less | 2 | |
+| Correct answers to the review's 78 memory questions, CPU only | 67 | 67 or more | 2 | |
+| Golden set, CPU only: all 104 answers, and the 16 refusals among them | 93 and 14 | the same or more, for both | 2 | |
+| Answer of 60 tokens on a GPU | not available | 1 s or less | 2, if A is yes | |
+| First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | |
+| First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | |
+| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | |
+| Second reply on one connection | 45 ms | 3 ms or less | 1 | |
 | Activity view with one year of history | 147 ms | 10 ms or less | 1 and 3 | |
 | New database connections for one idle event stream | 15.4 per second | 0 | 3 | |
 | CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | |
-| Snapshot of 1,900 files | 6.4 s | 0.4 s or less | 1 | |
-| Capture of 1,900 files with three changes | 5.4 s | 0.4 s or less | 1 | |
-| One trivial check in a sandbox | 1.41 s | 0.5 s, then 0.35 s or less | 4 | |
-| `panestria version` | 915 ms | 120 ms or less | 1 | |
-| `panestria ask --help` | 966 ms | 250 ms or less | 1 | |
-| Memory of the idle server and its helper | 118 MB | 75 MB or less | 1 | |
+| Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | |
+| Capture of 1,900 files with three changes, few and many folders | 3.2 to 3.9 s | 0.4 s or less | 1 | |
+| One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | |
+| The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | |
+| `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | |
+| `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | |
+| Memory of the idle server and its helper | about 100 MB | at least 25 MB less than before, measured in one session | 1 | |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
-| Repository copies left after a finished Build | 3 to 8 | 0 | 5 | |
+| Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
 | Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | |
 
@@ -76,21 +98,22 @@ Each phase fills in the last column with values measured on the same machine as 
 3. **Change speed, not behaviour.** Every safety check, limit, refusal and audit record stays. If an item has to change one, that is a decision for the owner.
 4. **Prove that results are identical** where the review says so. Run the old and the new code on the same input in a test.
 5. **Merge only after an independent review** of the exact commit and green CI. The reviewer must not be the author.
-6. **Migrations** join the existing migration order, one at a time. Only phase 5 contains any.
-7. **Do not touch** the owner's database, services, model cache or existing containers. Use disposable ones, and remove them afterwards.
-8. **Finish the phase** with a documentation pull request that fills in the results table.
+6. **Migrations** join the existing order, one at a time. Only phase 5 contains any.
+7. **No new dependency** without the owner's approval.
+8. **Do not touch** the owner's database, services, model cache or existing containers. Use disposable ones, and remove them afterwards.
+9. **Finish the phase** with a documentation pull request that fills in the results table.
 
 ## Phase 0: Measure and protect
 
 Without this, later gains cannot be proven and can quietly disappear.
 
-1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture, one sandbox check, command start-up and idle memory. It writes one JSON file and prints a table. Start from the scripts in `evidence/efficiency-2026-12-22/scripts/`.
-2. **Model benchmark.** `make perf-ask` measures real answers with the locally cached model and records CPU time. It never downloads anything, and it stays out of CI.
+1. **Benchmark command.** Add `tools/perf/` and `make perf`. It covers server replies, idle streams, the work added to an Ask, the activity view with one year of history, snapshot and capture (with few and many folders), one sandbox check, command start-up, idle memory and the database's health check. It writes one JSON file and prints a table. Start from the scripts in `evidence/efficiency-2026-12-22/scripts/`.
+2. **Model benchmark.** `make perf-ask` measures real answers with the locally cached model, after a break and without one, and records CPU time. It uses the default settings. It never downloads anything, and it stays out of CI.
 3. **CI check on counts, not times.** Shared CI machines are too noisy for timings. Check counts that do not vary: database connections and queries per request, git processes per snapshot, `docker` processes per sandbox command, modules loaded per command, dashboard file size. Limits live in one reviewed JSON file and may only go down without a written reason.
 4. **Faster tests (E36).** Create one migrated template database per test session and copy it. Tests that check migrations keep running them.
 5. **Trials (E37, E38).** Try parallel tests in one lane and one shared database container. Keep them only if ten runs in a row pass.
 
-**Done when:** `make perf` reproduces the "now" column within 30%; a test shows that one extra database connection fails the CI check; and the lane times before and after E36 are recorded.
+**Done when:** `make perf` and `make perf-ask` reproduce the "now" values of the results table within 30%, except for the rows about Build copies, dashboard size and tests, which are counted; a test shows that one extra database connection fails the CI check; and the lane times before and after E36 are recorded.
 
 **Limits:**
 
@@ -99,7 +122,7 @@ Without this, later gains cannot be proven and can quietly disappear.
 - Stop and ask if a part needs a new dependency, a model or image download, or a change to a required CI job.
 
 ```text
-/goal Complete phase 0 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 0 holds or, with measurements, why one cannot be met, and also lists what merged, the numbers before and after, and anything left open. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 0 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 0 holds, and also lists what merged, the numbers before and after, and anything left open. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 1: Quick fixes
@@ -108,14 +131,14 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 
 | Order | Item | What to prove |
 |---|---|---|
-| 1 | E9, one git process per snapshot | Same files, hashes and tree as the old code, including refused paths, size limits and unusual file names |
-| 2 | E10, store only changed files | Same tree as the old code, and every new object exists in the repository |
+| 1 | E9, one git process per snapshot | Same files, hashes and tree as the old code, including refused paths, size limits and unusual file names. Files are read only after those checks, and a missing or wrong-sized object is refused |
+| 2 | E10, store only changed files, all folders in one step | Same tree as the old code, also with hundreds of folders, and every new object exists in the repository |
 | 3 | E17, immediate replies in all three servers | The second reply on one connection arrives in under 3 ms |
-| 4 | E4, reuse a recent hardware check | A result older than 10 seconds, or one that said "wait", is never reused |
+| 4 | E4, read the hardware state directly | It runs before every Ask, and gives the same decision as the pinned probe for low memory, a full disk, battery power, unknown power and few cores |
 | 5 | E19, activity view, with JIT off | Same rows as the old query on seeded data, including ties and empty projects |
 | 6 | E26, then E25, faster commands | The command list, help and exit codes do not change |
-| 7 | E30, calmer database health check | `docker compose up --wait` is still fast |
-| 8 | E21, readiness helper on demand | `/readyz` gives the same answers and still stops a stuck check. PR #277 has to merge first, because it changes the same file |
+| 7 | E30, calmer database health check | `docker compose up --wait` is as fast as before. The README names Docker Engine 25 as the minimum, or the old setting stays for older versions |
+| 8 | E21, readiness helper on demand | `/readyz` gives the same answers and still stops a stuck check |
 | 9 | E27, compile during installation | The first command after an installation takes about as long as the second |
 
 **Done when:** all phase 1 targets are met, and the CI limits from phase 0 are lowered to the new values.
@@ -124,105 +147,106 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 
 - Phase 0 has to be merged first.
 - Each item is its own pull request, in the order of the table, with `make perf` before and after.
-- Skip E21 while PR #277 is open, and say so in the report.
 - Stop and ask if an item needs a migration, changes a public API or command, or weakens a safety check.
 
 ```text
-/goal Complete phase 1 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 1 holds or, with measurements, why one cannot be met, and also lists what merged, a before and after table, and anything skipped. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 1 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 1 holds, and also lists what merged, a before and after table, and anything skipped. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 2: Fast answers
 
 This is the largest visible gain. It changes what the model reads, so quality comes first.
 
-1. **Quality baseline.** In the review, the new prompt answered more memory questions correctly than today's. Make that test permanent: add the 78 questions from `evidence/efficiency-2026-12-22/scripts/memory_questions.py.txt` to the test fixtures, because only 6 of the 52 golden questions use a memory. Record today's answers to both sets. Hostile memories are part of readiness item 1.24; do that item first, or together with this step. Until it lands, keep its questions and results out of the repository.
-2. **E1, new prompt layout** as version 3 for normal Asks. Start from the version with a reminder after the question, which did best on the CPU. Compare a few wordings: choose with half of the memory questions and confirm with the other half. Version 2 stays readable for stored Asks and remains the version for encrypted-profile Asks. Citations map from short numbers to stored sources in code, and a number that does not exist is refused.
-3. **E2, threads** chosen by the server at start-up under decision B. A request still cannot set them.
-4. **E6, then E7,** so that Ask, planning and research share one running model and an unchanged model file is not read again.
-5. **E5, load early** when a session opens.
-6. **E3, GPU,** only if decision A is yes. A driver failure returns an error and never falls back silently.
+1. **Quality baseline.** Make the review's test permanent: add the 78 questions from `evidence/efficiency-2026-12-22/scripts/memory_questions.py.txt` to the test fixtures, because only 6 of the 52 golden questions use a memory. Record today's answers to both sets with the default settings. Hostile memories are part of readiness item 1.24; do that item first, or together with this step. Until it lands, keep its questions and results out of the repository.
+2. **E1, new prompt layout** as version 3 for normal Asks. Start from the review's two versions and compare a few more wordings. Choose with half of the questions and confirm with the other half. The review's versions find at least as many facts as today's prompt, but they refuse impossible requests less often, so that is the first thing to solve. Versions 1 and 2 stay readable for stored Asks and remain in use for encrypted-profile Asks. The charter stays an owner setting that is off by default, and version 3 works with and without it. The pull request handles every point under "What else has to change" in the review.
+3. **E2, threads** chosen by the server at start-up under decision B. A request still cannot set them. New values join the old ones in the model manifest, stored Asks stay readable, and each new record states the real thread count and CPU limit. The Build scheduler keeps the same number of cores free for Ask.
+4. **E7, one shared model,** so that planning and research also work while the app is open. Write a one-page design first: the private way in, the queue, the JSON mode, and what happens when the app stops. **Then E6,** only for the files that are still read again.
+5. **E5, load early** when the server starts and when an Ask page opens. It passes the same hardware check, takes the single model slot, and gives way to a waiting question.
+6. **E3, GPU,** only if decision A is yes. The hardware check reads the free video memory. A driver failure returns an error and never falls back silently.
 
-**Done when:** the phase 2 targets are met; the new layout grades at least as well as the old one on the same machine and model; and no injected instruction is followed that the old layout resisted.
+**Done when:** the phase 2 targets are met; on the same machine and model, the new layout is at least as good as the old one for memory questions, for the golden set and for the refusals alone; and it follows no injected instruction that the old layout resisted.
 
-**If quality drops:** stop, and report the trade-off with example answers. Do not fall back to today's order with short identifiers: in the review, it gave replaced facts more often than the other versions.
+**If no wording is good enough:** keep today's prompt, and report the trade-off with example answers. E2 alone still brings an answer from 17 to 7.9 s, but uses 47 core-seconds instead of 34. Do not fall back to today's order with short identifiers: in the review, it gave replaced facts more often than the other versions.
 
 **Limits:**
 
 - Phase 1 has to be merged first.
 - Each step is its own pull request, in the order above. Record the quality baseline before changing the prompt.
 - Use only the model that is already on the machine.
-- The review of E1 covers prompt injection as well as correctness.
-- Stop and ask if the new prompt grades worse than the old one, or if a step needs a migration or a download.
+- The review of E1 covers prompt injection as well as correctness. The review of E6 and E7 covers what could now be trusted wrongly.
+- Stop and ask if the new prompt grades worse than the old one, or if a step needs a migration, a download or the charter switched on.
 
 ```text
-/goal Complete phase 2 of docs/project/EFFICIENCY-PLAN.md. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 2 holds or, with measurements, why one cannot be met, and also lists speed, CPU time and answer quality before and after, and three example answers side by side. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 2 of docs/project/EFFICIENCY-PLAN.md. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 2 holds, and also lists speed, CPU time and answer quality before and after, and three example answers side by side. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 3: Connections and live updates
 
-1. **E18, connection pool** for the server, with one pool per database role. Return connections with a rollback and `RESET ALL`. Closing the server closes the pool.
-2. **E20, one session check per request,** inside the same transaction and never on the server's main loop. Open streams must still end as quickly as today when a session is revoked or expires.
-3. **E23, fewer polls.** The dashboard refreshes when an event arrives, polls slowly as a fallback, and pauses while its tab is hidden.
+1. **E18, connection pool** for the server, with one pool per database role. Reset every returned connection with the full list in the review. Closing the server closes the pool.
+2. **E20, session checks off the main loop,** on one connection per request. The check before the read, the check after it, the row lock and the read-only snapshot all stay. Open streams must still end as quickly as today when a session is revoked or expires.
+3. **E23, fewer polls.** The dashboard refreshes when an event arrives, polls slowly as a fallback, and pauses while its tab is hidden. This includes the two-second poll during a plan run.
 4. **E22, one shared event reader,** only if five open streams still cost more than 10% of a core after step 1.
 
-**Done when:** the phase 3 targets are met; a warm request opens no new database connection; and tests show that revoked sessions, database restarts and a full pool behave safely.
+**Done when:** the phase 3 targets are met; a warm request opens no new database connection; and tests show that revoked sessions, database restarts and a full pool behave safely, and that a returned connection keeps no role, setting, lock, temporary table or listener.
 
 **Limits:**
 
 - Phase 1 has to be merged first.
 - E18, E20 and E23 are separate pull requests, in that order. E22 needs the measurement that justifies it.
 - The reviews of E18 and E20 cover session revocation and data leaking from one request into another.
-- Stop and ask if revoking a session would take longer than today, or if a change needs a migration or a new service.
+- Stop and ask before adding `psycopg_pool` or another dependency, if revoking a session would take longer than today, or if a change needs a migration or a new service.
 
 ```text
-/goal Complete phase 3 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 3 holds or, with measurements, why one cannot be met, and also lists what merged, a before and after table, and how session revocation and database restarts were tested. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 3 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 3 holds, and also lists what merged, a before and after table, and how session revocation and database restarts were tested. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 4: Fast Builds
 
 The sandbox protects the owner's machine, so this phase moves more carefully than the others.
 
-1. **E14, one connection per watchdog.** A short database pause must not stop a healthy tool run, and a real loss of permission must still stop it in time.
+1. **E14, one connection per watchdog.** Every check ends its transaction, so that it sees the newest state. A short database pause must not stop a healthy tool run, and a real loss of permission must still stop it in time.
 2. **E11, ready-compiled Python** from the pinned image, checked by hash and mounted read-only.
-3. **E12, one CPU** as the default for sandbox commands.
+3. **E12, one CPU** as the default for worker commands and registered checks.
 4. **E15, remember the pinned program's hash** until its size, times, inode or device change.
-5. **E16, no repeated snapshot checks** where no untrusted code ran in between. The pull request lists every check that stays and every check that goes.
-6. **E13, Docker without helper programs,** last and on its own. Keep the old path behind a setting until a full release has used the new one.
+5. **E16, no repeated snapshot checks** where no untrusted code ran in between. The pull request lists every check that stays and every check that goes. It waits for the owner before merging.
+6. **E13, Docker without helper programs,** last, on its own, and after readiness 2.4. Keep the old path behind a setting until a full release has used the new one. It waits for the owner before merging.
 
-**Done when:** the phase 4 targets are met; the boundary lane passes unchanged; and a one-second database pause during a tool run does not end the run.
+**Done when:** the phase 4 targets are met; every sandbox test in every CI lane passes, unchanged on the old Docker path and with equivalent failure tests on the new one; and a one-second database pause during a tool run does not end the run.
 
 **Limits:**
 
 - Phase 1 has to be merged first.
-- Each item is its own pull request, in the order above.
-- Existing sandbox boundary tests are not edited. New ones may be added.
+- Each item is its own pull request, in the order above. If readiness 2.4 is not merged, E13 waits, and the phase can end without it.
+- Existing sandbox tests are not weakened. The pull request for E13 lists each test that imitates a Docker failure, and its counterpart for the new path.
 - No live Claude Code Build, because it would spend the owner's subscription.
 - Every review includes a security review of the sandbox changes.
-- Stop and ask before merging E13, and whenever a change would relax a sandbox limit other than the CPU share.
+- Stop and ask before merging E13 or E16, and whenever a change would relax a sandbox limit other than the CPU share.
 
 ```text
-/goal Complete phase 4 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13: ask me before merging it. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 4 holds or, with measurements, why one cannot be met, and also lists what merged, a before and after table, the checks that E16 removed, and any remaining risk in E13. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 4 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13 and E16: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 4 holds, and also lists what merged, a before and after table, the checks that E16 would remove, the failure tests that E13 carries over, and any remaining risk in E13. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 5: Disk and long-term growth
 
-1. **E29 and E33, clean up Builds.** Share one read-only base copy per commit, delete workspaces when a Build ends, and tidy the Build repository. Evidence stays.
-2. **E32, two indexes** for the activity view (migration).
-3. **E31, scheduled removal of old history,** only after decision C. It starts with a dry run that lists what would go, and it adds the indexes that deletion needs (migration).
-4. **E24, compressed and cached dashboard files.** Pages with personal data must still never be cached.
-5. **E28, E34 and E35:** the optional package, the CPU-only installation guide, and no new raw test reports in git.
+1. **E33, protect, then tidy.** Give every candidate commit that is still needed a reference in the Build repository. Only then tidy it, and never with immediate pruning.
+2. **E29, clean up Builds.** Share one read-only base copy per commit, and delete workspaces when a Build ends. Evidence stays.
+3. **E32, two indexes** for the activity view (migration).
+4. **E31, scheduled removal of old history,** only after decision C. It starts with a dry run that lists what would go. It archives first, deletes through one narrow database function as readiness 3.7 describes, and never disables a trigger. It adds the indexes that deletion needs (migration).
+5. **E24, compressed and cached dashboard files,** with the content hash in their names. All other replies keep "do not store".
+6. **E28, E34 and E35:** the optional package, the CPU-only installation guide (not for GPU users), and no new raw test reports in git.
 
-**Done when:** disk use is flat over 50 Builds; the phase 5 targets are met; and, if decision C has been made, six simulated months stay within its limits.
+**Done when:** disk use is flat over 50 simulated Builds, including some with two workers; the phase 5 targets are met; every candidate commit that an open review or decision needs still exists afterwards; and, if decision C has been made, six simulated months stay within its limits.
 
 **Limits:**
 
 - Phase 4 has to be merged first.
 - Each item is its own pull request, in the order above.
+- The 50 Builds use a stand-in for Claude Code. No live Build, because it would spend the owner's subscription.
 - Nothing is deleted from the owner's real database, Build folder or existing evidence. Every deletion is tested on disposable data only.
 - Stop and ask if a clean-up could remove evidence or an unfinished Build.
 
 ```text
-/goal Complete phase 5 of docs/project/EFFICIENCY-PLAN.md. My decision C (how long to keep finished history): not decided yet, so skip E31. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 5 holds or, with measurements, why one cannot be met, and also lists what merged, a before and after table, exactly what gets deleted and when, and anything that waits for decision C. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 5 of docs/project/EFFICIENCY-PLAN.md. My decision C (how long to keep finished history): not decided yet, so skip E31. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 5 holds, and also lists what merged, a before and after table, exactly what gets deleted and when, and anything that waits for decision C. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Phase 6: Compiled helper (optional)
@@ -240,7 +264,7 @@ After phase 4, run `make perf` and look at the sandbox launcher alone. In the re
 - No compiler and no compiled file is added without the owner's approval.
 
 ```text
-/goal Complete phase 6 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 6 holds or, with measurements, why one cannot be met, and also lists the measurement and the outcome. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phase 6 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 6 holds, and also lists the measurement and the outcome. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
 ## Run everything as one goal
@@ -248,5 +272,5 @@ After phase 4, run `make perf` and look at the sandbox launcher alone. In the re
 This runs phases 0 to 5 in order with the default decisions. Change the decisions first if you want the GPU or automatic removal of history.
 
 ```text
-/goal Complete phases 0 to 5 of docs/project/EFFICIENCY-PLAN.md, in order. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended; C (how long to keep finished history): not decided yet, so skip E31. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and each phase's limits. Do not start a phase before the previous one meets its "Done when" conditions. After each phase, update the results table and give me a five-line summary. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13: ask me before merging it. If one item waits for me, continue with items that do not depend on it. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phases 0 to 5 holds or, with measurements, why one cannot be met, and also lists the complete before and after table, what merged, and what was skipped. The goal also ends when everything left waits for a decision from me and you have asked me for it.
+/goal Complete phases 0 to 5 of docs/project/EFFICIENCY-PLAN.md, in order. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended; C (how long to keep finished history): not decided yet, so skip E31. Do not start a phase before the previous one meets its "Done when" conditions. After each phase, update the results table and give me a five-line summary. If one item waits for me, continue with items that do not depend on it. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and each phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13 and E16: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phases 0 to 5 holds, and also lists the complete before and after table, what merged, and what was skipped. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```

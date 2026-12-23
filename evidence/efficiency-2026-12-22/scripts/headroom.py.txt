@@ -1,0 +1,19 @@
+"""What an Ask's hardware check costs: the pinned probe as shipped, and the same facts read directly from the kernel."""
+import os, resource, statistics as st, time
+from pathlib import Path
+from panestria.resources.admission import admit, on_volumes
+from panestria.resources.hardware import HardwareProbe
+from panestria.resources.hardware import *  # noqa: F403
+import panestria.api.local_server as server
+probe = HardwareProbe(server.skills_archive()); volumes = (Path("/tmp"), Path.home())
+def cpu(): a, b = resource.getrusage(resource.RUSAGE_SELF), resource.getrusage(resource.RUSAGE_CHILDREN); return sum(x.ru_utime + x.ru_stime for x in (a, b)) * 1000
+def shipped(): return admit(on_volumes(probe.collect_cpu(), volumes), gpu=False)
+def direct():
+    memory = next(int(l.split()[1]) for l in open("/proc/meminfo") if l.startswith("MemAvailable:")) / 2**20
+    disk = min((s := os.statvfs(v)).f_bavail * s.f_frsize for v in volumes) / 2**30
+    supplies = [(p / "type").read_text().strip() == "Mains" and (p / "online").read_text().strip() for p in Path("/sys/class/power_supply").iterdir()]
+    return memory, disk, [s for s in supplies if s], os.cpu_count()
+for name, fn, n in (("pinned probe in its own Python process", shipped, 20), ("read directly", direct, 2000)):
+    fn(); t, c = [], cpu()
+    for _ in range(n): a = time.perf_counter(); r = fn(); t.append((time.perf_counter() - a) * 1000)
+    print(f"{name:42} p50 {st.median(t):8.3f} ms   CPU {(cpu() - c) / n:7.3f} ms   {r}")

@@ -23,7 +23,7 @@ P = json.load(open("/prompts.json"))
 def cpu(): return int(open("/sys/fs/cgroup/cpu.stat").read().split()[1]) / 1e6
 def gen(p, n, th): return call("/api/generate", {"model": MODEL, "prompt": p, "stream": True, "keep_alive": "5m", "options": {"num_ctx": 2048, "num_predict": n, "temperature": 0, "seed": 7, "num_thread": th, "num_gpu": -1 if gpu else 0}})
 th = threads[0]
-for name in ("shipped_changing", "candidate_changing"):
+for name in sys.argv[3].split(","):
     call("/api/generate", {"model": MODEL, "keep_alive": 0, "stream": False}); time.sleep(1.0)
     ps = P[name]; gen(ps[0], 8, th); rows = []
     for rnd in range(2):

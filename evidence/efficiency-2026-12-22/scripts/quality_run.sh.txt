@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# usage: quality_run.sh BENCH CPUS THREADS GPU; reads BENCH/quality.json
+# usage: model_run.sh BENCH CPUS THREADS GPU
 set -euo pipefail
-B=$1; CPUS=$2; THREADS=$3; GPU=$4; M=${PERF_MODELS:?folder with the local model}
+B=$1; CPUS=$2; THREADS=$3; GPU=$4; M=${PERF_MODELS:?set to the folder of the pinned model}
+if [ "$GPU" = 1 ]; then # the graphics card must be idle: another program's work would distort the timings, and this would slow that program
+  quiet=0; until [ $quiet -ge 5 ]; do u=$(nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits); if [ "$u" -lt 10 ]; then quiet=$((quiet+1)); else quiet=0; fi; sleep 2; done; fi
 IMAGE="python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"; DEV=()
 if [ "$GPU" = 1 ]; then for d in /dev/nvidia0 /dev/nvidiactl /dev/nvidia-uvm /dev/nvidia-uvm-tools; do DEV+=(--device $d); done; for l in libcuda.so.1 libnvidia-ml.so.1; do DEV+=(--mount "type=bind,src=$(readlink -f /usr/lib/x86_64-linux-gnu/$l),dst=/driver/$l,readonly"); done; fi
 docker run --rm --name "panestria-perf-model-$$" --label panestria.purpose=efficiency-measurement --pull never --network none --user "$(id -u):$(id -g)" --read-only --cap-drop ALL \

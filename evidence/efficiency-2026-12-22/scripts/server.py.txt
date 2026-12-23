@@ -79,6 +79,19 @@ if os.environ.get("PERF_PROBE") == "1":
         if value is None or _t.monotonic() - at > 10: value = _real(self); _kept["v"] = (_t.monotonic(), value)
         return value
     _H.collect_cpu = _cached
+if os.environ.get("PERF_DIRECT") == "1":
+    # Benchmark-only: the facts Ask's admission needs, read from the kernel for every Ask instead of by a Python program.
+    import platform
+    from datetime import UTC, datetime
+    from panestria.contracts.hardware import HardwareManifest
+    from panestria.resources import hardware as _hw
+    _GIB = 2**30
+    def _direct(self):
+        info = {l.split(":")[0]: int(l.split()[1]) * 1024 for l in open("/proc/meminfo")}; disk = os.statvfs("/tmp")
+        mains = [(p / "online").read_text().strip() == "1" for p in Path("/sys/class/power_supply").iterdir() if (p / "type").read_text().strip() == "Mains"]
+        return HardwareManifest(observed_at=datetime.now(UTC), simulated=False, preset=None, os="linux", arch=platform.machine(), kernel=platform.release(), cpu="direct", logical_cores=os.cpu_count(), ram_total_gib=info["MemTotal"] / _GIB,
+            ram_available_gib=info["MemAvailable"] / _GIB, disk_free_gib=disk.f_bavail * disk.f_frsize / _GIB, accelerators=(), on_ac_power=any(mains) if mains else None, gpu_status="NOT_PROBED_CPU_ONLY", probe_sha256=_hw.PROBE_SHA256, catalog_version=self.catalog_version)
+    _hw.HardwareProbe.collect_cpu = _direct
 if os.environ.get("PERF_SQL") == "1":
     # Benchmark-only: the page-first activity query (same rows), and JIT off for these short queries.
     from panestria.kernel import activity as _act
