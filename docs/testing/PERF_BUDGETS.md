@@ -71,7 +71,11 @@ The reviewer has to do that.
 - Part of the database work: `executemany`, and several statements in one string, count as one query. Savepoints
   and the later reads of a server-side cursor do not count, and neither does a process that connects by itself.
 - Programs started with `os.posix_spawn` or `os.system`, or inside `sh -c`. Only `subprocess` is watched.
+- Work after the reply, and SQL that is sent directly through `pgconn`.
 
 If a sandbox command uses Docker's engine API instead of the `docker` program (E13 in the efficiency plan), the
 limit on `docker` processes falls without less work being done. That change has to replace it with a limit on
 requests to the engine.
+
+A connection pool (E18) hides extra work in the same way: a warm pool opens no connection, however many a request
+takes from it. That change has to add a limit on connections taken from the pool.

@@ -292,7 +292,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 Also merged since 2026-11-27, outside the numbered items:
 
 - #279 (Vite) and #280 (pypdf) fix two published advisories. The one in Vite had failed the nightly run since 2026-12-17 (issue #278).
-- #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md).
+- #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md). Its phase 0 is finished: tests that copy one migrated database (#283, #288), a [CI check on counts](../testing/PERF_BUDGETS.md) (#285) and a [benchmark](../testing/BENCHMARK.md) (#286, #287).
 - #275 retries the pinned image pulls in CI. #271 keeps the caller's own `PANESTRIA_*` settings out of some tests.
 - #272 documents the options of `panestria ask` for the owner app. #274 records Infinitary as Firstmate's successor.
 

@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "commit": "dbed6f229e40a5a0ab2abca38939129fe04c69c4",
+  "changed_files": false,
+  "started_at": "2026-12-23T20:36:56+00:00",
+  "quick": false,
+  "machine": {
+    "processor": "Intel(R) Core(TM) i7-14650HX",
+    "threads": 24,
+    "memory_gib": 29.1,
+    "kernel": "6.8.0-149-generic",
+    "python": "3.12.4",
+    "docker": "29.1.3"
+  },
+  "load_before": [
+    2.51,
+    3.58,
+    4.53
+  ],
+  "load_after": [
+    5.8,
+    5.28,
+    5.03
+  ],
+  "results": [
+    {
+      "name": "version",
+      "title": "panestria version",
+      "unit": "ms",
+      "value": 1098.148,
+      "lowest": 1047.735,
+      "highest": 1148.973,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "ask_help",
+      "title": "panestria ask --help",
+      "unit": "ms",
+      "value": 1149.594,
+      "lowest": 1088.962,
+      "highest": 1236.965,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "server_code",
+      "title": "Loading the server's code",
+      "unit": "ms",
+      "value": 887.81,
+      "lowest": 871.123,
+      "highest": 956.347,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "server_ready",
+      "title": "Start of the server until its first reply",
+      "unit": "ms",
+      "value": 1027.791,
+      "lowest": 957.469,
+      "highest": 1067.297,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "idle_memory",
+      "title": "Memory of the idle server and its helper",
+      "unit": "MB",
+      "value": 113.91,
+      "lowest": 113.828,
+      "highest": 113.934,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "second_reply",
+      "title": "Second reply on one connection",
+      "unit": "ms",
+      "value": 42.887,
+      "lowest": 41.872,
+      "highest": 43.102,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 1.833
+      }
+    },
+    {
+      "name": "activity",
+      "title": "Activity view with one year of history",
+      "unit": "ms",
+      "value": 136.076,
+      "lowest": 91.343,
+      "highest": 148.612,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 16.0
+      }
+    },
+    {
+      "name": "review_list",
+      "title": "List of open reviews",
+      "unit": "ms",
+      "value": 74.967,
+      "lowest": 69.961,
+      "highest": 84.198,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 15.333
+      }
+    },
+    {
+      "name": "build_events",
+      "title": "Events of one Build",
+      "unit": "ms",
+      "value": 82.882,
+      "lowest": 47.674,
+      "highest": 92.245,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 19.833
+      }
+    },
+    {
+      "name": "capabilities",
+      "title": "What the dashboard may show",
+      "unit": "ms",
+      "value": 53.078,
+      "lowest": 13.234,
+      "highest": 55.059,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 6.0
+      }
+    },
+    {
+      "name": "local_status",
+      "title": "Status for the command line",
+      "unit": "ms",
+      "value": 52.949,
+      "lowest": 50.841,
+      "highest": 56.908,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 6.333
+      }
+    },
+    {
+      "name": "ask_work",
+      "title": "Work the server adds to each Ask",
+      "unit": "ms",
+      "value": 275.505,
+      "lowest": 245.695,
+      "highest": 303.801,
+      "samples": 20,
+      "detail": {
+        "server_CPU_ms": 118.0
+      }
+    },
+    {
+      "name": "stream_cpu",
+      "title": "CPU for one idle event stream",
+      "unit": "% of a core",
+      "value": 20.884,
+      "lowest": 20.884,
+      "highest": 20.884,
+      "samples": 1,
+      "detail": {
+        "server": 7.867,
+        "database": 13.017
+      }
+    },
+    {
+      "name": "stream_connections",
+      "title": "New database connections for it",
+      "unit": "per second",
+      "value": 15.867,
+      "lowest": 15.867,
+      "highest": 15.867,
+      "samples": 1,
+      "detail": {}
+    },
+    {
+      "name": "snapshot_few",
+      "title": "Snapshot of 1900 files, few folders",
+      "unit": "ms",
+      "value": 3891.788,
+      "lowest": 3609.777,
+      "highest": 3909.687,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "capture_few",
+      "title": "Capture of 1900 files with three changes, few folders",
+      "unit": "ms",
+      "value": 3332.21,
+      "lowest": 3261.899,
+      "highest": 3368.582,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "snapshot_many",
+      "title": "Snapshot of 1900 files, many folders",
+      "unit": "ms",
+      "value": 3788.08,
+      "lowest": 3532.813,
+      "highest": 3940.643,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "capture_many",
+      "title": "Capture of 1900 files with three changes, many folders",
+      "unit": "ms",
+      "value": 3977.746,
+      "lowest": 3930.038,
+      "highest": 4158.988,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_worker",
+      "title": "One trivial check in a worker's sandbox",
+      "unit": "ms",
+      "value": 1343.102,
+      "lowest": 1254.157,
+      "highest": 1458.939,
+      "samples": 10,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_final",
+      "title": "The same check with the limits of the final check",
+      "unit": "ms",
+      "value": 834.089,
+      "lowest": 803.151,
+      "highest": 889.965,
+      "samples": 10,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_launcher",
+      "title": "The sandbox launcher alone, with a worker's limits",
+      "unit": "ms",
+      "value": 98.064,
+      "lowest": 91.09,
+      "highest": 185.64,
+      "samples": 20,
+      "detail": {}
+    },
+    {
+      "name": "health_check",
+      "title": "The database's health check",
+      "unit": "% of a core",
+      "value": 3.812,
+      "lowest": 3.812,
+      "highest": 3.812,
+      "samples": 1,
+      "detail": {
+        "idle_without_it": 0.159
+      }
+    }
+  ]
+}

@@ -104,6 +104,7 @@ atexit.register(lambda: print("\\n" + json.dumps(sorted({n.partition(".")[0] for
 # The same start as the installed `panestria` program.
 COMMAND = REPORT + "sys.argv[0] = 'panestria'\nfrom panestria.cli.main import app\napp()"
 # Every server also prepares its readiness check at its start, which loads Alembic and the migrations.
+# E26 in the efficiency plan ends that. It then removes the line with `assert`.
 SERVER = (
     REPORT
     + """

@@ -1,0 +1,21 @@
+Measurements of phase 0 that the results name and that no other file here holds.
+
+# A quiet laptop without the busy processes
+quiet-laptop-1.json and quiet-laptop-2.json: `make perf` at f8da3a3, before it kept some threads busy.
+Snapshot 6.4 s in both runs, idle event stream 32% and 34% of a core, health check 4.7% in both.
+The cores ran at 0.8 to 0.9 GHz between short pieces of work (/proc/cpuinfo), with the power profile "balanced".
+During the first minute of the second run, tests ran beside it. That touches only the start-up times of commands.
+
+# One shared test database (E38), the files that use this kind of server, one computer
+Ten runs in a row at 3cfaf32: 54 passed and 10 expected failures each, 182 to 212 s.
+Twice at 1839f77 (173 s each), once at f0af118 (172 s). The reviewer ran them at f0af118 in another order (213 s).
+The same 53 tests, one run each: 313 s before, 202 s after.
+
+# Short identifiers in today's prompt order (efficiency review, "One more version was tried")
+A second check by a separate reviewer on the CPU, with the review's 12 questions about replaced facts.
+Answers that give only the old value:
+prompt                          default settings   charter on
+today                           0                  0
+today, short identifiers        2                  1
+new                             0                  1
+new, with the reminder          0                  0

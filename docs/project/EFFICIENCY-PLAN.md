@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22, corrected 2026-12-23. No phase has started.
+**Status:** proposed 2026-12-22, corrected 2026-12-23. Phase 0 was finished on 2026-12-23, see [its results](#results-of-phase-0). No other phase has started.
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -93,12 +93,12 @@ Each phase fills in the last column with values measured on the same machine as 
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
-| Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | |
+| Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0 per test (#283, #288). A whole run still has a few: for each template, after a test has removed the shared server, for `test_r0_kernel.py` with its own server, and for the test of the benchmark |
 
 ## Rules for every phase
 
 1. Follow `AGENTS.md` and `docs/TASK_PR_WORKFLOW.md`. Each item is one `task/<name>` branch and one pull request, started from current `main`.
-2. **Measure before and after** on the same machine, at least twice each, and put both in the pull request. If an item does not reach half of its expected gain, stop and explain instead of merging it.
+2. **Measure before and after** on the same machine with [`make perf` or `make perf-ask`](../testing/BENCHMARK.md), at least twice each, and put both in the pull request. Take a new baseline, because the review's numbers were measured in another way. If an item does not reach half of its expected gain, stop and explain instead of merging it.
 3. **Change speed, not behaviour.** Every safety check, limit, refusal and audit record stays. If an item has to change one, that is a decision for the owner.
 4. **Prove that results are identical** where the review says so. Run the old and the new code on the same input in a test.
 5. **Merge only after an independent review** of the exact commit and green CI. The reviewer must not be the author.
@@ -128,6 +128,57 @@ Without this, later gains cannot be proven and can quietly disappear.
 ```text
 /goal Complete phase 0 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 0 holds, and also lists what merged, the numbers before and after, and anything left open. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
+
+### Results of phase 0
+
+Finished on 2026-12-23. All three "Done when" conditions hold: the benchmarks give the review's values within 30%, a test shows that one extra connection fails the check, and the lane times are recorded. Merged: #283 (faster tests), #285 (check on counts), #286 (`make perf`), #287 (`make perf-ask`) and #288 (one shared test database). The product did not change.
+
+**Baseline for the next phases.** Two runs of each command at commit `dbed6f2`. The files are in [`evidence/perf-2026-12-23`](../../evidence/perf-2026-12-23/README.md).
+
+| Measure | Review ("now") | Run 1 | Run 2 |
+|---|---|---|---|
+| Answer of 60 tokens, CPU only, new question with three memories | 17.0 s | 16.8 s | 17.0 s |
+| CPU time for that answer | 34 core-seconds | 33.1 | 33.6 |
+| The same answer after a long break | 19 s | 18.9 s | 18.6 s |
+| Second reply on one connection | 45 ms | 43 ms | 43 ms |
+| Activity view with one year of history | 128–147 ms | 136 ms | 137 ms |
+| Work added to each Ask, reused connection | 230 ms | 276 ms | 279 ms |
+| One idle event stream: CPU | 26% of a core | 21% | 21% |
+| One idle event stream: new connections | 15.4 per second | 15.9 per second | 15.9 per second |
+| Snapshot of 1,900 files, few folders | 3.3–3.6 s | 3.9 s | 3.7 s |
+| Snapshot of 1,900 files, many folders | 3.3–3.6 s | 3.8 s | 3.8 s |
+| Capture of 1,900 files, few folders | 3.2–3.9 s | 3.3 s | 3.4 s |
+| Capture of 1,900 files, many folders | 3.2–3.9 s | 4.0 s | 4.1 s |
+| Check in a worker's sandbox | 1.41 s | 1.34 s | 1.34 s |
+| The same with the final check's limits | 0.77 s | 0.83 s | 0.84 s |
+| Sandbox launcher | 100 ms | 98 ms | 101 ms |
+| `panestria version` | 0.9–1.1 s | 1.10 s | 1.08 s |
+| `panestria ask --help` | 1.0–1.1 s | 1.15 s | 1.14 s |
+| Loading the server's code | 860 ms | 888 ms | 879 ms |
+| Memory of the idle server | 114 MB | 114 MB | 113 MB |
+| Database health check | 5.7% of a core (5.4% in the same way) | 3.8% | 3.9% |
+
+Every value is within 30% of the review's. For the **health check**, that needs a correction: the review's 5.7% includes 0.3% that Docker and the database use without any check, and `make perf` leaves that out. Without it, the review's value is 5.4%, and the new ones are 27% and 29% lower.
+
+- **Work added to each Ask:** the result is about 50 ms higher than in the review. The review's memories were marked as private, and the search leaves private memories out. The benchmark's memories are found and go into the prompt, as in real use.
+- **The targets for that work no longer fit.** 75 ms and 25 ms were set from 230 ms. If the same steps save as much as in the review, about 170 ms and then 50 ms more, the results will be about 107 ms after phase 1 and 60 ms after phase 3. This is an estimate. Phase 1 reports what it reaches, and then the owner can set new targets.
+- **Clock:** an idle laptop slows down to 0.9 GHz between short pieces of work. A snapshot then took 6.4 s instead of 3.7 to 3.9 s. `make perf` therefore keeps a few processor threads busy. `make perf-ask` does not, because the model keeps the processor busy by itself.
+
+**Check on counts.** `tests/contract/test_perf_budgets.py` and its [limits](../testing/PERF_BUDGETS.md) fail on one extra connection, query, process or package. `test_one_extra_connection_or_query_fails_the_check` proves it for connections and queries.
+
+**Faster tests (E36): kept.** Seconds of the "Tests" step in CI: the median and the range. The table only counts runs with all tests. CI leaves out some regression tests when a change does not need them, and the 11 runs without them are only in [the list of all runs](../../evidence/perf-2026-12-23/ci-lane-times.txt).
+
+| Lane | Before, 14 runs | With E36, 6 runs | With E36 and E38, 3 runs |
+|---|---|---|---|
+| kernel | 511 (421 to 575) | 500 (364 to 523) | 319 (306 to 330) |
+| platform | 545 (491 to 724) | 549 (463 to 669) | 555 (480 to 556) |
+| research | 350 (241 to 373) | 163 (138 to 220) | 191 (142 to 204) |
+
+In CI, E36 clearly helps only the research lane, and E38 the kernel lane. The boundary lane takes about a minute longer, because it now also tests the benchmark.
+
+**One shared database (E38): kept.** Ten runs in a row passed, at `3cfaf32`. The review then led to small corrections, and the corrected versions passed all of four further runs. The same 53 tests took 313 s before and 202 s after, one run each on one computer.
+
+**Parallel tests (E37): they work, but are not switched on.** The kernel lane ran as four pytest processes at once, each with its own database servers and without a new dependency. Ten runs in a row passed. On one computer, the lane took 140 s with four processes and 421 s with one, each measured twice with the same result, [in turn](../../evidence/perf-2026-12-23/parallel-kernel-lane.txt). That computer has 24 threads. CI machines have fewer, so the gain there is not known. Switching it on changes how a required CI job runs, so the owner decides.
 
 ## Phase 1: Quick fixes
 
