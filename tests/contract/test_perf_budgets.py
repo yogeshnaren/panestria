@@ -103,12 +103,21 @@ atexit.register(lambda: print("\\n" + json.dumps(sorted({n.partition(".")[0] for
 """
 # The same start as the installed `panestria` program.
 COMMAND = REPORT + "sys.argv[0] = 'panestria'\nfrom panestria.cli.main import app\napp()"
-SERVER = REPORT + "import panestria.api.owner"
+# Every server also prepares its readiness check at its start, which loads Alembic and the migrations.
+SERVER = (
+    REPORT
+    + """
+import panestria.api.owner
+from panestria.api.health import default_readiness_probe
+default_readiness_probe.prepare()
+assert "downgrade_guard" in sys.modules, "prepare() hides its errors: the migrations did not load"
+"""
+)
 PROGRAMS = {
     "panestria version": (COMMAND, "version"),
     "panestria ask --help": (COMMAND, "ask", "--help"),
     "panestria db status --help": (COMMAND, "db", "status", "--help"),
-    "Server code": (SERVER,),
+    "Server start": (SERVER,),
 }
 
 
@@ -127,6 +136,8 @@ def test_packages_loaded_per_command(tmp_path: Path, name: str) -> None:
         timeout=120,
     )
     assert ran.returncode == 0, ran.stderr
-    loaded = set(json.loads(ran.stdout.splitlines()[-1])) - sys.stdlib_module_names - {"panestria", "cython_runtime"}
-    packages = sorted(package for package in loaded if not package.startswith("_"))  # "_x" is part of another one.
+    # migrations/downgrade_guard.py is Panestria's own; cython_runtime is part of another package, like "_x" below.
+    own = {"panestria", "downgrade_guard", "cython_runtime"}
+    loaded = set(json.loads(ran.stdout.splitlines()[-1])) - sys.stdlib_module_names - own
+    packages = sorted(package for package in loaded if not package.startswith("_"))
     check({f"{name}: third-party packages": len(packages)}, "Loaded: " + ", ".join(packages))
