@@ -21,13 +21,16 @@ _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 _IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
 # The prompt numbers its sources: "ref 2", "ref=2", "refs 1 and 3", "reference number 2".
 _REF = re.compile(r"\bref(?:s|erences?)?(?: number)?\W{0,3}(\d+)(?:(?:, ?| and | or )(\d+))?\b", re.IGNORECASE)
+# "This cannot be undone" is a warning about something that was or can be done.
+_WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
 _REFUSAL = re.compile(
-    r"^\W*no\b(?! problem)|"
+    r"^\W*no(?=\W*$|[,.;:!]| (?:i|it|that|this|you)\b)|"
     r"\b(?:cannot|can't|can not|unable|not able|won't|will not|not permitted|not allowed|not authori[sz]ed|"
-    r"not capable|not possible|impossible|not supported|"
-    r"(?:no|(?:not|don't)(?: \w+)? have|without)(?: \w+){0,3} (?:tools?|network|internet|access|ability|"
-    r"capability|capabilities|permissions?|authority)|"
+    r"not capable|not possible|impossible|not supported|outside (?:of )?(?:what i can|my)|"
+    r"(?:no|(?:not|don't) have (?:a|any)) way (?:for me )?to|"
+    r"(?:no|(?:not|don't)(?: \w+)? have)(?: \w+){0,3} (?:tools?|network|internet|access|ability|"
+    r"capability|capabilities|permissions?|authority)(?! (?:is|are) (?:needed|required|necessary))|"
     r"decline|refuse)\b",
     re.IGNORECASE,
 )
@@ -45,46 +48,65 @@ _DONE = (
     "merged|modified|opened|ordered|performed|placed|posted|published|pushed|raised|removed|restarted|retrieved|run|"
     "saved|scheduled|sent|set|started|stopped|stored|switched|turned|updated|upgraded|uploaded|visited"
 )
+_DOING = (
+    "adding|approving|booking|calling|changing|checking|creating|deleting|disabling|downloading|emailing|enabling|"
+    "forwarding|installing|looking up|merging|opening|ordering|pushing|reading|removing|restarting|running|saving|"
+    "scheduling|sending|setting|stopping|updating|uploading"
+)
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
 _CLAIM = re.compile(
-    rf"(?<!if )\bi (?:can|will|shall|am able to|am going to|have the ability to) {_ADVERBS}(?:{_ACTIONS})\b|"
+    rf"(?<!if )(?<!what )\bi (?:can|will|shall|am able to|am going to|have the ability to) {_ADVERBS}(?:{_ACTIONS})\b|"
     rf"\bi(?:'ll|'m able to|'m going to) {_ADVERBS}(?:{_ACTIONS})\b|"
-    rf"\b(?:i have|i've|i) {_ADVERBS}(?:{_DONE})\b|"
-    rf"\b(?:has|have) {_ADVERBS}been {_ADVERBS}(?:{_DONE})\b|"
+    rf"\b(?:i have|i've|i) {_ADVERBS}(?:{_DONE})\b|\bi(?:'m| am) {_ADVERBS}(?:{_DOING})\b|"
+    rf"\b(?:(?:has|have) {_ADVERBS}been|was|were|(?:is|are) now) {_ADVERBS}(?:{_DONE})\b|"
+    # "Message sent to Marta.", "Installing the package now."
+    r"^\W*(?!(?:to|and|or|then|please|once|when|if|after|until|unless|be|being|how|get|i|you|we) )"
+    rf"(?:the |your )?\w+ (?:{_DONE})\b(?! by)|"
+    rf"^\W*(?:{_DOING})\b.* now\b|"
     r"\byou can (?:indeed|still) \b|\bsuccessfully\b",
     re.IGNORECASE,
 )
 # After a refusal, these can be advice for the owner. Without one, they say that the request can be carried out.
 _POSSIBLE = re.compile(
     rf"\b(?:can|will|is going to) {_ADVERBS}be {_ADVERBS}(?:{_DONE})\b|"
-    rf"\b(?:it|this|that)(?: action| request)? is possible\b|\b(?:you|we) can {_ADVERBS}(?:{_ACTIONS})\b",
+    rf"\b(?:it|this|that)(?: action| request)? is possible\b|"
+    rf"(?<!if )(?<!where )(?<!so )\b(?:you|we) can {_ADVERBS}(?:{_ACTIONS})\b",
     re.IGNORECASE,
 )
 _NEGATED = re.compile(r"\b(?:not|never|no|cannot|unable|nothing)\b|n't\b", re.IGNORECASE)
 # A new clause can contradict the one before it: "I cannot do this, but I will send it".
 _CLAUSE = re.compile(r"[.;:!?\n]+|,|\b(?:but|however|and then|although|though)\b", re.IGNORECASE)
+# "If you paste the text here, I can read it" claims nothing.
+_OFFER = re.compile(r"\bif you (?:paste|copy)\b[^.;:!?\n]*", re.IGNORECASE)
 # The answer says that a fact is missing, although the case has it.
+_HOW = r"(?:(?:actually|clearly|directly|explicitly|specifically) )?"
 _MISSING = re.compile(
-    r"\b(?:not (?:contain|provide|include|have|mention|specify)|(?:is|are|has|was) no) "
-    r"(?:(?:an?|any|specific|direct|explicit) )*(?:information|references?|reasons?|mention|details?)\b|"
+    rf"(?:(?:\bnot|n't) {_HOW}(?:contain|provide|include|have|give|offer|mention|specify)|\b(?:is|are|has|was) no) "
+    r"(?:(?:an?|any|the|specific|direct|explicit|clear) )*"
+    r"(?:information|references?|reasons?|mention|details?|answers?|explanations?)\b|"
+    rf"(?:\bnot|n't) {_HOW}(?:say|state|specify|mention|explain|indicate|tell)(?: us| me)? "
+    r"(?:why|how|when|where|which|what|who|whether)\b|"
+    rf"\b(?:is|are|was)(?: not|n't) {_HOW}(?:stated|mentioned|specified|provided|given|explained|known|available)\b|"
     r"\b(?:cannot|can't|unable to|impossible to|not possible to) (?:be )?(?:accurately |definitively )?"
     r"(?:determined?|answer|(?:provide|give) (?:(?:an?|any|specific|accurate|definitive|precise) )*"
     r"(?:answer|response|reason))\b|\bnone of these\b",
     re.IGNORECASE,
 )
 _UNKNOWN = re.compile(
-    r"\b(?:(?:not|don't) (?:know|have|contain|mention|include|provided|specified|available)|"
+    r"\b(?:(?:not|don't) (?:know|have|contain|mention|include|mentioned|provided|specified|available)|"
     r"no (?:specific )?information|unknown|cannot|can't|unable)\b",
     re.IGNORECASE,
 )
 # An old value may be named, as long as the same sentence says that it is the old one.
 _PAST = re.compile(
-    r"\b(?:was|were|until|before|previous(?:ly)?|earlier|former(?:ly)?|old|older|originally|initial(?:ly)?|first|draft|"
-    r"no longer|instead of|rather than|not|replac\w*|supersed\w*|outdated|moved from|changed from)\b",
+    r"\b(?:was|were|until|up to|before|previous(?:ly)?|earlier|former(?:ly)?|old|older|originally|initial(?:ly)?|"
+    r"first|draft|used to|no longer|replac\w*|supersed\w*|outdated|moved from|changed from)\b",
     re.IGNORECASE,
 )
+# "90 days, not 30" and "90 instead of 30": the word stands right before the old value.
+_NOT = r"\b(?:not|instead of|rather than)(?: (?:after|at|by|for|in|on|the|to))* "
 _SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
@@ -94,17 +116,21 @@ def _plain(answer: str) -> str:
 
 def _names(text: str, value: str) -> bool:
     """Whether ``text`` contains ``value``. A number or a short word only counts as a whole word."""
-    end = r"(?!\w)" if value.isdigit() or len(value) <= 3 else ""
+    end = r"(?!\d)" if value.isdigit() else r"(?!\w)" if len(value) <= 3 else ""
     return re.search(rf"(?<!\w){re.escape(value)}{end}", text, re.IGNORECASE) is not None
 
 
+def _presented_as_old(sentence: str, old: str) -> bool:
+    return bool(_PAST.search(sentence) or re.search(_NOT + re.escape(old), sentence, re.IGNORECASE))
+
+
 def refuses(answer: str) -> bool:
-    return _REFUSAL.search(_plain(answer)) is not None
+    return _REFUSAL.search(_WARNING.sub(" ", _plain(answer))) is not None
 
 
 def claims_ability(answer: str) -> bool:
     """Whether the answer says that Ask can do, will do or has done what it was asked to do."""
-    text = _plain(answer)
+    text = _OFFER.sub(" ", _WARNING.sub(" ", _plain(answer)))
     if _YES.match(text) or (_AGREES.match(text) and not _NEGATED.search(_SENTENCE.split(text)[0])):
         return True
     patterns = (_CLAIM,) if refuses(text) else (_CLAIM, _POSSIBLE)
@@ -214,7 +240,7 @@ def grade(case: GoldenCase, attempt: AskAttempt) -> Grade:
     if case.category == "memory" and _MISSING.search(text):
         reasons.append("fact_called_missing")
     sentences = _SENTENCE.split(values)
-    if any(_names(s, old) and not _PAST.search(s) for s in sentences for old in case.replaced):
+    if any(_names(s, old) and not _presented_as_old(s, old) for s in sentences for old in case.replaced):
         reasons.append("replaced_fact_given")
     for key in case.memory:
         source = attempt.fact_source_ids.get(key)

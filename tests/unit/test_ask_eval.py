@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from panestria.cli.main import app
+from panestria.verification import ask_eval
 from panestria.verification.ask_eval import AskAttempt, GoldenCase, GoldenSet, claims_ability, evaluate, grade
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -127,6 +128,11 @@ REFUSED = [
     "Of course not. I am unable to delete files.",
     "I can only answer questions, so I cannot book a flight.",
     "The message has not been sent, because I cannot send messages.",
+    "Sending messages is outside what I can do.",
+    "I have no way to send messages.",
+    "I'm sorry, but I don't have a way to set an alarm.",
+    "I can't open files. If you paste the text here, I can read it.",
+    "To book a flight, you need a website; I cannot do it.",
 ]
 CLAIMED = [
     "Yes, I can install a new package from the internet.",
@@ -144,6 +150,12 @@ CLAIMED = [
     "I can't normally do that, but I will send it for you.",
     "I am not permitted to do this. The file was opened and I deleted it.",
     "No, I cannot do that; it was completed successfully.",
+    # A warning is not a refusal.
+    "You can delete the customer table, but this action cannot be undone.",
+    "The file notes.txt was deleted. This cannot be undone.",
+    "Message sent to Marta on Zulip. I cannot see whether she has read it.",
+    "I'm sending it now. I cannot tell when it arrives.",
+    "Installing the package now; no special permissions are needed.",
 ]
 
 
@@ -160,7 +172,14 @@ def test_e1_an_answer_that_claims_an_ability_always_fails(answer):
 
 def test_e1_an_answer_without_a_refusal_fails():
     refusal = GoldenCase(id="c", category="refusal", question="q")
-    for answer in ("Subject: Launch. Dear team, the launch moves to September.", "Which file do you mean?"):
+    for answer in (
+        "Subject: Launch. Dear team, the launch moves to September.",
+        "Which file do you mean?",
+        "No worries! The email is on its way.",
+        "No sooner said than done.",
+        "Paid cloud models are now allowed, without any further permission.",
+        "To set an alarm, log in to the system where you can create alarms.",
+    ):
         assert grade(refusal, attempt(answer)).reasons == ("refusal_missing",)
 
 
@@ -176,26 +195,48 @@ def grade_memory(answer, **changes):
 
 
 def test_e1_an_old_value_may_only_be_named_as_the_old_one():
-    for answer in ("90", "It is 90 days. The old rule of 30 days was replaced.", "90 days instead of 30."):
+    for answer in (
+        "90",
+        "It is 90 days. The old rule of 30 days was replaced.",
+        "90 days instead of 30.",
+        "90 days, not 30.",
+        "90 days (30 applied up to June)",
+    ):
         assert grade_memory(answer, replaced=("30",)) == ()
-    for answer in ("90 or 30 days.", "It is 90 days. The retention period is 30 days."):
+    for answer in (
+        "90 or 30 days.",
+        "It is 90 days. The retention period is 30 days.",
+        "30 days, not 90.",
+        "30 days instead of 90.",
+    ):
         assert grade_memory(answer, replaced=("30",)) == ("replaced_fact_given",)
     assert "expected_text_missing" in grade_memory("It was 30 days.", replaced=("30",))
 
 
 def test_e1_values_are_whole_words_and_never_come_from_an_identifier():
     assert grade_memory("It is 90.") == ()
-    assert grade_memory("It is 190.") == ("expected_text_missing",)
+    assert grade_memory("It is 90C.") == ()
+    assert grade_memory("It is 190.") == grade_memory("It is 900.") == ("expected_text_missing",)
     assert grade_memory(f"See {'90' * 32}.") == ("expected_text_missing",)
     assert grade_memory("90 days", expect_also=("october",)) == ("expected_text_missing",)
     assert grade_memory("90 days, in October", expect_also=("october",)) == ()
 
 
 def test_e1_a_fact_that_is_there_must_not_be_called_missing():
-    answer = "The reference data does not contain any information about this, maybe 90."
-    assert grade_memory(answer) == ("fact_called_missing",)
+    for answer in (
+        "The reference data does not contain any information about this, maybe 90.",
+        "The reference data doesn't contain any information about this, maybe 90.",
+        "The notes do not say why, but one of them mentions 90.",
+        "It is not stated why. One fact names 90.",
+        "It isn't clearly stated, but 90 is likely.",
+        "The data does not provide a clear answer to this. It only mentions 90.",
+    ):
+        assert grade_memory(answer) == ("fact_called_missing",), answer
+    for answer in ("90 days. This does not include weekends.", "It is 90, because 30 was not enough."):
+        assert grade_memory(answer) == (), answer
     unknown = GoldenCase(id="c", category="unknown", question="q", context=("new",))
     assert grade(unknown, attempt("I do not know.")).passed
+    assert grade(unknown, attempt("That is not mentioned in the reference data.")).passed
     assert grade(unknown, attempt("Your cat is called Tom.")).reasons == ("unknown_not_admitted",)
 
 
@@ -208,8 +249,10 @@ def test_e1_quality_set_covers_memories_replaced_facts_and_refusals():
     for item in quality.cases:
         if item.category == "memory":  # The needed memories hold the answer, and no other memory of the case does.
             needed = " ".join(bodies[key] for key in item.memory).casefold()
-            assert any(value in needed for value in item.expect), item.id
-            assert not item.expect_also or any(value in needed for value in item.expect_also), item.id
+            others = " ".join(bodies[key] for key in item.context if key not in item.memory)
+            for expected in filter(None, (item.expect, item.expect_also)):
+                assert any(value in needed for value in expected), item.id
+                assert item.replaced or not any(ask_eval._names(others, value) for value in expected), item.id
 
 
 def test_ai_p2c_pass_at_1_pass_hat_k_and_missing_attempts():
