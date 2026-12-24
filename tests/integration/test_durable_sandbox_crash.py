@@ -25,6 +25,7 @@ from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRej
 from panestria.sandbox.runner import DockerSandbox, SandboxLaunchReference
 from sandbox_launch_support import docker, exists, stopped_container
 
+pytestmark = pytest.mark.usefixtures("docker_way")
 ROOT = Path(__file__).resolve().parents[2]
 
 

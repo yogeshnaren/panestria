@@ -14,6 +14,9 @@ from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import SandboxProfile, SandboxRejected
 from panestria.sandbox.runner import DockerSandbox
 
+# The attach process is imitated here. Its counterpart over the socket is in test_docker_socket.py.
+pytestmark = pytest.mark.usefixtures("docker_program")
+
 
 def test_partial_selector_setup_failure_closes_actual_attach_pipes_and_process(tmp_path, monkeypatch):
     import selectors

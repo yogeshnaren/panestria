@@ -12,6 +12,7 @@ from hypothesis import HealthCheck, settings
 import stack_support
 from browser_support import browser_node
 from panestria.sandbox import compiled
+from panestria.sandbox.docker_socket import docker_socket
 from stack_support import COMPOSE, DATABASE_URL, TEST_DATABASE_PORT
 
 # Importing from this directory also makes stack_support available when pytest
@@ -65,3 +66,19 @@ def _cleanup_regression_stack(request: pytest.FixtureRequest) -> Iterator[None]:
     finally:
         if uses_stack or stack_support.started:
             subprocess.run([*COMPOSE, "down", "-v"], check=True, capture_output=True, timeout=30)
+
+
+@pytest.fixture
+def docker_program(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sandbox runner starts the ``docker`` program, because the test imitates it."""
+    monkeypatch.setenv("PANESTRIA_DOCKER_PROGRAM", "1")
+
+
+@pytest.fixture(params=["socket", "program"])
+def docker_way(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> str:
+    """Run a test with real containers both ways: over Docker's socket, and with the ``docker`` program."""
+    monkeypatch.setenv("PANESTRIA_DOCKER_PROGRAM", "1" if request.param == "program" else "0")
+    if request.param == "socket" and docker_socket() is None:
+        assert not os.environ.get("CI"), "CI has a Docker that the runner can talk to directly"
+        pytest.skip("Docker has no socket that the runner can use here")
+    return str(request.param)

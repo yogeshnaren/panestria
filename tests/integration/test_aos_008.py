@@ -15,6 +15,8 @@ import pytest
 from panestria.sandbox.profiles import SandboxProfile, SandboxRejected
 from panestria.sandbox.runner import CGROUP_ROOT, DockerSandbox, _CgroupOomWatch
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 @pytest.mark.parametrize(
     "changes",

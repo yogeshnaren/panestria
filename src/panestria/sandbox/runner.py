@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
 from panestria.sandbox.compiled import LIBRARY, compiled_library
+from panestria.sandbox.docker_socket import SocketAttachment, docker_socket
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -292,7 +294,7 @@ class SandboxLaunchUncertain(SandboxRejected):
         super().__init__("sandbox_launch_reconciliation_required")
 
 
-class _Attachment:
+class _ProgramAttachment:
     """The Docker program that starts a container and passes on its output, and the input of the controller."""
 
     def __init__(self, container_id: str, *, with_input: bool) -> None:
@@ -305,6 +307,14 @@ class _Attachment:
         assert self._process.stdout is not None
         self.output: IO[bytes] = self._process.stdout
         self.input: IO[bytes] | None = self._process.stdin
+
+    def read(self) -> bytes | None:
+        """The next output, or None at the end."""
+        return os.read(self.output.fileno(), 16_384) or None
+
+    def write(self, content: memoryview) -> int:
+        assert self.input is not None
+        return os.write(self.input.fileno(), content)
 
     def close_input(self) -> None:
         if self.input is not None:
@@ -332,6 +342,10 @@ class _Attachment:
             self._process.wait(timeout=5)
 
 
+# How the runner is connected to its worker.
+_Attachment = _ProgramAttachment | SocketAttachment
+
+
 class DockerSandbox:
     def __init__(
         self,
@@ -349,11 +363,15 @@ class DockerSandbox:
         )
         for mount in self.mounts:
             mount.validate()
+        self._socket = docker_socket()
 
     def _docker(self, args: list[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         try:
-            result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
-        except (OSError, subprocess.TimeoutExpired):
+            if self._socket is not None:
+                result = self._socket.run(args, timeout=timeout)
+            else:
+                result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
+        except (OSError, subprocess.TimeoutExpired, http.client.HTTPException, ValueError, KeyError):
             raise SandboxRejected("container_runtime_unavailable") from None
         if result.returncode != 0:
             # Docker diagnostics may contain host paths; do not echo them to clients.
@@ -829,7 +847,12 @@ class DockerSandbox:
 
     def _attach(self, container_id: str, *, with_input: bool) -> _Attachment:
         """Start the container, connected to its output and, if it gets any, its input."""
-        return _Attachment(container_id, with_input=with_input)
+        if self._socket is None:
+            return _ProgramAttachment(container_id, with_input=with_input)
+        try:
+            return SocketAttachment(self._socket, container_id, with_input=with_input)
+        except OSError:
+            raise SandboxRejected("container_runtime_unavailable") from None
 
     def _follow(
         self,
@@ -848,6 +871,7 @@ class DockerSandbox:
         pending = memoryview(input_frame if input_frame is not None else b"")
         output_open = True
         late_output_until: float | None = None
+        pause = 0.005
         selector = selectors.DefaultSelector()
 
         def close_input() -> None:
@@ -881,10 +905,10 @@ class DockerSandbox:
                 for key, _ in selector.select(min(0.1, remaining)):
                     if key.data == "input":
                         try:
-                            count = os.write(key.fd, pending[:16_384])
+                            count = attached.write(pending[:16_384])
                         except BlockingIOError:
                             continue
-                        except BrokenPipeError:
+                        except (BrokenPipeError, ConnectionResetError):
                             count = 0
                         if count <= 0:
                             return "input_incomplete", bytes(output)
@@ -892,8 +916,8 @@ class DockerSandbox:
                         if not pending:
                             close_input()  # EOF after the last queued byte.
                         continue
-                    chunk = os.read(key.fd, 16_384)
-                    if chunk:
+                    chunk = attached.read()
+                    if chunk is not None:
                         capacity = profile.output_bytes - len(output)
                         output.extend(chunk[: max(0, capacity)])
                         if len(chunk) > capacity:
@@ -916,7 +940,8 @@ class DockerSandbox:
                         stopped = True
                     if stopped:
                         return "input_incomplete" if pending else "completed", bytes(output)
-                    time.sleep(min(0.05, max(0, remaining)))
+                    time.sleep(min(pause, max(0, remaining)))
+                    pause = min(2 * pause, 0.05)  # Usually it stops within milliseconds.
         finally:
             selector.close()
 

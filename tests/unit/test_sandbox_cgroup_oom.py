@@ -22,6 +22,9 @@ import panestria.sandbox.runner as runner
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox
 
+# The attach process is imitated here. Its counterpart over the socket is in test_docker_socket.py.
+pytestmark = pytest.mark.usefixtures("docker_program")
+
 CID, OTHER = "ab" * 32, "cd" * 32
 SELF_KILL = "import os,signal,time;time.sleep({delay});os.kill(os.getpid(),signal.SIGKILL)"
 SLEEP = "import time;time.sleep(60)"
