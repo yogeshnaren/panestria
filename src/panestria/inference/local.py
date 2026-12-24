@@ -256,18 +256,20 @@ class LocalProvider:
             "num_gpu": -1 if self.gpu else 0,
         }
 
-    async def load(self, prompt: str, seconds: float) -> None:
+    async def is_loaded(self) -> bool:
+        return any(model.get("name") == MODEL for model in (await self.status()).get("models") or ())
+
+    async def load(self, prompt: str | None, seconds: float) -> None:
         """Load the model and let it read ``prompt``. A question that begins with the same text needs neither again.
 
-        A model that is loaded only stays longer: it still knows the last question, and the next one may be like it.
+        Without a prompt, a loaded model only stays longer, and still knows the last question.
         """
         if not self.capacity.acquire(blocking=False):
             raise InferenceUnavailable("model_busy")
         try:
             async with self._client(seconds) as client, asyncio.timeout(seconds):
                 await self._pinned(client)
-                loaded = [model.get("name") for model in (await self._running(client)).get("models") or ()]
-                text = {} if MODEL in loaded else {"prompt": only_text(prompt)}
+                text = {} if prompt is None else {"prompt": only_text(prompt)}
                 body = {"model": MODEL, **text, "stream": False, "keep_alive": "5m", "options": self._options(1)}
                 result = await client.post("/api/generate", json=body)
                 if result.status_code != 200:
@@ -294,17 +296,13 @@ class LocalProvider:
         try:
             async with self._client(5) as client, asyncio.timeout(5):
                 await self._pinned(client)
-                return await self._running(client)
+                response = await client.get("/api/ps")
+                if response.status_code != 200 or len(response.content) > 65536:
+                    raise InferenceUnavailable("model_status_unavailable")
+                body: dict[str, Any] = response.json()
+                return body
         except (TimeoutError, httpx.HTTPError):
             raise InferenceUnavailable("model_status_unavailable") from None
-
-    @staticmethod
-    async def _running(client: httpx.AsyncClient) -> dict[str, Any]:
-        response = await client.get("/api/ps")
-        if response.status_code != 200 or len(response.content) > 65536:
-            raise InferenceUnavailable("model_status_unavailable")
-        body: dict[str, Any] = response.json()
-        return body
 
     async def embed(self, text: str) -> None:
         raise InferenceUnavailable("embedding_model_not_configured")

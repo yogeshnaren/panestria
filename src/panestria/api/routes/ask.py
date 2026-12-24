@@ -73,6 +73,11 @@ class AskApi:
     async def _load(self, ticket: str) -> None:
         try:
             async with asyncio.timeout(_LOAD_SECONDS):
+                if await self.provider.is_loaded():
+                    # It only stays longer. The next question may be like the last one, which it still knows.
+                    await self.require_capacity(0)
+                    await self.provider.load(None, _LOAD_SECONDS)
+                    return
                 # The question has to find room beside the loaded model, or it would fail because of the head start.
                 await self.require_capacity(0, spare_gib=_LOADED_GIB)
                 # An ordinary question begins with the same rules, and with the charter if that is on.
@@ -226,13 +231,17 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         except ValidationError:
             return JSONResponse(status_code=422, content=error_body("invalid_ask"))
         prepared = await asyncio.to_thread(_transaction, request, api, lambda u: service.prepare(u, actor, submission))
-        try:
-            async with asyncio.timeout(submission.deadline_seconds):  # Also while the model is loading.
-                ticket = await ask.governor.acquire(
-                    wait_seconds=min(5.0, submission.deadline_seconds), still_wanted=still_connected
-                )
-        except TimeoutError:
-            raise InferenceUnavailable("queued_deadline_exceeded") from None
+        until = time.monotonic() + submission.deadline_seconds  # It counts while the model is loading, too.
+
+        async def still_wanted() -> None:
+            # Not asyncio.timeout: is_disconnected can swallow its cancellation, and the question would wait on.
+            if time.monotonic() >= until:
+                raise InferenceUnavailable("queued_deadline_exceeded")
+            await still_connected()
+
+        ticket = await ask.governor.acquire(
+            wait_seconds=min(5.0, submission.deadline_seconds), still_wanted=still_wanted
+        )
         await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
         model_task = asyncio.create_task(ask.provider.agenerate(inference))

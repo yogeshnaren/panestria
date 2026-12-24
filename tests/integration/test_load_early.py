@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from concurrent.futures import CancelledError
 from pathlib import Path
@@ -104,8 +105,8 @@ def test_e5_a_question_waits_for_the_loading_and_not_for_the_limit_of_the_queue(
         assert ask.load_early()
         assert ask.governor.status()["active"] and not ask.load_early()  # Once is enough.
         # A place more than usual, because the loading itself takes one that a question would have.
-        waiting = [asyncio.create_task(ask.governor.acquire(wait_seconds=0.05)) for _ in range(3)]
-        await asyncio.sleep(0.2)
+        waiting = [asyncio.create_task(ask.governor.acquire(wait_seconds=0.5)) for _ in range(3)]
+        await asyncio.sleep(0.8)
         assert not any(task.done() for task in waiting)
         with pytest.raises(InferenceUnavailable, match="^queue_capacity$"):
             await ask.governor.acquire()
@@ -115,7 +116,7 @@ def test_e5_a_question_waits_for_the_loading_and_not_for_the_limit_of_the_queue(
         for task in waiting[1:]:  # From here on, the usual limit counts again.
             with pytest.raises(InferenceUnavailable, match="^queued_deadline_exceeded$"):
                 await task
-        assert time.monotonic() - began > 0.02  # And all of it, however long the loading took.
+        assert time.monotonic() - began > 0.3  # And all of it, however long the loading took.
         ask.governor.release(first)
         assert ask.governor.status() == {"active": False, "queued": 0, "admissions_stopped": False}
 
@@ -169,8 +170,41 @@ def test_e5_the_loaded_model_leaves_enough_memory_for_the_question(free_gib, loa
         await ask.loading
         assert model.in_memory == loads
         await ask.require_capacity(0)
+        if loads:  # The loaded model has taken its share already, so it can stay longer.
+            assert ask.load_early()
+            await ask.loading
+            assert len(model.sent) == 2
 
     limited(run)
+
+
+def test_e5_no_deadline_is_missed_while_the_model_loads(configured, monkeypatch):
+    """Asking whether the client is still there can swallow a cancellation. Here it always does."""
+    config, token, _settings, app, _calls = configured
+    model = Model()
+    app.state.ask_api.provider.transport = httpx.MockTransport(model.handle)
+
+    async def swallows(_request):
+        try:
+            await asyncio.sleep(0.05)
+        except asyncio.CancelledError:
+            pass
+        return False
+
+    question = {"project_id": str(config.project_id), "question": "Say READY", "deadline_seconds": 0.3}
+    with TestClient(app, base_url=config.origin) as client:
+        deadline = time.monotonic() + 5
+        while not model.sent and time.monotonic() < deadline:
+            time.sleep(0.01)
+        monkeypatch.setattr("starlette.requests.Request.is_disconnected", swallows)
+        threading.Timer(3, model.loaded.set).start()
+        for _ in range(3):
+            began = time.monotonic()
+            reply = client.post(
+                "/v1/ask", json={**question, "request_id": str(uuid4())}, headers={"Authorization": "Bearer " + token}
+            )
+            assert (reply.status_code, reply.json()["code"]) == (503, "queued_deadline_exceeded")
+            assert time.monotonic() - began < 0.9
 
 
 def _broken_catalog(model, _ask, _patch):
