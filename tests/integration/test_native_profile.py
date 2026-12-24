@@ -389,8 +389,9 @@ def readings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 @pytest.fixture
 def settled(monkeypatch: pytest.MonkeyPatch) -> None:
-    """As if the file had been written long ago."""
+    """As if the file had been written long ago, and to a disk, also if the tests' folder is in memory."""
     monkeypatch.setattr(file_reading, "SETTLED_SECONDS", -60.0)
+    monkeypatch.setattr(file_reading, "_on_a_disk", lambda _: True)
 
 
 def test_e15_an_unchanged_program_is_read_once(
@@ -443,7 +444,7 @@ def test_e15_a_change_that_hides_its_size_and_time_is_still_noticed(
         CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
 
 
-def test_e15_a_program_that_somebody_can_still_write_is_read_at_every_check(
+def test_e15_a_program_that_somebody_has_open_for_writing_is_read_at_every_check(
     pin: BinaryPin, readings: list[int], settled: None
 ) -> None:
     """A page that is already mapped for writing changes without a new ctime. So a hash is not remembered then."""

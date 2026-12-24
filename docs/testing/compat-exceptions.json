@@ -175,7 +175,7 @@
     },
     {
       "match": "added import_graph[brokers -> (top-level)]",
-      "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps it that way.",
+      "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps the rest of Panestria out of it.",
       "finding": "EFFICIENCY-PLAN E15"
     }
   ]
