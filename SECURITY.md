@@ -1,23 +1,56 @@
 # Security
 
-Panestria contains an accepted R0 synthetic kernel and R1 components; the complete R3 MVP is not accepted. Current release and source-bound evidence are in [the tracker](docs/phase-tracker.json). A merged component/default CI is not certification for arbitrary code, every native harness, sensitive profiles or public deployment.
+## Report a problem
 
-## Reporting
+Please do not open a public issue for a security problem. Use **Security > Report a vulnerability** on this
+repository's page on GitHub. Only the maintainer sees the report. If you do not find that button, open an
+issue that says only that you found a security problem, without any detail. The maintainer will answer with a
+private way to send it.
 
-Report vulnerabilities privately to the repository owner. Share a synthetic reproducer and source commit, not actual passwords, provider tokens or private project data.
+Send the version or the commit, what you did, what happened, and a small example with invented data. Never
+send real passwords, tokens or private text. Panestria is maintained by one person in their free time, so
+there is no promised time for an answer.
 
-## Current boundaries
+## Supported versions
 
-The API binds loopback (127.0.0.1) by default with scoped authentication, Host/Origin/session/CSRF controls on the relevant flows. Workers use reviewed pinned profiles and separate no-secret verification; each enabled harness needs its exact OS/tool/auth compatibility proof. The native demo is a fixed public isolated exercise, not unrestricted app orchestration. Provider credentials remain in the approved local authentication boundary, not worker mounts, Git, URLs or logs. Preserve owner databases/services and use disposable test projects.
+There is no release yet. Security fixes go to the branch `main` only.
 
-Existing memory filtering/provenance is not application-level profile encryption. Sensitive profile enablement requires [revision-3 classification/vault evidence](docs/specification/architecture/05-PERSONAL-PLATFORM-REVISION-3.md#mvp-x07); [ADR 0003](adr/0003-personal-platform-classification.md) defines the planned compatibility transition. Do not treat legacy PRIVATE as an automatically exportable canonical label. Host administrator compromise is outside application-session isolation claims.
+## What Panestria protects
 
-## Private phone access
+**Your computer is trusted, and so are you.** Panestria has one owner. It does not protect you from other
+programs that run under your user name, or from someone with administrator rights.
 
-An optional read-only phone observer exists (`panestria phone serve`, migration `0040_phone_devices`). It is off unless the owner enables it, serves TLS only on a literal private IPv4 address with an owner-supplied certificate, authenticates paired devices that can be revoked, and cannot start work, approve, merge or read raw/private artifacts. See [private phone ingress](docs/testing/PRIVATE_PHONE_INGRESS.md). It has not yet been verified on a real device (MVP-X12-TC08). Desktop APIs stay loopback-only and public ingress stays disabled.
+- **Network.** The server listens on `127.0.0.1` only. Each request needs a token or a browser session, and
+  the server checks its host and origin. A session belongs to one area: Ask, Build or activity.
+- **Ask.** The question goes to a model on your computer. The model has no tools: it can only write text.
+- **Build.** Claude Code runs on your computer with its own tools turned off. It can only send commands to a
+  container. That container has no network, no administrator rights, a read-only system, limits for memory,
+  processor and time, and none of your files, database passwords or sign-ins. Checks run in a second
+  container. Only you can approve a merge, and only for the exact difference that you saw.
+- **Secrets.** Passwords and tokens stay in private files on your computer. Panestria does not write them to
+  logs, addresses or error messages.
 
-## Planned boundaries
+## What it does not protect
 
-A private network is not sufficient authentication. Phone approvals, background push, general desktop actions and voice expand later with their own evidence.
+- **There has been no external security review.** The project's own tests are all the evidence there is.
+- **Containers are not a perfect wall.** They share the kernel of your computer. Whoever may use Docker can
+  become administrator.
+- **A memory is text that the model reads.** Text that somebody else wrote can influence an answer. Do not
+  save text from strangers as a memory.
+- **Memories are not encrypted** in the database. Encrypt your disk if others can reach the computer.
+- **Forgetting is not deleting.** A forgotten memory is no longer used, but its text stays in the history and
+  in backups.
+- **Passing checks do not prove that a change is safe.** Read the difference before you approve it.
+- **The model can be wrong.** Do not rely on an answer where a mistake would do harm.
 
-Quota-aware work uses scoped standing policy, reserves and no-extra-spend eligibility; stale/unknown measurements do not imply unlimited funds. Offline knowledge and training rights are separate. No documentation grants new account settings, provider spending, live inference or model-training authorization. API examples remain placeholders; health/errors must not disclose secrets. CI uses no real model credentials.
+## Phone view
+
+`panestria phone serve` is off unless you turn it on. It is read-only, uses TLS, listens on one private
+address, and serves paired phones that you can remove again. It has not been tested on a real phone. See
+[private phone ingress](docs/testing/PRIVATE_PHONE_INGRESS.md).
+
+## For developers
+
+The boundaries in detail are in [the security design](docs/design/03-SECURITY-WORKERS-AND-RESEARCH.md) and in
+the [architecture decisions](adr). A passing CI run is not a security certificate. Do not use real
+credentials or private data in tests, issues or evidence.

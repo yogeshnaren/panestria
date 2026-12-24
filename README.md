@@ -1,83 +1,93 @@
-# panestria
+# Panestria
 
-Local agent orchestration kernel with a supported offline Ask application. R0 is complete and owner-accepted; G0 passed on the recorded candidate. R1 is in progress, and the complete MVP remains the R3 milestone. This tree is not a release.
+Panestria is a private assistant that runs on your own Linux computer. It answers questions with a local
+model and with what you told it to remember. It can also let Claude Code work on a task, run its commands
+in a closed container, check the result, and wait for your decision.
 
-The main build document is [the revision-3 phased plan](docs/PANESTRIA_PHASED_IMPLEMENTATION_PLAN.md), with [active specification/contracts](docs/specification/architecture/05-PERSONAL-PLATFORM-REVISION-3.md) and [build navigation](docs/START_HERE.md). Setup is [docs/SETUP.md](docs/SETUP.md). Local limits are in [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+> **Status: alpha, no release yet.** You can install it from this repository and use it. There has been no
+> external security review and no trial with other users. See [what is missing](#what-is-missing).
 
-For local Ask, follow [explicit project setup](docs/testing/LOCAL_ASK_SETUP.md),
-[server launch](docs/testing/LOCAL_ASK_SERVER.md) and
-[keyboard terminal application](docs/testing/LOCAL_ASK_TUI.md). After setup,
-run `panestria tui --config /absolute/private/local.json` in a second terminal
-while the local server runs. The TUI supports Ask, readiness, receipts and
-cancellation. The explicit `local init --offline-ask` command creates private
-settings and stable IDs using an existing migrated database and model cache.
+## What it does
 
-For an existing PUBLIC Build goal, the separate
-[Build review terminal](docs/testing/BUILD_REVIEW_TUI.md) displays checks/diff
-and confirms the frozen exact merge or cancellation:
-`panestria build tui --config /absolute/private/build.json GOAL_UUID`.
-It uses Build's separate owner configuration and grants. Research screens,
-unified Mission Control and service provisioning remain pending.
-[Browser pairing/testing](docs/testing/LOCAL_ASK_BROWSER.md) is also available. The local browser
-uses the offline model and scoped memory; profiles and Build/tools are disabled
-there. The R0 commands and native proposal demo below remain separate.
+**Ask.** Your question goes to a model on your computer, never to a cloud service. The answer uses the
+memories that you saved for this project. A receipt records which memories were used. Panestria does not
+keep the text of the answer.
 
-## Requirements
+**Remember.** You [save, correct and forget memories](docs/user/MEMORY.md). Panestria saves none by itself.
+When you correct one, answers use the new version, and the old one stays in the history.
 
-- Linux x86-64. Run Panestria as a normal (non-root) user; several runtimes refuse euid 0 by design.
-- Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) **0.12.3 exactly**. `pyproject.toml` pins `[tool.uv] required-version`; other uv versions refuse `uv run` and the Make targets.
-- Docker Engine 25 or newer with the Compose v2 plugin (2.20.2 or newer). It provides PostgreSQL and the worker/reader sandboxes; your user must be able to run `docker` without root.
-- Optional, per feature:
-  - Offline Ask: host Ollama (`/usr/local/bin/ollama`) and a dedicated model cache with `qwen2.5:1.5b-instruct`. Without an Nvidia GPU, you can [delete 3 GB of its files](docs/operations/OLLAMA-WITHOUT-GPU.md).
-  - Build: Claude Code 2.1.273.
-  - Mission Control from source: Node `^20.19.0 || >=22.12.0`.
+**Build** (experimental, for public code only). Claude Code runs on your computer with its own tools turned
+off. The only thing it can do is send a command to a container that has no network, none of your files and no
+sign-in. The checks run in a second container. You see the exact difference and approve or refuse it.
+Nothing is merged without you.
 
-The checked-out interpreter used for the hermetic lane was CPython 3.12.4. That observation is not a support-matrix certification.
+**Mission Control.** A dashboard in your browser. There are also commands and a terminal application.
 
-## Setup
+## What you need
 
-```bash
-uv sync --frozen --group dev --compile-bytecode
-```
+- Linux on x86-64, and a normal user account (Panestria refuses to run as root).
+- [Docker Engine](https://docs.docker.com/engine/install/) 25 or newer. Your user must be allowed to use it.
+  Whoever may use Docker can take over the computer, so give that right only to people you trust.
+- [uv](https://docs.astral.sh/uv/getting-started/installation/). It brings Python 3.12 along if you do not
+  have it.
+- [Ollama](https://ollama.com/download/linux), about 1 GB for the model, and about 2 GB of free memory while
+  it answers. You need no graphics card. Without one, you can
+  [delete 3 GB of Ollama's files](docs/operations/OLLAMA-WITHOUT-GPU.md).
+- Only for Build: Claude Code, signed in with your own account. Build starts it for you, so read
+  [Anthropic's rules for that](https://code.claude.com/docs/en/legal-and-compliance) first.
 
-`--compile-bytecode` is optional. It adds less than a second here and makes the first command after an installation about as fast as the next one.
+## Start
 
-Settings come from the process environment, using the names in [.env.example](.env.example). Panestria does not load that file. The password in the example is an accepted synthetic value. Copying it into the environment is enough for `panestria health` to parse settings. When `PANESTRIA_DATABASE_URL` is set, `health` opens PostgreSQL inside the readiness budget and does not print the URL or password. With no URL, the database check stays `not_probed`. The process stays not ready because no executor is configured.
+Follow [Getting started](docs/user/GETTING-STARTED.md). In short:
 
 ```bash
-set -a
-source .env.example
-set +a
+panestria setup
+panestria serve
 ```
 
-`source` is a local shell convenience. The application still reads only the exported environment.
+`panestria setup` shows what it is going to do and asks before it downloads anything. `panestria doctor`
+tells you what is missing and how to fix it.
 
-## Commands
+| You want to | Read |
+|---|---|
+| install, set up and ask the first question | [Getting started](docs/user/GETTING-STARTED.md) |
+| start it with the computer | [Run as a service](docs/user/RUN-AS-A-SERVICE.md) |
+| save your data, or move to another computer | [Backup and restore](docs/user/BACKUP-AND-RESTORE.md) |
+| save what it should remember | [Memory](docs/user/MEMORY.md) |
+| use the dashboard | [The owner app](docs/testing/OWNER_APP.md) |
+| let Claude Code work on public code | [Build](docs/testing/OWNER_BUILD_CLI.md) |
+| know what is protected, and what is not | [Security](SECURITY.md) |
 
-```bash
-uv lock --check
-uv sync --frozen --group dev
-uv run --frozen ruff check .
-uv run --frozen mypy src/panestria devkit/panestria_devkit
-uv run --frozen lint-imports --config .importlinter
-uv run --frozen pytest -m "not live"
-uv run --frozen python tools/secret_scan.py
-docker compose -f compose.yaml -p panestria-s3 up -d --wait
-uv run --frozen panestria version
-uv run --frozen panestria health
-```
+## Your data
 
-`version` exits 0. `health` exits 1 when the process is not ready and 2 when settings are rejected. A timed-out readiness probe is killed, and shutdown is bounded to one second.
+Everything is on your computer: a PostgreSQL database in Docker, and files in `~/.local/share/panestria`.
+There is no account, and Panestria sends no usage data. The server listens on `127.0.0.1` only. Ask works
+without the internet. Panestria uses the internet for the downloads that you confirm, and for Claude Code if
+you use Build. Features that are off by default, such as research and the phone view, have their own pages in
+[docs/testing](docs/testing).
 
-The same commands are available as `make bootstrap`, `make lint`, `make typecheck`, and `make test`. `make test` excludes the live fresh-host case. `make db-up`, `make db-down`, and `make db-migrate` use only the `panestria-s3` Compose project. `make db-down` leaves the named volume in place. `make reset-synthetic-data` removes that volume and accepts no filesystem path. `make dev-api` is `python -m panestria_devkit.api.serve`, the goal API plus the synthetic journey driver, on `127.0.0.1`. A non-loopback bind is rejected. `make r0-demo` reuses an authenticated running API or starts a temporary one, then drives submit, approval, evidence, and completion with the `panestria` CLI. `make r0-review` also opens a read-only snapshot at `http://127.0.0.1:8870/` and stays running until Ctrl+C. It needs the migrated database from the runbook. It is not the fresh-host case. `make` with no target prints the command list and does not start the demo. The R0 demo, synthetic journey and proposal demo live in the dev-only `devkit/` workspace package, which `uv sync --group dev` installs; the panestria wheel does not contain them.
+## What is missing
 
-Provider credentials are not required for these commands. CI uses the same frozen commands and does not inject provider keys.
+- **Build works with public code only**, and one version of Claude Code. Support for private repositories is
+  planned.
+- **The local model is small** (1.5 billion parameters). It is good at finding and repeating what you saved.
+  It is weak at reasoning and general knowledge, and it can be wrong.
+- **No external security review.**
+- **Linux on x86-64 only.**
 
-## Scope
+The [plan for the first release](docs/project/PRODUCTION-READINESS-PLAN.md) lists what is done and what is
+open.
 
-The package, `SYNTHETIC_DEV` settings, and typed `/healthz` and `/readyz` routes are in place. Ruff, Mypy, Import Linter, and provider-free CI are the toolchain. Compose publishes disposable PostgreSQL on `127.0.0.1:55432`. Inspect the current Alembic head before migration; applied R0 revisions are preserved and later R1 revisions are additive. Goal submit, events, approvals, artifact reads, and cancellation are mounted on the loopback API. Their generated description is [docs/api/openapi.json](docs/api/openapi.json). The fresh-host live case passed in a separate Ubuntu VM; see [technical completion](docs/reviews/R0-TECHNICAL-COMPLETION.md). R1 components and the fixed public native preview are integrated on main; G1/live acceptance remains pending. Revision-3 profile/quota/phone extensions and R2/R3 implementation remain unaccepted future work. The [tracker](docs/phase-tracker.json) separates code and release state. The license file is the repository MIT license.
+## Speed
 
-Performance evidence can be saved and inspected without starting the backend:
-`uv run --frozen panestria metrics capture` and `uv run --frozen panestria metrics show`.
-See [saved performance measurements](docs/testing/PERFORMANCE_METRICS.md) for
-source-bound latency/quality history, missing measurements and private storage.
+Every number comes from a command in this repository that you can repeat: `make perf` and `make perf-ask`.
+[The efficiency plan](docs/project/EFFICIENCY-PLAN.md) has the results, the computer they come from, and what
+did not get faster.
+
+## Help and contribute
+
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and [Development](docs/DEVELOPMENT.md). Report a security problem
+[in private](SECURITY.md#report-a-problem), not in an issue.
+
+MIT licence, see [LICENSE](LICENSE). What Panestria took from other projects is in
+[CREDITS.md](docs/CREDITS.md).

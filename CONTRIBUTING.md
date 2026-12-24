@@ -1,5 +1,9 @@
 # Contributing
 
+Thank you for your interest. For a bug, open an issue with the version or commit, what you did, what you expected and what happened. Report a security problem [in private](SECURITY.md#report-a-problem). For a larger change, open an issue before you write code.
+
+Commands and settings for development are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
+
 Panestria has an accepted R0 synthetic kernel; R1 is in progress and the complete R3 MVP is not accepted. Consult the source-bound status and evidence in [the phase tracker](docs/phase-tracker.json). A merged change or default CI pass does not establish release acceptance, a fresh-host pass or an owner review. Use [the active build plan](docs/PANESTRIA_PHASED_IMPLEMENTATION_PLAN.md) for current scope and sequencing.
 
 ## Setup
