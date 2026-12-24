@@ -32,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.mark.parametrize("phase", ["intent", "created", "running"])
 @pytest.mark.parametrize("revoked", [False, True])
 def test_reconstructed_controller_recovers_exact_resource_after_actual_process_death(
-    r1_task, tmp_path, phase, revoked, record_property
+    r1_task, tmp_path, phase, revoked, record_property, docker_way
 ):
     actor = Actor(r1_task["owner"], r1_task["project"])
     with psycopg.connect(r1_task["dsn"]) as c:
@@ -101,6 +101,7 @@ def test_reconstructed_controller_recovers_exact_resource_after_actual_process_d
             "HOME": str(tmp_path),
             "PYTHONPATH": str(ROOT / "src"),
             "PYTHONDONTWRITEBYTECODE": "1",
+            "PANESTRIA_DOCKER_PROGRAM": os.environ["PANESTRIA_DOCKER_PROGRAM"],
         },
     )
     intent = None
@@ -128,6 +129,7 @@ def test_reconstructed_controller_recovers_exact_resource_after_actual_process_d
             assert len(matches) == 1
             state = json.loads(docker("inspect", matches[0]))[0]["State"]
             assert state["Status"] == ("created" if phase == "created" else "running")
+        assert (tmp_path / "docker-way").read_text() == docker_way
         # Kill only this exact Popen-owned controller. Real runtime and Docker
         # resources remain independent of the dead Python process.
         child.kill()

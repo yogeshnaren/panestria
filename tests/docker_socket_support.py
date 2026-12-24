@@ -5,6 +5,7 @@ It can fail at every step where Docker can: see ``Faults``.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import socket
 import socketserver
@@ -26,10 +27,14 @@ CID = "ab" * 32
 class Faults:
     attach: int = 101  # What Docker answers.
     start: int = 204
+    wait: int = 200
+    word: dict[str, Any] = field(default_factory=dict)  # What it says at the end of the worker, besides the exit code.
+    silent: bool = False  # It does not say when the worker has ended.
     lose_start: bool = False  # It starts the container, but its answer is lost.
-    hold_start: threading.Event | None = None  # It starts the container only when this is set.
+    hold: tuple[str, threading.Event] | None = None  # Requests that end like this are answered only when this is set.
     cut_after: int | None = None  # It drops the connection after so many bytes, in the middle of the output.
     cut_at_end: bool = False  # It drops it when the worker has ended.
+    cut_all: bool = False  # It drops all others too, as when Docker is restarted. The container goes on.
     kind: int = 1  # The kind of each piece of output: 1 and 2 are the worker's.
     late: float = 0.0  # So many seconds after the worker's end, its output ends.
     needs_reader: bool = False  # A worker ends only when somebody has taken all its output, as with the real one.
@@ -42,6 +47,7 @@ class FakeDocker:
         self.child: subprocess.Popen[bytes] | None = None
         self.children: list[subprocess.Popen[bytes]] = []
         self.started, self.requests = threading.Event(), []
+        self.connections: list[socket.socket] = []
         self.finished_at = "0001-01-01T00:00:00Z"
         fake = self
 
@@ -60,8 +66,8 @@ class FakeDocker:
         return self
 
     def __exit__(self, *_: object) -> None:
-        if self.faults.hold_start is not None:
-            self.faults.hold_start.set()
+        if self.faults.hold is not None:
+            self.faults.hold[1].set()
         self._server.shutdown()
         self._server.server_close()
         if self.child is not None:
@@ -90,7 +96,11 @@ class FakeDocker:
         if not line:
             return
         method, target, _ = line.split()
-        self.requests.append(f"{method} {target.partition('?')[0]}")
+        path = target.partition("?")[0]
+        self.requests.append(f"{method} {path}")
+        self.connections.append(connection)
+        if self.faults.hold is not None and path.endswith(self.faults.hold[0]):
+            self.faults.hold[1].wait(30)
         status, body = 200, b""
         if target == "/version":
             body = json.dumps(self.faults.version).encode()
@@ -98,9 +108,9 @@ class FakeDocker:
             body = json.dumps({"Id": CID, "State": self.state()}).encode()
         elif "/attach?" in target:
             return self._attach(connection, stream, "stdin=1" in target)
+        elif target.endswith("/wait?condition=next-exit"):
+            return self._wait(connection)
         elif target.endswith("/start"):
-            if self.faults.hold_start is not None:
-                self.faults.hold_start.wait(30)
             status = self.faults.start
             if status == 204:
                 self.started.set()
@@ -115,7 +125,21 @@ class FakeDocker:
                 self.child.wait(timeout=5)
         else:
             status = 404
-        connection.sendall(f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+        with contextlib.suppress(OSError):  # The runner has hung up.
+            connection.sendall(f"HTTP/1.1 {status} X\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+
+    def _wait(self, connection: socket.socket) -> None:
+        """The beginning of the answer comes at once, and its content when the worker has ended."""
+        head = b"Transfer-Encoding: chunked\r\n" if self.faults.wait == 200 else b"Content-Length: 0\r\n"
+        with contextlib.suppress(OSError):
+            connection.sendall(b"HTTP/1.1 %d X\r\n%s\r\n" % (self.faults.wait, head))
+        while self.faults.wait == 200 and self._server.fileno() != -1:
+            if self.state()["Status"] == "exited" and not self.faults.silent:
+                body = json.dumps({"StatusCode": self.state()["ExitCode"], **self.faults.word}).encode()
+                with contextlib.suppress(OSError):
+                    connection.sendall(b"%x\r\n%s\r\n0\r\n\r\n" % (len(body), body))
+                return
+            threading.Event().wait(0.002)
 
     _running: threading.Event
 
@@ -144,6 +168,9 @@ class FakeDocker:
                 frame = bytes([self.faults.kind, 0, 0, 0]) + len(part).to_bytes(4, "big") + part
                 if self.faults.cut_after is not None and sent + len(frame) > self.faults.cut_after:
                     connection.sendall(frame[: self.faults.cut_after - sent])
+                    for each in self.connections if self.faults.cut_all else ():
+                        with contextlib.suppress(OSError):
+                            each.shutdown(socket.SHUT_RDWR)
                     if self.faults.cut_at_end:
                         child.wait(timeout=30)
                     return

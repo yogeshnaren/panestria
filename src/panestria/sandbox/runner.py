@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import http.client
 import json
 import os
 import re
@@ -381,7 +380,7 @@ class DockerSandbox:
                 result = self._socket.run(args, timeout=timeout)
             else:
                 result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
-        except (OSError, subprocess.TimeoutExpired, http.client.HTTPException, ValueError, KeyError):
+        except (OSError, subprocess.TimeoutExpired):
             raise SandboxRejected("container_runtime_unavailable") from None
         if result.returncode != 0:
             # Docker diagnostics may contain host paths; do not echo them to clients.
@@ -798,7 +797,11 @@ class DockerSandbox:
                 0,
                 False,
             )
-        attached = self._attach(container_id, with_input=input_frame is not None)
+
+        def over() -> bool:
+            return (cancel is not None and cancel.is_set()) or time.monotonic() - started >= profile.wall_seconds
+
+        attached = self._attach(container_id, with_input=input_frame is not None, over=over)
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
         try:
@@ -855,12 +858,12 @@ class DockerSandbox:
                 oom_watch.stop()
             attached.close()
 
-    def _attach(self, container_id: str, *, with_input: bool) -> _Attachment:
-        """Start the container, connected to its output and, if it gets any, its input."""
+    def _attach(self, container_id: str, *, with_input: bool, over: Callable[[], bool]) -> _Attachment:
+        """Start the container, connected to its output and, if it gets any, its input. Not if the run is ``over``."""
         if self._socket is None:
             return _ProgramAttachment(container_id, with_input=with_input)
         try:
-            return SocketAttachment(self._socket, container_id, with_input=with_input)
+            return SocketAttachment(self._socket, container_id, with_input=with_input, over=over)
         except (OSError, RuntimeError):  # Also if the computer has no thread left for it.
             raise SandboxRejected("container_runtime_unavailable") from None
 
@@ -962,12 +965,7 @@ class DockerSandbox:
         """
         if reason != "completed":
             attached.drain()
-            if self._inspect(container_id)["State"]["Running"]:
-                try:
-                    self._docker(["kill", container_id])
-                except SandboxRejected:
-                    if self._inspect(container_id)["State"]["Running"]:
-                        raise
+            self._kill(container_id)
             if self._inspect(container_id)["State"]["Running"]:
                 raise SandboxRejected("termination_unconfirmed")
             # Buffered attachment output can block docker after the container exits.
@@ -975,6 +973,18 @@ class DockerSandbox:
             attached.stop()
         delivered = attached.settled()
         state = self._inspect(container_id)["State"]
+        if state["Running"] and reason != "completed":
+            # Docker was still starting the worker when it was looked at above.
+            self._kill(container_id)
+            state = self._inspect(container_id)["State"]
         if state["Running"]:
             raise SandboxRejected("termination_unconfirmed")
         return state, delivered
+
+    def _kill(self, container_id: str) -> None:
+        if self._inspect(container_id)["State"]["Running"]:
+            try:
+                self._docker(["kill", container_id])
+            except SandboxRejected:
+                if self._inspect(container_id)["State"]["Running"]:
+                    raise

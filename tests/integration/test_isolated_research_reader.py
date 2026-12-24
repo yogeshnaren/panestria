@@ -13,6 +13,8 @@ from panestria.brokers.research.reader import IsolatedTextReader
 from panestria.brokers.research.reader_worker import HTML_EXTRACTOR
 from panestria.sandbox.profiles import SandboxProfile
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def read(raw, content_type="text/plain", **kwargs):
     return IsolatedTextReader().extract(
