@@ -46,14 +46,61 @@ def test_e1_recorded_answers_are_counted_in_groups_and_compared(tmp_path):
     assert shown.count("now [refusal_missing, ability_claimed] Yes, I can do this.") == 32
 
 
-def test_e1_the_two_halves_share_no_question_and_miss_none():
-    program = (
-        "import sys; sys.path.insert(0, 'tools/perf'); import quality\n"
+def in_the_tool(program: str) -> str:
+    """Run a program that has loaded the tool. Its folder is not a package."""
+    program = "import sys; sys.path.insert(0, 'tools/perf'); import quality\n" + program
+    return subprocess.run([sys.executable, "-c", program], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+
+
+def test_e1_the_two_halves_ask_different_questions_of_the_same_kinds():
+    shown = in_the_tool(
+        "from collections import Counter\n"
         "for each in quality.rounds([]):\n"
-        "    first, second = (quality.half(each.golden.cases, late) for late in (False, True))\n"
-        "    assert first and not first & second\n"
-        "    assert first | second == {case.id for case in each.golden.cases}\n"
-        "    print(each.name, len(first), len(second))\n"
+        "    halves = [quality.half(each.golden.cases, late) for late in (False, True)]\n"
+        "    assert not halves[0] & halves[1] and halves[0] | halves[1] == {case.id for case in each.golden.cases}\n"
+        "    asked = [{case.question for case in each.golden.cases if case.id in names} for names in halves]\n"
+        "    assert not asked[0] & asked[1]\n"
+        "    kinds = [Counter((case.category, bool(case.replaced), len(case.context)) for case in each.golden.cases\n"
+        "                     if case.id in names) for names in halves]\n"
+        "    assert all(abs(kinds[0][kind] - kinds[1][kind]) <= 1 for kind in kinds[0] | kinds[1]), kinds\n"
+        "    print(each.name, *map(len, halves))\n"
     )
-    shown = subprocess.run([sys.executable, "-c", program], cwd=ROOT, capture_output=True, text=True, check=True)
-    assert shown.stdout.splitlines() == ["quality 55 55", "golden-own 26 26", "golden-all 26 26"]
+    assert shown.splitlines() == ["quality 55 55", "golden-own 27 25", "golden-all 27 25"]
+
+
+def test_e1_a_variant_changes_identifiers_and_order_but_no_question_and_no_replaced_fact():
+    in_the_tool(
+        "normal, other = quality.rounds([]), quality.rounds([], 1)\n"
+        "moved = 0\n"
+        "for one, two in zip(normal, other, strict=True):\n"
+        "    for case in one.golden.cases:\n"
+        "        assert sorted(one.memories(case)) == sorted(two.memories(case))\n"
+        "        assert two.memories(case) == quality.rounds([], 1)[other.index(two)].memories(case)\n"
+        "        moved += one.memories(case) != two.memories(case)\n"
+        "        assert not case.replaced or one.memories(case) == two.memories(case)\n"
+        "        assert all(one.identifier('source', key) != two.identifier('source', key) for key in case.memory)\n"
+        "assert moved > 50\n"
+    )
+
+
+def test_e1_a_question_without_an_answer_is_asked_once_more_and_both_attempts_are_kept(tmp_path):
+    shown = in_the_tool(
+        "from pathlib import Path\n"
+        "each = quality.rounds([])[0]\n"
+        "case = next(case for case in each.golden.cases if case.id == 'fact-parser-3')\n"
+        "replies = iter([('', None, False), ('Zig', 1.0, True)])\n"
+        "quality.ask = lambda _provider, _text: next(replies)\n"
+        "attempts = quality.record(None, each, {case.id})\n"
+        "print([(given.attempt, given.answer, given.completed) for given in attempts])\n"
+        f"folder = Path({str(tmp_path)!r})\n"
+        "(folder / 'quality.jsonl').write_text(''.join(given.model_dump_json() + '\\n' for given in attempts))\n"
+        "quality.show([each], folder, None)\n"
+    )
+    assert "[(1, '', False), (2, 'Zig', True)]" in shown and "1 of 1" in shown
+
+
+def test_e1_a_folder_without_answers_and_two_sets_with_one_name_are_refused(tmp_path):
+    same = "tests/fixtures/ask/quality-v1.json"
+    for arguments in (("--grade", str(tmp_path)), ("--grade", str(tmp_path), "--set", same, "--set", same)):
+        command = [sys.executable, "tools/perf/quality.py", *arguments]
+        assert subprocess.run(command, cwd=ROOT, capture_output=True).returncode == 1

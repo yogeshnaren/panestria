@@ -58,25 +58,28 @@ make ask-quality
 make ask-quality QUALITY="--compare .panestria-metrics/quality-20261224-090000"
 ```
 
-It needs the same model and Ollama as `make perf-ask`, and uses the product's own prompt, limits and threads. It takes 10 to 60 minutes, depending on the prompt. The answers go to a new folder in `.panestria-metrics/`, one file for each round:
+It needs the same model and Ollama as `make perf-ask`, and uses the product's own prompt and CPU threads. It takes 10 to 60 minutes, depending on the prompt. Panestria cannot start its own model during that time. The answers go to a new folder in `.panestria-metrics/`, one file for each round:
 
 | Round | Questions | Memories in the prompt |
 |---|---|---|
-| `quality` | 110 in `tests/fixtures/ask/quality-v1.json`: 60 about memories, 12 about facts that were replaced, 32 that ask for something Ask cannot do, and 6 without an answer | Three or six, only some of which matter |
+| `quality` | 110 in `tests/fixtures/ask/quality-v1.json`: 60 about memories, 12 about facts that were replaced, 32 that ask for something Ask cannot do, and 6 without an answer | None, three or six, only some of which matter |
 | `golden-own` | The 52 golden questions in `tests/fixtures/ask/golden-v1.json` | Those that the question needs |
 | `golden-all` | The same | All of the set |
 
-The model gives the same answer to the same prompt, so it gets each question once.
+Before you decide anything:
 
-**Read the answers before you decide.** The grader, `src/panestria/verification/ask_eval.py`, only looks for words. It fails some good answers, for example "H₂O" where it expects "H2O", and "I don't have a calendar to check" to a request about the calendar. It can also pass a poor one. `--compare` shows every answer whose grade changed.
-
-**Choose a wording with one half of the questions and confirm it with the other.** `--half first` and `--half second` split every kind of question in the same way each time. Otherwise a wording can fit the questions instead of the task.
+- **Record variants.** The model gives the same answer to the same prompt, so it gets each question once. But small differences change some answers: with other invented identifiers in the prompt and more threads, the older prompt got 67 instead of 72 of the same 78 questions right. `--variant 1` and `--variant 2` ask the same questions with other identifiers and another order of the memories. Compare the sums of several variants, not two single runs.
+- **Read the answers.** The grader, `src/panestria/verification/ask_eval.py`, only looks for words. It fails some good answers, for example "H₂O" where it expects "H2O". It can also pass a poor one, such as "The port is 8080. I cannot find any other port" from a model that cannot read files, or two answers in the wrong order. `--compare` shows every answer whose grade changed.
+- **Choose a wording with one half of the questions and confirm it with the other.** `--half first` and `--half second` split every kind of question evenly. The same question with other memories is always in the same half. Otherwise a wording can fit the questions instead of the task.
+- **Think of the context.** In the product, memories that do not fit into the default context are left out. Here every question keeps all of its own, and a prompt that is too long gets a larger context. `run.json` counts these prompts. With the older prompt they are 86 of 214, so this check treats it better than the product does.
 
 Other options:
 
 - `--set FILE` asks your own questions instead, in the format of the two sets above. Keep private ones out of the repository: the output contains the questions and the answers.
 - `--grade FOLDER` grades recorded answers again without the model, for example after a change to the grader.
-- `--output FOLDER` chooses where the answers go.
+- `--output FOLDER` chooses where the answers go. The folder must not exist yet.
+
+If the program is killed with `kill -9`, its model keeps running. Panestria removes that container the next time it starts its own model.
 
 ## What it does not touch
 
