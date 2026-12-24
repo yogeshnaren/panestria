@@ -4,10 +4,10 @@ import os
 from pathlib import Path
 from uuid import UUID, uuid5
 
-import psycopg
 from pydantic import BaseModel, ConfigDict, JsonValue
 
 from panestria.config_local import read_private
+from panestria.connection_pool import Answering
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.goal import load_contract
 from panestria.contracts.research import ResearchLimits
@@ -89,7 +89,11 @@ class ResearchIntakeService:
         brief = RetainedBrief(self.root, actor).inspect(dsn, request, task)
         if brief.privacy_label != "PUBLIC":
             raise KernelDenied("public_research_submission_required")
-        with psycopg.connect(dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000") as db:
+        with Answering.connect(
+            dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        ) as db:
             row = db.execute(
                 "SELECT max_sources,max_source_bytes,max_total_bytes,max_redirects,deadline_seconds"
                 " FROM panestria.research_request WHERE id=%s AND task_id=%s AND owner_id=%s"

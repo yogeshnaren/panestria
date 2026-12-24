@@ -12,6 +12,7 @@ from pydantic import SecretStr
 
 from panestria.brokers.research.search import SearchUnavailable
 from panestria.config_research import ResearchSettings, validate_research_settings
+from panestria.connection_pool import Answering
 from panestria.contracts.research import ClaimDraft, PassageRef
 from panestria.contracts.research_admission import FetchPlan
 from panestria.contracts.research_claims import ClaimEvidenceDraft, QuotedPassage
@@ -56,7 +57,11 @@ class OwnerCollection:
         )
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def review(self, binding: CollectionBinding, queries: tuple[SecretStr, ...]) -> dict[str, Any]:
         """Exact selected disclosure/limits, not permission or a runtime certificate."""

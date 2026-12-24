@@ -9,6 +9,7 @@ from typing import Any
 import psycopg
 
 from panestria.config_build import load_build_settings
+from panestria.connection_pool import Answering
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.plan_run import PlanRunReturn, PlanRunStorage, PlanRunView
 from panestria.execution.native_plan import NativePlanRunner
@@ -33,7 +34,11 @@ class MissionRunService:
         self.closed = False
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=2000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def observe(self, view: PlanRunView) -> PlanRunView:
         with self.lock:

@@ -17,7 +17,10 @@ uv run --frozen panestria metrics show --json
 ```
 
 The default history is `~/.local/state/panestria/metrics/`. Each invocation prints
-its exact saved path. To choose a different private directory:
+its exact saved path. Versions before 2026-12-24 could make the folder above it
+open for other users, and then the local model refuses to start with
+`primary_lock_directory_not_private`. If you see that, look whether you know all
+files in it, and run `chmod 700 ~/.local/state/panestria`. To choose a different private directory:
 
 ```bash
 uv run --frozen panestria metrics capture --directory /your/private/metrics

@@ -4,9 +4,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from uuid import UUID, uuid5
 
-import psycopg
 from pydantic import SecretStr
 
+from panestria.connection_pool import Answering
 from panestria.contracts.goal import load_contract
 from panestria.contracts.research import ResearchArtifactRef, ResearchLimits, ResearchRequestRecord, ResearchScope
 from panestria.kernel.errors import KernelDenied
@@ -63,5 +63,9 @@ def stage_question(
     )
     if uow is not None:
         return ResearchSubmissionService().stage(uow, actor, document, request, idempotency_key)
-    with psycopg.connect(dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000") as c:
+    with Answering.connect(
+        dsn,
+        connect_timeout=2,
+        options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+    ) as c:
         return ResearchSubmissionService().stage(UnitOfWork(c), actor, document, request, idempotency_key)

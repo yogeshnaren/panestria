@@ -2,7 +2,9 @@
 
 import hashlib
 import json
+import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,7 +18,9 @@ from typer.testing import CliRunner
 
 from panestria.cli.main import app
 from panestria.config_research import ResearchSettings
+from panestria.connection_pool import Answering
 from panestria.contracts.research import ResearchLimits
+from panestria.execution import research_collection
 from panestria.execution.research_brief import RetainedBrief, brief_html
 from panestria.execution.research_collection import OwnerCollection
 from panestria.execution.research_submission import stage_question
@@ -92,6 +96,34 @@ def collected(q, receipt, *, queries=(QUERY,)):
     return OwnerCollection(q.f.dsn, q.settings).collect(
         receipt.request_id, tuple(SecretStr(query) for query in queries), public_web=True
     )
+
+
+@pytest.mark.parametrize("admitted_search", [JOINT], indirect=True)
+def test_every_connection_from_the_question_to_the_brief_has_its_limits(owner_question, monkeypatch):
+    """One without them could wait for a silent database for ever, or hold its locks after the job has gone."""
+    q, options, shipped = owner_question, [], Answering.connect.__func__
+
+    def recorded(kind, dsn, **given):
+        options.append(given["options"])
+        return shipped(kind, dsn, **given)
+
+    def only_in_tests(*args, plain=psycopg.connect, **given):
+        assert not sys._getframe(1).f_globals["__name__"].startswith("panestria."), "a connection without limits"
+        return plain(*args, **given)
+
+    monkeypatch.setattr(Answering, "connect", classmethod(recorded))
+    with monkeypatch.context() as patch:
+        patch.setattr(psycopg, "connect", only_in_tests)
+        receipt = stage(q)
+        collected(q, receipt)
+        inspect(q, receipt)
+    assert len(options) > 5
+    assert all("idle_in_transaction_session_timeout=10000" in text for text in options)
+
+
+def test_no_research_module_connects_without_limits():
+    for path in Path(research_collection.__file__).parent.glob("research_*.py"):
+        assert "psycopg.connect(" not in path.read_text(), path.name
 
 
 @pytest.mark.parametrize("admitted_search", [JOINT], indirect=True)
