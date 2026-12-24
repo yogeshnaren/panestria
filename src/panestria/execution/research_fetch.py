@@ -13,7 +13,7 @@ from pydantic import SecretStr
 
 from panestria.brokers.research.fetch import PublicHttpsFetcher, https_target
 from panestria.brokers.research.reader import IsolatedTextReader
-from panestria.connection_pool import ConnectionPool
+from panestria.connection_pool import Answering, ConnectionPool
 from panestria.contracts.research import ResearchLimits
 from panestria.contracts.research_admission import FetchDiagnostic, FetchPlan
 from panestria.contracts.search import LocalSearchSettings
@@ -28,7 +28,11 @@ from panestria.policy.research import RESEARCH_PROFILE
 from panestria.policy.research_fetch import PublicFetchCertificateStore
 
 _FETCHER = PublicHttpsFetcher()  # Shared bounded fetch/DNS slots, not one new pool per task.
-_CONNECTION: dict[str, Any] = {"connect_timeout": 2, "options": "-c statement_timeout=2000 -c lock_timeout=1000"}
+_CONNECTION: dict[str, Any] = {
+    "connect_timeout": 2,
+    # The checks lock rows. If this process or the network falls silent, the database lets go of them.
+    "options": "-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+}
 
 
 @dataclass(frozen=True)
@@ -78,7 +82,7 @@ class AdmittedFetch:
         return fetch_runtime_versions()
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, **_CONNECTION)
+        return Answering.connect(self.dsn, **_CONNECTION)
 
     def _current(self, connection: psycopg.Connection[Any]) -> float:
         if self._runtime_versions() != self.versions or self.service.certificates.runtime_versions != self.versions:
@@ -121,7 +125,7 @@ class AdmittedFetch:
 
         def monitor() -> None:
             # Each check is a new transaction, only the session stays.
-            with closing(ConnectionPool(self.dsn, **_CONNECTION)) as sessions:
+            with closing(ConnectionPool(self.dsn, **_CONNECTION, patience=3)) as sessions:
                 while not done.wait(0.1):
                     try:
                         check(sessions.open)

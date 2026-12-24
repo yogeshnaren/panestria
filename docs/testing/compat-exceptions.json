@@ -222,6 +222,11 @@
       "match": "added import_graph[brokers -> (top-level)]",
       "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps the rest of Panestria out of it.",
       "finding": "EFFICIENCY-PLAN E15"
+    },
+    {
+      "match": "added import_graph[verification -> (top-level)]",
+      "reason": "Tidying the Build repository uses exclusive_lock of panestria.fsutil, as every other lock of a Build does. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "EFFICIENCY-PLAN E33"
     }
   ]
 }

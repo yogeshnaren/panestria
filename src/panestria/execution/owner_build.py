@@ -15,6 +15,7 @@ from panestria.brokers.harness.claude_build import ClaudeScopedBashAdapter
 from panestria.brokers.harness.claude_proposal import PINNED_BINARY_SHA256, ClaudeProposalAdapter
 from panestria.brokers.harness.cli_profile import BinaryPin
 from panestria.config_build import BuildSettings
+from panestria.connection_pool import Answering
 from panestria.contracts.acceptance import GitDiffPathCheck, PolicyDecision, TrustedCommandRef
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_tools import ToolScope
@@ -42,6 +43,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from panestria.sandbox.compiled import prepare_in_background
 from panestria.verification.git_snapshot import materialize, protected_git
+from panestria.verification.repository import tidy_afterwards
 
 
 class OwnerBuild:
@@ -53,7 +55,8 @@ class OwnerBuild:
         self.registry = settings.registry()
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=2000 -c lock_timeout=1000")
+        # The guards of a running Build use it too, so it must not wait forever for a reply.
+        return Answering.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=2000 -c lock_timeout=1000")
 
     def prepare_policy(self) -> dict[str, Any]:
         """Prepare a separate administrative review, never apply it implicitly."""
@@ -201,7 +204,7 @@ class OwnerBuild:
             raise KernelDenied("owner_build_required_checks_incomplete")
         task = str(UUID(bytes=uuid5(UUID(contract.goal_id), "owner-native-build").bytes, version=4))
         s = self.settings
-        with exclusive_lock(s.root / "operation.lock"):
+        with exclusive_lock(s.root / "operation.lock"), tidy_afterwards(s.repository):
             preflight_connection(self)
             if s.repository.is_symlink() or s.repository.resolve() != s.repository:
                 raise KernelDenied("build_repository_scope_mismatch")
