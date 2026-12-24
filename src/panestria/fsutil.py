@@ -11,9 +11,11 @@ import fcntl
 import json
 import os
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import IO
 
 
 class LocalStateUnavailable(Exception):
@@ -56,4 +58,27 @@ def exclusive_lock(path: Path) -> Iterator[None]:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise LocalStateUnavailable("demo_operation_running") from None
-        yield
+        try:
+            yield
+        finally:
+            # Closing the file is not enough. A process that was forked meanwhile has it open too, and keeps the lock.
+            fcntl.flock(stream, fcntl.LOCK_UN)
+
+
+@contextmanager
+def waiting_lock(path: Path, *, shared: bool = False, seconds: float = 60) -> Iterator[IO[str]]:
+    """Hold a ``flock`` on ``path``, alone or together with other shared ones. Refuse after waiting for ``seconds``."""
+    until = time.monotonic() + seconds
+    with path.open("a") as stream:
+        while True:
+            try:
+                fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise LocalStateUnavailable("demo_operation_running") from None
+                time.sleep(0.005)
+        try:
+            yield stream
+        finally:
+            fcntl.flock(stream, fcntl.LOCK_UN)  # See above.

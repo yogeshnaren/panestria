@@ -46,3 +46,44 @@ and only for its own candidate.
 - **Two Builds end at the same time:** one of them tidies.
 
 A Build that is done does not fail because its repository stays untidy. `git count-objects -v` shows how it is doing.
+
+## Working files are deleted when a Build ends (E29)
+
+A Build used to leave three copies of the project, and a plan with two workers twelve. Now `execution/build_files.py`
+decides where the copies are and how long they stay.
+
+| Folder in the Build root | What it holds | How long |
+|---|---|---|
+| `bases/<commit>` | One copy of a base commit, for the inventory, all workers and the integration | While `main` is at this commit |
+| `workspaces/<attempt>` | The folder in which a worker works, the frozen copy for the checks, and the copies of an integration | Until the Build ends |
+| `protected`, `reports` | The Build repository with every candidate, and the evidence | Never deleted |
+
+**The shared copy cannot be trusted by its name.** Something could have changed it since the last Build. Each use
+compares the names, sizes and contents of all files with Git's own listing of the commit, and a copy that differs is
+replaced by a new one. It does not notice an extra empty folder, a folder that it cannot read, or changed permissions.
+Nobody uses those: every reader takes the listed files only, and their modes from Git. After that, the same checks run as with a copy of one's own: before a worker starts, before its result is
+taken, and before the integration uses it. No sandbox can see this folder.
+
+**What is deleted.** Every Build holds a shared lock on `files.lock`. When it ends, it asks for this lock alone. If
+another Build is running, it gets nothing and deletes nothing; the other one does it later. A Build that starts
+while files are deleted waits for that, at most a minute. Otherwise it deletes
+
+- copies of commits other than the one `main` is at, because a Build only starts from `main`,
+- the folder of each attempt that has ended (`SUCCEEDED`, `FAILED`, `CANCELLED` or `LOST`) and has no worker whose end
+  is unknown.
+
+It keeps anything whose name it did not make, and any folder that is not an attempt of this project in this database.
+**Work that never became a candidate exists only in its folder.** So the attempts of the last Build that have no evidence
+keep their folders until a Build that began later has ended.
+
+**Some folders stay for good,** because nobody confirmed that their worker has stopped: after a Build that you cancelled,
+that reached its time limit, or that lost the connection to its worker. The attempt then stays unfinished, or its worker
+`UNKNOWN`. A worker's folder has up to two copies of the project, that of an integration a few more. To free the space, look into `workspaces` for work that you still need, make sure that
+no Build and no `panestria-worker-*` container is running, and delete the folder by hand.
+
+A Build that is done does not fail because something could not be deleted. The next one tries again. A worker may have
+taken away the permissions of its folders; they are given back, without following links.
+
+**Files of older versions** are not touched: `attempts`, `plan-attempts`, `plan-integration` and `plan-inventory` in
+the Build root. Nothing reads them any more. To free the space, first look into them for work that you still need, make
+sure that no Build is running, and delete these four folders by hand. Never delete `protected` or `reports`.
