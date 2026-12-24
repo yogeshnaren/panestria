@@ -21,7 +21,8 @@ def open_database(url: str) -> psycopg.Connection[Any]:
             url,
             connect_timeout=2,
             # Requests run short queries. If PostgreSQL thinks that one is costly, it compiles it first (JIT),
-            # which takes longer than to run it. No request needs this now; it keeps that so as the data grows.
+            # which takes longer than to run it. None of the measured requests needs this now; it keeps that so
+            # as the data grows.
             options="-c statement_timeout=2000 -c lock_timeout=2000 -c jit=off",
         )
     except psycopg.Error:

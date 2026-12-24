@@ -1,0 +1,169 @@
+Each phase 1 item against `main` without it, at 195c618. The numbers after a name are the commit.
+Each line shows the median, then the lowest and the highest sample.
+E27 is not here: it changes only the first command after an installation, and #298 lists its times.
+An earlier measurement of E30, at 2e26531, is left out, because something else was using the processor (the idle value was 0.8% and 1.9% instead of 0.15%).
+
+# E17, immediate replies (#291). The second of two runs; #291 lists both.
+# 'after' is 2649b59. The later correction of the page does not touch the server.
+== before 195c618 run 1
+Start of the server until its first reply                           1036 ms               1031 to 1423
+Second reply on one connection                                     42.96 ms               41.87 to 43.87   server CPU ms 1.667
+Activity view with one year of history                               164 ms               98.09 to 185   server CPU ms 17.67
+List of open reviews                                               76.98 ms               67.02 to 84.98   server CPU ms 17.17
+Events of one Build                                                85.85 ms               45.04 to 94.98   server CPU ms 21.67
+What the dashboard may show                                        52.99 ms               13.09 to 73.97   server CPU ms 6.667
+Status for the command line                                           54 ms               51.08 to 55.04   server CPU ms 7.333
+Work the server adds to each Ask                                   267.8 ms               223.7 to 297.9   server CPU ms 119.5
+== after 2649b59 run 1
+Start of the server until its first reply                           1110 ms               1036 to 1151
+Second reply on one connection                                     1.507 ms               1.309 to 1.773   server CPU ms 1.333
+Activity view with one year of history                              95.9 ms               78.11 to 135.1   server CPU ms 15.67
+List of open reviews                                               34.83 ms               28.04 to 53.94   server CPU ms 15.33
+Events of one Build                                                42.65 ms               35.4 to 48.91   server CPU ms 19
+What the dashboard may show                                        11.75 ms               8.624 to 14.43   server CPU ms 5.667
+Status for the command line                                        12.69 ms               10.78 to 14.71   server CPU ms 6.167
+Work the server adds to each Ask                                   222.7 ms               161.1 to 246.2   server CPU ms 104
+
+# E19, activity view (#292), without E17
+== before 195c618 run 1
+Start of the server until its first reply                          927.1 ms               830.1 to 952.6
+Second reply on one connection                                      42.9 ms               41.92 to 43.18   server CPU ms 1.5
+Activity view with one year of history                               138 ms               86.07 to 173.9   server CPU ms 16
+List of open reviews                                               72.95 ms               68.91 to 77.85   server CPU ms 15.33
+Work the server adds to each Ask                                   261.5 ms               202.1 to 290.1   server CPU ms 110.5
+== after 8675c82 run 1
+Start of the server until its first reply                          927.6 ms               858.2 to 997
+Second reply on one connection                                     42.97 ms               42 to 43.96   server CPU ms 1.667
+Activity view with one year of history                             83.45 ms               39.41 to 88.98   server CPU ms 15.83
+List of open reviews                                               78.02 ms               71.96 to 82.11   server CPU ms 16.33
+Work the server adds to each Ask                                     273 ms               180.3 to 306   server CPU ms 118.5
+== before 195c618 run 2
+Start of the server until its first reply                           1004 ms               1003 to 1056
+Second reply on one connection                                     42.81 ms               41.89 to 43.16   server CPU ms 1.5
+Activity view with one year of history                             130.8 ms               82.54 to 139   server CPU ms 14.5
+List of open reviews                                               78.05 ms               69.16 to 86.11   server CPU ms 15.5
+Work the server adds to each Ask                                   272.5 ms               219.2 to 287.7   server CPU ms 119
+== after 8675c82 run 2
+Start of the server until its first reply                          918.7 ms               843.9 to 1013
+Second reply on one connection                                     42.95 ms               41.81 to 43.27   server CPU ms 1.5
+Activity view with one year of history                             83.93 ms               42.5 to 87.2   server CPU ms 15.83
+List of open reviews                                               76.01 ms               69.07 to 81.96   server CPU ms 15
+Work the server adds to each Ask                                   260.5 ms               205.9 to 318.1   server CPU ms 111
+
+# E4 (#296), E26 with E25 (#294, #295), E9 with E10 (#290, #293), E30 (#297), each without the others
+== main 195c618 server run 1
+Start of the server until its first reply                          935.1 ms               860.7 to 960.4
+Memory of the idle server and its helper                           113.7 MB               113.6 to 113.7
+Second reply on one connection                                     42.21 ms               41.9 to 43.17   server CPU ms 1.333
+Activity view with one year of history                             135.8 ms               86.55 to 157   server CPU ms 15.33
+List of open reviews                                               75.87 ms               68 to 84.94   server CPU ms 14
+Events of one Build                                                84.84 ms               42.5 to 91.96   server CPU ms 18.33
+What the dashboard may show                                        52.91 ms               13.08 to 54.97   server CPU ms 5.333
+Status for the command line                                        54.99 ms               51.91 to 57.22   server CPU ms 6.5
+Work the server adds to each Ask                                   258.6 ms               171.4 to 287.8   server CPU ms 103.5
+CPU for one idle event stream                                      19.78 % of a core      19.78 to 19.78   server 7.333, database 12.45
+New database connections for it                                    15.87 per second       15.87 to 15.87
+== E4 e088c80 server run 1
+Start of the server until its first reply                          850.5 ms               822 to 893.1
+Memory of the idle server and its helper                           113.6 MB               113.5 to 113.6
+Second reply on one connection                                     42.95 ms               41.93 to 43.16   server CPU ms 1.5
+Activity view with one year of history                             134.5 ms               80.69 to 156   server CPU ms 15
+List of open reviews                                               74.44 ms               67.89 to 82.04   server CPU ms 14
+Events of one Build                                                88.04 ms               47.08 to 93.08   server CPU ms 19.83
+What the dashboard may show                                        52.97 ms               12.37 to 54.97   server CPU ms 5.5
+Status for the command line                                        55.01 ms               50.02 to 57.05   server CPU ms 6.333
+Work the server adds to each Ask                                   143.7 ms               98.18 to 167.9   server CPU ms 36.5
+CPU for one idle event stream                                       19.9 % of a core      19.9 to 19.9   server 7.333, database 12.57
+New database connections for it                                    15.73 per second       15.73 to 15.73
+== E26+E25 1b40fb9 server run 1
+Start of the server until its first reply                          741.8 ms               643.6 to 743.2
+Memory of the idle server and its helper                           90.78 MB               90.77 to 90.79
+Second reply on one connection                                     42.88 ms               41.8 to 43.87   server CPU ms 1.5
+Activity view with one year of history                             134.9 ms               83.65 to 141   server CPU ms 15.33
+List of open reviews                                               77.12 ms               70.22 to 80.84   server CPU ms 15
+Events of one Build                                                86.04 ms               40.33 to 100   server CPU ms 18.83
+What the dashboard may show                                        52.13 ms               13.57 to 54.67   server CPU ms 5.167
+Status for the command line                                         53.9 ms               49.98 to 56.97   server CPU ms 6
+Work the server adds to each Ask                                   274.9 ms               228.9 to 297.1   server CPU ms 112
+CPU for one idle event stream                                      20.03 % of a core      20.03 to 20.03   server 7.333, database 12.7
+New database connections for it                                     15.8 per second       15.8 to 15.8
+== main 195c618 server run 2
+Start of the server until its first reply                          929.4 ms               810.8 to 942.8
+Memory of the idle server and its helper                           113.7 MB               113.6 to 113.8
+Second reply on one connection                                     42.96 ms               41.95 to 43.81   server CPU ms 1.667
+Activity view with one year of history                             131.8 ms               83.43 to 147.9   server CPU ms 14.67
+List of open reviews                                               74.84 ms               67.01 to 80.89   server CPU ms 13.83
+Events of one Build                                                86.02 ms               45.59 to 90.04   server CPU ms 18.67
+What the dashboard may show                                        52.86 ms               10.14 to 73.95   server CPU ms 5.333
+Status for the command line                                        54.98 ms               50.9 to 57.13   server CPU ms 6.167
+Work the server adds to each Ask                                   262.2 ms               161.8 to 286   server CPU ms 103.5
+CPU for one idle event stream                                      19.79 % of a core      19.79 to 19.79   server 7.333, database 12.46
+New database connections for it                                    15.93 per second       15.93 to 15.93
+== E4 e088c80 server run 2
+Start of the server until its first reply                            846 ms               824 to 965.3
+Memory of the idle server and its helper                           113.6 MB               113.5 to 113.6
+Second reply on one connection                                     42.87 ms               41.84 to 43.77   server CPU ms 1.5
+Activity view with one year of history                             133.9 ms               88.93 to 143.9   server CPU ms 15
+List of open reviews                                                  77 ms               69.05 to 82   server CPU ms 14.83
+Events of one Build                                                87.76 ms               46.84 to 91.96   server CPU ms 19.5
+What the dashboard may show                                        52.93 ms               10.41 to 74.16   server CPU ms 5.5
+Status for the command line                                         54.7 ms               50.89 to 57.12   server CPU ms 6.167
+Work the server adds to each Ask                                   139.5 ms               109.3 to 170   server CPU ms 35
+CPU for one idle event stream                                      19.76 % of a core      19.76 to 19.76   server 7.267, database 12.49
+New database connections for it                                    15.87 per second       15.87 to 15.87
+== E26+E25 1b40fb9 server run 2
+Start of the server until its first reply                          682.6 ms               636.3 to 687.1
+Memory of the idle server and its helper                           90.84 MB               90.79 to 90.91
+Second reply on one connection                                     42.88 ms               41.79 to 43.87   server CPU ms 1.333
+Activity view with one year of history                               133 ms               93.03 to 146.8   server CPU ms 15
+List of open reviews                                                  77 ms               68 to 80.13   server CPU ms 14.5
+Events of one Build                                                87.89 ms               48.7 to 91.07   server CPU ms 19.5
+What the dashboard may show                                         52.9 ms               11.79 to 55.18   server CPU ms 5.5
+Status for the command line                                        54.88 ms               50.22 to 57.09   server CPU ms 6.167
+Work the server adds to each Ask                                   255.6 ms               190.9 to 309.1   server CPU ms 104
+CPU for one idle event stream                                      19.76 % of a core      19.76 to 19.76   server 7.2, database 12.56
+New database connections for it                                    15.73 per second       15.73 to 15.73
+== main 195c618 commands run 1
+panestria version                                                  942.9 ms               896.3 to 1036
+panestria ask --help                                               976.6 ms               949.9 to 1132
+Loading the server's code                                          775.9 ms               731.2 to 871.8
+== E26+E25 1b40fb9 commands run 1
+panestria version                                                  73.69 ms               60.86 to 82.3
+panestria ask --help                                               231.6 ms               198 to 255.7
+Loading the server's code                                          548.6 ms               515 to 601.1
+== main 195c618 commands run 2
+panestria version                                                  945.5 ms               911.1 to 1048
+panestria ask --help                                                1016 ms               954.1 to 1091
+Loading the server's code                                          784.6 ms               736.9 to 860.3
+== E26+E25 1b40fb9 commands run 2
+panestria version                                                  72.16 ms               60.6 to 83.45
+panestria ask --help                                               226.7 ms               202.2 to 244.3
+Loading the server's code                                          534.8 ms               517.3 to 570.3
+== main 195c618 git run 1
+Snapshot of 1900 files, few folders                                 3726 ms               3445 to 3770
+Capture of 1900 files with three changes, few folders               3257 ms               3216 to 3305
+Snapshot of 1900 files, many folders                                3523 ms               3510 to 3715
+Capture of 1900 files with three changes, many folders              3909 ms               3731 to 3992
+== E10 de94f34 git run 1
+Snapshot of 1900 files, few folders                                196.2 ms               186.3 to 197
+Capture of 1900 files with three changes, few folders              205.4 ms               201.6 to 205.5
+Snapshot of 1900 files, many folders                               192.1 ms               188.6 to 200.5
+Capture of 1900 files with three changes, many folders             244.2 ms               228.5 to 256.6
+== main 195c618 git run 2
+Snapshot of 1900 files, few folders                                 3588 ms               3426 to 3834
+Capture of 1900 files with three changes, few folders               3292 ms               3209 to 3425
+Snapshot of 1900 files, many folders                                3736 ms               3459 to 3822
+Capture of 1900 files with three changes, many folders              4071 ms               3837 to 4245
+== E10 de94f34 git run 2
+Snapshot of 1900 files, few folders                                170.1 ms               166.2 to 186.1
+Capture of 1900 files with three changes, few folders              190.2 ms               179.9 to 198.5
+Snapshot of 1900 files, many folders                               187.9 ms               162.5 to 202.5
+Capture of 1900 files with three changes, many folders             211.4 ms               209.1 to 227.4
+== main 195c618 health run 1
+The database's health check                                        3.607 % of a core      3.607 to 3.607   idle without it 0.149
+== E30 22de3e4 health run 1
+The database's health check                                        0.267 % of a core      0.267 to 0.267   idle without it 0.162
+== main 195c618 health run 2
+The database's health check                                        3.648 % of a core      3.648 to 3.648   idle without it 0.154
+== E30 22de3e4 health run 2
+The database's health check                                        0.255 % of a core      0.255 to 0.255   idle without it 0.146

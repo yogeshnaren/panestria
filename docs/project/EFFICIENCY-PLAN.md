@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22, corrected 2026-12-23. Phase 0 was finished on 2026-12-23, see [its results](#results-of-phase-0). No other phase has started.
+**Status:** proposed 2026-12-22, corrected 2026-12-23. Phases 0 and 1 were finished on 2026-12-23, see the results of [phase 0](#results-of-phase-0) and [phase 1](#results-of-phase-1). No other phase has started.
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -77,20 +77,20 @@ Each phase fills in the last column with values measured on the same machine as 
 | First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | |
 | First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | |
 | Starting the model for one planning or research command | 2 to 3.5 s, and 2.5 to 6.4 s more with a pinned model | 0.5 s or less while the app has its model loaded | 2 | |
-| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | |
-| Second reply on one connection | 45 ms | 3 ms or less | 1 | |
-| Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | |
+| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | Phase 1: 99 and 104 ms, missed. [See the proposal](#results-of-phase-1) |
+| Second reply on one connection | 45 ms | 3 ms or less | 1 | 1.0 and 0.9 ms (#291) |
+| Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | Phase 1: 40 and 38 ms (#291, #292) |
 | New database connections for one idle event stream | 15.4 per second | 0 | 3 | |
 | CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | |
-| Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | |
-| Capture of 1,900 files with three changes, few and many folders | 3.2 to 3.9 s | 0.4 s or less | 1 | |
+| Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | 0.18 to 0.20 s (#290) |
+| Capture of 1,900 files with three changes, few and many folders | 3.2 to 3.9 s | 0.4 s or less | 1 | 0.19 to 0.23 s (#290, #293) |
 | One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | |
 | The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | |
-| `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | |
-| `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | |
-| Loading the server's code at its start | 860 ms | 650 ms or less | 1 | |
-| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | |
-| Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | |
+| `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | 0.075 and 0.073 s (#295) |
+| `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | 0.24 s, twice (#295) |
+| Loading the server's code at its start | 860 ms | 650 ms or less | 1 | 588 and 543 ms (#294) |
+| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out |
+| Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | 0.24 and 0.26% (#297) |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
 | Dashboard download | 285 KB | 90 KB or less | 5 | |
 | Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0 per test (#283, #288). A whole run still has a few: for each template, after a test has removed the shared server, for `test_r0_kernel.py` with its own server, and for the test of the benchmark |
@@ -207,6 +207,60 @@ Ten small, independent changes. None needs a migration. Recommended order, with 
 ```text
 /goal Complete phase 1 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 1 holds, and also lists what merged, a before and after table, and anything skipped. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
+
+### Results of phase 1
+
+Finished on 2026-12-23. Every target is met except one: the work that the server adds to each Ask. The CI limits are lowered to the new counts. No item needed a migration, a new dependency or a change to a public command or API.
+
+**Before and after.** Two runs of `make perf` each, on the same computer: the baseline of phase 0 at `dbed6f2`, and `main` with all of phase 1 at `04401c0`. The files are in [`evidence/perf-2026-12-24`](../../evidence/perf-2026-12-24/README.md).
+
+| Measure | Before | After | Target |
+|---|---|---|---|
+| Snapshot of 1,900 files, few folders | 3.89, 3.66 s | 0.18, 0.18 s | 0.4 s |
+| Snapshot of 1,900 files, many folders | 3.79, 3.83 s | 0.19, 0.20 s | 0.4 s |
+| Capture of 1,900 files, few folders | 3.33, 3.39 s | 0.19, 0.20 s | 0.4 s |
+| Capture of 1,900 files, many folders | 3.98, 4.12 s | 0.21, 0.23 s | 0.4 s |
+| Second reply on one connection | 43, 43 ms | 1.0, 0.9 ms | 3 ms |
+| Activity view with one year of history | 136, 137 ms | 40, 38 ms | 45 ms |
+| List of open reviews | 75, 77 ms | 32, 34 ms | none |
+| Events of one Build | 83, 83 ms | 42, 44 ms | none |
+| Work added to each Ask, reused connection | 276, 279 ms | **99, 104 ms** | **75 ms** |
+| `panestria version` | 1.10, 1.08 s | 0.075, 0.073 s | 0.12 s |
+| `panestria ask --help` | 1.15, 1.14 s | 0.24, 0.24 s | 0.3 s |
+| Loading the server's code | 888, 879 ms | 588, 543 ms | 650 ms |
+| Start of the server until its first reply | 1.03, 0.99 s | 0.73, 0.74 s | none |
+| Memory of the idle server and its helper | 114, 113 MB | 91, 91 MB | 95 MB |
+| Database health check | 3.8, 3.9% of a core | 0.24, 0.26% | 1% |
+
+The idle event stream still takes 20% of a core. It belongs to phase 3. The checks in the sandbox took 6 to 10% less time, although phase 1 does not change their code, so that is probably the quieter computer (see below). They belong to phase 4.
+
+**The work for each Ask misses its target.** It is down by about 175 ms, which is what the review expected from these items. But 75 ms was set from a starting value of 230 ms, and the same work takes about 277 ms in this benchmark, where memories are found and go into the prompt. [Phase 0](#results-of-phase-0) had therefore estimated about 107 ms. Each Ask still opens four new database connections, and that is the work of phase 3. **Proposal for the owner:** 105 ms after phase 1 and 55 ms after phase 3, instead of 75 and 25 ms. Until the owner decides, the old targets stay in the table.
+
+**Answers are not faster yet.** `make perf-ask` shows 14.2 s, twice, instead of 16.8 and 17.0 s in the baseline. That is not a gain of phase 1. The old code, measured again on the same evening, also took 14.3 s, twice. The computer was busier during the baseline. Phase 2 therefore needs its own baseline, measured right before its first change.
+
+The table above has the same weakness, but it is small there. The old and the new code were also measured in turn, and [those numbers](../../evidence/perf-2026-12-24/items.txt) show the same gains. The work for each Ask, for example, took about 260 ms with the old code that evening.
+
+**What merged.** Each pull request had an independent review of the exact commit. #290 to #298 show their own numbers before and after.
+
+| Item | Pull request | What the review or CI led to |
+|---|---|---|
+| E9, one git process per snapshot | #290 | Each file is checked against its object name. Otherwise two damaged objects could have been accepted |
+| E10, one git process per capture | #293 | Tests that no filter of the repository runs, and that Git reads the private copies |
+| E17, immediate replies | #291, #299 | Two old faults in the dashboard, which fast replies made more likely: a logout could show the wrong notice, or end the other sessions of the tab. Both are fixed, except for a rare rest: a request of the review list or the build evidence that is open at that moment |
+| E4, hardware state read directly | #296 | The power stays "unknown" when its folder is closed, as before |
+| E19, activity view | #292 | A test for projects with only one kind of row |
+| E26, no SQLAlchemy or Alembic in the server | #294 | A package without its first migration is refused, as before |
+| E25, commands loaded one at a time | #295 | A command registered in the old way raises an error instead of getting lost |
+| E30, calmer health check | #297 | The times until Docker notices a change are measured and listed |
+| E27, compile during installation | #298 | The new check in CI found that both installation commands need the option |
+
+**Left out: E21,** the readiness helper on demand. It was optional. A new process would have to start Python and load the database driver within the time limit of the first `/readyz`, and it could not run the checks that tests pass in as functions. That is not simple. It would save about 12 MB, and the memory target is met without it.
+
+**What else changed.** Each pull request explains its own points. The ones to know:
+
+- The database's health check needs Docker Engine 25 and Compose 2.20.2. Docker can take up to 30 seconds to notice that a database has recovered, instead of 2.
+- The time limit for storing a candidate's files counts for all files together, not for each one.
+- A damaged skills archive stops only the start of the server, not each later Ask.
 
 ## Phase 2: Fast answers
 
