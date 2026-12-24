@@ -1746,7 +1746,6 @@ dependencies = [
     { name = "httpx2" },
     { name = "idna" },
     { name = "jeepney", marker = "sys_platform == 'linux'" },
-    { name = "openai" },
     { name = "opentelemetry-sdk" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
@@ -1756,6 +1755,11 @@ dependencies = [
     { name = "sqlalchemy" },
     { name = "typer" },
     { name = "uvicorn" },
+]
+
+[package.optional-dependencies]
+openai = [
+    { name = "openai" },
 ]
 
 [package.dev-dependencies]
@@ -1769,6 +1773,7 @@ dev = [
     { name = "hypothesis" },
     { name = "import-linter" },
     { name = "mypy" },
+    { name = "openai" },
     { name = "panestria-devkit" },
     { name = "pytest" },
     { name = "pytest-cov" },
@@ -1789,7 +1794,7 @@ requires-dist = [
     { name = "httpx2", specifier = ">=2.13.1,<3" },
     { name = "idna", specifier = ">=3.7,<4" },
     { name = "jeepney", marker = "sys_platform == 'linux'", specifier = "==0.9.0" },
-    { name = "openai", specifier = ">=2,<4" },
+    { name = "openai", marker = "extra == 'openai'", specifier = ">=2,<4" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.6,<4" },
     { name = "pydantic", specifier = ">=2,<3" },
@@ -1800,6 +1805,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12,<1" },
     { name = "uvicorn", specifier = ">=0.34,<1" },
 ]
+provides-extras = ["openai"]
 
 [package.metadata.requires-dev]
 audit = [
@@ -1812,6 +1818,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.100" },
     { name = "import-linter", specifier = ">=2.15" },
     { name = "mypy", specifier = ">=2.4.0" },
+    { name = "openai", specifier = ">=2,<4" },
     { name = "panestria-devkit", editable = "devkit" },
     { name = "pytest" },
     { name = "pytest-cov", specifier = ">=6" },
