@@ -132,7 +132,7 @@ class ModelShare:
             try:
                 await self.require_capacity(still_wanted=still_there)
             except (OSError, ProbeUnavailable):
-                raise InferenceUnavailable("database_or_resource_unavailable") from None
+                raise InferenceUnavailable("capacity_unknown") from None
             await _send(writer, {"ready": True})
             async with asyncio.timeout(GO_SECONDS):
                 if json.loads(await reader.readline() or b"null") != {"go": True}:

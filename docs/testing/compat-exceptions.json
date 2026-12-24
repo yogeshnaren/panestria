@@ -144,6 +144,11 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
     },
     {
+      "match": "added denial_codes[InferenceUnavailable:capacity_unknown]",
+      "reason": "Not a new code: an Ask already gets it from the admission rules. The app now also names it itself, if it cannot measure the computer for a planning or research command.",
+      "finding": "EFFICIENCY-PLAN E7"
+    },
+    {
       "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
       "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
       "finding": "EFFICIENCY-PLAN E7"

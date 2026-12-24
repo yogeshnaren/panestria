@@ -298,7 +298,7 @@ def test_e7_the_apps_refusals_reach_the_program(directory):
             await ask(before=pytest.fail)
         for error in (ProbeUnavailable("synthetic"), OSError("synthetic")):
             app.refusal = error
-            with pytest.raises(InferenceUnavailable, match="^database_or_resource_unavailable$"):
+            with pytest.raises(InferenceUnavailable, match="^capacity_unknown$"):
                 await ask(before=pytest.fail)
         app.refusal = None
         app.governor.max_queue = 0
