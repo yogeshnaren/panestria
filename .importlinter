@@ -127,6 +127,7 @@ forbidden_modules =
 name = Shared private-state helpers import only the standard library
 type = forbidden
 source_modules =
+    panestria.file_reading
     panestria.fsutil
 forbidden_modules =
     panestria.api
