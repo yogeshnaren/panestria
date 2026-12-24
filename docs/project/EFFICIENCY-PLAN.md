@@ -232,21 +232,21 @@ Finished on 2026-12-23. Every target is met except one: the work that the server
 | Memory of the idle server and its helper | 114, 113 MB | 91, 91 MB | 95 MB |
 | Database health check | 3.8, 3.9% of a core | 0.24, 0.26% | 1% |
 
-The idle event stream (20% of a core) and the sandbox did not change, as expected. They belong to phases 3 and 4.
+The idle event stream still takes 20% of a core. It belongs to phase 3. The checks in the sandbox took 6 to 10% less time, although phase 1 does not change their code, so that is probably the quieter computer (see below). They belong to phase 4.
 
 **The work for each Ask misses its target.** It is down by about 175 ms, which is what the review expected from these items. But 75 ms was set from a starting value of 230 ms, and the same work takes about 277 ms in this benchmark, where memories are found and go into the prompt. [Phase 0](#results-of-phase-0) had therefore estimated about 107 ms. Each Ask still opens four new database connections, and that is the work of phase 3. **Proposal for the owner:** 105 ms after phase 1 and 55 ms after phase 3, instead of 75 and 25 ms. Until the owner decides, the old targets stay in the table.
 
 **Answers are not faster yet.** `make perf-ask` shows 14.2 s, twice, instead of 16.8 and 17.0 s in the baseline. That is not a gain of phase 1. The old code, measured again on the same evening, also took 14.3 s, twice. The computer was busier during the baseline. Phase 2 therefore needs its own baseline, measured right before its first change.
 
-The table above has the same weakness, but it is small there. For each pull request, the old and the new code were measured in turn, and [those numbers](../../evidence/perf-2026-12-24/items.txt) show the same gains. The work for each Ask, for example, took about 260 ms with the old code that evening.
+The table above has the same weakness, but it is small there. The old and the new code were also measured in turn, and [those numbers](../../evidence/perf-2026-12-24/items.txt) show the same gains. The work for each Ask, for example, took about 260 ms with the old code that evening.
 
-**What merged.** Each pull request had an independent review of the exact commit, and shows its own numbers before and after.
+**What merged.** Each pull request had an independent review of the exact commit. #290 to #298 show their own numbers before and after.
 
 | Item | Pull request | What the review or CI led to |
 |---|---|---|
 | E9, one git process per snapshot | #290 | Each file is checked against its object name. Otherwise two damaged objects could have been accepted |
 | E10, one git process per capture | #293 | Tests that no filter of the repository runs, and that Git reads the private copies |
-| E17, immediate replies | #291, #299 | Two old faults in the dashboard, which fast replies made more likely: a logout could show the wrong notice, or end the other sessions of the tab. Both are fixed |
+| E17, immediate replies | #291, #299 | Two old faults in the dashboard, which fast replies made more likely: a logout could show the wrong notice, or end the other sessions of the tab. Both are fixed, except for a rare rest: a request of the review list or the build evidence that is open at that moment |
 | E4, hardware state read directly | #296 | The power stays "unknown" when its folder is closed, as before |
 | E19, activity view | #292 | A test for projects with only one kind of row |
 | E26, no SQLAlchemy or Alembic in the server | #294 | A package without its first migration is refused, as before |

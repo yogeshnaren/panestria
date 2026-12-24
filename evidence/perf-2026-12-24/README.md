@@ -5,7 +5,7 @@
 - `perf-1.json` and `perf-2.json` come from `make perf`.
 - `perf-ask-1.json` and `perf-ask-2.json` come from `make perf-ask`.
 - `perf-ask-old-code-1.json` and `perf-ask-old-code-2.json` are the baseline's commit `dbed6f2`, measured again right afterwards. They show that answers did not become faster: the computer was busier during the baseline.
-- `items.txt` holds the measurements of the single items, before and after, that their pull requests show.
+- `items.txt` holds measurements of the single items, with the old and the new code in turn. #290 and #293 show other runs. E9 is only measured together with E10 here, and E26 together with E25.
 
 [The guide](../../docs/testing/BENCHMARK.md) explains every measure. To compare a new run on the same machine:
 
