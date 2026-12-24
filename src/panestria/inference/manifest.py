@@ -6,11 +6,12 @@ from pathlib import Path
 
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
-from panestria.inference.artifacts import artifact_hash
+from panestria.inference import runtime
+from panestria.inference.file_hashes import FileHashes
 from panestria.inference.runtime import IMAGE, MODEL, MODEL_DIGEST
 
 
-def describe_cpu_model(models: Path, threads: int) -> ModelManifest:
+def describe_cpu_model(models: Path, threads: int, hashes: FileHashes) -> ModelManifest:
     """Called only after ModelRuntime verifies every model blob and isolation.
 
     Bundle digests identify template/license/weights and the containing tokenizer
@@ -26,17 +27,17 @@ def describe_cpu_model(models: Path, threads: int) -> ModelManifest:
             for part in document["layers"]
         }
         config = models / "blobs" / document["config"]["digest"].replace(":", "-")
-        if artifact_hash(config) != document["config"]["digest"][7:]:
+        if hashes.of(config) != document["config"]["digest"][7:]:
             raise ValueError
         quantization = json.loads(config.read_bytes())["file_type"]
-        root = Path("/usr/local/lib/ollama")
+        root = runtime.OLLAMA_LIBRARIES
         entries = sorted(root.rglob("*"))
         if not root.is_dir() or not 1 <= len(entries) <= 4096:
             raise ValueError
         libraries = hashlib.sha256()
         for path in entries:
             if path.is_file():
-                libraries.update(str(path.relative_to(root)).encode() + b"\0" + artifact_hash(path.resolve()).encode())
+                libraries.update(str(path.relative_to(root)).encode() + b"\0" + hashes.of(path.resolve()).encode())
         return ModelManifest(
             model_ref=MODEL,
             model_bundle_sha256=MODEL_DIGEST,
@@ -46,9 +47,9 @@ def describe_cpu_model(models: Path, threads: int) -> ModelManifest:
             system_sha256=layers["system"],
             quantization=quantization,
             runtime_image=IMAGE,
-            engine_sha256=artifact_hash(Path("/usr/local/bin/ollama").resolve()),
+            engine_sha256=hashes.of(runtime.OLLAMA_BINARY.resolve()),
             libraries_sha256=libraries.hexdigest(),
-            bridge_sha256=artifact_hash(Path(__file__).with_name("runtime_bridge.py")),
+            bridge_sha256=hashes.of(runtime.BRIDGE),
             license_refs=(layers["license"],),
         ).with_threads(threads)
     except (OSError, ValueError, KeyError, TypeError):
