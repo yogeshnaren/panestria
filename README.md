@@ -26,7 +26,7 @@ there. The R0 commands and native proposal demo below remain separate.
 
 - Linux x86-64. Run Panestria as a normal (non-root) user; several runtimes refuse euid 0 by design.
 - Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) **0.12.3 exactly**. `pyproject.toml` pins `[tool.uv] required-version`; other uv versions refuse `uv run` and the Make targets.
-- Docker Engine with the Compose v2 plugin. It provides PostgreSQL and the worker/reader sandboxes; your user must be able to run `docker` without root.
+- Docker Engine 25 or newer with the Compose v2 plugin (2.20.2 or newer). It provides PostgreSQL and the worker/reader sandboxes; your user must be able to run `docker` without root.
 - Optional, per feature:
   - Offline Ask: host Ollama (`/usr/local/bin/ollama`) and a dedicated model cache with `qwen2.5:1.5b-instruct`.
   - Build: Claude Code 2.1.273.
@@ -37,8 +37,10 @@ The checked-out interpreter used for the hermetic lane was CPython 3.12.4. That 
 ## Setup
 
 ```bash
-uv sync --frozen --group dev
+uv sync --frozen --group dev --compile-bytecode
 ```
+
+`--compile-bytecode` is optional. It adds less than a second here and makes the first command after an installation about as fast as the next one.
 
 Settings come from the process environment, using the names in [.env.example](.env.example). Panestria does not load that file. The password in the example is an accepted synthetic value. Copying it into the environment is enough for `panestria health` to parse settings. When `PANESTRIA_DATABASE_URL` is set, `health` opens PostgreSQL inside the readiness budget and does not print the URL or password. With no URL, the database check stays `not_probed`. The process stays not ready because no executor is configured.
 
