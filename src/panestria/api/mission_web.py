@@ -94,12 +94,8 @@ class _KeptFile:
 
 def accepts_gzip(header: str) -> bool:
     """Whether an Accept-Encoding header names gzip and does not refuse it. If in doubt, the answer is no."""
-    named = [part.split(";") for part in re.sub(r"[ \t]", "", header.lower()).split(",")]
-    weights = [weight for name, *weight in named if name == "gzip"]
-    return bool(weights) and all(
-        not weight or (len(weight) == 1 and re.fullmatch(r"q=(1(\.0*)?|0\.\d*[1-9]\d*)", weight[0]))
-        for weight in weights
-    )
+    named = [part for part in re.sub(r"[ \t]", "", header.lower()).split(",") if part.partition(";")[0] == "gzip"]
+    return bool(named) and all(re.fullmatch(r"gzip(;q=(1(\.0{0,3})?|0\.(?!0+$)\d{1,3}))?", part) for part in named)
 
 
 @dataclass(frozen=True)

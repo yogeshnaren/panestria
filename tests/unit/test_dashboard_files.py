@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gzip
+import time
 
 import pytest
 from fastapi import FastAPI
@@ -103,6 +104,8 @@ def test_the_files_are_compressed_for_browsers_that_ask_for_it() -> None:
         sent = b"".join(reply.iter_raw())
     assert reply.headers["content-encoding"] == "gzip" and int(reply.headers["content-length"]) == len(sent)
     assert gzip.decompress(sent) == SCRIPT and len(sent) < len(SCRIPT) / 10
+    lines = [("Accept-Encoding", "br"), ("Accept-Encoding", "gzip")]
+    assert browser.get(path, headers=lines).headers["content-encoding"] == "gzip"
     plain = browser.get(path, headers={"Accept-Encoding": "identity"})
     assert "content-encoding" not in plain.headers and plain.content == SCRIPT
 
@@ -112,8 +115,12 @@ def test_the_files_are_compressed_for_browsers_that_ask_for_it() -> None:
     [
         *((header, True) for header in ("gzip", "GZip", "deflate, gzip;q=0.5", "br;q=1.0, gzip; q=1")),
         *((header, False) for header in ("", "*", "br", "x-gzip", "gzip;q=0", "gzip; q=0.000")),
+        *((header, True) for header in ("gzip;\tq=0.5", "gzip;q=0.001", "gzip;q=1.000")),
         *((header, False) for header in ("gzip;\tq=0", "gzip;foo=1;q=0", "gzip, gzip;q=0", "gzip;q=")),
+        *((header, False) for header in ("gzip;q=1;q=0", "gzip;q=0.0001", "gzip;q=0." + "1" * 8000 + "x")),
     ],
 )
 def test_what_a_browser_accepts(header: str, expected: bool) -> None:
+    began = time.perf_counter()
     assert accepts_gzip(header) is expected
+    assert time.perf_counter() - began < 0.05  # Also for the longest header that the server reads.
