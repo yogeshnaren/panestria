@@ -31,7 +31,8 @@ paths wait. No command overwrites another worker's workspace.
 
 The fixed CPU reservation conservatively counts every unresolved claim again
 against available RAM: 2 CPU cores, 2.5GiB RAM and 1GiB disk each, plus a foreground
-reserve of 2 cores/2GiB RAM/2GiB disk. The pinned observation must be actual, timezone
+reserve of 2GiB RAM, 2GiB disk and as many cores as the local model may use: half of
+the logical cores, at least 2 and at most 6. The pinned observation must be actual, timezone
 aware and at most 30 seconds old, on AC power and not hot. GPU/local-model jobs
 need separate qualified admission; these are estimates, not OS partition guarantees.
 Existing unrelated programs are reflected in current free capacity; this ledger

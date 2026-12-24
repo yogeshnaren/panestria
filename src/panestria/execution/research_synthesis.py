@@ -32,7 +32,7 @@ from panestria.contracts.research_synthesis import (
 from panestria.execution.research_brief import RetainedBrief
 from panestria.execution.research_sources import SourceStore
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime
+from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import current_policy, lock_project
@@ -165,10 +165,13 @@ class LocalDraftModel:
         info = settings.runtime_directory.stat()
         if settings.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise InferenceUnavailable("private_synthesis_runtime_required")
-        model = ModelRuntime(settings.model_cache, settings.runtime_directory / "model", preserve_existing=True)
+        threads = threads_for(self.manifest)
+        model = ModelRuntime(
+            settings.model_cache, settings.runtime_directory / "model", preserve_existing=True, threads=threads
+        )
         try:
             model.start()
-            provider = LocalProvider(model.socket_path, json_output=True)
+            provider = LocalProvider(model.socket_path, json_output=True, threads=threads)
             if self.manifest is not None:
                 provider.bind_manifest(model.describe_manifest(json_output=True))
             self.before_dispatch()

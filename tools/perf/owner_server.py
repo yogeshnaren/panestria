@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Any
 
 from panestria.api import local_server, owner
 from panestria.inference.runtime import ModelRuntime
@@ -16,8 +17,8 @@ from panestria.inference.runtime import ModelRuntime
 class InstantModel(ModelRuntime):
     """The benchmark has started this model already and stops it."""
 
-    def __init__(self, models: Path, socket_directory: Path, *, gpu: bool = False, preserve_existing: bool = False):
-        super().__init__(models, socket_directory, gpu=gpu, preserve_existing=preserve_existing)
+    def __init__(self, models: Path, socket_directory: Path, **options: Any):
+        super().__init__(models, socket_directory, **options)
         self.socket_path = Path(sys.argv[3])
 
     def start(self) -> None:

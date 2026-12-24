@@ -36,7 +36,7 @@ class CorrectionV2(Correction):
 
 async def _read(request: Request, operation: Callable[[UnitOfWork, Actor], dict[str, object]]) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         result = await asyncio.to_thread(_transaction, request, api, lambda u: operation(u, actor))
         return JSONResponse(status_code=200, content={"schema_version": 2, **result})
     except LoopbackDenied as exc:
@@ -55,7 +55,7 @@ async def _write(
     status: int = 201,
 ) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw

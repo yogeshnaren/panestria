@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse
 
 from panestria import package_version
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
+from panestria.api.db import reuse_connections
 from panestria.api.health import (
     ErrorBody,
     HealthService,
@@ -45,7 +46,8 @@ def create_app(settings: Settings | ValidatedSettings, readiness_probe: Readines
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         del app
-        yield
+        with reuse_connections(validated.database_url.get_secret_value()):
+            yield
         service.shutdown()
 
     app = FastAPI(

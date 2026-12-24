@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.hardware import HardwareManifest
+from panestria.contracts.model_manifest import model_threads
 from panestria.contracts.plan import PlanNode, StoredPlan
 from panestria.contracts.policy import PolicyRequest
 from panestria.kernel.build import BuildEvidenceService
@@ -195,7 +196,8 @@ class Scheduler:
             capacity.on_ac_power is not True
             or capacity.thermal_state == "HOT"
             or capacity.logical_cores is None
-            or capacity.logical_cores < 2 * workers + 2
+            # Ask keeps the cores that its model uses.
+            or capacity.logical_cores < 2 * workers + model_threads(capacity.logical_cores)
             or capacity.ram_available_gib is None
             or capacity.ram_available_gib < 2.5 * workers + 2.0
             or capacity.disk_free_gib is None

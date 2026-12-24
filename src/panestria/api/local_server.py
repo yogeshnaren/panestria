@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.app import Activity, AppProfile, Ask, Browser, Feature, Profiles, build_app, scope_dependencies
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.local_web import LocalWeb
@@ -38,7 +38,7 @@ from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import ModelRuntime
+from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
@@ -47,7 +47,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
-SCHEMA_HEAD = "0043_side_table_event_seq"
+SCHEMA_HEAD = "0044_activity_page_indexes"
 
 
 def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor: bool = False) -> PolicyContext:
@@ -75,8 +75,10 @@ class AskRuntime:
 
     @classmethod
     def create(cls, config: LocalApplicationSettings) -> AskRuntime:
-        model = ModelRuntime(config.model_cache, config.runtime_directory / "model", preserve_existing=True)
-        provider = LocalProvider(model.socket_path)
+        model = ModelRuntime(
+            config.model_cache, config.runtime_directory / "model", preserve_existing=True, threads=threads_for()
+        )
+        provider = LocalProvider(model.socket_path, threads=model.threads)
         probe = HardwareProbe(skills_archive())
         volumes = (config.runtime_directory, config.model_cache)
 
@@ -238,7 +240,7 @@ class LocalAskRuntime:
         @app.get("/v1/local/status", dependencies=scope_dependencies(self.scope))
         async def status(request: Request) -> JSONResponse:
             try:
-                authorize(request, api)
+                await authorized(request, api)
                 policy = await asyncio.to_thread(require_setup, settings, actor, accept_successor=successor)
                 return JSONResponse(
                     content={

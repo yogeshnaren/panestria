@@ -11,6 +11,7 @@ from test_local_provider import transport, valid_frames
 
 from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.resources.hardware import HardwareProbe
 
@@ -25,7 +26,7 @@ def test_http_ask_receipts_and_closed_authority(r1_task: dict[str, str], tmp_pat
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
@@ -64,7 +65,7 @@ def test_http_browser_requires_csrf_before_inference(r1_task: dict[str, str], tm
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
@@ -109,7 +110,7 @@ def test_http_cancel_closes_active_model_and_preserves_terminal(r1_task: dict[st
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle)),
+            LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
@@ -133,7 +134,7 @@ def test_http_ledger_and_explicit_correction(r1_task: dict[str, str], tmp_path: 
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
@@ -176,7 +177,7 @@ def test_ask_receipt_uses_server_trace(r1_task: dict[str, str], tmp_path: Path) 
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )

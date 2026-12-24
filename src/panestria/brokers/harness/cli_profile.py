@@ -25,6 +25,7 @@ from typing import Any, Protocol
 from panestria.brokers.harness.event_parser import CLAUDE_VERSION
 from panestria.brokers.harness.process_runner import _terminate
 from panestria.contracts.native import NativeCompatibilityManifest, SkillMember
+from panestria.file_reading import FileState, Reading, file_state
 
 ARCHIVE_SHA256 = "bf9178cbd7800852e0167452900659f5a8238eb71754aa3b7944117ef35ceba6"
 SKILL_ROOT = "agentos-skills/skills/claude-code-worker/"
@@ -182,7 +183,26 @@ def inventory_skill(archive: Path) -> tuple[SkillMember, ...]:
     return tuple(members)
 
 
+_digests: dict[FileState, str] = {}
+
+
 def _digest(fd: int, deadline: float) -> str:
+    """The hash of an open file. This process reads the file again only if it has changed since."""
+    known = _digests.get(file_state(fd))
+    if known is not None:
+        if time.monotonic() >= deadline:
+            raise NativeProbeUnavailable("binary_size_or_deadline")
+        return known
+    reading = Reading(fd)
+    digest = _read_digest(fd, deadline)
+    if reading.can_be_remembered():
+        if len(_digests) >= 8:  # One program, and perhaps a few versions of it.
+            _digests.clear()
+        _digests[reading.state] = digest
+    return digest
+
+
+def _read_digest(fd: int, deadline: float) -> str:
     os.lseek(fd, 0, os.SEEK_SET)
     digest = hashlib.sha256()
     total = 0

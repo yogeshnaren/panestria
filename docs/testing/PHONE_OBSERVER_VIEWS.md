@@ -48,7 +48,8 @@ Test these behaviors with synthetic PUBLIC work before using the deployment:
 Polling occurs approximately every10 seconds and successful-read freshness lasts
 less than15 seconds. These are UI thresholds, not an availability guarantee.
 Actual outage/authentication detection requires a foreground browser read.
-Requests and responses use `no-store`; no service worker, localStorage or
+Requests and responses use `no-store`, except for the dashboard's script and
+stylesheet, which hold no project data; no service worker, localStorage or
 sessionStorage is used for project data. The browser still retains its HttpOnly
 Secure session cookie until expiry/revocation and may keep an OS tab preview.
 Reload retains read access while its original grant is valid, but the memory-only
