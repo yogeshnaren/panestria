@@ -341,7 +341,7 @@ def verify_snapshot(snapshot: GitSnapshot) -> None:
             if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
                 raise SnapshotRejected("snapshot_changed")
             manifest.append({"path": name, "sha256": digest, "size": size, "git_mode": mode})
-    except OSError:  # Something is gone, may not be read, or became a link since its name was listed.
+    except OSError:  # Something is gone or may not be read, or a file became a link since the listing.
         raise SnapshotRejected("snapshot_changed") from None
     actual = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if actual != snapshot.manifest_sha256:

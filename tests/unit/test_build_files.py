@@ -152,6 +152,18 @@ def test_a_check_compares_the_whole_list_too(base: tuple[Path, str, Path]) -> No
         verify_snapshot(replace(copy, manifest_sha256="0" * 64))
 
 
+def test_a_check_leaves_no_file_open(base: tuple[Path, str, Path]) -> None:
+    repository, name, copies = base
+    copy = shared_base(repository, name, copies)
+    before = len(os.listdir("/proc/self/fd"))
+    verify_snapshot(copy)
+    (copy.directory / "a.txt").chmod(0o600)
+    (copy.directory / "a.txt").write_bytes(b"changed")
+    with pytest.raises(SnapshotRejected):
+        verify_snapshot(copy)
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
 def test_a_file_that_arrives_in_pieces_is_read_to_its_end(
     base: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
