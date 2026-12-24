@@ -48,3 +48,10 @@ def test_sandbox_profile_vectors(case):
     profile = SandboxProfile(**case["fields"])
     profile.validate()
     assert profile.sha256() == case["sha256"]
+
+
+def test_e12_a_new_default_is_a_new_identity_and_the_old_one_stays_valid():
+    old = SandboxProfile(cpu_nanos=500_000_000)
+    old.validate()
+    assert SandboxProfile().cpu_nanos == 1_000_000_000 and SandboxProfile().sha256() != old.sha256()
+    assert old.sha256() == GOLDEN["sandbox_profile_sha256"][0]["sha256"]

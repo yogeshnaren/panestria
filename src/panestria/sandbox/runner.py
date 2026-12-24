@@ -307,6 +307,22 @@ class _ProgramAttachment:
         assert self._process.stdout is not None
         self.output: IO[bytes] = self._process.stdout
         self.input: IO[bytes] | None = self._process.stdin
+        self._draining: threading.Thread | None = None
+
+    def drain(self) -> None:
+        """Read the rest and throw it away. Docker cannot stop a worker while nobody takes its output."""
+
+        def read_all() -> None:
+            os.set_blocking(self.output.fileno(), True)
+            while os.read(self.output.fileno(), 65_536):
+                pass
+
+        thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            return  # The computer has no thread left. Most workers stop without this too.
+        self._draining = thread
 
     def read(self) -> bytes | None:
         """The next output, or None at the end."""
@@ -331,15 +347,19 @@ class _ProgramAttachment:
             self._process.kill()
 
     def settled(self) -> bool:
-        """Wait for the end. True if the program did not report a failure."""
+        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
         return self._process.wait(timeout=5) == 0
 
     def close(self) -> None:
         self.close_input()
-        self.output.close()
-        if not self.ended():
-            self._process.kill()
-            self._process.wait(timeout=5)
+        try:
+            if not self.ended():
+                self._process.kill()
+                self._process.wait(timeout=5)
+            if self._draining is not None:
+                self._draining.join(timeout=5)  # The program has ended, so its output has too.
+        finally:
+            self.output.close()
 
 
 # How the runner is connected to its worker.
@@ -389,8 +409,8 @@ class DockerSandbox:
         input_frame: bytes | None = None,
     ) -> SandboxReceipt:
         workspace = self._admit(workspace, argv, profile, cancel, input_frame)
-        image_id = str(self._image(profile.image)["Id"])
         attempt = UUID(attempt_id) if attempt_id else uuid4()
+        image_id = str(self._image(profile.image)["Id"])
         launch = SandboxLaunchReference(str(attempt), str(uuid4()), profile.sha256(), image_id)
         launch.validate()
         if cancel is not None and cancel.is_set():
@@ -946,8 +966,12 @@ class DockerSandbox:
             selector.close()
 
     def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
-        """Stop the worker unless it is done. Returns its final state, and whether all its output arrived."""
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
+
+        The Docker program ends like the worker, so that is no success either if the worker failed.
+        """
         if reason != "completed":
+            attached.drain()
             if self._inspect(container_id)["State"]["Running"]:
                 try:
                     self._docker(["kill", container_id])

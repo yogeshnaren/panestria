@@ -5,18 +5,40 @@ from __future__ import annotations
 import select
 import time
 from threading import Lock
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import psycopg
 from psycopg.pq import ExecStatus, PGconn, TransactionStatus
 from psycopg.pq.abc import PGconn as AnyPGconn
+
+if TYPE_CHECKING:
+    from psycopg.abc import RV, PQGen
 
 IDLE_CONNECTIONS = 4
 IDLE_SECONDS = 60.0
 LIFETIME_SECONDS = 600.0  # After it, a role that may no longer log in, or has other settings, has no session left.
 
 
-class _Reused(psycopg.Connection[Any]):
+class Answering(psycopg.Connection[Any]):
+    """A connection that gives up when a single wait for the database takes longer than ``patience`` seconds.
+
+    ``statement_timeout`` cannot do that: the database keeps it, and its reply may never arrive. What it was asked
+    last may have happened or not, as after every lost connection. Jobs also set the database's own limit for an idle
+    transaction to ten seconds. So a COMMIT that never arrived does not take effect long after the job gave up.
+    """
+
+    patience = 10.0
+
+    def wait(self, gen: PQGen[RV], interval: float = 0.1, timeout: float | None = None) -> RV:
+        try:
+            return super().wait(gen, interval, self.patience if timeout is None else timeout)
+        except psycopg.OperationalError:
+            if self.pgconn.transaction_status == TransactionStatus.ACTIVE:  # No reply, so not an error from it.
+                self.pgconn.finish()
+            raise
+
+
+class _Reused(Answering):
     """A connection whose session goes back to its pool when it is closed.
 
     Each user gets a new object, so nothing that an earlier one set on theirs remains.
@@ -50,8 +72,9 @@ class ConnectionPool:
     through whenever somebody opens or closes a connection, so a server without requests keeps its last ones open.
     """
 
-    def __init__(self, url: str, *, connect_timeout: int, options: str) -> None:
+    def __init__(self, url: str, *, connect_timeout: int, options: str, patience: float = Answering.patience) -> None:
         self._url, self._connect_timeout, self._options = url, connect_timeout, options
+        self._patience = patience
         self._lock = Lock()
         self._idle: list[_Idle] = []
         self._closed = False
@@ -63,6 +86,7 @@ class ConnectionPool:
         else:
             connection = _Reused(idle.session)
         connection._home, connection._opened = self, idle.opened if idle else time.monotonic()
+        connection.patience = self._patience
         return connection
 
     def close(self) -> None:

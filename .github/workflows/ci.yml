@@ -92,7 +92,7 @@ jobs:
         run: |
           uv export --frozen --no-dev --no-emit-project --no-emit-workspace --format requirements-txt -o constraints/runtime.txt
           git diff --exit-code -- constraints/runtime.txt
-      # Same locked-runtime audit as the nightly supply-chain run, now on every PR,
+      # Like the nightly supply-chain audit (which adds the extras), but on every PR,
       # over exactly the constraints an install uses.
       - name: Python dependency audit
         if: steps.proof.outputs.already_tested != 'true'
