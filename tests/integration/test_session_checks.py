@@ -1,0 +1,186 @@
+"""Where and when a browser session is checked: before and after a read, on its connection, off the request listener."""
+
+from __future__ import annotations
+
+import asyncio
+import re
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import uuid4
+
+import psycopg
+import pytest
+from test_owner_sessions import SESSION_SCOPES, _session
+from test_perf_request_budgets import Served, database, server  # noqa: F401  (fixtures)
+
+from panestria.api import auth, event_stream
+from panestria.api.db import DatabaseUnavailable
+from panestria.api.routes import activity
+from panestria.kernel.errors import KernelDenied
+from panestria.kernel.event_replay import EventReplay
+from panestria.kernel.sessions import SessionService
+
+READS = {
+    "/v1/activity": (activity, "project_activity"),
+    "/v1/activity/reviews": (activity, "review_inbox"),
+    "/v1/activity/goals/{goal}/events": (EventReplay, "read"),
+}
+WITHDRAWALS = {
+    "revoked": "UPDATE panestria.browser_session SET revoked_at=clock_timestamp()",
+    "expired": "UPDATE panestria.browser_session SET expires_at=clock_timestamp()",
+}
+
+
+@pytest.mark.parametrize("how", WITHDRAWALS)
+@pytest.mark.parametrize("found", [True, False], ids=["found", "not found"])
+@pytest.mark.parametrize("path", READS)
+def test_nothing_is_shown_when_the_session_ends_during_the_read(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    found: bool,
+    how: str,
+) -> None:
+    where, name = READS[path]
+    shipped = getattr(where, name)
+    headers = _session(server.owner, "activity").headers()
+
+    def read(*args: Any, **kwargs: Any) -> Any:
+        value = shipped(*args, **kwargs)
+        with server.database.connect() as other:  # Fails after two seconds if the first check still holds its lock.
+            other.execute("SET lock_timeout = 2000")
+            assert other.execute(WITHDRAWALS[how]).rowcount == 1
+        if not found:
+            raise KernelDenied("not_found")
+        return value
+
+    monkeypatch.setattr(where, name, read)
+    response = server.owner.client().get(path.format(goal=server.goal), headers=headers)
+    assert (response.status_code, response.json()["code"]) == (401, "unauthorized")
+
+
+@pytest.mark.parametrize("path", READS)
+def test_the_read_does_not_start_without_a_valid_session(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    where, name = READS[path]
+    headers = _session(server.owner, "activity").headers()
+    with server.database.connect() as c:
+        c.execute(WITHDRAWALS["revoked"])
+
+    def read(*_: Any, **__: Any) -> Any:
+        raise AssertionError("read before the check")
+
+    monkeypatch.setattr(where, name, read)
+    response = server.owner.client().get(path.format(goal=server.goal), headers=headers)
+    assert (response.status_code, response.json()["code"]) == (401, "unauthorized")
+
+
+@pytest.mark.parametrize("path", READS)
+def test_the_read_sees_one_read_only_snapshot(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    where, name = READS[path]
+    shipped = getattr(where, name)
+    seen = []
+
+    def read(*args: Any, **kwargs: Any) -> Any:
+        uow = next(a for a in args if hasattr(a, "connection"))
+        seen.append((uow.execute("SHOW transaction_isolation").fetchone(), uow.execute("SHOW transaction_read_only")))
+        assert seen[-1][0] == ("repeatable read",) and seen[-1][1].fetchone() == ("on",)
+        return shipped(*args, **kwargs)
+
+    monkeypatch.setattr(where, name, read)
+    headers = _session(server.owner, "activity").headers()
+    assert server.owner.client().get(path.format(goal=server.goal), headers=headers).status_code == 200
+    assert len(seen) == 1
+
+
+@pytest.mark.parametrize("path", READS)
+def test_without_a_database_the_reason_depends_on_who_asks(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+) -> None:
+    session = _session(server.owner, "activity").headers()
+
+    def gone(_: str) -> Any:
+        raise DatabaseUnavailable
+
+    for module in (auth, event_stream, __import__("panestria.api.sessions", fromlist=["x"])):
+        monkeypatch.setattr(module, "open_database", gone)
+
+    def code(headers: dict[str, str]) -> tuple[int, str]:
+        response = server.owner.client().get(path.format(goal=server.goal), headers=headers)
+        return response.status_code, response.json()["code"]
+
+    assert code({}) == (401, "unauthorized")
+    assert code({**session, "Origin": "https://elsewhere.invalid"}) == (403, "origin_denied")
+    assert code(session) == (503, "database_unavailable")
+    assert code(server.bearer)[0] == 503
+
+
+def test_no_request_uses_the_database_on_the_request_listener(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """There, one slow answer of the database would hold up every other request and stream."""
+    sessions = {scope: _session(server.owner, scope) for scope in SESSION_SCOPES}
+    on_listener: list[str] = []
+    uses = 0
+    shipped = psycopg.Connection.__init__
+
+    def watched(self: Any, *args: Any, **kwargs: Any) -> None:
+        nonlocal uses
+        uses += 1
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+        else:
+            on_listener.append(current)
+        shipped(self, *args, **kwargs)
+
+    monkeypatch.setattr(psycopg.Connection, "__init__", watched)
+    client, body = server.owner.client(), {"request_id": str(uuid4()), "question": "?"}
+    tried = [
+        (method.upper(), re.sub(r"{\w+}", server.goal, path))
+        for path, methods in server.owner.app.openapi()["paths"].items()
+        for method in methods
+        if path.startswith(("/v1/", "/v2/")) and not path.endswith("/logout")
+    ]
+    for method, path in tried:
+        for session in (*sessions.values(), None):
+            headers = server.bearer
+            if session is not None:
+                headers = session.headers(csrf=session.csrf, origin=server.owner.origin)
+            current = f"{method} {path}"
+            client.request(method, path, headers=headers, json=None if method == "GET" else body)
+    assert not on_listener, sorted(set(on_listener))
+    assert len(tried) > 20 and uses > len(tried), "too few requests reached the database"
+
+
+def test_an_open_stream_ends_when_its_session_does(server: Served, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    headers = {**_session(server.owner, "activity").headers(), "Accept": "text/event-stream"}
+    checks: list[Callable[[], None]] = []
+    shipped = SessionService.authenticate
+
+    def authenticate(self: SessionService, *args: Any, **kwargs: Any) -> str:
+        checks.append(lambda: None)
+        if len(checks) == 6:  # The first events are delivered; now the stream only waits.
+            with server.database.connect() as c:
+                c.execute(WITHDRAWALS["revoked"])
+        return shipped(self, *args, **kwargs)
+
+    monkeypatch.setattr(SessionService, "authenticate", authenticate)
+    response = server.owner.client().get(f"/v1/activity/goals/{server.goal}/events", headers=headers)
+    assert response.status_code == 200
+    last = response.text.strip().split("\n\n")[-1]
+    assert last.startswith("event: error") and "unauthorized" in last
+    assert len(checks) == 6  # The very check that finds it withdrawn is the last one.
+    assert response.elapsed < timedelta(seconds=5)

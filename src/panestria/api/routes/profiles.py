@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable
+from panestria.api.db import DatabaseUnavailable, run_database
 from panestria.api.routes.ask import _transaction
 from panestria.contracts.profile import ProfileDocument
 from panestria.kernel.errors import KernelDenied
@@ -101,7 +101,7 @@ async def _write(
     status: int = 200,
 ) -> JSONResponse:
     try:
-        api, profiles, actor = _configured(request)
+        api, profiles, actor = await run_database(_configured, request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)

@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import LoopbackDenied, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable
+from panestria.api.db import DatabaseUnavailable, run_database
 from panestria.api.routes.ask import _configured, _status, _transaction
 from panestria.contracts.learning import UserCorrection
 from panestria.kernel.errors import KernelDenied
@@ -23,7 +23,7 @@ _RECORDER = LearningRecorder()
 @router.get("/v1/ask/{request_id}/ledger")
 async def request_ledger(request_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await run_database(_configured, request)
         rows = await asyncio.to_thread(_transaction, request, api, lambda u: _RECORDER.export(u, actor, request_id))
         return JSONResponse(status_code=200, content={"records": rows})
     except LoopbackDenied as exc:
@@ -37,7 +37,7 @@ async def request_ledger(request_id: str, request: Request) -> JSONResponse:
 @router.post("/v1/corrections")
 async def capture_correction(request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await run_database(_configured, request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
