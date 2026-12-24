@@ -1,0 +1,119 @@
+# Builds what users install, from a tag such as v1.0.0 that the owner pushes. It ends with a DRAFT release:
+# nothing is public until the owner looks at it and publishes it. Started by hand, it only builds and tests.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    services:
+      postgres:
+        # The pinned test image (tests/integration/conftest.py); disposable per job.
+        image: postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d
+        env:
+          POSTGRES_USER: panestria_synthetic
+          POSTGRES_PASSWORD: placeholder-not-a-secret
+          POSTGRES_DB: panestria_synthetic
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready -U panestria_synthetic -h 127.0.0.1"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.12.3"
+          python-version: "3.12"
+          enable-cache: false # Nothing that another run stored goes into a release.
+      - name: The tag names this version, and the commit is on main with green CI
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          test "$GITHUB_REF_NAME" = "v$version"
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+          test "$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)" -gt 0
+      - name: Node for Mission Control
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.19.0"
+      - name: Build the dashboard
+        working-directory: apps/mission-control
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+      - name: Build the package, dashboard required
+        env:
+          WHEEL_REQUIRE_DASHBOARD: "1"
+        run: uv build --out-dir "$RUNNER_TEMP/dist"
+      - name: Install and run the package
+        env:
+          PANESTRIA_DATABASE_URL: postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:5432/panestria_synthetic
+        run: python3 tools/wheel_smoke.py "$RUNNER_TEMP"/dist/panestria-*.whl --require-dashboard
+      - name: Collect the files of the release, and install them as a user does
+        run: |
+          python3 tools/release_files.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/release"
+          mkdir "$RUNNER_TEMP/home"
+          HOME="$RUNNER_TEMP/home" sh "$RUNNER_TEMP/release/install.sh" --from "$RUNNER_TEMP/release"
+          "$RUNNER_TEMP/home/.local/bin/panestria" version
+      - name: List of all components (SBOM)
+        run: uv export --frozen --no-dev --preview-features sbom-export --format cyclonedx1.5 > "$RUNNER_TEMP/release/sbom-cyclonedx.json"
+      - name: Keep the files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-${{ github.sha }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 30
+
+  # The only job with the right to sign and to write. It builds nothing and runs no code of the repository.
+  draft:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Fetch the files
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-${{ github.sha }}
+          path: release
+      - name: Sign them, with the commit and this workflow as their origin
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: release/*
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          prerelease=true
+          if [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then prerelease=false; fi
+          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --draft --generate-notes "--prerelease=$prerelease"

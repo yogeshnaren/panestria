@@ -56,8 +56,52 @@ Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
 `panestria db upgrade` and the owner setup in [local Ask setup](../testing/LOCAL_ASK_SETUP.md).
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
 `python3 tools/wheel_smoke.py <wheel> --umask 0002 --require-dashboard`, with a
-disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
-signing, provenance and `setup`/`service` commands are later plan items (4.4, 3.2, 3.4).
+disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally.
+
+## Install a release
+
+There is no release yet. When there is one, its page on GitHub has these files: `install.sh`, the
+wheel, `runtime.txt` (every dependency with its hash), `SHA256SUMS` and a list of all components
+(`sbom-cyclonedx.json`). Download `install.sh`, read it, and run it as your normal user:
+
+```bash
+sh install.sh
+```
+
+It needs Linux on x86-64, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `curl`. It
+downloads the other files from the same release over HTTPS and compares them with `SHA256SUMS`. uv then
+installs the dependencies and refuses every file with another hash. The script writes to two places:
+
+- `~/.local/share/panestria/versions/<version>/`, one folder for each version;
+- `~/.local/bin/panestria`, a link to the version that you use.
+
+If you downloaded the files yourself, use `sh install.sh --from <folder>`. uv still fetches the
+dependencies.
+
+`SHA256SUMS` finds a damaged download. It does not prove who made the files, because it comes from the
+same place. For that, ask GitHub which commit and workflow built a file:
+
+```bash
+gh attestation verify install.sh --repo yogeshnaren/panestria
+```
+
+**Upgrade.** Make a backup, run the `install.sh` of the newer release, then `panestria db upgrade`, and
+start the server again. Migrations only go forward. To go back to an older version, restore the backup
+that belongs to it, and point the link to its folder again.
+
+## Make a release
+
+`.github/workflows/release.yml` builds the files, never a person's computer.
+
+1. Set the version in `pyproject.toml`, run `uv lock`, and merge both in a pull request.
+2. Wait until CI is green for that commit on `main`.
+3. Push the tag `v<version>` for that commit. The workflow refuses a tag that names another version, a
+   commit that is not on `main`, and a commit without a green CI run.
+4. It builds the dashboard and the package, installs the package twice (`tools/wheel_smoke.py` and
+   `install.sh`), signs all files with their origin, and creates a **draft** release.
+5. Read the draft, test its files on a clean computer, and publish it. Nothing is public before that.
+
+Started by hand (`workflow_dispatch`), the workflow only builds and tests. It signs and drafts nothing.
 
 ## Trial record
 
