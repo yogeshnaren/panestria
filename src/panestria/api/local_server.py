@@ -212,7 +212,7 @@ class LocalAskRuntime:
                 await asyncio.to_thread(model.start)
                 if config.pin_model_manifest:
                     descriptor = await asyncio.to_thread(model.describe_manifest)
-                    provider.bind_manifest(descriptor)
+                    provider.bind_manifest(descriptor, model.require_first_engine)
                 share = ModelShare(model, ask.governor, ask.require_capacity)
                 async with base_lifespan(application), share.open():
                     ask.load_early()

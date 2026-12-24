@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import AsyncGenerator, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator, Callable
 from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,13 +52,17 @@ class LocalProvider:
             raise ValueError("invalid_local_output_format")
         self.json_output = json_output
         self._manifest: ModelManifest | None = None
+        self._require_engine: Callable[[], None] = lambda: None
 
     @property
     def model_manifest(self) -> ModelManifest | None:
         return self._manifest
 
-    def bind_manifest(self, manifest: ModelManifest) -> None:
-        """One-time startup binding; never replace a running provider in place."""
+    def bind_manifest(self, manifest: ModelManifest, require_engine: Callable[[], None]) -> None:
+        """One-time startup binding; never replace a running provider in place.
+
+        ``require_engine`` raises if the engine is no longer the described one. Each answer asks before and after.
+        """
         if not self.capacity.acquire(blocking=False):
             raise InferenceUnavailable("model_busy")
         try:
@@ -74,7 +78,7 @@ class LocalProvider:
                 raise InferenceUnavailable("model_manifest_not_supported")
             if manifest.model_bundle_sha256 != MODEL_DIGEST:
                 raise InferenceUnavailable("model_manifest_not_supported")
-            self._manifest = manifest
+            self._manifest, self._require_engine = manifest, require_engine
         finally:
             self.capacity.release()
 
@@ -91,6 +95,7 @@ class LocalProvider:
             or manifest.runtime_profile != ("CPU_JSON_V1" if self.json_output else "CPU_RAW_TEXT_V1")
         ):
             raise InferenceUnavailable("model_manifest_mismatch")
+        self._require_engine()
         return manifest.sha256()
 
     def _client(self, deadline: float) -> httpx.AsyncClient:

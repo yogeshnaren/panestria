@@ -422,7 +422,10 @@ def test_a_question_that_nobody_waits_for_does_not_wait_for_room(configured):
             time.sleep(0.05)
             ((state,),) = c.execute("SELECT state FROM panestria.ask_request WHERE id=%s", (body["request_id"],))
             c.rollback()
-        assert state == "CANCELLED" and not ask.governor.status()["active"]
+        assert state == "CANCELLED"
+        while ask.governor.status()["active"]:  # The app gives the place back a moment after it says so.
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
 
 
 def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, monkeypatch):

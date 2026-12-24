@@ -32,7 +32,7 @@ Research checks right before the model gets its text that nothing was withdrawn.
 
 Planning and research need the model's JSON mode, which has its own pinned profile. The app uses a second provider with this mode for them. If a command pins the exact model, the app reads the engine's files once and compares. If they differ, the command stops with `model_manifest_mismatch`.
 
-The container goes on with the engine that it was started with, even if Ollama or Panestria is updated meanwhile. So the app notes the state of these files before the start. If one has changed since, it describes no engine at all, and a command that pins one stops with `model_manifest_mismatch` until the app is started again.
+If Ollama or Panestria is updated while the app runs, its container keeps the old program and bridge, but takes Ollama's new libraries when it loads the model again. That is no longer the engine that was described. So the app notes the state of all these files before the start, and compares before and after each answer to a request that pins the model. If one has changed, the request ends with `model_manifest_mismatch` until the app is started again. This also holds for an Ask with `pin_model_manifest`, and for a command with its own model.
 
 ## One context size
 

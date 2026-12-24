@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import shutil
 import socket
 import tempfile
+import time
 from pathlib import Path
 from threading import Thread
 from types import SimpleNamespace
@@ -51,7 +53,9 @@ class App:
             primary=PrimaryLease(directory),
             described=0,
             describe_manifest=self.describe,
+            require_first_engine=self.require_first_engine,
         )
+        self.updated = False
         self.governor = RuntimeGovernor()
         self.refusal: str | Exception | None = None
         self.no_room = False
@@ -65,6 +69,10 @@ class App:
         assert json_output
         self.runtime.described += 1
         return model_manifest().with_threads(6).for_json_output()
+
+    def require_first_engine(self) -> None:
+        if self.updated:
+            raise InferenceUnavailable("model_manifest_mismatch")
 
     async def require_capacity(self, *, still_wanted) -> None:
         if isinstance(self.refusal, Exception):
@@ -330,6 +338,19 @@ def test_e7_a_pinned_model_has_to_be_the_running_one(directory, monkeypatch):
             await ask(request(model_manifest_sha256="ab" * 32))
         assert (await ask()).model_manifest_sha256 is None and len(app.sent) == 3
 
+        # Ollama is updated while it answers. The app described the engine long before.
+        app.answer_now.clear()
+        late = ask(request(model_manifest_sha256=digest))
+        await app.until(lambda: len(app.sent) == 4)
+        app.updated = True
+        app.answer_now.set()
+        with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+            await late
+        with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+            await ask(request(model_manifest_sha256=digest))
+        assert len(app.sent) == 4 and app.runtime.described == 1
+        assert (await ask()).model_manifest_sha256 is None  # Without a pin, any engine will do.
+
     with_app(directory, check)
 
 
@@ -490,7 +511,7 @@ def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monk
                 with socket.socket(socket.AF_UNIX) as client:
                     client.settimeout(5)
                     client.connect(path)
-                    client.sendall(head + body + more)
+                    client.sendall(head + body)
                     upstream, _ = model.accept()
                     with upstream:
                         upstream.settimeout(5)
@@ -501,10 +522,13 @@ def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monk
                             client.close()
                             assert upstream.recv(1) == b""  # The bridge hung up.
                         else:
+                            client.sendall(more)  # While the bridge waits. It has read the body to its end.
+                            time.sleep(0.05)
                             upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
                             reply = b""
-                            while part := client.recv(65536):
-                                reply += part
+                            with contextlib.suppress(ConnectionResetError):  # At the end: nobody read ``more``.
+                                while part := client.recv(65536):
+                                    reply += part
                             assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(b"{}")
         finally:
             server.shutdown()
