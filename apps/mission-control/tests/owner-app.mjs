@@ -41,6 +41,7 @@ try {
     const answer = await read.request.response();
     if (answer) return String(answer.status());
     // The page also reads the open goal. If that one is refused first, the page gives the activity read up.
+    assert.equal(read.request.failure()?.errorText,'net::ERR_ABORTED');
     const refusal = events.slice(mark).find(e => e.type==='response' && e.status===401);
     return `given up after ${refusal?.status}`;
   }

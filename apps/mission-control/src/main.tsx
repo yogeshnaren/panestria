@@ -190,6 +190,7 @@ function Dashboard() {
       return;
     } finally {setBusy(false);}
     setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
+    noticeChange();  // Views that lost the session before can read again now.
   }
   async function logoutScope(scope: Scope) {
     const session = sessions[scope]; if (!session || busy) return; setBusy(true); setLeaving(true);
@@ -210,10 +211,11 @@ function Dashboard() {
     catch {setNotice('Logout unconfirmed. Server session may still be active; retry.');}
     finally {setBusy(false);}
   }
+  const listCurrent = listFresh && monotonicNow-listAt < 15000;
   return <main className={phoneMode?'phone-observer':undefined}>
     <header><p className="eyebrow">PANESTRIA · {owner?(ownerScopes.includes('build')?'OWNER · ASK AND BUILD':'OWNER · ASK'):phoneMode?'PRIVATE PHONE OBSERVER':storageMode?'OWNER HOST STORAGE':buildRunMode?'EXPLICIT PUBLIC BUILD':askMode?'OFFLINE ASK':researchMode?'PUBLIC DELEGATE STAGING':planAcceptanceMode?'PUBLIC PLAN REVIEW':buildIntakeMode?'PUBLIC BUILD PLAN STAGING':'LOCAL OBSERVER'}</p><h1>Mission Control</h1>
       <p>Canonical project activity and goal timelines. {owner?(ownerScopes.includes('build')?'Offline Ask, and explicit PUBLIC Build review, plan acceptance and finite runs, each behind its own paired session':'Offline Ask behind its own paired session'):buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</p></header>
-    <section aria-label="Connection"><p role="status">{notice}</p>
+    <section aria-label="Connection"><p role="status">{notice===confirmed && !listCurrent ? 'Checking the project again…' : notice}</p>
       {phoneMode && <p className="muted" data-testid="last-observed">Workstation last confirmed: {lastObserved??'not yet observed'}. This time describes the last successful read, not current availability.</p>}
       {phoneMode && <p className="muted">Swipe tables sideways to inspect all columns. Decisions and work stay on the workstation.</p>}
       {owner && <div className="scopes">{ownerScopes.map(scope => {
@@ -242,7 +244,7 @@ function Dashboard() {
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
       <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>
       <section aria-label="Project activity"><h2>Project activity</h2>
-        <p data-testid="project-freshness">Project <code>{activity.project_id}</code> · {listFresh && monotonicNow-listAt < 15000 ? 'Confirmed' : 'STALE / UNCONFIRMED'}</p>
+        <p data-testid="project-freshness">Project <code>{activity.project_id}</code> · {listCurrent ? 'Confirmed' : 'STALE / UNCONFIRMED'}</p>
         <p className="muted">Observed {activity.observed_at}. Statuses are canonical observations, not release acceptance.</p>
         {!activity.entries.length && <p>No activity in this project yet.</p>}
         <div className="scroll"><table><thead><tr><th>Work</th><th>State</th><th>Tasks / reviews</th><th>Inspect</th></tr></thead><tbody>

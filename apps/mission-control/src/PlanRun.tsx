@@ -9,7 +9,7 @@ export function PlanRun({owner,project,plan,sha,csrf,deny}:{owner:string,project
   const [view,setView]=useState<View|null>(null),[notice,setNotice]=useState('Reading the canonical run request…');
   const [startAck,setStartAck]=useState(false),[cancelAck,setCancelAck]=useState(false),[pending,setPending]=useState(false);
   const [fresh,setFresh]=useState(false),[now,setNow]=useState(Date.now()),[at,setAt]=useState(0);
-  const running=useRef(false);
+  const soon=useRef(false);  // Read again after two seconds: a run is active, or the last read was lost.
   const intent=useRef<Intent|null>(null),busy=useRef(false),controller=useRef(new AbortController()),denyRef=useRef(deny);denyRef.current=deny;
   const path=`/v1/mission/build/plans/${plan}/run`;
   function validate(value:View) {
@@ -21,17 +21,17 @@ export function PlanRun({owner,project,plan,sha,csrf,deny}:{owner:string,project
   }
   function retain(value:View) {
     if(value.record)intent.current=value.record.intent;
-    running.current=Boolean(value.record) && !value.result && !['CANCELLED','COMPLETED','FAILED'].includes(value.goal_status);
+    soon.current=Boolean(value.record) && !value.result && !['CANCELLED','COMPLETED','FAILED'].includes(value.goal_status);
     setView(value);setFresh(true);setAt(Date.now());
   }
   async function inspect() {
     if(busy.current)return;
     try{const value=validate(await json<View>(path,controller.current.signal));if(controller.current.signal.aborted)return;
       retain(value);setNotice('Canonical request observed. Controller return and goal completion are separate facts.');
-    }catch(error){if(controller.current.signal.aborted)return;setFresh(false);setView(null);
+    }catch(error){if(controller.current.signal.aborted)return;setFresh(false);setView(null);soon.current=!(error instanceof Denied);
       if(error instanceof Denied)denyRef.current(error);else setNotice('DISCONNECTED / UNCONFIRMED. The original request is retained. No automatic POST was sent.');}
   }
-  useEffect(()=>{const current=controller.current;void poll(inspect,current.signal,()=>running.current?2000:10000);
+  useEffect(()=>{const current=controller.current;void poll(inspect,current.signal,()=>soon.current?2000:10000);
     const clock=setInterval(()=>setNow(Date.now()),1000);return()=>{current.abort();clearInterval(clock);};},[owner,project,plan,sha]);
   async function mutate(event:FormEvent,cancel:boolean) {
     event.preventDefault();if(!csrf || busy.current || !view || !fresh || now-at>=15000 || (cancel?!cancelAck:!startAck))return;
