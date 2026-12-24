@@ -48,20 +48,24 @@ try {
   await expect(page.getByRole('region',{name:'Goal timeline'})).toHaveCount(0);
   const paired = await step('REPAIR');
   await page.getByLabel('One-use pairing code from your terminal').fill(paired.code);
-  // The page's own read, still open at the logout, is refused just after the logout is shown. That must not
-  // replace the logout's notice. Both answers come from the server; only their order is fixed here.
+  // The page's own reads of the activity and of the reviews, still open at the logout, are refused just after the
+  // logout is shown. That must not replace the logout's notice. All answers come from the server; only their
+  // order is fixed here. The first logout gets no confirmation, and the page has to keep saying so.
   await page.evaluate(()=>{
     const send=window.fetch, signals={}, when={};
     for(const name of ['revoked','refused','shown']) when[name]=new Promise(resolve=>{signals[name]=resolve;});
     new MutationObserver(()=>{if(document.body.textContent.includes('Session revoked.')) signals.shown();})
       .observe(document.body,{subtree:true,childList:true,characterData:true});
-    let reads=0;
+    let reads=0, reviews=0, logouts=0; window.lateReads=[];
     window.fetch=async(path,options)=>{
-      if(String(path).startsWith('/v1/activity?') && ++reads===2){  // The first one belongs to the pairing.
+      if((String(path).startsWith('/v1/activity?') && ++reads===2) ||  // The first one belongs to the pairing.
+         (String(path).startsWith('/v1/activity/reviews?') && ++reviews===1)){
         await when.revoked;
-        const refusal=await send(path,{...options,signal:undefined}); window.lateRead=refusal.status;
-        signals.refused(); await when.shown; return refusal;
+        const refusal=await send(path,{...options,signal:undefined});
+        if(window.lateReads.push(refusal.status)===2) signals.refused();
+        await when.shown; return refusal;
       }
+      if(path==='/v1/session/logout' && ++logouts===1) return new Response('{}',{status:503});
       const response=await send(path,options);
       if(path==='/v1/session/logout'){signals.revoked(); await when.refused;}
       return response;
@@ -70,8 +74,13 @@ try {
   await page.getByRole('button',{name:'Pair',exact:true}).click();
   await expect(page.getByRole('region',{name:'Project activity'})).toBeVisible();
   await page.getByRole('button',{name:'Log out',exact:true}).click();
+  const unsure = page.getByText('Logout unconfirmed. Server session may still be active; retry.',{exact:true});
+  await expect(unsure).toBeVisible();
+  await page.waitForTimeout(1000);
+  await expect(unsure).toBeVisible();
+  await page.getByRole('button',{name:'Log out',exact:true}).click();
   await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0);
-  assert.equal(await page.evaluate(()=>window.lateRead),401);
+  assert.deepEqual(await page.evaluate(()=>window.lateReads),[401,401]);
   await page.waitForTimeout(500);
   await expect(page.getByText('Session revoked.',{exact:true})).toBeVisible();
   assert((await context.cookies()).some(c=>c.name==='panestria_session' && c.value==='legacy-owner-cookie-sentinel'));
