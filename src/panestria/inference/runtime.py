@@ -17,6 +17,7 @@ from uuid import uuid4
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
 from panestria.inference import process_memory
+from panestria.inference.file_hashes import FileHashes
 from panestria.resources.primary import PrimaryLease, state_directory
 
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
@@ -85,6 +86,7 @@ class ModelRuntime:
         self.threads = threads
         self.models, self.socket_directory, self.gpu = models.resolve(), socket_directory.resolve(), gpu
         self.primary = PrimaryLease(state_directory())
+        self.hashes = FileHashes(self.primary.directory)
         self.id: str | None = None
         self.preserve_existing = preserve_existing
         self.identity = uuid4().hex
@@ -173,12 +175,9 @@ class ModelRuntime:
             path = self.models / "blobs" / blob["digest"].replace(":", "-")
             if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
                 raise InferenceUnavailable("model_blob_invalid")
-            digest = hashlib.sha256()
-            with path.open("rb") as stream:
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-            if digest.hexdigest() != blob["digest"][7:]:
+            if self.hashes.of(path) != blob["digest"][7:]:
                 raise InferenceUnavailable("model_blob_invalid")
+        self.hashes.save()
         for node in self.models.rglob("*"):
             if node.is_symlink():
                 raise InferenceUnavailable("model_cache_link_denied")
@@ -310,7 +309,8 @@ class ModelRuntime:
 
         if self.id is None or not self.effective or self.gpu:
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
-        descriptor = describe_cpu_model(self.models, self.threads)
+        descriptor = describe_cpu_model(self.models, self.threads, self.hashes)
+        self.hashes.save()
         return descriptor.for_json_output() if json_output else descriptor
 
     def process_memory(self) -> dict[str, Any]:
