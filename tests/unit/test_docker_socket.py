@@ -222,6 +222,28 @@ def test_only_the_allowed_output_is_kept(tmp_path):
     assert receipt.reason == "output_limit" and receipt.output == b"a" * 4096 and receipt.exit_code == 137
 
 
+def test_the_output_is_read_until_the_worker_has_stopped(tmp_path):
+    """Docker confirms the end of a worker only when somebody has taken its output."""
+    program = "import os\nfor _ in range(100): os.write(1, b'a' * 65536)"  # More than the connection can hold.
+    with FakeDocker(tmp_path, program, Faults(needs_reader=True)) as fake:
+        receipt = execute(fake, tmp_path, output_bytes=4096)
+        assert fake.child.returncode == 0  # All its words are out.
+    assert receipt.reason == "output_limit" and receipt.output == b"a" * 4096 and receipt.elapsed_seconds < 3
+    assert "sandbox-output" not in {thread.name for thread in threading.enumerate()}
+
+
+def test_reading_ends_with_the_connection_although_the_worker_cannot_be_stopped(tmp_path, monkeypatch):
+    def fails(self, args, *, timeout=30):
+        raise SandboxRejected("container_operation_failed")
+
+    monkeypatch.setattr(DockerSandbox, "_docker", fails)
+    monkeypatch.setattr(DockerSandbox, "_inspect", lambda _self, _id: {"State": {"Running": True}})
+    with FakeDocker(tmp_path, "import time;time.sleep(60)") as fake:
+        with pytest.raises(SandboxRejected, match="container_operation_failed"):
+            execute(fake, tmp_path, wall_seconds=0.3)
+        assert "sandbox-output" not in {thread.name for thread in threading.enumerate()}
+
+
 @pytest.mark.parametrize("cut_after", [0, 3, 8, 11], ids=["at once", "in the header", "before the text", "in the text"])
 def test_a_lost_connection_does_not_hide_a_running_worker(tmp_path, cut_after):
     faults = Faults(cut_after=cut_after)
@@ -253,6 +275,24 @@ def test_a_refused_attachment_starts_nothing(tmp_path):
         with pytest.raises(SandboxRejected, match="container_runtime_unavailable"):
             execute(fake, tmp_path)
         assert fake.requests == [f"POST /v1.44/containers/{CID}/attach"] and fake.child is None
+
+
+def test_without_a_thread_to_spare_nothing_starts_and_nothing_stays_open(tmp_path, monkeypatch):
+    ours, dockers = socket.socketpair()
+    dockers.sendall(b"HTTP/1.1 101 UPGRADED\r\n\r\n")
+    monkeypatch.setattr("panestria.sandbox.docker_socket._connected", lambda *_: ours)
+
+    def none_left(_self):
+        raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    sandbox = DockerSandbox(tmp_path)
+    sandbox._socket = DockerSocket(tmp_path / "unused")
+    with dockers:
+        with pytest.raises(SandboxRejected, match="container_runtime_unavailable"):
+            sandbox._attach(CID, with_input=True)
+        dockers.settimeout(2)
+        assert b"/attach?" in dockers.recv(4096) and dockers.recv(1) == b""  # Closed, although it was open twice.
 
 
 @pytest.mark.parametrize("status", [404, 409, 500, 304])

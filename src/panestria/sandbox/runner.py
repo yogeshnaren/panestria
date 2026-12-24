@@ -21,7 +21,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
 from panestria.sandbox.compiled import LIBRARY, compiled_library
-from panestria.sandbox.docker_socket import SocketAttachment, docker_socket
+from panestria.sandbox.docker_socket import SocketAttachment, discard, docker_socket
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -310,19 +310,9 @@ class _ProgramAttachment:
         self._draining: threading.Thread | None = None
 
     def drain(self) -> None:
-        """Read the rest and throw it away. Docker cannot stop a worker while nobody takes its output."""
-
-        def read_all() -> None:
-            os.set_blocking(self.output.fileno(), True)
-            while os.read(self.output.fileno(), 65_536):
-                pass
-
-        thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
-        try:
-            thread.start()
-        except RuntimeError:
-            return  # The computer has no thread left. Most workers stop without this too.
-        self._draining = thread
+        """From now on nobody reads here. See ``discard``."""
+        os.set_blocking(self.output.fileno(), True)
+        self._draining = discard(lambda: os.read(self.output.fileno(), 65_536))
 
     def read(self) -> bytes | None:
         """The next output, or None at the end."""
@@ -871,7 +861,7 @@ class DockerSandbox:
             return _ProgramAttachment(container_id, with_input=with_input)
         try:
             return SocketAttachment(self._socket, container_id, with_input=with_input)
-        except OSError:
+        except (OSError, RuntimeError):  # Also if the computer has no thread left for it.
             raise SandboxRejected("container_runtime_unavailable") from None
 
     def _follow(

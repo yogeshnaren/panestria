@@ -6,6 +6,7 @@ only the steps that the runner needs, and refuses any other option.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import os
@@ -15,6 +16,7 @@ import stat
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
@@ -229,12 +231,29 @@ _ONCE = {
 }
 
 
+def discard(read: Callable[[], bytes]) -> threading.Thread | None:
+    """Read the rest of a worker's output and throw it away. Docker cannot stop a worker while nobody takes it."""
+
+    def read_all() -> None:
+        with contextlib.suppress(OSError):
+            while read():
+                pass
+
+    thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
+    try:
+        thread.start()
+    except RuntimeError:
+        return None  # The computer has no thread left. Most workers stop without this too.
+    return thread
+
+
 class SocketAttachment:
     """Starts a container, and is connected to its output and, if it gets any, its input."""
 
     def __init__(self, docker: DockerSocket, container_id: str, *, with_input: bool) -> None:
         self._broken = False
         self._header, self._left = bytearray(), 0  # Of the current piece of output.
+        self._draining: threading.Thread | None = None
         self.output = _connected(docker.path, 30)
         self.input: socket.socket | None = None
         try:
@@ -256,9 +275,12 @@ class SocketAttachment:
                 self.output.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 2 * MAX_FRAME_BYTES)
                 self.input = self.output.dup()
             # In the background, because the runner has to notice a cancellation meanwhile.
-            self._starting = threading.Thread(target=self._start, args=(docker, container_id), daemon=True)
+            self._starting = threading.Thread(
+                target=self._start, args=(docker, container_id), name="sandbox-start", daemon=True
+            )
             self._starting.start()
         except BaseException:
+            self.close_input()
             self.output.close()
             raise
 
@@ -299,6 +321,11 @@ class SocketAttachment:
                 self._header.clear()
         return bytes(output)
 
+    def drain(self) -> None:
+        """From now on nobody reads here. See ``discard``."""
+        self.output.setblocking(True)
+        self._draining = discard(lambda: self.output.recv(65_536))
+
     def write(self, content: memoryview) -> int:
         assert self.input is not None
         return self.input.send(content)
@@ -329,6 +356,8 @@ class SocketAttachment:
 
     def close(self) -> None:
         self.close_input()
-        self.stop()
+        self.stop()  # It ends the reading in the background, too.
+        if self._draining is not None:
+            self._draining.join(timeout=5)
         self.output.close()
         self._starting.join(timeout=5)

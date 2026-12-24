@@ -32,6 +32,7 @@ class Faults:
     cut_at_end: bool = False  # It drops it when the worker has ended.
     kind: int = 1  # The kind of each piece of output: 1 and 2 are the worker's.
     late: float = 0.0  # So many seconds after the worker's end, its output ends.
+    needs_reader: bool = False  # A worker ends only when somebody has taken all its output, as with the real one.
     version: dict[str, str] = field(default_factory=lambda: {"MinAPIVersion": "1.44", "ApiVersion": "1.52"})
 
 
@@ -39,6 +40,7 @@ class FakeDocker:
     def __init__(self, folder: Path, program: str = "", faults: Faults | None = None) -> None:
         self.path, self.program, self.faults = folder / "docker.sock", program, faults or Faults()
         self.child: subprocess.Popen[bytes] | None = None
+        self.children: list[subprocess.Popen[bytes]] = []
         self.started, self.requests = threading.Event(), []
         self.finished_at = "0001-01-01T00:00:00Z"
         fake = self
@@ -108,7 +110,8 @@ class FakeDocker:
         elif "/kill?" in target:
             status = 204 if self.state()["Running"] else 409
             if self.child is not None:
-                self.child.kill()
+                if not self.faults.needs_reader:
+                    self.child.kill()
                 self.child.wait(timeout=5)
         else:
             status = 404
@@ -131,6 +134,7 @@ class FakeDocker:
             stderr=subprocess.STDOUT,
             pipesize=4096,
         )
+        self.children.append(child)
         self._running.set()
         if with_input:
             threading.Thread(target=self._input, args=(stream, child), daemon=True).start()
