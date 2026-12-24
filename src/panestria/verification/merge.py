@@ -1,4 +1,4 @@
-"""Conservative blob-level integration; no checkout, merge drivers or ref writes."""
+"""Conservative blob-level integration; no checkout or merge drivers, and no branch is written."""
 
 from __future__ import annotations
 

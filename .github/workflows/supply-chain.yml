@@ -24,10 +24,10 @@ jobs:
         with:
           version: "0.12.3"
           python-version: "3.12"
-      - name: Vulnerability audit of the locked runtime dependencies
+      - name: Vulnerability audit of the locked runtime dependencies and extras
         run: |
           mkdir -p evidence
-          uv export --frozen --no-dev --no-emit-project --format requirements-txt > evidence/requirements-runtime.txt
+          uv export --frozen --no-dev --all-extras --no-emit-project --format requirements-txt > evidence/requirements-runtime.txt
           uv run --frozen --group audit pip-audit --strict --require-hashes --disable-pip -r evidence/requirements-runtime.txt
       - name: Software bill of materials
         if: always()
