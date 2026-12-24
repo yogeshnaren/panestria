@@ -166,11 +166,16 @@ def test_e5_the_loaded_model_leaves_enough_memory_for_the_question(free_gib, loa
         model = Model()
         model.loaded.set()
         ask = ask_api(model, ram_available_gib=free_gib)
+        room = ask.probe()
         assert ask.load_early()
         await ask.loading
         assert model.in_memory == loads
         await ask.require_capacity(0)
         if loads:  # The loaded model has taken its share already, so it can stay longer.
+            assert ask.load_early()
+            await ask.loading
+            assert len(model.sent) == 2
+            ask.probe = lambda: room.model_copy(update={"ram_available_gib": 4.4})  # Something else needs it now.
             assert ask.load_early()
             await ask.loading
             assert len(model.sent) == 2

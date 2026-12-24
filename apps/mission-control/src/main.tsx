@@ -82,7 +82,7 @@ function Dashboard() {
   const [mayRead,setMayRead] = useState(true);
   const [authenticated,setAuthenticated] = useState(false);
   const [busy,setBusy] = useState(false);
-  // While one scope logs out, this page reads no activity. A read may use the session that ends, and its
+  // While one scope logs out, this page reads nothing that every scope may read. A read may use the session that ends, and its
   // refusal would end the other sessions of this tab as well.
   const [leaving,setLeaving] = useState(false);
   const [before,setBefore] = useState<string|null>(null);
@@ -242,7 +242,7 @@ function Dashboard() {
       {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
-      <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>
+      <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} paused={leaving} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>
       <section aria-label="Project activity"><h2>Project activity</h2>
         <p data-testid="project-freshness">Project <code>{activity.project_id}</code> · {listCurrent ? 'Confirmed' : 'STALE / UNCONFIRMED'}</p>
         <p className="muted">Observed {activity.observed_at}. Statuses are canonical observations, not release acceptance.</p>
@@ -265,7 +265,7 @@ function Dashboard() {
           <p>Replay cursor <code data-testid="cursor">{timeline.page.next_cursor}</code></p></>}
       </section>}
       {goal && reviewMode && <BuildReview key={`review:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')}/>}
-      {goal && <BuildEvidence key={`evidence:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} deny={denied}/>}
+      {goal && <BuildEvidence key={`evidence:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} paused={leaving} deny={denied}/>}
     </>}
     <footer>{phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {owner?'Each session scope is paired and expires on its own; the CLI bearer token never enters this page. Final merge uses the existing separate owner CLI.':buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Offline Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
   </main>;

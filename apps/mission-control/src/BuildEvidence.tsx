@@ -1,8 +1,8 @@
 import {useEffect,useState} from 'react';
 import type {components} from './schema';
-import {Denied,EVIDENCE_FLOOR,json,poll} from './client';
+import {Denied,json,pollEvidence} from './client';
 type Evidence = components['schemas']['BuildObservation'];
-export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:string,project:string,deny:()=>void}) {
+export function BuildEvidence({goal,owner,project,paused,deny}:{goal:string,owner:string,project:string,paused:boolean,deny:()=>void}) {
   const [open,setOpen] = useState(false);
   const [view,setView] = useState<Evidence|null>(null);
   const [fresh,setFresh] = useState(false);
@@ -14,7 +14,7 @@ export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:strin
     setOpen(false);setView(null);setFresh(false);setNotice('');
   },[goal]);
   useEffect(()=> {
-    if (!open) return;
+    if (!open || paused) return;
     const stop = new AbortController();
     async function read() {
       try {
@@ -34,9 +34,9 @@ export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:strin
         if(error instanceof Denied) {stop.abort();deny();}
       }
     }
-    void poll(read,stop.signal,undefined,EVIDENCE_FLOOR);
+    void pollEvidence(read,stop.signal);
     return ()=>stop.abort();
-  },[goal,owner,project,open]);
+  },[goal,owner,project,open,paused]);
   const current = fresh && now-validatedAt<15000;
   return <section aria-label="Verified Build progress"><h2>Verified Build progress</h2>
     <p>Separate from activity, owner merge and release acceptance. PUBLIC plans only.</p>

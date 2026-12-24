@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
+from panestria.fsutil import make_private_folders
 from panestria.inference import process_memory
 from panestria.inference.artifacts import file_identity
 from panestria.inference.file_hashes import FileHashes
@@ -192,7 +193,7 @@ class ModelRuntime:
         for node in self.models.rglob("*"):
             if node.is_symlink():
                 raise InferenceUnavailable("model_cache_link_denied")
-        self.socket_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_folders(self.socket_directory)
         if self.socket_directory.stat().st_mode & 0o077 or self.socket_path.exists():
             raise InferenceUnavailable("model_socket_directory_not_private_or_busy")
         binary, libraries = OLLAMA_BINARY, OLLAMA_LIBRARIES

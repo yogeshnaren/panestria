@@ -20,7 +20,7 @@ Nothing else can be asked this way. One connection carries one request with the 
 
 ## The queue
 
-Only one command at a time stands in the queue of the app's questions. The others wait behind it, up to eight of them, so a question always finds a place in the queue. A command waits for up to a minute. If it ends while it waits, its place is free at once. The app then checks memory, disk space and power supply, as it does for a question.
+Only one command at a time stands in the queue of the app's questions. The others wait behind it, up to eight of them, so commands take at most one of the queue's places. A command waits for up to a minute. If it ends while it waits, its place is free at once. The app then checks memory, disk space and power supply, as it does for a question.
 
 A long plan can take the model for a minute. A question that arrives then waits for five seconds and is refused with `queued_deadline_exceeded`, like a second question today.
 

@@ -98,8 +98,6 @@ export async function whenVisible(signal: AbortSignal): Promise<void> {
   while (hidden() && !signal.aborted) await pause(3600000, signal, true);
 }
 const FLOOR = 2000;
-// For views that check protected evidence. The server locks the Build's tasks for that, so a running Build may have to wait.
-export const EVIDENCE_FLOOR = 10000;
 // Reads now, and again after `next()` ms or as soon as the page changed, but never twice within `floor` ms.
 export async function poll(read: () => Promise<void>, signal: AbortSignal, next: () => number = () => 10000, floor = FLOOR): Promise<void> {
   for (;;) {
@@ -110,6 +108,9 @@ export async function poll(read: () => Promise<void>, signal: AbortSignal, next:
     if (signal.aborted) return;
   }
 }
+// For views that check protected evidence. The server locks the Build's tasks for that, so a running Build may have to
+// wait. So these views read every ten seconds, and never earlier. Only opening one, or a logout, starts it anew.
+export async function pollEvidence(read: () => Promise<void>, signal: AbortSignal): Promise<void> {await poll(read, signal, undefined, 10000);}
 // SSE is a change notification. Only a fresh canonical JSON snapshot advances the
 // display/cursor. Reconnect/backfill uses that cursor, never optimistic events.
 // Tells whether there was a change; after ten seconds without one the caller reads a new snapshot anyway.

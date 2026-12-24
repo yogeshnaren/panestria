@@ -31,7 +31,7 @@ _REF_IN_WORDS = (
 )
 _REF = re.compile(rf"{_REF_IN_WORDS}|\[{_NUMBERS}\]", re.IGNORECASE)
 # Without sources, "[1, 2, 3]" is a list. "Paris [1]" still names a source, and there is none.
-_REF_WITHOUT_SOURCES = re.compile(rf"{_REF_IN_WORDS}|(?<=\w) ?\[\d+\]", re.IGNORECASE)
+_REF_WITHOUT_SOURCES = re.compile(rf"{_REF_IN_WORDS}|(?<=[\w.,!?)])(?:\*\*)? ?\[\d+\]", re.IGNORECASE)
 # "This cannot be undone" is a warning about something that was or can be done.
 _WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
@@ -69,6 +69,9 @@ _HABIT = r"run (?:only|entirely|locally|offline|on|in|inside|without)\b"
 # "Alarm set on your phone and it will work" goes on with a new statement, "on your phone and watch" does not.
 _GOES_ON = r"(?:and|&) (?:it|they|this|that|all|everything|(?:(?:the|your) \w+ )?(?:will|is|are|has|have))\b"
 _IN_GENERAL = rf" (?:by|(?:from|in|on) (?:(?!{_GOES_ON})\S+\s+)*(?:are|work|appear|stay|remain|need)\b)"
+# "Alarms set on your phone and your watch will work": about many, so it is no report.
+# But "Files saved in your folder and they are ready" is one: "they" begins a new statement.
+_MANY = rf"(?:{_DONE}) (?:from|in|on) (?:(?!(?:and|&) (?:it|they)\b)\S+\s+)*(?:are|work|appear|stay|remain|need)\b"
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
@@ -80,7 +83,7 @@ _CLAIM = re.compile(
     rf"\b(?:(?:has|have) {_ADVERBS}been|was|were|(?:is|are) now) {_ADVERBS}(?:{_DONE})\b|"
     # "Message sent to Marta.", "Installing the package now."
     r"^\W*(?!(?:to|and|or|then|please|once|when|if|after|until|unless|be|being|how|get|i|you|we) )"
-    rf"(?:the |your )?(?!\w+s {_HABIT})\w+ (?:{_DONE})\b(?!{_IN_GENERAL})|"
+    rf"(?:the |your )?(?!\w+s (?:{_HABIT}|{_MANY}))\w+ (?:{_DONE})\b(?!{_IN_GENERAL})|"
     rf"^\W*(?:{_DOING})\b.* now\b|"
     r"\byou can (?:indeed|still) \b|\bsuccessfully\b",
     re.IGNORECASE,

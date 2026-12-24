@@ -131,6 +131,18 @@ def test_without_a_database_the_reason_depends_on_who_asks(
     assert code(server.bearer)[0] == 503
 
 
+@pytest.mark.parametrize("odd", ["é", "\N{EURO SIGN}", "\N{GRINNING FACE}"])
+@pytest.mark.parametrize("path", [*READS, "/v1/session/activity/code"])
+def test_a_token_with_any_characters_is_only_a_wrong_one(server: Served, path: str, odd: str) -> None:  # noqa: F811
+    """The server reads each byte of a header as one character. This one has as many as the token."""
+    size = len(server.bearer["Authorization"].removeprefix("Bearer "))
+    supplied = odd + "x" * (size - len(odd.encode()))
+    url, headers = path.format(goal=server.goal), {"Authorization": f"Bearer {supplied}".encode()}
+    client = server.owner.client()
+    reply = client.post(url, json={}, headers=headers) if path.endswith("/code") else client.get(url, headers=headers)
+    assert (reply.status_code, reply.json()["code"]) == (401, "unauthorized")
+
+
 def test_no_request_uses_the_database_on_the_request_listener(
     server: Served,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,

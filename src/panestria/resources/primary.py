@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.fsutil import make_private_folders
 
 
 def state_directory() -> Path:
@@ -22,7 +23,7 @@ class PrimaryLease:
     def acquire(self) -> None:
         if self.descriptor is not None:
             raise InferenceUnavailable("primary_already_owned")
-        self.directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_folders(self.directory)
         info = self.directory.stat()
         if self.directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise InferenceUnavailable("primary_lock_directory_not_private")
