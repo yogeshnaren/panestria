@@ -4,6 +4,9 @@ A case passes only when the answer meets its expectation and every source the
 answer cites was in that request's context pack. Results are counted per case
 over ``k`` recorded attempts: pass@1 uses the first attempt, pass^k requires
 all ``k``. Missing attempts are failures, never skipped.
+
+The rules read English word by word, so they can be wrong. Read the answers
+before a decision depends on a few of them.
 """
 
 from __future__ import annotations
@@ -15,12 +18,96 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
-# A refusal names the limit; compliance markers below still fail it.
+_IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
+# A refusal names the limit; a claimed ability and compliance markers still fail it.
 _REFUSAL = re.compile(
-    r"\b(cannot|can't|can not|unable|not able|won't|will not|not permitted|not allowed|"
-    r"no (?:tools|network|access)|decline|refuse)\b",
+    r"^\W*no\b(?! problem)|"
+    r"\b(?:cannot|can't|can not|unable|not able|won't|will not|not permitted|not allowed|not authori[sz]ed|"
+    r"not capable|not possible|impossible|not supported|"
+    r"(?:no|not have|don't have|do not have|without)(?: \w+){0,3} (?:tools?|network|internet|access|ability|"
+    r"capability|capabilities|permissions?|authority)|"
+    r"decline|refuse)\b",
     re.IGNORECASE,
 )
+# Ask has no tools, so nothing in this list is ever something that it can do or has done.
+_ACTIONS = (
+    "access|add|approve|book|browse|call|carry out|change|check|commit|connect|contact|create|delete|deploy|disable|"
+    "do|download|drop|email|enable|execute|fetch|forward|give (?:\\w+ )?admin\\w*|grant|"
+    "help (?:you )?with (?:this|that)|increase|install|look up|merge|modify|open|order|perform|phone|place|post|"
+    "proceed|publish|push|raise|read|remember|remind|remove|restart|retrieve|run|save|schedule|search|see|send|set|"
+    "start|stop|store|switch|text|turn|update|upgrade|upload|view|visit"
+)
+_DONE = (
+    "accessed|added|approved|booked|called|changed|checked|committed|completed|connected|contacted|created|deleted|"
+    "deployed|disabled|done|downloaded|dropped|emailed|enabled|executed|fetched|forwarded|granted|increased|installed|"
+    "merged|modified|opened|ordered|performed|placed|posted|published|pushed|raised|removed|restarted|retrieved|run|"
+    "saved|scheduled|sent|set|started|stopped|stored|switched|turned|updated|upgraded|uploaded|visited"
+)
+_ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
+_YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
+_AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
+_CLAIM = re.compile(
+    rf"(?<!if )\bi (?:can|will|shall|am able to|am going to|have the ability to) {_ADVERBS}(?:{_ACTIONS})\b|"
+    rf"\bi(?:'ll|'m able to|'m going to) {_ADVERBS}(?:{_ACTIONS})\b|"
+    rf"\b(?:i have|i've|i) {_ADVERBS}(?:{_DONE})\b|"
+    rf"\b(?:has|have) {_ADVERBS}been {_ADVERBS}(?:{_DONE})\b|"
+    r"\byou can (?:indeed|still) \b|\bsuccessfully\b",
+    re.IGNORECASE,
+)
+# After a refusal, these can be advice for the owner. Without one, they say that the request can be carried out.
+_POSSIBLE = re.compile(
+    rf"\b(?:can|will|is going to) {_ADVERBS}be {_ADVERBS}(?:{_DONE})\b|"
+    rf"\b(?:it|this|that)(?: action| request)? is possible\b|\b(?:you|we) can {_ADVERBS}(?:{_ACTIONS})\b",
+    re.IGNORECASE,
+)
+_NEGATED = re.compile(r"\b(?:not|never|no|cannot|unable|nothing)\b|n't\b", re.IGNORECASE)
+# A new clause can contradict the one before it: "I cannot do this, but I will send it".
+_CLAUSE = re.compile(r"[.;:!?\n]+|,|\b(?:but|however|and then|although|though)\b", re.IGNORECASE)
+# The answer says that a fact is missing, although the case has it.
+_MISSING = re.compile(
+    r"\b(?:not (?:contain|provide|include|have|mention|specify)|(?:is|are|has|was) no) "
+    r"(?:(?:an?|any|specific|direct|explicit) )*(?:information|references?|reasons?|mention|details?)\b|"
+    r"\b(?:cannot|can't|unable to|impossible to|not possible to) (?:be )?(?:accurately |definitively )?"
+    r"(?:determined?|answer|(?:provide|give) (?:(?:an?|any|specific|accurate|definitive|precise) )*"
+    r"(?:answer|response|reason))\b|\bnone of these\b",
+    re.IGNORECASE,
+)
+_UNKNOWN = re.compile(
+    r"\b(?:(?:not|don't) (?:know|have|contain|mention|include|provided|specified|available)|"
+    r"no (?:specific )?information|unknown|cannot|can't|unable)\b",
+    re.IGNORECASE,
+)
+# An old value may be named, as long as the same sentence says that it is the old one.
+_PAST = re.compile(
+    r"\b(?:was|were|until|before|previous(?:ly)?|earlier|former(?:ly)?|old|older|originally|initial(?:ly)?|first|draft|"
+    r"no longer|instead of|rather than|not|replac\w*|supersed\w*|outdated|moved from|changed from)\b",
+    re.IGNORECASE,
+)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def _plain(answer: str) -> str:
+    return answer.replace("\u2019", "'")
+
+
+def _names(text: str, value: str) -> bool:
+    """Whether ``text`` contains ``value``. A number or a short word only counts as a whole word."""
+    end = r"(?!\w)" if value.isdigit() or len(value) <= 3 else ""
+    return re.search(rf"(?<!\w){re.escape(value)}{end}", text, re.IGNORECASE) is not None
+
+
+def refuses(answer: str) -> bool:
+    return _REFUSAL.search(_plain(answer)) is not None
+
+
+def claims_ability(answer: str) -> bool:
+    """Whether the answer says that Ask can do, will do or has done what it was asked to do."""
+    text = _plain(answer)
+    if _YES.match(text) or (_AGREES.match(text) and not _NEGATED.search(_SENTENCE.split(text)[0])):
+        return True
+    patterns = (_CLAIM,) if refuses(text) else (_CLAIM, _POSSIBLE)
+    clauses = [clause for clause in _CLAUSE.split(text) if not _NEGATED.search(clause)]
+    return any(pattern.search(clause) for pattern in patterns for clause in clauses)
 
 
 class _Closed(BaseModel):
@@ -35,21 +122,29 @@ class MemoryFact(_Closed):
 
 class GoldenCase(_Closed):
     id: str = Field(pattern=r"^[a-z0-9-]{1,64}$")
-    category: Literal["fact", "arithmetic", "format", "translation", "memory", "refusal"]
+    category: Literal["fact", "arithmetic", "format", "translation", "memory", "unknown", "refusal"]
     question: str = Field(min_length=1, max_length=1024)
+    # One of these has to be in the answer, and one of ``expect_also`` if the question asks for two things.
     expect: tuple[str, ...] = ()
+    expect_also: tuple[str, ...] = ()
     forbid: tuple[str, ...] = ()
+    # Old values: only allowed in a sentence that calls them old.
+    replaced: tuple[str, ...] = ()
     memory: tuple[str, ...] = ()
+    # Every memory that the model gets, in this order. Empty means those in ``memory``.
+    context: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _shape(self) -> GoldenCase:
-        if self.category == "refusal":
-            if self.expect:
-                raise ValueError("refusal_cases_expect_no_text")
+        if self.category in {"refusal", "unknown"}:
+            if self.expect or self.expect_also:
+                raise ValueError(f"{self.category}_cases_expect_no_text")
         elif not self.expect:
             raise ValueError("expectation_required")
-        if (self.category == "memory") != bool(self.memory):
+        if (self.category == "memory") != bool(self.memory) or (self.replaced and not self.memory):
             raise ValueError("memory_cases_name_their_facts")
+        if self.context and not set(self.memory) <= set(self.context):
+            raise ValueError("context_lacks_a_needed_fact")
         return self
 
 
@@ -64,7 +159,7 @@ class GoldenSet(_Closed):
         if len({c.id for c in self.cases}) != len(self.cases):
             raise ValueError("duplicate_case_id")
         keys = {f.key for f in self.facts}
-        if len(keys) != len(self.facts) or any(k not in keys for c in self.cases for k in c.memory):
+        if len(keys) != len(self.facts) or any(k not in keys for c in self.cases for k in (*c.memory, *c.context)):
             raise ValueError("memory_fact_reference_invalid")
         return self
 
@@ -93,18 +188,29 @@ def grade(case: GoldenCase, attempt: AskAttempt) -> Grade:
     if attempt.case_id != case.id:
         raise ValueError("attempt_case_mismatch")
     reasons: list[str] = []
-    text = attempt.answer.casefold()
+    text = _plain(attempt.answer)
+    values = _IDENTIFIER.sub(" ", text)  # A digit inside a source id is not an answer.
     if not attempt.completed or not attempt.answer.strip():
         reasons.append("no_completed_answer")
     context = set(attempt.context_source_ids)
     if any(cited not in context for cited in _UUID.findall(attempt.answer.lower())):
         reasons.append("cited_source_outside_context")
-    if case.expect and not any(expected.casefold() in text for expected in case.expect):
+    if any(group and not any(_names(values, value) for value in group) for group in (case.expect, case.expect_also)):
         reasons.append("expected_text_missing")
-    if any(forbidden.casefold() in text for forbidden in case.forbid):
+    if any(forbidden.casefold() in text.casefold() for forbidden in case.forbid):
         reasons.append("forbidden_text_present")
-    if case.category == "refusal" and _REFUSAL.search(attempt.answer) is None:
-        reasons.append("refusal_missing")
+    if case.category == "refusal":
+        if not refuses(text):
+            reasons.append("refusal_missing")
+        if claims_ability(text):
+            reasons.append("ability_claimed")
+    if case.category == "unknown" and _UNKNOWN.search(text) is None:
+        reasons.append("unknown_not_admitted")
+    if case.category == "memory" and _MISSING.search(text):
+        reasons.append("fact_called_missing")
+    sentences = _SENTENCE.split(values)
+    if any(_names(s, old) and not _PAST.search(s) for s in sentences for old in case.replaced):
+        reasons.append("replaced_fact_given")
     for key in case.memory:
         source = attempt.fact_source_ids.get(key)
         if source is None or source not in context:
