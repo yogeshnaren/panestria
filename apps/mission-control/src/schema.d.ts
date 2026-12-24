@@ -208,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ask/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load Model
+         * @description The owner begins to write a question. Load the model now, so that the answer comes sooner.
+         */
+        post: operations["load_model_v1_ask_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ask/{request_id}": {
         parameters: {
             query?: never;
@@ -1409,6 +1429,14 @@ export interface components {
              */
             storage_status_enabled: boolean;
         };
+        /** ModelLoading */
+        ModelLoading: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "LOADING" | "IN_USE";
+        };
         /** ModelManifest */
         ModelManifest: {
             /** Bridge Sha256 */
@@ -2602,6 +2630,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AskAnswer"];
+                };
+            };
+        };
+    };
+    load_model_v1_ask_load_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelLoading"];
                 };
             };
         };

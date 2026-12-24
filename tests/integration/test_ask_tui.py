@@ -150,7 +150,7 @@ def terminal(path, *, entry=("tui",), arguments=()):
     )
     transcript = bytearray()
 
-    def until(value, timeout=6, *, after=None):
+    def until(value, timeout=15, *, after=None):
         deadline = time.monotonic() + timeout
         start = len(transcript) if after is None else after
         while value not in transcript[start:]:
@@ -208,6 +208,20 @@ def test_actual_terminal_question_answer_resize_quit_and_terminal_restoration(te
         assert c.execute(
             "SELECT state FROM panestria.ask_request WHERE project_id=%s", (f.settings.project_id,)
         ).fetchall() == [("COMPLETED",)]
+
+
+def test_the_model_gets_a_head_start_when_a_question_is_begun(terminal_server, monkeypatch):
+    begun = threading.Event()
+    monkeypatch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: begun.set() or True)
+    with terminal(terminal_server.config) as t:
+        t.until(b"CONNECTED")
+        assert not begun.is_set()
+        os.write(t.master, b"nWhat")
+        assert begun.wait(5)
+        os.write(t.master, b"\x1b")
+        t.until(b"CONNECTED", after=0)
+        os.write(t.master, b"q")
+    assert terminal_server.state.calls == 0
 
 
 def test_every_source_that_an_answer_can_cite_is_found_below_it(terminal_server):

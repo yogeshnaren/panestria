@@ -47,13 +47,14 @@ def admit(
     gpu: bool,
     foreground_active: bool = True,
     require_ac_power: bool = False,
+    spare_gib: float = 0.0,
 ) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
     # when absent; total RAM cannot substitute for currently available capacity.
     headroom = 2.0 if foreground_active else 1.0
     if manifest.ram_available_gib is None or manifest.disk_free_gib is None:
         return Admission("UNAVAILABLE", ("capacity_unknown",))
-    if manifest.ram_available_gib < 2.5 + headroom:
+    if manifest.ram_available_gib < 2.5 + headroom + spare_gib:
         return Admission("WAIT", ("foreground_ram_pressure",))
     if manifest.disk_free_gib < 2.0:
         return Admission("WAIT", ("disk_pressure",))
@@ -81,6 +82,7 @@ class RuntimeGovernor:
             raise ValueError("queue_limit")
         self.max_queue = max_queue
         self.active: str | None = None
+        self.loading: str | None = None
         self.queue: deque[str] = deque()
         self.stopped = False
 
@@ -92,7 +94,9 @@ class RuntimeGovernor:
             raise InferenceUnavailable("admissions_stopped")
         if not 0 < wait_seconds <= 60:
             raise ValueError("queue_deadline")
-        if (self.active is not None or self.queue) and len(self.queue) >= self.max_queue:
+        # Whoever comes while the model is loading would have to load it too. So this neither costs a place nor time.
+        places = self.max_queue + (self.loading is not None)
+        if (self.active is not None or self.queue) and len(self.queue) >= places:
             raise InferenceUnavailable("queue_capacity")
         ticket, deadline = uuid4().hex, time.monotonic() + wait_seconds
         self.queue.append(ticket)
@@ -104,7 +108,9 @@ class RuntimeGovernor:
                     self.queue.popleft()
                     self.active = ticket
                     return ticket
-                if time.monotonic() >= deadline:
+                if self.loading is not None:
+                    deadline = time.monotonic() + wait_seconds
+                elif time.monotonic() >= deadline:
                     raise InferenceUnavailable("queued_deadline_exceeded")
                 if still_wanted is not None:
                     await still_wanted()
@@ -113,10 +119,17 @@ class RuntimeGovernor:
             self.queue.remove(ticket)
             raise
 
+    def begin_loading(self) -> str | None:
+        """The place for loading the model early. None if anybody has it or waits for it: they load it themselves."""
+        if self.stopped or self.active is not None or self.queue:
+            return None
+        self.active = self.loading = uuid4().hex
+        return self.active
+
     def release(self, ticket: str) -> None:
         if self.active != ticket:
             raise ValueError("admission_identity_mismatch")
-        self.active = None
+        self.active = self.loading = None
 
     def stop_admissions(self) -> None:
         self.stopped = True  # Existing work retains its ticket; no new work is admitted.

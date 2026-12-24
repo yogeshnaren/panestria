@@ -73,9 +73,16 @@ uv run --frozen panestria ask 'Reply with only READY.' \
 Expect a COMPLETED offline receipt plus the answer and actual usage/provenance.
 The text appears only in this response and is not retained automatically. A
 repeat of the same request ID returns its receipt without rerunning the model.
-Ordinary CLI invocations generate a new request ID. First inference can be cold;
-the configured model/request deadline remains enforced. Missing model or resource
-pressure produces an unavailable/wait reason, never a cloud answer.
+Ordinary CLI invocations generate a new request ID.
+
+The server loads the model as soon as it starts, and again when you begin to
+write a question in Mission Control, on the Ask page or in the terminal app. It
+does not wait for this. It loads the model early only if the question then still
+finds the 4.5 GB of free memory that it needs. The model leaves the memory after
+five minutes in which nobody asks or writes a question. The next `panestria ask`
+then has to load it first, which takes a few seconds more; the configured
+model/request deadline remains enforced. Missing model or resource pressure
+produces an unavailable/wait reason, never a cloud answer.
 
 Authenticated `GET /v1/local/status` reports DB/policy/socket/admission facts.
 Pairing uses the existing one-use code/session/CSRF API; stable token-derived

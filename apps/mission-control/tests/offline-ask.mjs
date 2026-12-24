@@ -14,6 +14,14 @@ try {
   await page.getByRole('button',{name:'Pair',exact:true}).click();
   const ask = page.getByRole('region',{name:'Offline Ask'});
   await expect(ask).toBeVisible();
+  // The model gets a head start when the owner begins to write, and only then: not when the cursor is in the field.
+  const early = [];
+  page.on('response',r => {if(new URL(r.url()).pathname==='/v1/ask/load') early.push(r.status());});
+  await ask.getByLabel('Question',{exact:true}).focus();
+  await page.waitForTimeout(300);
+  assert.deepEqual(early,[]);
+  await ask.getByLabel('Question',{exact:true}).pressSequentially('Why',{delay:50});
+  await expect.poll(()=>early.length).toBe(1);
   await ask.getByLabel('Question',{exact:true}).fill('é'.repeat(2100));
   await expect(ask.getByRole('button',{name:'Ask offline',exact:true})).toBeDisabled();
   async function submit(question) {
@@ -39,6 +47,7 @@ try {
   await expect(ask).toContainText(sources.map((source,i)=>`${i+1}: ${source.source_id} `).join(''));
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
   await page.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT,fullPage:true});
+  assert.deepEqual(early,[200]);  // Once is enough for a while.
   outcomes[completed]='COMPLETED';
   await ask.getByRole('button',{name:'New question',exact:true}).click();
   const cancelled = await submit('SYNTHETIC WAIT_FOR_CANCEL explicit');

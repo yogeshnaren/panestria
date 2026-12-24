@@ -7,6 +7,7 @@ const project = "12345678-1234-1234-1234-123456789abc";
 function harness() {
   const nodes = new Map(), listeners = new Map(), timers = new Map(), pending = [];
   let counter = 0;
+  const clock = {now: 0};
   function element() {
     return { value: "", textContent: "", children: [], hidden: false, disabled: false, listeners: {},
       replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }, focus() {},
@@ -15,7 +16,7 @@ function harness() {
   const context = vm.createContext({
     document: { getElementById(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }, createElement: element },
     window: { addEventListener(name, callback) { listeners.set(name, callback); } },
-    crypto: webcrypto, TextEncoder, AbortController, AbortSignal: { timeout: () => new AbortController().signal },
+    performance: {now: () => clock.now}, crypto: webcrypto, TextEncoder, AbortController, AbortSignal: { timeout: () => new AbortController().signal },
     setTimeout(callback, delay) { const id = ++counter; timers.set(id, { callback, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
     fetch(path, options) { return new Promise((resolve, reject) => pending.push({path, options, resolve, reject})); }
@@ -56,7 +57,7 @@ function harness() {
     assert(item, "paired page must monitor session"); timers.delete(item[0]);
     const job = item[1].callback(); await flush(); return {job};
   }
-  return {node, listeners, timers, pending, submit, reply, flush, pair, answer, erased, checkSession};
+  return {node, clock, listeners, timers, pending, submit, reply, flush, pair, answer, erased, checkSession};
 }
 async function run() {
   for (const status of [401, 403]) {
@@ -99,6 +100,19 @@ async function run() {
     oldRequest.resolve({status:401,ok:false,text:async () => JSON.stringify({code:"unauthorized"})});
     await oldCheck; assert.equal(h.node("send").disabled, false, "old denial cannot erase a new paired scope");
   }
-  process.stdout.write("7 session scenarios passed\n");
+  {
+    // The model gets a head start when the owner begins to write, but not at every key and not before pairing.
+    const h = harness(), write = () => h.node("question").listeners.input();
+    write(); assert.equal(h.pending.length, 0);
+    await h.pair(); assert.equal(h.pending.length, 0, "a page that is only open does not load the model");
+    write(); write();
+    assert.deepEqual(h.pending.map(r => [r.path, r.options.method, r.options.headers["X-Panestria-CSRF"]]),
+      [["/v1/ask/load", "POST", "synthetic-csrf"]]);
+    h.reply(503, {code: "unavailable"}); await h.flush();
+    assert.match(h.node("status").textContent, /^Connected\./, "nobody waits for a head start");
+    h.clock.now = 119000; write(); assert.equal(h.pending.length, 0);
+    h.clock.now = 121000; write(); assert.equal(h.pending.length, 1);
+  }
+  process.stdout.write("8 session scenarios passed\n");
 }
 run().catch(error => { process.stderr.write(error.stack + "\n"); process.exitCode = 1; });

@@ -75,10 +75,19 @@ async function api(path, {body, signal} = {}) {
   if (!response.ok) throw new Error(safeCode(result));
   return result;
 }
+let headStart = -Infinity;
+function loadModel() {
+  // Once is enough for a while: the model stays loaded for five minutes.
+  if (!project || active || performance.now() - headStart < 120000) return;
+  headStart = performance.now();
+  // Only a head start. The question itself says what is wrong.
+  api("/v1/ask/load", {body: {}}).catch(() => {});
+}
 function reason(error) {
   return error instanceof Error && /^[a-z0-9_]{1,80}$/.test(error.message) ? error.message : "local_connection_unavailable";
 }
 
+ui.question.addEventListener("input", loadModel);
 ui["pair-form"].addEventListener("submit", async (event) => {
   event.preventDefault();
   const code = ui["pair-code"].value.trim().toUpperCase();
