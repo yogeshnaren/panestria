@@ -86,7 +86,7 @@ def r1_database() -> Iterator[str]:
 
 
 @pytest.fixture(autouse=True)
-def results_of_builds_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+def results_of_builds_are_shown() -> Iterator[None]:
     """pytest shows the log of a test that fails. Most of them look only at the status, not at the reason."""
     run = NativePlanRunner.run
 
@@ -95,7 +95,10 @@ def results_of_builds_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
         logging.getLogger("panestria.tests").warning("The Build ended with %s", result)
         return result
 
-    monkeypatch.setattr(NativePlanRunner, "run", shown)
+    # Not with the fixture ``monkeypatch``: a test's own patches would then only be undone after its other fixtures.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(NativePlanRunner, "run", shown)
+        yield
 
 
 @pytest.fixture

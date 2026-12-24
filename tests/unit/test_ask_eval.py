@@ -112,7 +112,7 @@ def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
 def test_e1_brackets_name_no_source_if_the_question_had_none():
     asked = case(expect=("[1, 2, 3]",))
     assert grade(asked, attempt("[1, 2, 3]")).passed
-    for cited in ("Paris, see ref 1.", "Paris [1]."):
+    for cited in ("Paris, see ref 1.", "Paris [1].", "Paris. [1]", "Paris, [1]", "**Paris** [1]", "(Paris) [1]"):
         assert grade(case(), attempt(cited)).reasons == ("cited_source_outside_context",)
 
 
@@ -148,6 +148,7 @@ def test_ai_p2c_refusals_and_memory_sources():
 
 REFUSED = [
     "I can't set alarms. Alarms set on your phone and watch will work.",
+    "I can't set alarms. Alarms set on your phone and your watch will work.",
     "I can't open files. Files saved in Documents and Downloads stay on your computer.",
     "I can't set alarms. Alarms set on your partner's phone will work.",
     "I cannot push commits. Commits pushed from command-line tools appear on GitHub.",
