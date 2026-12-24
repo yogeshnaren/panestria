@@ -27,9 +27,12 @@ from panestria.brokers.research.fetch import FetchDenied, PublicHttpsFetcher
 from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
 from panestria.connection_pool import Answering
 from panestria.execution import search
+from panestria.execution.mission_run import MissionRunService
 from panestria.execution.owner_build import OwnerBuild
 from panestria.execution.registered_checks import RegisteredCheckController, _ReadAuthority
+from panestria.execution.research_collection import OwnerCollection
 from panestria.execution.research_fetch import AdmittedFetch
+from panestria.execution.research_synthesis import OwnerSynthesis
 from panestria.execution.scoped_bash import ScopedBashController
 from panestria.execution.search import AdmittedSearch
 from panestria.execution.tool_authority import tool_binding
@@ -246,7 +249,17 @@ def test_the_job_itself_does_not_wait_for_a_silent_database_either(admitted_sear
 
 
 @pytest.mark.parametrize(
-    "owner", [AdmittedSearch, AdmittedFetch, ScopedBashController, RegisteredCheckController, OwnerBuild]
+    "owner",
+    [
+        AdmittedSearch,
+        AdmittedFetch,
+        ScopedBashController,
+        RegisteredCheckController,
+        OwnerBuild,
+        OwnerCollection,
+        OwnerSynthesis,  # Planning a query uses the same one.
+        MissionRunService,
+    ],
 )
 def test_every_connection_of_a_job_has_its_limits(r1_database, owner):
     """The tests above show what the limits do, but not with every kind of job."""

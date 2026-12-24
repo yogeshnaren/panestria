@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from panestria.assets import skills_archive
 from panestria.config_model import expected_json_manifest
 from panestria.config_synthesis import SynthesisSettings
+from panestria.connection_pool import Answering
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
 from panestria.contracts.policy import PolicyRequest
@@ -186,7 +187,11 @@ class OwnerSynthesis:
         self.actor = Actor(str(settings.owner_id), str(settings.project_id))
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def _current(self, c: psycopg.Connection[Any], request_id: str) -> SynthesisPacket:
         uow = UnitOfWork(c)
