@@ -43,6 +43,32 @@ try {
   await step('RETIRE');
   await expect(page.locator('[data-event-id]')).toHaveCount(0,{timeout:25000});
   await expect(page.getByTestId('goal-state')).toHaveText('ACTIVE');
+  // Another tab with a clock of its own, so that a minute of waiting takes no minute.
+  const quiet = await context.newPage(); const reads = [];
+  quiet.on('request',r=>{const path=new URL(r.url()).pathname; if(path.startsWith('/v1/')) reads.push(path);});
+  const list = r => r.url().includes('/v1/activity?');
+  const show = state => quiet.evaluate(value=>{Object.defineProperty(document,'visibilityState',{configurable:true,get:()=>value});
+    document.dispatchEvent(new Event('visibilitychange'));},state);
+  const freshness = quiet.getByTestId('project-freshness');
+  await quiet.clock.install(); await quiet.goto(config.origin);
+  await quiet.getByRole('button',{name:`Open goal ${config.goal.slice(0,8)}`,exact:true}).click();
+  await expect(quiet.getByTestId('goal-state')).toHaveText('ACTIVE');
+  await quiet.clock.runFor(2500);
+  let next = quiet.waitForRequest(list,{timeout:5000});  // An event of the open goal: no wait for the next turn.
+  await step('CHANGE'); await next;
+  next = quiet.waitForRequest(list,{timeout:5000});
+  await quiet.clock.runFor(10500); await next;
+  await expect(freshness).toContainText('Confirmed');
+  await show('hidden'); await quiet.clock.runFor(10500); await quiet.waitForTimeout(500);  // What was open ends.
+  reads.length = 0;
+  await quiet.clock.runFor(60000); await quiet.waitForTimeout(500);
+  assert.deepEqual(reads,[]);
+  await expect(freshness).toContainText('STALE / UNCONFIRMED');
+  next = quiet.waitForRequest(list,{timeout:5000});
+  await show('visible'); await next;
+  await expect(freshness).toContainText('Confirmed');
+  await expect(quiet.getByTestId('goal-state')).toHaveText('ACTIVE');
+  await quiet.close();
   await step('REVOKE');
   await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0,{timeout:25000});
   await expect(page.getByRole('region',{name:'Goal timeline'})).toHaveCount(0);

@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {components} from './schema';
-import {Denied,json} from './client';
+import {Denied,json,poll} from './client';
 type Evidence = components['schemas']['BuildObservation'];
 export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:string,project:string,deny:()=>void}) {
   const [open,setOpen] = useState(false);
@@ -16,7 +16,6 @@ export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:strin
   useEffect(()=> {
     if (!open) return;
     const stop = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
     async function read() {
       try {
         const page = await json<Evidence>(`/v1/activity/goals/${goal}/build-progress`,stop.signal);
@@ -32,12 +31,11 @@ export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:strin
         if(stop.signal.aborted) return;
         setFresh(false);setView(null);
         setNotice('Build progress unconfirmed or not configured. The server needs an explicitly selected existing evidence store.');
-        if(error instanceof Denied) {deny();return;}
+        if(error instanceof Denied) {stop.abort();deny();}
       }
-      if(!stop.signal.aborted) timer=setTimeout(()=>void read(),10000);
     }
-    void read();
-    return ()=>{stop.abort();clearTimeout(timer);};
+    void poll(read,stop.signal);
+    return ()=>stop.abort();
   },[goal,owner,project,open]);
   const current = fresh && now-validatedAt<15000;
   return <section aria-label="Verified Build progress"><h2>Verified Build progress</h2>

@@ -240,6 +240,17 @@ def test_actual_chromium_pair_reconnect_large_cursor_resync_and_revoke(r1_migrat
             )
             EventReplay().retire_before(UnitOfWork(c), Actor(f["owner"], f["project"]), f["goal"], seq, 0)
         advance()
+        wait("CHANGE")
+        with psycopg.connect(f["dsn"]) as c:
+            append_event(
+                UnitOfWork(c),
+                goal_id=f["goal"],
+                task_id=f["task"],
+                actor=f["owner"],
+                kind="mission.changed",
+                payload={},
+            )
+        advance()
         wait("REVOKE")
         with psycopg.connect(f["dsn"]) as c:
             c.execute("UPDATE panestria.browser_session SET revoked_at=now() WHERE project_id=%s", (f["project"],))

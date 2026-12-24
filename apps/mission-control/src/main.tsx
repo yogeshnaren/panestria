@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Denied, json, mergeEvents, validateTimeline, waitForChange, type Activity, type Timeline, type Event, type Scope } from './client';
+import { Denied, json, mergeEvents, noticeChange, poll, validateTimeline, waitForChange, whenVisible, type Activity, type Timeline, type Event, type Scope } from './client';
 import './style.css';
 import {BuildEvidence} from './BuildEvidence';
 import {BuildReview} from './BuildReview';
@@ -40,6 +40,7 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
     let after = '0', backoff = 1000;
     void (async () => {
       while (!controller.signal.aborted) {
+        await whenVisible(controller.signal); if (controller.signal.aborted) return;
         try {
           const page = validateTimeline(await json<Timeline>(`${path}?after=${after}`, controller.signal), goal, scope);
           if (controller.signal.aborted) return;
@@ -47,7 +48,7 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
             notice:page.resync ? 'History resynchronized. Older retained events are unavailable.' : 'Canonical snapshot confirmed.'}));
           const previous = after; after = page.next_cursor; backoff = 1000;
           if (!page.resync && page.events.length === 50 && after !== previous) continue;
-          await waitForChange(path, after, controller.signal);
+          if (await waitForChange(path, after, controller.signal)) noticeChange();
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof Denied) { setView({page:null,events:[],notice:'Access ended. Pair again.',fresh:false,observedAt:0}); denied(); return; }
@@ -163,8 +164,8 @@ function Dashboard() {
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
         : unconfirmed);
     }};
-    void read(); const timer = setInterval(() => void read(),10000);
-    return () => {controller.abort();clearInterval(timer);};
+    void poll(read,controller.signal);
+    return () => controller.abort();
   },[before,mayRead,leaving,readEpoch]);
   async function pair(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true);
