@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState, type FormEvent} from 'react';
 import type {components, operations} from './schema';
-import {Denied,json} from './client';
+import {Denied,EVIDENCE_FLOOR,json,poll} from './client';
 type Review = components['schemas']['BuildReview'];
 type Receipt = components['schemas']['BuildReviewReceipt'];
 type Decision = operations['decide_review_v1_mission_goals__goal_id__build_review_decision_post']['requestBody']['content']['application/json'];
@@ -15,7 +15,7 @@ export function BuildReview({goal,owner,project,csrf,deny}:{goal:string,owner:st
   useEffect(()=>{if(!open)return;const t=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(t);},[open]);
   useEffect(()=> {
     if(!open || busy)return;
-    const stop=new AbortController();let timer:ReturnType<typeof setTimeout>;
+    const stop=new AbortController();
     async function read() {
       try {
         const page=await json<Review>(`/v1/mission/goals/${goal}/build-review`,stop.signal);
@@ -32,11 +32,10 @@ export function BuildReview({goal,owner,project,csrf,deny}:{goal:string,owner:st
         if(stop.signal.aborted)return;
         setView(null);setDigest('');setConfirm(false);
         setNotice('Review UNCONFIRMED. Protected content unavailable or changed; no decision submitted.');
-        if(error instanceof Denied){deny(error);return;}
+        if(error instanceof Denied){stop.abort();deny(error);}
       }
-      if(!stop.signal.aborted)timer=setTimeout(()=>void read(),10000);
     }
-    void read();return()=>{stop.abort();clearTimeout(timer);};
+    void poll(read,stop.signal,undefined,EVIDENCE_FLOOR);return()=>stop.abort();
   },[goal,owner,project,open,revision,busy]);
   const fresh=Boolean(view) && now-at<15000;
   const canDecide=fresh && view?.decision_available && csrf && digest===view.effect_digest && confirm && !busy;
