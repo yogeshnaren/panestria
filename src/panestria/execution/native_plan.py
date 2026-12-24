@@ -24,6 +24,7 @@ from panestria.contracts.native_model import NativeModel
 from panestria.contracts.native_tools import ToolScope
 from panestria.contracts.plan import HandoffSubmission, ProjectInventory, StoredPlan, WorkerInventory
 from panestria.contracts.policy import PolicyRequest
+from panestria.execution.build_files import attempt_folder, base_copies, build_files
 from panestria.execution.build_plan import BuildIntegrator
 from panestria.execution.build_storage import build_storage_admission
 from panestria.execution.native_build import AdmittedNativeBuild, NativeBuildOutcome, runtime_versions
@@ -31,7 +32,7 @@ from panestria.execution.native_connection import preflight_connection, selected
 from panestria.execution.owner_build import OwnerBuild
 from panestria.execution.scoped_bash import ScopedBashController
 from panestria.execution.worker_authority import WorkerAuthority, intersect_authorities, worker_failure_code
-from panestria.fsutil import exclusive_lock, private_dir
+from panestria.fsutil import exclusive_lock
 from panestria.kernel.build import BuildEvidenceService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.plan_lifecycle import PlanLifecycle
@@ -43,7 +44,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.policy.engine import PolicyEngine
 from panestria.resources.hardware import HardwareProbe
 from panestria.sandbox.compiled import prepare_in_background
-from panestria.verification.git_snapshot import materialize, protected_git
+from panestria.verification.git_snapshot import protected_git, shared_base
 from panestria.verification.repository import tidy_afterwards
 
 
@@ -150,8 +151,8 @@ class NativePlanRunner:
         if not self._storage_allows_new_work():
             assert self.storage_observation is not None
             raise KernelDenied(str(self.storage_observation["reason"]))
-        parent = private_dir(s.root / "plan-inventory")
-        snapshot = materialize(s.repository, base, base, parent / str(uuid4()))
+        with build_files(s, self.owner.connect):
+            snapshot = shared_base(s.repository, base, base_copies(s.root))
         return ProjectInventory(
             owner_id=self.owner.actor.owner_id,
             project_id=self.owner.actor.project_id,
@@ -251,14 +252,9 @@ class NativePlanRunner:
             contract_sha256=contract_sha256(contract),
             policy_ref=contract.autonomy_profile_ref,
         )
-        parent = private_dir(s.root / "plan-attempts")
+        parent = attempt_folder(s.root, job.lease.attempt_id)
         prepare_in_background()
-        source = materialize(
-            s.repository,
-            plan.inventory.base_commit,
-            plan.inventory.base_commit,
-            parent / (job.lease.attempt_id + "-source"),
-        )
+        source = shared_base(s.repository, plan.inventory.base_commit, base_copies(s.root))
         if source.manifest_sha256 != plan.inventory.snapshot_sha256:
             raise KernelDenied("native_plan_base_snapshot_changed")
         controller = ScopedBashController(
@@ -268,7 +264,7 @@ class NativePlanRunner:
             contract,
             uuid5(UUID(job.lease.attempt_id), "native-plan-session"),
             source,
-            parent / job.lease.attempt_id,
+            parent / "work",
             owner.certificates,
             owner.reports,
             authority=self._worker_authority(job, scope),
@@ -291,7 +287,7 @@ class NativePlanRunner:
             s.protected,
             s.repository,
             plan.inventory.base_commit,
-            parent / (job.lease.attempt_id + "-verified"),
+            parent / "verified",
             owner.registry,
             cancel=self.cancel,
         )
@@ -346,7 +342,11 @@ class NativePlanRunner:
             raise KernelDenied("explicit_public_build_intent_required")
         owner = self.owner
         results: list[dict[str, str]] = []
-        with self._operation_lock(), tidy_afterwards(owner.settings.repository):
+        with (
+            self._operation_lock(),
+            tidy_afterwards(owner.settings.repository),
+            build_files(owner.settings, owner.connect),
+        ):
             plan = self._preflight(plan_id)
             probe = HardwareProbe(owner.settings.skills_archive)
             active: dict[Future[NativeBuildOutcome], Scheduled] = {}
@@ -366,7 +366,6 @@ class NativePlanRunner:
                                 break
                             node = next(n for n in plan.proposal.nodes if n.task_id == job.lease.task_id)
                             if node.worker_ref == "trusted-integrator":
-                                parent = private_dir(owner.settings.root / "plan-integration")
                                 outcome = BuildIntegrator(
                                     owner.connect,
                                     owner.actor,
@@ -379,8 +378,9 @@ class NativePlanRunner:
                                     job.lease.epoch,
                                     owner.settings.protected,
                                     owner.settings.repository,
-                                    parent / str(uuid4()),
+                                    attempt_folder(owner.settings.root, job.lease.attempt_id) / "integration",
                                     owner.registry,
+                                    bases=base_copies(owner.settings.root),
                                 )
                                 return {
                                     "status": outcome.status,

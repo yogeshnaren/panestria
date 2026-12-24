@@ -311,25 +311,24 @@ def integrate_plan(
     from uuid import uuid4
 
     from panestria.cli.build import _finish, _service
-    from panestria.config_build import _directory
+    from panestria.execution.build_files import attempt_folder, base_copies, build_files
     from panestria.execution.build_plan import BuildIntegrator
     from panestria.kernel.build import BuildEvidenceService
 
     def run() -> dict[str, Any]:
         owner = _service(config)
-        parent = owner.settings.root / "plan-integration"
-        parent.mkdir(mode=0o700, exist_ok=True)
-        _directory(parent)
         result = BuildIntegrator(owner.connect, owner.actor, BuildEvidenceService(owner.reports), owner.certificates)
-        outcome = result.verify_for_review(
-            plan_id,
-            attempt_id,
-            epoch,
-            owner.settings.protected,
-            owner.settings.repository,
-            parent / str(uuid4()),
-            owner.registry,
-        )
+        with build_files(owner.settings, owner.connect):
+            outcome = result.verify_for_review(
+                plan_id,
+                attempt_id,
+                epoch,
+                owner.settings.protected,
+                owner.settings.repository,
+                attempt_folder(owner.settings.root, attempt_id) / str(uuid4()),
+                owner.registry,
+                bases=base_copies(owner.settings.root),
+            )
         payload: dict[str, Any] = {"status": outcome.status, "report_sha256": outcome.report_sha256}
         if outcome.review is not None:
             review = outcome.review

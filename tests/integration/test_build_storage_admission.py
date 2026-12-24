@@ -51,7 +51,7 @@ def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(na
     notices = []
     runner.on_storage_observation = notices.append
     before = event_count(owner)
-    existing = list((f.root / "plan-inventory").iterdir())
+    existing = list((f.root / "bases").iterdir())
     preview = invoke(f, "storage-preview")
     assert preview["decision"] == "DEFER" and preview["reason"] == "storage_reserve_at_risk"
     assert preview["report"]["capacity"]["status"] == "OBSERVED"
@@ -67,7 +67,7 @@ def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(na
     assert f.dsn not in cli.stderr
     assert notices[0]["cleanup_authority"] == "NONE"
     assert all("CREATED" == t["task_state"] for t in stopped["tasks"])
-    assert event_count(owner) == before and list((f.root / "plan-inventory").iterdir()) == existing
+    assert event_count(owner) == before and list((f.root / "bases").iterdir()) == existing
     assert git(f.bare, "rev-parse", "HEAD") == f.base
     with owner.connect() as c:
         assert c.execute(

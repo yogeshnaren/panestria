@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -12,9 +13,10 @@ import subprocess
 import tempfile
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path, PurePosixPath
+from uuid import uuid4
 
 from panestria.contracts.private_paths import folded_name
 
@@ -166,9 +168,7 @@ def _contents(git: Callable[..., bytes], records: list[tuple[str, str, int, str]
             position += len(header) + 1
             content = reply[position : position + count]
             position += count + 1
-            name = hashlib.sha1(f"blob {count}\0".encode(), usedforsecurity=False)
-            name.update(content)
-            if name.hexdigest() != oid:
+            if len(content) != count or _blob(content) != oid:
                 raise SnapshotRejected("protected_git_failed")
             yield content
         if position != len(reply):
@@ -180,9 +180,43 @@ def materialize(
     repository: Path, base: str, candidate: str, directory: Path, *, deadline: float | None = None
 ) -> GitSnapshot:
     git = partial(protected_git, repository, deadline=deadline)
+    if directory.exists() or directory.is_symlink():
+        raise SnapshotRejected("invalid_snapshot_scope")
+    tree, changed, records = _commit(git, repository, base, candidate)
+    directory.mkdir(parents=True, mode=0o700)
+    return _snapshot(directory, tree, changed, records, _written(directory, records, _contents(git, records)))
+
+
+def shared_base(repository: Path, base: str, copies: Path, *, deadline: float | None = None) -> GitSnapshot:
+    """The one copy of the commit ``base`` in the folder ``copies``. Many Builds use it, and none may change it.
+
+    Each use compares all names and contents with Git first. A copy that differs is replaced.
+    """
+    git = partial(protected_git, repository, deadline=deadline)
+    tree, changed, records = _commit(git, repository, base, base)
+    directory = copies / base
+    with (copies / "lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Two workers of one plan ask at the same time.
+        try:
+            if not directory.is_dir() or directory.is_symlink() or _names(directory) != [each[0] for each in records]:
+                raise SnapshotRejected("snapshot_changed")
+            return _snapshot(directory, tree, changed, records, _read(directory, records))
+        except (SnapshotRejected, OSError):
+            pass
+        fresh = materialize(repository, base, base, copies / str(uuid4()), deadline=deadline)
+        if directory.exists() or directory.is_symlink():
+            directory.rename(copies / str(uuid4()))
+        fresh.directory.rename(directory)
+        return replace(fresh, directory=directory)
+
+
+def _commit(
+    git: Callable[..., bytes], repository: Path, base: str, candidate: str
+) -> tuple[str, tuple[str, ...], list[tuple[str, str, int, str]]]:
+    """The tree, the paths that differ from ``base``, and each file's name, blob, size and mode, in order."""
     if not all(re.fullmatch(r"[0-9a-f]{40}", value) for value in (base, candidate)):
         raise SnapshotRejected("invalid_git_identity")
-    if repository.is_symlink() or not repository.is_dir() or directory.exists() or directory.is_symlink():
+    if repository.is_symlink() or not repository.is_dir():
         raise SnapshotRejected("invalid_snapshot_scope")
     if git(("rev-parse", "--is-bare-repository")).strip() != b"true":
         raise SnapshotRejected("candidate_repository_not_bare")
@@ -220,15 +254,45 @@ def materialize(
         if count > MAX_FILE_BYTES or size > 32 * 1024 * 1024 or len(records) >= 2000:
             raise SnapshotRejected("snapshot_size_limit")
         records.append((name, oid.decode(), count, mode.decode()))
-    directory.mkdir(parents=True, mode=0o700)
-    manifest = []
-    files: list[tuple[str, str, int, str]] = []
     records.sort()
-    for (name, _, count, file_mode), content in zip(records, _contents(git, records), strict=True):
+    return tree, changed, records
+
+
+def _written(directory: Path, records: list[tuple[str, str, int, str]], contents: Iterator[bytes]) -> Iterator[bytes]:
+    for (name, _, _, _), content in zip(records, contents, strict=True):
         path = directory / name
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.write_bytes(content)
         path.chmod(0o444)
+        yield content
+
+
+def _read(directory: Path, records: list[tuple[str, str, int, str]]) -> Iterator[bytes]:
+    for name, oid, count, _ in records:
+        with (directory / name).open("rb") as stream:
+            content = stream.read(count + 1)
+        if _blob(content) != oid:
+            raise SnapshotRejected("snapshot_changed")
+        yield content
+
+
+def _blob(content: bytes) -> str:
+    """The name that Git gives to a file with this content."""
+    name = hashlib.sha1(f"blob {len(content)}\0".encode(), usedforsecurity=False)
+    name.update(content)
+    return name.hexdigest()
+
+
+def _snapshot(
+    directory: Path,
+    tree: str,
+    changed: tuple[str, ...],
+    records: list[tuple[str, str, int, str]],
+    contents: Iterator[bytes],
+) -> GitSnapshot:
+    manifest = []
+    files: list[tuple[str, str, int, str]] = []
+    for (name, _, count, file_mode), content in zip(records, contents, strict=True):
         content_sha = hashlib.sha256(content).hexdigest()
         manifest.append({"path": name, "sha256": content_sha, "size": count, "git_mode": file_mode})
         files.append((name, content_sha, count, file_mode))
@@ -236,13 +300,12 @@ def materialize(
     return GitSnapshot(directory, tree, digest, changed, tuple(files))
 
 
-def verify_snapshot(snapshot: GitSnapshot) -> None:
+def _names(directory: Path) -> list[str]:
+    """Every file below ``directory``, in order. Nothing else may be there."""
     import stat
 
-    if snapshot.directory.is_symlink():
-        raise SnapshotRejected("snapshot_changed")
     observed = []
-    for path in snapshot.directory.rglob("*"):
+    for path in directory.rglob("*"):
         if path.is_symlink():
             raise SnapshotRejected("snapshot_changed")
         if path.is_dir():
@@ -250,8 +313,12 @@ def verify_snapshot(snapshot: GitSnapshot) -> None:
         info = path.stat()
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise SnapshotRejected("snapshot_changed")
-        observed.append(path.relative_to(snapshot.directory).as_posix())
-    if sorted(observed) != [entry[0] for entry in snapshot.files]:
+        observed.append(path.relative_to(directory).as_posix())
+    return sorted(observed)
+
+
+def verify_snapshot(snapshot: GitSnapshot) -> None:
+    if snapshot.directory.is_symlink() or _names(snapshot.directory) != [entry[0] for entry in snapshot.files]:
         raise SnapshotRejected("snapshot_changed")
     manifest = []
     for name, digest, size, mode in snapshot.files:
