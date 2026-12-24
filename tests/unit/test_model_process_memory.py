@@ -5,6 +5,7 @@ import json
 import pytest
 
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference import process_memory
 from panestria.inference.runtime import ModelRuntime
 
@@ -54,7 +55,7 @@ def test_incomplete_measurements_are_unavailable_not_zero(tmp_path, failure):
 @pytest.mark.requires_nonroot
 @pytest.mark.parametrize("wrong", ["runtime", "pid-namespace", "stopped"])
 def test_runtime_probes_only_its_own_running_private_pid_namespace(tmp_path, monkeypatch, wrong):
-    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket")
+    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", threads=MIN_MODEL_THREADS)
     runtime.id = "ab" * 32
     actual = {
         "Id": runtime.id,

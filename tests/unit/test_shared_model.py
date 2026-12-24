@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import shutil
 import socket
 import tempfile
@@ -17,10 +18,12 @@ import pytest
 
 from model_manifest_support import model_manifest
 from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
+from panestria.execution import local_plan, research_synthesis
 from panestria.inference import runtime_bridge, shared
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
 from panestria.inference.shared import SOCKET, ModelShare, generate_shared
 from panestria.resources.admission import RuntimeGovernor
+from panestria.resources.hardware import ProbeUnavailable
 from panestria.resources.primary import PrimaryLease
 
 
@@ -50,7 +53,8 @@ class App:
             describe_manifest=self.describe,
         )
         self.governor = RuntimeGovernor()
-        self.refusal: str | None = None
+        self.refusal: str | Exception | None = None
+        self.no_room = False
         self.sent: list[dict] = []
         self.answer_now, self.stopped = asyncio.Event(), asyncio.Event()
         self.answer_now.set()
@@ -62,9 +66,14 @@ class App:
         self.runtime.described += 1
         return model_manifest().with_threads(6).for_json_output()
 
-    async def require_capacity(self) -> None:
+    async def require_capacity(self, *, still_wanted) -> None:
+        if isinstance(self.refusal, Exception):
+            raise self.refusal
         if self.refusal:
             raise InferenceUnavailable(self.refusal)
+        while self.no_room:
+            await still_wanted()
+            await asyncio.sleep(0.01)
 
     async def handle(self, call: httpx.Request) -> httpx.Response:
         if call.url.path == "/api/tags":
@@ -166,6 +175,63 @@ def test_e7_a_program_that_may_no_longer_ask_sends_the_model_nothing(directory):
     with_app(directory, check)
 
 
+async def connected(directory, *lines):
+    reader, writer = await asyncio.open_unix_connection(directory / SOCKET)
+    writer.write(b"".join(line.encode() + b"\n" for line in lines))
+    return reader, writer
+
+
+def test_e7_programs_leave_room_for_questions_and_give_up_their_place_when_they_end(directory):
+    async def check(app):
+        ticket = await app.governor.acquire()
+        programs = [await connected(directory, request().model_dump_json()) for _ in range(3)]
+        await app.until(lambda: app.share.programs.status() == status(active=True, queued=2))
+        assert app.governor.status() == status(active=True, queued=1)  # The queue has two places.
+        question = asyncio.create_task(app.governor.acquire())
+        await app.until(lambda: app.governor.status()["queued"] == 2)
+        for _, writer in programs[:2]:  # One stands in the app's queue, one behind it.
+            writer.close()
+        await app.until(lambda: app.share.programs.status() == status(active=True, queued=0))
+        app.governor.release(ticket)
+        app.governor.release(await question)
+        reader, writer = programs[2]
+        assert json.loads(await reader.readline()) == {"ready": True}
+        writer.close()
+        await app.until(lambda: app.share.programs.status() == status(active=False, queued=0))
+        app.no_room = True
+        _, writer = await connected(directory, request().model_dump_json())
+        await app.until(lambda: app.governor.status()["active"])
+        writer.close()
+        await app.until(lambda: not app.governor.status()["active"])
+        assert not app.sent
+
+    def status(*, active, queued):
+        return {"active": active, "queued": queued, "admissions_stopped": False}
+
+    with_app(directory, check)
+
+
+def test_e7_a_program_waits_only_so_long(directory, monkeypatch):
+    async def check(app):
+        monkeypatch.setattr(shared, "GO_SECONDS", 0.2)
+        for lines in ((), (request().model_dump_json(),)):  # Neither a request nor a "go".
+            reader, writer = await connected(directory, *lines)
+            if lines:
+                assert json.loads(await reader.readline()) == {"ready": True}
+            assert json.loads(await reader.readline()) == {"unavailable": "shared_model_request_invalid"}
+            writer.close()
+        monkeypatch.setattr(shared, "QUEUE_SECONDS", 0.2)
+        ticket = await app.governor.acquire()
+        waiting = [ask(before=pytest.fail) for _ in range(2)]
+        for program in waiting:
+            with pytest.raises(InferenceUnavailable, match="^queued_deadline_exceeded$"):
+                await program
+        app.governor.release(ticket)
+        assert not app.sent
+
+    with_app(directory, check)
+
+
 def test_e7_an_answer_that_nobody_waits_for_is_stopped(directory):
     async def check(app):
         app.answer_now.clear()
@@ -230,6 +296,10 @@ def test_e7_the_apps_refusals_reach_the_program(directory):
         app.refusal = "foreground_ram_pressure"
         with pytest.raises(InferenceUnavailable, match="^foreground_ram_pressure$"):
             await ask(before=pytest.fail)
+        for error in (ProbeUnavailable("synthetic"), OSError("synthetic")):
+            app.refusal = error
+            with pytest.raises(InferenceUnavailable, match="^capacity_unknown$"):
+                await ask(before=pytest.fail)
         app.refusal = None
         app.governor.max_queue = 0
         ticket = await app.governor.acquire()
@@ -263,13 +333,57 @@ def test_e7_a_pinned_model_has_to_be_the_running_one(directory, monkeypatch):
     with_app(directory, check)
 
 
-@pytest.mark.parametrize("line", [b"", b"no json\n", b"{}\n", b"[" * 200_000 + b"\n"])
+@pytest.mark.parametrize("module", [local_plan, research_synthesis])
+def test_e7_planning_and_research_use_the_running_app(directory, monkeypatch, module):
+    monkeypatch.setattr(module, "ModelRuntime", lambda *_, **__: pytest.fail("a second model"))
+
+    async def check(app):
+        def refused():
+            raise InferenceUnavailable("withdrawn")
+
+        if module is local_plan:
+            monkeypatch.setattr(local_plan, "expected_plan_manifest", lambda _settings: None)
+            model = local_plan.LocalPlanModel(SimpleNamespace(model_manifest_file=None))
+        else:  # Research asks a last time whether it is still allowed.
+            with pytest.raises(InferenceUnavailable, match="^withdrawn$"):
+                await asyncio.to_thread(
+                    research_synthesis.LocalDraftModel(SimpleNamespace(model_manifest_file=None), refused).generate,
+                    sent,
+                )
+            assert not app.sent
+            model = research_synthesis.LocalDraftModel(SimpleNamespace(model_manifest_file=None), nothing)
+        assert (await asyncio.to_thread(model.generate, sent)).text == '{"answer":"ja"}'
+        assert len(app.sent) == 1
+
+    sent = request()
+    with_app(directory, check)
+
+
+def test_e7_the_app_works_without_a_socket_if_its_folder_has_too_long_a_name(directory):
+    long = directory / ("a" * 110)
+    long.mkdir(mode=0o700)
+
+    async def run():
+        app = App(long)
+        app.runtime.primary.acquire()
+        async with app.share.open():
+            assert not (long / SOCKET).exists()
+        app.runtime.primary.release()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [b"", b"no json\n", b"{}\n", b"[" * 200_000 + b"\n", request().model_dump_json().encode() + b"\n" + b"[" * 60_000],
+)
 def test_e7_a_message_that_is_no_request_is_refused(directory, line):
     async def check(app):
         reader, writer = await asyncio.open_unix_connection(directory / SOCKET)
         writer.write(line)
         writer.write_eof()
-        assert json.loads(await reader.readline()) == {"unavailable": "shared_model_request_invalid"}
+        replies = [json.loads(part) for part in (await reader.read()).splitlines()]
+        assert replies[-1] == {"unavailable": "shared_model_request_invalid"} and not app.sent
         writer.close()
         assert (await ask()).text
 
@@ -286,12 +400,49 @@ def test_e7_only_programs_of_the_same_user_get_an_answer(directory, monkeypatch)
             assert await _reader.read() == b""
             writer.close()
         assert not app.sent and (await ask()).text
+        user = os.getuid()
+        with monkeypatch.context() as other:
+            other.setattr(shared.os, "getuid", lambda: user + 1)  # The kernel names the other side's real user.
+            with pytest.raises(InferenceUnavailable, match="^shared_model_not_private$"):
+                await ask(before=pytest.fail)  # Already the owner of the file is another one.
+            with socket.socketpair()[0] as end:
+                assert not shared._same_user(end)
+        with socket.socketpair()[0] as end:
+            assert shared._same_user(end)
 
     with_app(directory, check)
     (directory / SOCKET).write_text("not a socket")
     with pytest.raises(InferenceUnavailable, match="^shared_model_not_private$"):
         generate_shared(request(), nothing)
     (directory / SOCKET).unlink()
+    directory.chmod(0)
+    try:
+        with pytest.raises(InferenceUnavailable, match="^shared_model_not_private$"):
+            generate_shared(request(), nothing)
+    finally:
+        directory.chmod(0o700)
+
+
+def test_e7_an_answer_of_another_model_is_refused(directory):
+    answer = {"model_ref": MODEL, "text": "x", "usage": {"input_tokens": 1, "output_tokens": 1}, "elapsed_seconds": 1.0}
+    answer["first_token_seconds"] = None
+
+    async def run(change):
+        async def serve(reader, writer):
+            await reader.readline()
+            writer.write(b'{"ready": true}\n')
+            await reader.readline()
+            writer.write(json.dumps({"result": {**answer, **change}}).encode() + b"\n")
+            writer.close()
+
+        async with await asyncio.start_unix_server(serve, directory / SOCKET):
+            return await ask()
+
+    assert asyncio.run(run({})).text == "x"
+    for change in ({"model_ref": "other"}, {"model_manifest_sha256": "ab" * 32}):
+        (directory / SOCKET).unlink()
+        with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+            asyncio.run(run(change))
 
 
 @pytest.mark.parametrize(
@@ -322,7 +473,8 @@ def test_e7_a_program_never_takes_a_broken_reply_for_an_answer(directory, reply)
 def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monkeypatch):
     """Without this, the next request would find the model busy until the first word of the lost answer."""
     connect = runtime_bridge.http.client.HTTPConnection
-    body = json.dumps({"model": MODEL, "prompt": "x"}).encode()
+    options = {"num_thread": runtime_bridge._THREADS}
+    body = json.dumps({"model": MODEL, "prompt": "x", "options": options}).encode()
     head = b"POST /api/generate HTTP/1.1\r\nHost: model\r\nContent-Length: %d\r\n\r\n" % len(body)
     path = str(directory / "bridge.sock")
     with socket.create_server(("127.0.0.1", 0)) as model, runtime_bridge.Server(path, runtime_bridge.Handler) as server:
@@ -334,11 +486,11 @@ def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monk
         thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
         thread.start()
         try:
-            for leaves in (True, False):
+            for leaves, more in ((True, b""), (False, b""), (False, b"more than one request")):
                 with socket.socket(socket.AF_UNIX) as client:
                     client.settimeout(5)
                     client.connect(path)
-                    client.sendall(head + body)
+                    client.sendall(head + body + more)
                     upstream, _ = model.accept()
                     with upstream:
                         upstream.settimeout(5)

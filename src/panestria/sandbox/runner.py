@@ -15,10 +15,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import IO, Any, Literal
 from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
+from panestria.sandbox.compiled import LIBRARY, compiled_library
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -291,6 +292,46 @@ class SandboxLaunchUncertain(SandboxRejected):
         super().__init__("sandbox_launch_reconciliation_required")
 
 
+class _Attachment:
+    """The Docker program that starts a container and passes on its output, and the input of the controller."""
+
+    def __init__(self, container_id: str, *, with_input: bool) -> None:
+        self._process = subprocess.Popen(
+            ["docker", "start", "--attach", *(["--interactive"] if with_input else []), container_id],
+            stdin=subprocess.PIPE if with_input else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        assert self._process.stdout is not None
+        self.output: IO[bytes] = self._process.stdout
+        self.input: IO[bytes] | None = self._process.stdin
+
+    def close_input(self) -> None:
+        if self.input is not None:
+            # os.write bypasses the buffered file object, so close cannot
+            # flush blocked payload bytes or need a writer thread.
+            self.input.close()
+            self.input = None
+
+    def ended(self) -> bool:
+        return self._process.poll() is not None
+
+    def stop(self) -> None:
+        if not self.ended():
+            self._process.kill()
+
+    def settled(self) -> bool:
+        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
+        return self._process.wait(timeout=5) == 0
+
+    def close(self) -> None:
+        self.close_input()
+        self.output.close()
+        if not self.ended():
+            self._process.kill()
+            self._process.wait(timeout=5)
+
+
 class DockerSandbox:
     def __init__(
         self,
@@ -329,6 +370,55 @@ class DockerSandbox:
         cancel: threading.Event | None = None,
         input_frame: bytes | None = None,
     ) -> SandboxReceipt:
+        workspace = self._admit(workspace, argv, profile, cancel, input_frame)
+        attempt = UUID(attempt_id) if attempt_id else uuid4()
+        image_id = str(self._image(profile.image)["Id"])
+        launch = SandboxLaunchReference(str(attempt), str(uuid4()), profile.sha256(), image_id)
+        launch.validate()
+        if cancel is not None and cancel.is_set():
+            raise SandboxRejected("cancelled_before_start")
+        library = compiled_library(profile.image)
+        arguments = self._arguments(workspace, argv, profile, launch, library)
+        if self._on_launch is not None:
+            try:
+                self._on_launch(launch, profile)  # Must commit before returning.
+            except Exception:
+                raise SandboxRejected("launch_intent_unconfirmed") from None
+        if cancel is not None and cancel.is_set():
+            raise SandboxRejected("cancelled_before_start")
+        container_id, effective = self._launch(launch, arguments)
+        try:
+            self._validate_effective(effective, image_id, workspace, profile, launch.attempt_id, library)
+            if self._before_start is not None:
+                try:
+                    self._before_start()
+                except Exception:
+                    raise SandboxRejected("launch_start_authority_unconfirmed") from None
+            config_hash = hashlib.sha256(
+                json.dumps(effective, sort_keys=True, separators=(",", ":")).encode()
+            ).hexdigest()
+            return self._execute(
+                container_id,
+                profile,
+                config_hash,
+                cancel=cancel,
+                input_frame=input_frame,
+                workspace=None if profile.workspace_readonly else workspace,
+            )
+        finally:
+            observed = self.reconcile_launch(launch, expected_container_id=container_id)
+            if observed.status != "REMOVED":
+                raise SandboxLaunchUncertain(launch, observed)
+
+    def _admit(
+        self,
+        workspace: Path,
+        argv: tuple[str, ...],
+        profile: SandboxProfile,
+        cancel: threading.Event | None,
+        input_frame: bytes | None,
+    ) -> Path:
+        """Refuse what may not run at all. Returns the real path of the workspace."""
         profile.validate()
         if (profile.stdin_mode == "closed" and input_frame is not None) or (
             profile.stdin_mode == "native-frame-v1"
@@ -365,22 +455,28 @@ class DockerSandbox:
         }
         if argv[0] not in allowed_executables:
             raise SandboxRejected("unregistered_executable")
-        identity = UUID(attempt_id) if attempt_id else uuid4()
-        name = f"panestria-worker-{identity.hex}"
-        image = json.loads(self._docker(["image", "inspect", profile.image]).stdout)[0]
-        image_id = str(image["Id"])
-        launch = SandboxLaunchReference(str(identity), str(uuid4()), profile.sha256(), image_id)
-        launch.validate()
-        if cancel is not None and cancel.is_set():
-            raise SandboxRejected("cancelled_before_start")
+        return workspace
+
+    def _image(self, reference: str) -> dict[str, Any]:
+        return dict(json.loads(self._docker(["image", "inspect", reference]).stdout)[0])
+
+    def _arguments(
+        self,
+        workspace: Path,
+        argv: tuple[str, ...],
+        profile: SandboxProfile,
+        launch: SandboxLaunchReference,
+        library: Path | None,
+    ) -> list[str]:
+        """How ``docker`` creates this container."""
         args = [
             "create",
             "--name",
-            name,
+            launch.name,
             "--label",
             "panestria.purpose=worker",
             "--label",
-            f"panestria.attempt={identity}",
+            f"panestria.attempt={launch.attempt_id}",
             "--label",
             f"panestria.launch={launch.launch_id}",
             "--label",
@@ -430,18 +526,17 @@ class DockerSandbox:
         ]
         for mount in self.mounts:
             args.extend(["--mount", f"type=bind,src={mount.source.resolve()},dst={mount.destination},readonly"])
+        if library is not None:
+            args.extend(["--mount", f"type=bind,src={library},dst={LIBRARY},readonly"])
         if profile.stdin_mode == "native-frame-v1":
             args.extend(["--interactive", "--attach", "stdin", "--attach", "stdout", "--attach", "stderr"])
         args.extend([profile.image, "-I", "/runtime/panestria-no-network.py", *argv])
-        if self._on_launch is not None:
-            try:
-                self._on_launch(launch, profile)  # Must commit before returning.
-            except Exception:
-                raise SandboxRejected("launch_intent_unconfirmed") from None
-        if cancel is not None and cancel.is_set():
-            raise SandboxRejected("cancelled_before_start")
+        return args
+
+    def _launch(self, launch: SandboxLaunchReference, arguments: list[str]) -> tuple[str, dict[str, Any]]:
+        """Create the container, but do not start it. Returns its identity and what Docker says about it."""
         try:
-            container_id = self._docker(args).stdout.strip()
+            container_id = self._docker(arguments).stdout.strip()
             if re.fullmatch(r"[0-9a-f]{64}", container_id) is None:
                 raise SandboxRejected("invalid_container_identity")
             effective = self._inspect(container_id)
@@ -452,28 +547,7 @@ class DockerSandbox:
             # nonce distinguishes this request even from the same attempt/name.
             observed = self.reconcile_launch(launch)
             raise SandboxLaunchUncertain(launch, observed) from None
-        try:
-            self._validate_effective(effective, image_id, workspace, profile, str(identity))
-            if self._before_start is not None:
-                try:
-                    self._before_start()
-                except Exception:
-                    raise SandboxRejected("launch_start_authority_unconfirmed") from None
-            config_hash = hashlib.sha256(
-                json.dumps(effective, sort_keys=True, separators=(",", ":")).encode()
-            ).hexdigest()
-            return self._execute(
-                container_id,
-                profile,
-                config_hash,
-                cancel=cancel,
-                input_frame=input_frame,
-                workspace=None if profile.workspace_readonly else workspace,
-            )
-        finally:
-            observed = self.reconcile_launch(launch, expected_container_id=container_id)
-            if observed.status != "REMOVED":
-                raise SandboxLaunchUncertain(launch, observed)
+        return container_id, effective
 
     @staticmethod
     def _owned_launch(actual: dict[str, Any], identifier: str, reference: SandboxLaunchReference) -> bool:
@@ -582,12 +656,19 @@ class DockerSandbox:
         return state
 
     def _validate_effective(
-        self, actual: dict[str, Any], image_id: str, workspace: Path, profile: SandboxProfile, attempt_id: str
+        self,
+        actual: dict[str, Any],
+        image_id: str,
+        workspace: Path,
+        profile: SandboxProfile,
+        attempt_id: str,
+        library: Path | None = None,
     ) -> None:
         host, config = actual["HostConfig"], actual["Config"]
         expected_mounts = {
             ("/workspace", str(workspace), not profile.workspace_readonly),
             *((mount.destination, str(mount.source.resolve()), False) for mount in self.mounts),
+            *([(LIBRARY, str(library), False)] if library is not None else []),
         }
         observed_mounts = {
             (entry["Destination"], entry["Source"], entry["RW"])
@@ -678,7 +759,6 @@ class DockerSandbox:
         started = time.monotonic()
         # The daemon timestamps exits in wall-clock time; keep the budget's span in it too.
         budget_start = time.time()
-        budget_end = budget_start + profile.wall_seconds
         if cancel is not None and cancel.is_set():
             return SandboxReceipt(
                 container_id,
@@ -690,139 +770,25 @@ class DockerSandbox:
                 0,
                 False,
             )
-        args = ["docker", "start", "--attach"]
-        if input_frame is not None:
-            args.append("--interactive")
-        process = subprocess.Popen(
-            [*args, container_id],
-            stdin=subprocess.PIPE if input_frame is not None else subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        assert process.stdout is not None
-        output = bytearray()
-        reason = "completed"
-        selector = selectors.DefaultSelector()
-        pending = memoryview(input_frame if input_frame is not None else b"")
-        input_open = process.stdin is not None
-        output_open = True
-        late_output_until: float | None = None
+        attached = self._attach(container_id, with_input=input_frame is not None)
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
-
-        def close_input() -> None:
-            nonlocal input_open
-            if input_open:
-                assert process.stdin is not None
-                try:
-                    selector.unregister(process.stdin)
-                except KeyError:
-                    pass  # Setup failed before stdin registration.
-                # os.write bypasses the buffered file object, so close cannot
-                # flush blocked payload bytes or need a writer thread.
-                process.stdin.close()
-                input_open = False
-
         try:
             if workspace is not None:
                 watch = _WorkspaceWatch(workspace, profile.workspace_bytes)
             oom_watch = _CgroupOomWatch(container_id)
-            os.set_blocking(process.stdout.fileno(), False)
-            selector.register(process.stdout, selectors.EVENT_READ, "output")
-            if process.stdin is not None:
-                os.set_blocking(process.stdin.fileno(), False)
-                selector.register(process.stdin, selectors.EVENT_WRITE, "input")
-            while True:
-                if cancel is not None and cancel.is_set():
-                    reason = "cancelled"
-                    break
-                if watch is not None and watch.exceeded.is_set():
-                    reason = "workspace_quota_exceeded"
-                    break
-                remaining = profile.wall_seconds - (time.monotonic() - started)
-                if remaining <= 0 and late_output_until is None:
-                    if not self._exited_within(container_id, budget_start, budget_end):
-                        reason = "deadline_exceeded"
-                        break
-                    # The worker exited on its own within its budget; only its
-                    # attach EOF is late. Read the rest of its output, bounded,
-                    # so its own exit decides the receipt, not an unenforced deadline.
-                    late_output_until = time.monotonic() + LATE_OUTPUT_SECONDS
-                if late_output_until is not None:
-                    remaining = late_output_until - time.monotonic()
-                    if remaining <= 0:
-                        reason = "deadline_exceeded"
-                        break
-                events = selector.select(min(0.1, remaining))
-                for key, _ in events:
-                    if key.data == "input":
-                        try:
-                            count = os.write(key.fd, pending[:16_384])
-                        except BlockingIOError:
-                            continue
-                        except BrokenPipeError:
-                            reason = "input_incomplete"
-                            close_input()
-                            break
-                        if count <= 0:
-                            reason = "input_incomplete"
-                            close_input()
-                            break
-                        pending = pending[count:]
-                        if not pending:
-                            close_input()  # EOF after the last queued byte.
-                        continue
-                    chunk = os.read(key.fd, 16_384)
-                    if chunk:
-                        capacity = profile.output_bytes - len(output)
-                        output.extend(chunk[: max(0, capacity)])
-                        if len(chunk) > capacity:
-                            reason = "output_limit"
-                            break
-                    else:
-                        selector.unregister(process.stdout)
-                        output_open = False
-                if reason != "completed":
-                    break
-                if not output_open:
-                    # An attachment EOF does not prove the worker has exited.
-                    # Continue checking cancellation/deadline until its state is
-                    # stopped; otherwise a worker can close output and linger.
-                    if not self._inspect(container_id)["State"]["Running"]:
-                        if pending:
-                            reason = "input_incomplete"
-                        break
-                    if process.poll() is not None:
-                        # The worker may have exited after the running
-                        # observation above and before the attach-client poll.
-                        # Reinspect after observing client exit; never promote
-                        # that exit alone into a successful worker result.
-                        if self._inspect(container_id)["State"]["Running"]:
-                            reason = "attachment_failed"
-                        elif pending:
-                            reason = "input_incomplete"
-                        break
-                    time.sleep(min(0.05, max(0, remaining)))
-            close_input()
-            if reason != "completed" and self._inspect(container_id)["State"]["Running"]:
-                try:
-                    self._docker(["kill", container_id])
-                except SandboxRejected:
-                    if self._inspect(container_id)["State"]["Running"]:
-                        raise
-
-            if reason != "completed":
-                stopped = self._inspect(container_id)["State"]
-                if stopped["Running"]:
-                    raise SandboxRejected("termination_unconfirmed")
-                # Buffered attachment output can block docker after the container exits.
-                # Stop only this attach client after proving the worker is stopped.
-                if process.poll() is None:
-                    process.kill()
-            process.wait(timeout=5)
-            state = self._inspect(container_id)["State"]
-            if state["Running"]:
-                raise SandboxRejected("termination_unconfirmed")
+            reason, output = self._follow(
+                container_id,
+                profile,
+                attached,
+                started=started,
+                budget_start=budget_start,
+                cancel=cancel,
+                input_frame=input_frame,
+                watch=watch,
+            )
+            attached.close_input()
+            state, delivered = self._settle(container_id, attached, reason)
             # The worker is stopped, so its cgroup and final count are settled.
             oom_watch.stop()
             if reason == "completed":
@@ -839,17 +805,17 @@ class DockerSandbox:
                 reason = "memory_limit"
             elif reason == "completed" and exit_code != 0:
                 reason = "process_failed"
-            elif reason == "completed" and (process.returncode != 0 or state.get("Status") != "exited"):
+            elif reason == "completed" and (not delivered or state.get("Status") != "exited"):
                 reason = "attachment_failed"
             if reason == "attachment_failed":
-                output.clear()  # Failed attach diagnostics can contain host paths.
+                output = b""  # Failed attach diagnostics can contain host paths.
             return SandboxReceipt(
                 container_id,
                 profile.sha256(),
                 config_hash,
                 exit_code,
                 reason,
-                bytes(output),
+                output,
                 time.monotonic() - started,
                 bool(state["OOMKilled"]),
                 oom_watch.kills,
@@ -859,9 +825,120 @@ class DockerSandbox:
                 watch.stop()
             if oom_watch is not None:
                 oom_watch.stop()
-            close_input()
+            attached.close()
+
+    def _attach(self, container_id: str, *, with_input: bool) -> _Attachment:
+        """Start the container, connected to its output and, if it gets any, its input."""
+        return _Attachment(container_id, with_input=with_input)
+
+    def _follow(
+        self,
+        container_id: str,
+        profile: SandboxProfile,
+        attached: _Attachment,
+        *,
+        started: float,
+        budget_start: float,
+        cancel: threading.Event | None,
+        input_frame: bytes | None,
+        watch: _WorkspaceWatch | None,
+    ) -> tuple[str, bytes]:
+        """Pass input and output on until the worker has stopped, or has to. Returns why, and what it wrote."""
+        output = bytearray()
+        pending = memoryview(input_frame if input_frame is not None else b"")
+        output_open = True
+        late_output_until: float | None = None
+        selector = selectors.DefaultSelector()
+
+        def close_input() -> None:
+            if attached.input is not None:
+                selector.unregister(attached.input)
+                attached.close_input()
+
+        try:
+            os.set_blocking(attached.output.fileno(), False)
+            selector.register(attached.output, selectors.EVENT_READ, "output")
+            if attached.input is not None:
+                os.set_blocking(attached.input.fileno(), False)
+                selector.register(attached.input, selectors.EVENT_WRITE, "input")
+            while True:
+                if cancel is not None and cancel.is_set():
+                    return "cancelled", bytes(output)
+                if watch is not None and watch.exceeded.is_set():
+                    return "workspace_quota_exceeded", bytes(output)
+                remaining = profile.wall_seconds - (time.monotonic() - started)
+                if remaining <= 0 and late_output_until is None:
+                    if not self._exited_within(container_id, budget_start, budget_start + profile.wall_seconds):
+                        return "deadline_exceeded", bytes(output)
+                    # The worker exited on its own within its budget; only its
+                    # attach EOF is late. Read the rest of its output, bounded,
+                    # so its own exit decides the receipt, not an unenforced deadline.
+                    late_output_until = time.monotonic() + LATE_OUTPUT_SECONDS
+                if late_output_until is not None:
+                    remaining = late_output_until - time.monotonic()
+                    if remaining <= 0:
+                        return "deadline_exceeded", bytes(output)
+                for key, _ in selector.select(min(0.1, remaining)):
+                    if key.data == "input":
+                        try:
+                            count = os.write(key.fd, pending[:16_384])
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            count = 0
+                        if count <= 0:
+                            return "input_incomplete", bytes(output)
+                        pending = pending[count:]
+                        if not pending:
+                            close_input()  # EOF after the last queued byte.
+                        continue
+                    chunk = os.read(key.fd, 16_384)
+                    if chunk:
+                        capacity = profile.output_bytes - len(output)
+                        output.extend(chunk[: max(0, capacity)])
+                        if len(chunk) > capacity:
+                            return "output_limit", bytes(output)
+                    else:
+                        selector.unregister(attached.output)
+                        output_open = False
+                if not output_open:
+                    # An attachment EOF does not prove the worker has exited.
+                    # Continue checking cancellation/deadline until its state is
+                    # stopped; otherwise a worker can close output and linger.
+                    stopped = not self._inspect(container_id)["State"]["Running"]
+                    if not stopped and attached.ended():
+                        # The worker may have exited after the running
+                        # observation above and before the attach-client poll.
+                        # Reinspect after observing client exit; never promote
+                        # that exit alone into a successful worker result.
+                        if self._inspect(container_id)["State"]["Running"]:
+                            return "attachment_failed", bytes(output)
+                        stopped = True
+                    if stopped:
+                        return "input_incomplete" if pending else "completed", bytes(output)
+                    time.sleep(min(0.05, max(0, remaining)))
+        finally:
             selector.close()
-            process.stdout.close()
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
+
+    def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
+
+        The Docker program ends like the worker, so that is no success either if the worker failed.
+        """
+        if reason != "completed":
+            if self._inspect(container_id)["State"]["Running"]:
+                try:
+                    self._docker(["kill", container_id])
+                except SandboxRejected:
+                    if self._inspect(container_id)["State"]["Running"]:
+                        raise
+            if self._inspect(container_id)["State"]["Running"]:
+                raise SandboxRejected("termination_unconfirmed")
+            # Buffered attachment output can block docker after the container exits.
+            # Stop only this attach client after proving the worker is stopped.
+            attached.stop()
+        delivered = attached.settled()
+        state = self._inspect(container_id)["State"]
+        if state["Running"]:
+            raise SandboxRejected("termination_unconfirmed")
+        return state, delivered

@@ -14,6 +14,7 @@ from test_profile_ask import ask_profile  # noqa: F401 -- fixture chain
 from test_profile_vault import profile  # noqa: F401 -- fixture dependency, synthetic test keys
 
 from panestria.contracts.inference import InferenceResult, Usage
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.contracts.profile import ProfileDocument
 from panestria.contracts.style import StyleProfile
 from panestria.kernel.errors import KernelDenied
@@ -216,12 +217,12 @@ def test_actual_local_cpu_accepts_structured_profile_prompt(styled, tmp_path, re
     )
     with psycopg.connect(dsn) as c:
         ready = service.prepare(UnitOfWork(c), actor, request)
-    model = ModelRuntime(Path(cache), tmp_path / "actual-cpu", preserve_existing=True)
+    model = ModelRuntime(Path(cache), tmp_path / "actual-cpu", preserve_existing=True, threads=MIN_MODEL_THREADS)
     try:
         model.start()
         with psycopg.connect(dsn) as c:
             inferred = service.claim(UnitOfWork(c), actor, ready)
-        result = LocalProvider(model.socket_path).generate(inferred)
+        result = LocalProvider(model.socket_path, threads=model.threads).generate(inferred)
         assert result.text.strip() and result.finish_reason == "stop"
         with psycopg.connect(dsn) as c:
             service.finish(UnitOfWork(c), actor, request.request_id, result)

@@ -23,6 +23,7 @@ from panestria.api.routes.ask import AskApi
 from panestria.cli.profile_ask import ProfileAskClient
 from panestria.cli.profile_client import ProfileClient, StyleSource
 from panestria.cli.tui_client import TerminalUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.contracts.profile_context import ProfileSelectionRequest
 from panestria.contracts.style import StyleProfile
 from panestria.inference.local import LocalProvider
@@ -67,7 +68,7 @@ def profile_terminal(style_server, r1_task, tmp_path):  # noqa: F811
     mount_ask_api(
         f.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(model)),
+            LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(model), threads=MIN_MODEL_THREADS),
             lambda: probe.collect(preset="omen-8gb"),
         ),
     )

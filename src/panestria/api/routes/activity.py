@@ -1,14 +1,15 @@
 """Authenticated content-free project activity, without model or mutation routes."""
 
-import asyncio
 import json
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from panestria.api.auth import LoopbackDenied, authorize, error_body
-from panestria.api.db import open_database, run_database
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, authorized_snapshot, error_body
+from panestria.api.db import DatabaseUnavailable, run_database
+from panestria.api.event_stream import stream_events
 from panestria.api.routes.goals import _api
 from panestria.api.sessions import browser_wired
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
@@ -16,7 +17,7 @@ from panestria.contracts.review_inbox import ReviewInbox
 from panestria.contracts.storage_status import StorageStatus
 from panestria.kernel.activity import project_activity
 from panestria.kernel.errors import KernelDenied
-from panestria.kernel.goals import Actor
+from panestria.kernel.event_replay import EventReplay, parse_cursor
 from panestria.kernel.review_inbox import review_inbox
 from panestria.kernel.uow import UnitOfWork
 
@@ -27,22 +28,16 @@ router = APIRouter()
 async def reviews(
     request: Request, after: str | None = Query(None, max_length=45), limit: int = Query(16, ge=1, le=32)
 ) -> JSONResponse:
-    try:
-        api = _api(request)
-        actor = authorize(request, api)
-        response = await run_database(_reviews, api.database_url, actor, after, limit)
-        await asyncio.to_thread(authorize, request, api)
-        return response
-    except LoopbackDenied as exc:
-        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    return await run_database(_reviews, request, after, limit)
 
 
-def _reviews(dsn: str, actor: Actor, after: str | None, limit: int) -> JSONResponse:
+def _reviews(request: Request, after: str | None, limit: int) -> JSONResponse:
     try:
-        with open_database(dsn) as c:
-            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        with authorized_snapshot(request, _api(request)) as (c, actor):
             value = review_inbox(UnitOfWork(c), actor, after=after, limit=limit)
         return JSONResponse(value.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except Exception:
@@ -53,31 +48,18 @@ def _reviews(dsn: str, actor: Actor, after: str | None, limit: int) -> JSONRespo
 async def activity(
     request: Request, before: str | None = Query(None, max_length=41), limit: int = Query(16, ge=1, le=32)
 ) -> JSONResponse:
+    return await run_database(_page, request, before, limit)
+
+
+def _page(request: Request, before: str | None, limit: int) -> JSONResponse:
     try:
-        api = _api(request)
-        actor = authorize(request, api)
-        response = await run_database(
-            _page,
-            api.database_url,
-            actor,
-            before,
-            limit,
-            getattr(request.app.state, "storage_observer", None) is not None,
-        )
-        await asyncio.to_thread(authorize, request, api)
-        return response
+        with authorized_snapshot(request, _api(request)) as (c, actor):
+            view = project_activity(UnitOfWork(c), actor, before=before, limit=limit)
+        if getattr(request.app.state, "storage_observer", None) is not None:
+            view = view.model_copy(update={"storage_available": True})
+        return JSONResponse(content=view.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
-
-
-def _page(dsn: str, actor: Actor, before: str | None, limit: int, storage_available: bool = False) -> JSONResponse:
-    try:
-        with open_database(dsn) as c:
-            c.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-            view = project_activity(UnitOfWork(c), actor, before=before, limit=limit)
-            if storage_available:
-                view = view.model_copy(update={"storage_available": True})
-        return JSONResponse(content=view.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     except KernelDenied as exc:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except Exception:
@@ -90,7 +72,7 @@ async def storage_status(request: Request) -> JSONResponse:
 
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         browser = getattr(request.app.state, "browser_access", None)
         # Any browser wiring, scoped or not, refuses unless this is the storage dashboard mode.
         if browser_wired(request) and not (
@@ -112,7 +94,7 @@ async def storage_status(request: Request) -> JSONResponse:
                     }
                 )
             )
-        authorize(request, api)
+        await authorized(request, api)
         return JSONResponse(view.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
@@ -124,43 +106,40 @@ async def storage_status(request: Request) -> JSONResponse:
 async def timeline(
     goal_id: str, request: Request, after: str = Query("0", max_length=19)
 ) -> JSONResponse | StreamingResponse:
-
-    from panestria.api.db import DatabaseUnavailable
-    from panestria.api.event_stream import _page, stream_events
-    from panestria.kernel.event_replay import parse_cursor
-
     try:
         if str(UUID(goal_id)) != goal_id:
             raise KernelDenied("invalid_goal_id")
         api = _api(request)
-        actor = authorize(request, api)
-        cursor = parse_cursor(after)
         if request.headers.get("accept") == "text/event-stream":
             return await stream_events(request, api, goal_id, after, metadata_only=True)
-        page = await asyncio.to_thread(_page, request, api, actor, goal_id, cursor, metadata_only=True)
-        # A browser session may have been revoked after the read-only snapshot.
-        await asyncio.to_thread(authorize, request, api)
-        next_cursor = str(page.events[-1]["seq"]) if page.events else str(cursor)
-        if page.resync:
-            next_cursor = str(page.snapshot["cursor"])
-        body = ActivityTimeline.model_validate_json(
-            json.dumps(
-                {
-                    "owner_id": actor.owner_id,
-                    "project_id": actor.project_id,
-                    "events": page.events,
-                    "snapshot": page.snapshot,
-                    "resync": page.resync,
-                    "next_cursor": next_cursor,
-                }
-            )
-        )
-        return JSONResponse(content=body.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+        return await run_database(_timeline, request, api, goal_id, after)
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except (ValueError, TypeError):
         return JSONResponse(status_code=422, content=error_body("invalid_timeline_request"))
-    except DatabaseUnavailable:
+    except (DatabaseUnavailable, psycopg.Error):
         return JSONResponse(status_code=503, content=error_body("activity_unavailable"))
+
+
+def _timeline(request: Request, api: GoalApi, goal_id: str, after: str) -> JSONResponse:
+    with authorized_snapshot(request, api) as (c, actor):
+        cursor = parse_cursor(after)
+        page = EventReplay().read(UnitOfWork(c), actor, goal_id, cursor, metadata_only=True)
+    next_cursor = str(page.events[-1]["seq"]) if page.events else str(cursor)
+    if page.resync:
+        next_cursor = str(page.snapshot["cursor"])
+    body = ActivityTimeline.model_validate_json(
+        json.dumps(
+            {
+                "owner_id": actor.owner_id,
+                "project_id": actor.project_id,
+                "events": page.events,
+                "snapshot": page.snapshot,
+                "resync": page.resync,
+                "next_cursor": next_cursor,
+            }
+        )
+    )
+    return JSONResponse(content=body.model_dump(mode="json"), headers={"Cache-Control": "no-store"})

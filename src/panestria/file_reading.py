@@ -1,15 +1,19 @@
 """When may a program skip reading a file again, because it has already read it?
 
-Linux gives a file a new change time (ctime) at every change, and no program can choose that time. So a file with the
-same device, inode, size and times is the same file. Two cases need more care, and in both of them the file is not
-remembered:
+On a disk, Linux gives a file a new change time (ctime) at every change, and no program can choose that time. So a file
+with the same device, inode, size and times is the same file. Three cases need more care, and in each of them the file
+is not remembered:
 
 * Two changes within one tick of the clock can have the same ctime.
 * A program that has the file open for writing can map it into its memory. The kernel then notices the first change to
   a page, but not the next ones.
+* Memory (tmpfs), container layers (overlayfs), networks and FUSE have other rules. Only a file system directly on a
+  block device counts as a disk here. That also leaves out btrfs and ZFS, whose files are simply read every time.
 
-What is left: a file system that does not keep a real ctime (sshfs, vfat, some NFS servers), and whoever can change the
-clock or the disk itself.
+What is left: a disk that does not keep a real ctime (vfat, NTFS), whoever can change the clock or the disk itself, and
+a file that was given to root while a program still had it mapped for writing.
+
+While the kernel answers who writes to a file, which takes microseconds, a program that opens it for writing waits.
 """
 
 from __future__ import annotations
@@ -29,9 +33,15 @@ def file_state(descriptor: int) -> FileState:
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
+def _on_a_disk(info: os.stat_result) -> bool:
+    return os.major(info.st_dev) != 0  # Linux gives 0 to all file systems without a block device.
+
+
 def _nobody_writes(descriptor: int) -> bool:
     """Whether no program has this file open for writing, or mapped after opening it for writing."""
     info = os.fstat(descriptor)
+    if not _on_a_disk(info):
+        return False
     if info.st_uid != os.getuid():  # The kernel tells only the owner. Without any write permission only root is left.
         return info.st_uid == 0 and not info.st_mode & 0o022
     try:

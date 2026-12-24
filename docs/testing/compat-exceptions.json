@@ -4,6 +4,11 @@
   "baseline": "evidence/regression-baseline-2026-10-28/snapshot.json",
   "exceptions": [
     {
+      "match": "changed openapi_sha256",
+      "reason": "ModelManifest.generation and ModelManifest.capacity_ref each gain four values that name 3, 4, 5 or 6 CPU threads. The server now runs the local model with half of the logical cores, at least two and at most six, instead of always two. The values for two threads stay valid, and stored records keep their hashes.",
+      "finding": "EFFICIENCY-PLAN E2"
+    },
+    {
       "match": "added denial_codes[PreviewRejected:invalid_preview_destination]",
       "reason": "Approval requests now bound preview destination to printable ASCII and expiry to 366 days; new deny code, existing codes unchanged.",
       "finding": "R3-REMEDIATION-PLAN 1.5 / SEC-L1"
@@ -19,18 +24,53 @@
       "finding": "R3-REMEDIATION-PLAN 1.4 / SEC-M1"
     },
     {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_failed]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the container that compiles ended with an error. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_folder_unsafe]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the state folder belongs to someone else, is writable by others or may not hold programs. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_usable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the new copy failed its own check. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_written]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the copy could not be saved. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_timeout]",
+      "reason": "New reason why the sandbox works without the compiled Python library: compiling took longer than three minutes. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_unexpected]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the result does not have the pinned hash. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:docker_unavailable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: Docker could not be started. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
       "match": "added denial_codes[SandboxRejected:workspace_quota_exceeded]",
       "reason": "A workspace already over its quota is refused before launch; the same reason names a receipt stopped by the quota watchdog.",
       "finding": "R3-REMEDIATION-PLAN 1.4 / SEC-M1"
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
@@ -104,6 +144,16 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
     },
     {
+      "match": "added denial_codes[InferenceUnavailable:capacity_unknown]",
+      "reason": "Not a new code: an Ask already gets it from the admission rules. The app now also names it itself, if it cannot measure the computer for a planning or research command.",
+      "finding": "EFFICIENCY-PLAN E7"
+    },
+    {
+      "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
+      "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
+      "finding": "EFFICIENCY-PLAN E7"
+    },
+    {
       "match": "removed import_graph[(top-level) -> api]",
       "reason": "panestria/demo.py was the only top-level module importing panestria.api; it moved to devkit/panestria_devkit/demo.py.",
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
@@ -144,11 +194,6 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.6 / R3-REMEDIATION-PLAN 2.1"
     },
     {
-      "match": "added import_graph[inference -> (top-level)]",
-      "reason": "The start of the local model uses panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps it that way.",
-      "finding": "EFFICIENCY-PLAN E6"
-    },
-    {
       "match": "added cli/commands/db/",
       "reason": "New `panestria db status` and `panestria db upgrade` run the migrations packaged in the wheel (panestria/_migrations) forward only; there is no command that moves a schema back (ADR 0016).",
       "finding": "PRODUCTION-READINESS-PLAN 1.7 / R3-REMEDIATION-PLAN 2.2"
@@ -179,19 +224,14 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.14"
     },
     {
-      "match": "changed openapi_sha256",
-      "reason": "ModelManifest.generation and ModelManifest.capacity_ref each gain four values that name 3, 4, 5 or 6 CPU threads. The server now runs the local model with half of the logical cores, at least two and at most six, instead of always two. The values for two threads stay valid, and stored records keep their hashes.",
-      "finding": "EFFICIENCY-PLAN E2"
-    },
-    {
-      "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
-      "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
-      "finding": "EFFICIENCY-PLAN E7"
-    },
-    {
       "match": "added import_graph[brokers -> (top-level)]",
-      "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps it that way.",
+      "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps the rest of Panestria out of it.",
       "finding": "EFFICIENCY-PLAN E15"
+    },
+    {
+      "match": "added import_graph[verification -> (top-level)]",
+      "reason": "Tidying the Build repository uses exclusive_lock of panestria.fsutil, as every other lock of a Build does. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "EFFICIENCY-PLAN E33"
     }
   ]
 }

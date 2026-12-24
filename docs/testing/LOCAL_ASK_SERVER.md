@@ -119,7 +119,8 @@ The model runs with half of the logical cores, but at least two and at most six.
 Its container may use as many CPUs. The server chooses the number when it starts,
 and a request cannot change it. With `pin_model_manifest`, each Ask records it. The
 Build scheduler keeps the same number of cores free for Ask, besides two for each
-Build worker.
+Build worker. If Docker itself may use fewer CPUs than this number, the model does
+not start, and the server reports `model_runtime_operation_failed`.
 
 Disk is the space your user may write (`statvfs` available blocks) on the two
 directories in `local.json`, measured on every check. The PostgreSQL server's own

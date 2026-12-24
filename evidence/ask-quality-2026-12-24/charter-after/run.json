@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "commit": "8203967966eb0bd544bf441ac3aac5eba738c28e",
+  "changed_files": false,
+  "started_at": "2026-12-24T14:25:58+00:00",
+  "machine": {
+    "processor": "Intel(R) Core(TM) i7-14650HX",
+    "threads": 24,
+    "memory_gib": 29.1,
+    "kernel": "6.8.0-149-generic",
+    "python": "3.12.4",
+    "docker": "29.1.3"
+  },
+  "variant": 0,
+  "half": null,
+  "questions": {
+    "quality": 110,
+    "golden-own": 52,
+    "golden-all": 52
+  },
+  "in_a_larger_context": {
+    "quality": 0,
+    "golden-own": 0,
+    "golden-all": 0
+  },
+  "model_cpus": 6.0
+}

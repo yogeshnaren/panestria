@@ -19,6 +19,7 @@ def test_ask_cli_offline_and_private_token(tmp_path: Path, monkeypatch: pytest.M
     token.chmod(0o600)
     project = str(uuid4())
     calls = []
+    sources = [{"source_id": f"source-{name}", "revision_id": f"revision-{name}"} for name in "ab"]
 
     def send(request: httpx.Request) -> httpx.Response:
         calls.append(request)
@@ -26,7 +27,7 @@ def test_ask_cli_offline_and_private_token(tmp_path: Path, monkeypatch: pytest.M
         assert body["offline"] is True and body["retain_response"] is False and body["project_id"] == project
         assert body["question"] == "Say READY"
         return httpx.Response(
-            200, json={"request_id": body["request_id"], "state": "COMPLETED", "text": "READY", "sources": []}
+            200, json={"request_id": body["request_id"], "state": "COMPLETED", "text": "READY", "sources": sources}
         )
 
     client = httpx.Client
@@ -40,6 +41,8 @@ def test_ask_cli_offline_and_private_token(tmp_path: Path, monkeypatch: pytest.M
     args = ["ask", "Say READY", "--project", project, "--token-file", str(token)]
     result = runner.invoke(app, args)
     assert result.exit_code == 0 and "READY" in result.output and token.read_text() not in result.output
+    # The answer cites a source by its place in this list.
+    assert "Context source 1: source-a (revision revision-a)\nContext source 2: source-b (" in result.output
     assert len(calls) == 1
     rejected = runner.invoke(app, [*args, "--base-url", "https://remote.example"])
     assert rejected.exit_code == 2 and len(calls) == 1

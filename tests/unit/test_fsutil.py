@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
-from panestria.fsutil import LocalStateUnavailable, atomic_write_json, exclusive_lock, private_dir
+from panestria.fsutil import LocalStateUnavailable, atomic_write_json, exclusive_lock, private_dir, waiting_lock
 from panestria_devkit.execution.proposal_demo import DemoUnavailable
 
 
@@ -78,6 +80,28 @@ def test_exclusive_lock_refuses_a_second_holder_and_releases(tmp_path: Path) -> 
         assert os.waitstatus_to_exitcode(status) == 0
     with exclusive_lock(lock):
         pass
+
+
+def test_a_waiting_lock_waits_a_limited_time(tmp_path: Path) -> None:
+    lock = tmp_path / "files.lock"
+    began = time.monotonic()
+    with waiting_lock(lock, shared=True), waiting_lock(lock, shared=True):
+        assert time.monotonic() - began < 0.1
+        with pytest.raises(LocalStateUnavailable, match="^demo_operation_running$"), waiting_lock(lock, seconds=0.2):
+            pass
+        assert 0.2 <= time.monotonic() - began < 2
+    got = threading.Event()
+
+    def wait() -> None:
+        with waiting_lock(lock):
+            got.set()
+
+    waiting = threading.Thread(target=wait)
+    with exclusive_lock(lock):
+        waiting.start()
+        assert not got.wait(0.2)
+    assert got.wait(5)
+    waiting.join()
 
 
 def test_demo_refusals_are_local_state_errors() -> None:

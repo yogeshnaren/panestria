@@ -21,6 +21,13 @@ _CAPACITY = BoundedSemaphore(1)
 _THREADS = 2  # The controller names the real number when it starts this program. A request cannot change it.
 
 
+def _named_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Ollama gets the original text. It could read a name that appears twice differently from the checks here."""
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError()
+    return dict(pairs)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -51,7 +58,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != size:
                 raise ValueError()
             if self.command == "POST":
-                payload = json.loads(body)
+                payload = json.loads(body, object_pairs_hook=_named_once)
                 if not isinstance(payload, dict) or payload.get("model") != MODEL:
                     raise ValueError()
                 allowed = {"model", "prompt", "messages", "stream", "options", "keep_alive"}
@@ -68,7 +75,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 if not 512 <= options.get("num_ctx", 2048) <= 4096:
                     raise ValueError()
-                if not 0 <= options.get("num_predict", 128) <= 1024 or options.get("num_thread", _THREADS) != _THREADS:
+                if not 0 <= options.get("num_predict", 128) <= 1024:
+                    raise ValueError()
+                # Without a number, Ollama would choose one itself. A request without a question does not need it.
+                asks = "prompt" in payload or "messages" in payload
+                if options.get("num_thread", None if asks else _THREADS) != _THREADS:
                     raise ValueError()
                 prompt = payload.get("prompt", "")
                 if not isinstance(prompt, str) or len(prompt.encode()) > 8192:
