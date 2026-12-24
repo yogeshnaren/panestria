@@ -283,6 +283,35 @@ def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
     assert app.state.local_failure is None and sum(r.method == "POST" for r in calls) == 1
 
 
+def test_the_start_runs_the_pinned_probe_and_each_ask_reads_again(configured, monkeypatch):
+    config, token, _, app, calls = configured
+    machine = HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
+    looked = []
+    monkeypatch.setattr(
+        local_server.HardwareProbe, "collect_cpu", lambda self: (looked.append("pinned probe"), machine)[1]
+    )
+    monkeypatch.setattr(local_server, "read_host_capacity", lambda: (looked.append("direct"), machine)[1])
+
+    def ask(client):
+        # An Ask waits for resources until its deadline, and looks again every 0.2 seconds.
+        payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+        payload["deadline_seconds"] = 1
+        return client.post("/v1/ask", json=payload, headers={"Authorization": "Bearer " + token})
+
+    with TestClient(app, base_url=config.origin) as client:
+        assert looked == ["pinned probe"]
+        assert ask(client).status_code == 200
+        assert looked == ["pinned probe", "direct"]
+        # A disk that fills up while the server runs refuses the next Ask with no model call.
+        answered = len(calls)
+        for volume in (config.model_cache, config.runtime_directory):
+            with monkeypatch.context() as full:
+                volumes_with_free_space(full, {volume: 1.0})
+                refused = ask(client)
+            assert (refused.status_code, refused.json()["code"]) == (503, "disk_pressure")
+        assert looked.count("pinned probe") == 1 and len(calls) == answered
+
+
 def test_required_ac_power_refuses_unknown_power_before_and_during_service(configured, monkeypatch):
     config, token, settings, previous, _ = configured
     previous.state.health.shutdown()

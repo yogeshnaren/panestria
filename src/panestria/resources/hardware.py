@@ -45,7 +45,8 @@ def read_host_capacity(root: Path = Path("/")) -> HostCapacity:
     kib = int(available.group(1)) if available else 0
     supplies = root / "sys/class/power_supply"
     try:
-        found = supplies.iterdir() if supplies.is_dir() else iter(())
+        # Not Path.is_dir: it raises if a folder above may not be opened. The power is then only unknown.
+        found = supplies.iterdir() if os.path.isdir(supplies) else iter(())
         mains = next((supply for supply in found if read(supply / "type").strip() == "Mains"), None)
     except OSError:
         raise ProbeUnavailable("probe_failed") from None

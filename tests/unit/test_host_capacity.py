@@ -35,7 +35,7 @@ def machine(root: Path, available_kib: int | None, supplies: dict[str, dict[str,
         for name, files in supplies.items():
             (folder / name).mkdir()
             for file, content in files.items():
-                (folder / name / file).write_text(content)
+                (folder / name / file).write_bytes(os.fsencode(content))
     return root
 
 
@@ -87,6 +87,10 @@ MACHINES: dict[str, tuple[int | None, dict[str, dict[str, str]] | None, int | No
     "only a battery": (8 * GIB_IN_KIB, {"BAT0": BATTERY}, 8, 50.0, "coarse"),
     "desktop": (8 * GIB_IN_KIB, {}, 8, 50.0, "coarse"),
     "container without power files": (8 * GIB_IN_KIB, None, 8, 50.0, "coarse"),
+    # Which of several is found first depends on the folder. Both have to choose the same one.
+    "two mains, one is on": (8 * GIB_IN_KIB, {"AC": MAINS_ON, "ADP1": MAINS_OFF}, 8, 50.0, ""),
+    "two mains, the other one is on": (8 * GIB_IN_KIB, {"AC": MAINS_OFF, "ADP1": MAINS_ON}, 8, 50.0, ""),
+    "a type that is not UTF-8": (8 * GIB_IN_KIB, {"AC": {"type": "Mains\udcff\n", "online": "0"}}, 8, 50.0, "battery"),
     "memory just enough": (round(4.46 * GIB_IN_KIB), {"AC": MAINS_ON}, 8, 50.0, "coarse"),
     "memory just too low": (round(4.44 * GIB_IN_KIB), {"AC": MAINS_ON}, 8, 50.0, "foreground_ram"),
     "almost no memory": (1, {"AC": MAINS_ON}, 8, 50.0, "foreground_ram"),
@@ -118,6 +122,17 @@ def test_the_decision_equals_the_one_of_the_pinned_probe(
             decision = admit(direct, gpu=gpu, require_ac_power=require_ac_power)
             assert decision == admit(pinned, gpu=gpu, require_ac_power=require_ac_power)
     assert admit(direct, gpu=False).reasons[0].startswith(reason)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="Nothing is closed to root")
+def test_power_files_below_a_closed_folder_are_unknown(tmp_path: Path) -> None:
+    root = machine(tmp_path / "machine", 8 * GIB_IN_KIB, {"AC": MAINS_OFF})
+    closed = root / "sys/class"
+    closed.chmod(0)
+    try:
+        assert read_host_capacity(root).on_ac_power is pinned_probe(root, 8).on_ac_power is None
+    finally:
+        closed.chmod(0o700)
 
 
 def test_power_files_that_cannot_be_listed_refuse(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
