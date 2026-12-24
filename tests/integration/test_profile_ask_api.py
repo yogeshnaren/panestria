@@ -15,6 +15,7 @@ from test_profile_vault import profile  # noqa: F401
 from panestria.api.main import mount_ask_api, mount_profile_api
 from panestria.api.routes.ask import AskApi
 from panestria.api.routes.profiles import ProfileApi
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable
 
@@ -33,7 +34,7 @@ def profile_http(ask_profile, r1_task):  # noqa: F811
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ROOT / "docs/specification/attachments/agentos-skills-v0.1.0.zip").collect(
                 preset="omen-8gb"
             ),

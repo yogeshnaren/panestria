@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.runtime import ModelRuntime
 
 
@@ -32,7 +33,9 @@ def test_actual_profile_runtime_boundary(r1_database, tmp_path, record_property)
         environment[name] = str(path)
     (private / "control").mkdir(mode=0o700)
     environment["PANESTRIA_ISOLATED_KEYRING"] = str(private)
-    model = ModelRuntime(Path(cache_value), tmp_path / "unused-model-socket", preserve_existing=True)
+    model = ModelRuntime(
+        Path(cache_value), tmp_path / "unused-model-socket", preserve_existing=True, threads=MIN_MODEL_THREADS
+    )
     assert not model._docker(["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]).strip(), (
         "existing_model_service_preserved; actual qualification not run"
     )

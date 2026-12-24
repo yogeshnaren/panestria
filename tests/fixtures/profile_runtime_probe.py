@@ -95,7 +95,7 @@ def main() -> None:
             )
         token = secrets.token_urlsafe(32)
         app = build_local_app(config, settings, token, profiles=ProfileApi(ProfileVault(keys, enabled=True)))
-        provider = ObservedLocalProvider(app.state.local_model.socket_path)
+        provider = ObservedLocalProvider(app.state.local_model.socket_path, threads=app.state.local_model.threads)
         app.state.ask_api.provider = provider
         listener = owned_listener(config)
         server = uvicorn.Server(server_config(app))

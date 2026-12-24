@@ -23,6 +23,7 @@ from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
 from panestria.contracts.ask import AskSubmission
 from panestria.contracts.memory import MemorySubmission, MemorySubmissionV2
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.contracts.policy import AutonomyAxis, PrivacyAxis
 from panestria.inference.local import LocalProvider
 from panestria.kernel.ask import AskService
@@ -128,7 +129,7 @@ def api(r1_task: dict[str, str]) -> tuple[TestClient, list[httpx.Request]]:
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
