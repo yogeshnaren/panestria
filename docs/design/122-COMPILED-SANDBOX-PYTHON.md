@@ -27,13 +27,13 @@ Without a usable copy a sandbox runs exactly as before, only slower. That is als
 - **A worker cannot change it.** The mount is read-only. The runner compares the container's actual mounts with the expected ones before the container starts. A missing or writable mount stops the launch.
 - **The seccomp profile, capabilities, limits and network of the sandbox are unchanged.**
 
+`UNCHECKED_HASH` means that Python does not compare a compiled file with its source at import. The hash above already did, for both.
+
 **One limit:** after the first read, a process that runs for a long time relies on the files' times. It does not notice a disk that returns other bytes for an unchanged file. The files of the Docker image have the same limit.
 
 ## A copy that a sandbox still uses
 
 A running sandbox reads the copy through its mount. If the files disappeared, its imports would fail, and a check could report something else than it should. Panestria therefore never deletes a damaged copy when it makes a new one. It moves the old one into a folder `.old-…` beside it and deletes that after an hour, at a later preparation. A sandbox runs for at most 15 minutes.
-
-`UNCHECKED_HASH` means that Python does not compare a compiled file with its source at import. The hash above already did, for both.
 
 ## What else was considered
 
