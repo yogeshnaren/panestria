@@ -20,10 +20,11 @@ LIFETIME_SECONDS = 600.0  # After it, a role that may no longer log in, or has o
 
 
 class Answering(psycopg.Connection[Any]):
-    """A connection that gives up when the database says nothing for ``patience`` seconds.
+    """A connection that gives up when a single wait for the database takes longer than ``patience`` seconds.
 
     ``statement_timeout`` cannot do that: the database keeps it, and its reply may never arrive. What it was asked
-    last may have happened or not, as after every lost connection.
+    last may have happened or not, as after every lost connection. Jobs also set the database's own limit for an idle
+    transaction to ten seconds. So a COMMIT that never arrived does not take effect long after the job gave up.
     """
 
     patience = 10.0

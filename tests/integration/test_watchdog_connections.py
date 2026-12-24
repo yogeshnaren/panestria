@@ -4,7 +4,9 @@ import hashlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -25,8 +27,11 @@ from panestria.brokers.research.fetch import FetchDenied, PublicHttpsFetcher
 from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
 from panestria.connection_pool import Answering
 from panestria.execution import search
-from panestria.execution.registered_checks import RegisteredCheckController
+from panestria.execution.owner_build import OwnerBuild
+from panestria.execution.registered_checks import RegisteredCheckController, _ReadAuthority
+from panestria.execution.research_fetch import AdmittedFetch
 from panestria.execution.scoped_bash import ScopedBashController
+from panestria.execution.search import AdmittedSearch
 from panestria.execution.tool_authority import tool_binding
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.invocations import InvocationService
@@ -238,6 +243,24 @@ def test_the_job_itself_does_not_wait_for_a_silent_database_either(admitted_sear
             f.controller.search(query(f))
         assert relay.frozen and time.monotonic() - started < 4
         relay.freeze_at_commit = relay.frozen = False
+
+
+@pytest.mark.parametrize(
+    "owner", [AdmittedSearch, AdmittedFetch, ScopedBashController, RegisteredCheckController, OwnerBuild]
+)
+def test_every_connection_of_a_job_has_its_limits(r1_database, owner):
+    """The tests above show what the limits do, but not with every kind of job."""
+    with owner.connect(SimpleNamespace(dsn=r1_database)) as connection:
+        assert isinstance(connection, Answering) and connection.patience == 10
+        if owner is not OwnerBuild:  # Its transactions are the owner's own.
+            assert connection.execute("SHOW idle_in_transaction_session_timeout").fetchone() == ("10s",)
+
+
+def test_every_check_gives_up_after_three_seconds(r1_database):
+    job = SimpleNamespace(dsn=r1_database, connect=None, actor=None)
+    for pool in (ScopedBashController.observations(job), _ReadAuthority(job, "check").checks):
+        with closing(pool), pool.open() as connection:
+            assert connection.patience == 3
 
 
 def test_a_silent_job_does_not_hold_up_the_owner(admitted_search, monkeypatch):
