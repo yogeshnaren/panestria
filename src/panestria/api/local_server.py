@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.app import Activity, AppProfile, Ask, Browser, Feature, Profiles, build_app, scope_dependencies
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.local_web import LocalWeb
@@ -238,7 +238,7 @@ class LocalAskRuntime:
         @app.get("/v1/local/status", dependencies=scope_dependencies(self.scope))
         async def status(request: Request) -> JSONResponse:
             try:
-                authorize(request, api)
+                await authorized(request, api)
                 policy = await asyncio.to_thread(require_setup, settings, actor, accept_successor=successor)
                 return JSONResponse(
                     content={
