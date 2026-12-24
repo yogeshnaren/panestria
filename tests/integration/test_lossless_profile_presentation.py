@@ -13,6 +13,7 @@ from test_profile_vault import profile as profile  # noqa: F401
 from panestria.api.main import mount_ask_api, mount_profile_api
 from panestria.api.routes.ask import AskApi
 from panestria.api.routes.profiles import ProfileApi
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import HardwareProbe
@@ -33,7 +34,7 @@ def application(styled, task, enabled):
     frames = valid_frames()
     frames[0]["response"] = SOURCE
     mock, calls = transport(frames)
-    provider = LocalProvider(Path("/synthetic"), transport=mock)
+    provider = LocalProvider(Path("/synthetic"), transport=mock, threads=MIN_MODEL_THREADS)
     mount_ask_api(
         client.app,
         AskApi(

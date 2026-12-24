@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -13,7 +13,6 @@ from uuid import uuid4
 
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.contracts.model_manifest import MIN_MODEL_THREADS, model_threads
 from panestria.resources.storage import GIB, capacity
 
 Observation = TypeVar("Observation", HardwareManifest, HostCapacity)
@@ -23,7 +22,6 @@ Observation = TypeVar("Observation", HardwareManifest, HostCapacity)
 class Admission:
     decision: str
     reasons: tuple[str, ...]
-    cpu_limit: int = MIN_MODEL_THREADS
     ram_limit_bytes: int = 2560 * 1024 * 1024
     gpu_partition_guaranteed: bool = False
     gpu_model_budget_gib: float = 2.5
@@ -72,7 +70,7 @@ def admit(
     # is already resident. This is an admission estimate, not an OS VRAM partition.
     if gpu and not any(g.free_gib is not None and g.free_gib >= 2.5 + 1.0 for g in manifest.accelerators):
         return Admission("WAIT", ("gpu_pressure_or_unknown",))
-    return Admission("PERMIT", ("coarse_caps_and_foreground_reserve",), cpu_limit=model_threads(manifest.logical_cores))
+    return Admission("PERMIT", ("coarse_caps_and_foreground_reserve",))
 
 
 class RuntimeGovernor:
@@ -87,7 +85,10 @@ class RuntimeGovernor:
         self.queue: deque[str] = deque()
         self.stopped = False
 
-    async def acquire(self, *, wait_seconds: float = 5.0) -> str:
+    async def acquire(
+        self, *, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
+    ) -> str:
+        """Wait for the turn. ``still_wanted`` may raise between two looks and so gives the place back."""
         if self.stopped:
             raise InferenceUnavailable("admissions_stopped")
         if not 0 < wait_seconds <= 60:
@@ -108,6 +109,8 @@ class RuntimeGovernor:
                     return ticket
                 if time.monotonic() >= deadline and self.loading is None:
                     raise InferenceUnavailable("queued_deadline_exceeded")
+                if still_wanted is not None:
+                    await still_wanted()
                 await asyncio.sleep(0.02)
         except BaseException:
             self.queue.remove(ticket)

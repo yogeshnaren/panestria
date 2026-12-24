@@ -40,8 +40,11 @@ function harness() {
   async function answer() {
     node("question").value = "PUBLIC fixture";
     const job = submit("ask-form");
-    reply(200, {text: "PRIVATE_ANSWER_SENTINEL", state: "COMPLETED", privacy_label: "RESTRICTED", sources: []});
+    reply(200, {text: "PRIVATE_ANSWER_SENTINEL", state: "COMPLETED", privacy_label: "RESTRICTED",
+      sources: [{source_id: "a", revision_id: "x"}, {source_id: "b", revision_id: "y"}]});
     await job; assert.equal(node("answer").textContent, "PRIVATE_ANSWER_SENTINEL");
+    // The answer cites a source by its place in this list.
+    assert.deepEqual(node("sources").children.map(item => item.textContent), ["Source 1: a · revision x", "Source 2: b · revision y"]);
   }
   function erased() {
     assert.equal(node("answer").textContent, ""); assert.equal(node("question").value, "");

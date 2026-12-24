@@ -38,7 +38,7 @@ from panestria.kernel.scheduler import Scheduler
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from panestria.verification.build import VerifiedBuild, verifier_bundle_digest, verify_build
-from panestria.verification.git_snapshot import materialize
+from panestria.verification.git_snapshot import materialize, shared_base
 from panestria.verification.merge import integrate
 from panestria.verification.registry import CommandRegistry
 
@@ -147,6 +147,8 @@ class BuildIntegrator:
         repository: Path,
         staging: Path,
         registry: CommandRegistry,
+        *,
+        bases: Path,
     ) -> IntegrationOutcome:
         expected = protected_root / self.actor.owner_id / self.actor.project_id / "destination.git"
         if (
@@ -253,7 +255,7 @@ class BuildIntegrator:
             return safe
 
         try:
-            return self._verify(plan_id, attempt_id, epoch, protected_root, repository, staging, registry, returned)
+            return self._verify(plan_id, attempt_id, epoch, repository, staging, registry, bases, returned)
         except BaseException:
             if not finished:
                 try:
@@ -268,10 +270,10 @@ class BuildIntegrator:
         plan_id: str,
         attempt_id: str,
         epoch: int,
-        protected_root: Path,
         repository: Path,
         staging: Path,
         registry: CommandRegistry,
+        bases: Path,
         returned: Callable[[str, VerifiedBuild | None], bool],
     ) -> IntegrationOutcome:
         with self.connect() as c:
@@ -281,7 +283,7 @@ class BuildIntegrator:
         deadline = time.monotonic() + min(120, scope.node.wall_seconds_per_attempt, inputs["remaining_seconds"])
         staging.mkdir(mode=0o700)
         base = plan.inventory.base_commit
-        base_snapshot = materialize(repository, base, base, staging / "base", deadline=deadline)
+        base_snapshot = shared_base(repository, base, bases, deadline=deadline)
         if base_snapshot.manifest_sha256 != plan.inventory.snapshot_sha256:
             raise KernelDenied("integration_inventory_changed")
         workers = []

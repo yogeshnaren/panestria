@@ -49,3 +49,20 @@ merge from the original development history into a task branch can retain the
 source hashes cited by historical evidence while producing a focused diff
 against its prerequisite. Do not open another aggregate PR for the reference
 development branch. Keep a task-to-PR index for the complete review sequence.
+
+## Evidence in Git
+
+Every checkout and every clone carries `evidence/`, almost 30 MB of it raw test reports. What is there stays there,
+unchanged. New evidence is small:
+
+- **Commit** a short `README.md` with the source commit, the commands, the environment, the counts and what was not
+  checked, and results that somebody compares later, such as measurements in JSON.
+- **Do not commit** raw reports: JUnit XML, logs, coverage and mutation output. CI keeps its own for seven days as
+  artifacts of the run. Give the run's address and the SHA-256 of the report in the `README.md`, so that a kept copy can
+  be recognized. For a run on your own computer, give the command and the SHA-256.
+- **Keep** the raw report of a live run or of a run for a release gate outside Git until the gate is decided. The
+  [gate evaluator](testing/TEST_EXECUTION.md) reads the actual reports.
+- One file may have at most 256 KiB.
+
+`tests/contract/test_evidence_size.py` checks the size and the endings `.xml` and `.log` of what is committed there, and
+that the old reports are the same.

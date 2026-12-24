@@ -18,10 +18,11 @@ import re
 import socket
 import stat
 import struct
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import asdict
-from typing import Any
+from typing import Any, Protocol
 
 from pydantic import TypeAdapter, ValidationError
 
@@ -29,6 +30,7 @@ from panestria.contracts.inference import InferenceRequest, InferenceResult, Inf
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime
 from panestria.resources.admission import RuntimeGovernor
+from panestria.resources.hardware import ProbeUnavailable
 from panestria.resources.primary import state_directory
 
 SOCKET = "model-share.sock"
@@ -44,13 +46,21 @@ def _same_user(connection: Any) -> bool:
     return bool(uid == os.getuid())
 
 
+class _Gone(Exception):
+    """The program has ended or hung up."""
+
+
+class RequireCapacity(Protocol):
+    async def __call__(self, *, still_wanted: Callable[[], Awaitable[None]]) -> None: ...
+
+
 class ModelShare:
     """The app's side: one request at a time, in the same queue and after the same checks as an Ask."""
 
-    def __init__(
-        self, runtime: ModelRuntime, governor: RuntimeGovernor, require_capacity: Callable[[], Awaitable[None]]
-    ) -> None:
+    def __init__(self, runtime: ModelRuntime, governor: RuntimeGovernor, require_capacity: RequireCapacity) -> None:
         self.runtime, self.governor, self.require_capacity = runtime, governor, require_capacity
+        # Only the first program stands in the app's own queue. So the others take no place from a question.
+        self.programs = RuntimeGovernor(max_queue=8)
         self._plain = LocalProvider(runtime.socket_path, json_output=True, threads=runtime.threads)
         self._pinned: LocalProvider | None = None
         self._busy: set[asyncio.Task[Any]] = set()
@@ -62,8 +72,12 @@ class ModelShare:
             yield
             return
         path = self.runtime.primary.directory / SOCKET
-        path.unlink(missing_ok=True)  # Left by an app that was killed. The lock proves that none is running.
-        server = await asyncio.start_unix_server(self._serve, path, limit=_REQUEST_BYTES)
+        try:
+            path.unlink(missing_ok=True)  # Left by an app that was killed. The lock proves that none is running.
+            server = await asyncio.start_unix_server(self._serve, path, limit=_REQUEST_BYTES)
+        except OSError:  # For example, the name of a socket has at most 107 bytes. The app works without it.
+            yield
+            return
         try:
             path.chmod(0o600)
             yield
@@ -93,11 +107,11 @@ class ModelShare:
                     reply: dict[str, Any] = {"result": asdict(await self._answer(reader, writer))}
                 except InferenceUnavailable as reason:
                     reply = {"unavailable": reason.code}
-                except (ValueError, TimeoutError):
+                except (ValueError, TimeoutError, RecursionError):
                     reply = {"unavailable": "shared_model_request_invalid"}
                 await _send(writer, reply)
-        except OSError:
-            pass  # The program is gone.
+        except (_Gone, OSError):
+            pass
         finally:
             self._busy.discard(task)
             writer.close()
@@ -105,10 +119,20 @@ class ModelShare:
     async def _answer(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> InferenceResult:
         async with asyncio.timeout(GO_SECONDS):
             request = InferenceRequest.model_validate_json(await reader.readline())
-        provider = await self._provider(request)
-        ticket = await self.governor.acquire(wait_seconds=QUEUE_SECONDS)
-        try:
-            await self.require_capacity()
+
+        async def still_there() -> None:
+            if reader.at_eof():
+                raise _Gone
+
+        provider, deadline = await self._provider(request), time.monotonic() + QUEUE_SECONDS
+        async with (
+            _turn(self.programs, deadline, still_there),
+            _turn(self.governor, deadline, still_there),
+        ):
+            try:
+                await self.require_capacity(still_wanted=still_there)
+            except (OSError, ProbeUnavailable):
+                raise InferenceUnavailable("capacity_unknown") from None
             await _send(writer, {"ready": True})
             async with asyncio.timeout(GO_SECONDS):
                 if json.loads(await reader.readline() or b"null") != {"go": True}:
@@ -118,14 +142,23 @@ class ModelShare:
             try:
                 await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
                 if not answer.done():
-                    raise ConnectionResetError  # Nobody waits for the answer any more.
+                    raise _Gone
                 return await answer
             finally:
                 answer.cancel()
                 gone.cancel()
                 await asyncio.gather(answer, gone, return_exceptions=True)
-        finally:
-            self.governor.release(ticket)
+
+
+@asynccontextmanager
+async def _turn(
+    queue: RuntimeGovernor, deadline: float, still_wanted: Callable[[], Awaitable[None]]
+) -> AsyncIterator[None]:
+    ticket = await queue.acquire(wait_seconds=max(0.02, deadline - time.monotonic()), still_wanted=still_wanted)
+    try:
+        yield
+    finally:
+        queue.release(ticket)
 
 
 async def _send(writer: asyncio.StreamWriter, message: dict[str, Any]) -> None:
@@ -143,6 +176,8 @@ def generate_shared(request: InferenceRequest, before_dispatch: Callable[[], Non
         connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     except FileNotFoundError:
         return None
+    except OSError:
+        raise InferenceUnavailable("shared_model_not_private") from None
     with connection:
         connection.settimeout(QUEUE_SECONDS + REPLY_SECONDS)
         try:

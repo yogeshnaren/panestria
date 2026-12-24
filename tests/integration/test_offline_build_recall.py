@@ -17,6 +17,7 @@ from test_owner_build_cli import owner_cli as owner_cli  # noqa: F401
 
 from panestria.config_build import BuildSettings
 from panestria.contracts.ask import AskSubmission
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.execution.offline_build_recall import OfflineBuildRecall
 from panestria.inference.local import LocalProvider
 from panestria.kernel.ask import AskService
@@ -94,11 +95,13 @@ def test_confirmed_archive_exact_review_concurrent_import_and_offline_ask_withou
         )
         c.commit()
         assert len(prepared.context.sources) == 1 and prepared.context.sources[0].item_id == item
-        assert document["body"] == json.loads(prepared.context.prompt)["untrusted_reference_data"][0]["body"]
+        assert document["body"] == json.loads(prepared.context.prompt)["reference_data"][0]["body"]
         inference = ask.claim(uow, owner.actor, prepared)
         c.commit()
         mocked, calls = transport(valid_frames())
-        result = LocalProvider(Path("/EXPLICIT_SYNTHETIC_LOCAL_SOCKET"), transport=mocked).generate(inference)
+        result = LocalProvider(
+            Path("/EXPLICIT_SYNTHETIC_LOCAL_SOCKET"), transport=mocked, threads=MIN_MODEL_THREADS
+        ).generate(inference)
         ask.finish(uow, owner.actor, prepared.submission.request_id, result)
         c.commit()
         assert inference.offline and inference.label == "RESTRICTED" and result.text == "READY"
@@ -183,12 +186,12 @@ def test_actual_cached_cpu_retrieves_the_reviewed_build_excerpt(prepared_plan, n
     with owner.connect() as c:
         ready = ask.prepare(UnitOfWork(c), owner.actor, question)
         assert len(ready.context.sources) == 1 and ready.context.sources[0].item_id == saved["item_id"]
-    runtime = ModelRuntime(Path(cache), tmp_path / "owned-cpu", preserve_existing=True)
+    runtime = ModelRuntime(Path(cache), tmp_path / "owned-cpu", preserve_existing=True, threads=MIN_MODEL_THREADS)
     try:
         runtime.start()
         with owner.connect() as c:
             inference = ask.claim(UnitOfWork(c), owner.actor, ready)
-        result = LocalProvider(runtime.socket_path).generate(inference)
+        result = LocalProvider(runtime.socket_path, threads=runtime.threads).generate(inference)
         with owner.connect() as c:
             ask.finish(UnitOfWork(c), owner.actor, question.request_id, result)
         record_property("mode", "ACTUAL_CACHED_CPU_PG_ARCHIVE_RECALL__NATIVE_BUILD_GENERATION_FIXTURE")

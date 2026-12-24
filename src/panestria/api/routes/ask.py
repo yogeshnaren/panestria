@@ -14,7 +14,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body, reauthorize_mutation
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
@@ -97,11 +97,11 @@ class AskApi:
             await asyncio.sleep(0.2)
 
 
-def _configured(request: Request) -> tuple[GoalApi, AskApi, Actor]:
+async def _configured(request: Request) -> tuple[GoalApi, AskApi, Actor]:
     api, ask = getattr(request.app.state, "goal_api", None), getattr(request.app.state, "ask_api", None)
     if not isinstance(api, GoalApi) or not isinstance(ask, AskApi):
         raise LoopbackDenied("ask_not_configured", 503)
-    return api, ask, authorize(request, api)
+    return api, ask, await authorized(request, api)
 
 
 def _transaction(request: Request, api: GoalApi, operation: Callable[[UnitOfWork], T], *, auth: bool = True) -> T:
@@ -141,7 +141,7 @@ async def profile_ask_status(request: Request) -> JSONResponse:
 
     headers = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
     try:
-        _, _, actor = _configured(request)
+        _, _, actor = await _configured(request)
         profiles = getattr(request.app.state, "profile_api", None)
         if not isinstance(profiles, ProfileApi):
             raise LoopbackDenied("profile_not_configured", 503)
@@ -200,7 +200,7 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             raise asyncio.CancelledError()
 
     try:
-        api, ask, actor = _configured(request)
+        api, ask, actor = await _configured(request)
         if ask.pin_model_manifest:
             if ask.provider.model_manifest is None:
                 raise InferenceUnavailable("model_manifest_unavailable")
@@ -350,7 +350,7 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
 @router.get("/v1/ask/{request_id}", responses={200: {"model": AskReceipt}})
 async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         receipt = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.receipt(u, actor, request_id))
         return JSONResponse(status_code=200, content=receipt)
     except LoopbackDenied as exc:
@@ -379,7 +379,7 @@ async def load_model(request: Request) -> JSONResponse:
 @router.post("/v1/ask/{request_id}/cancel", responses={200: {"model": AskCancellation}})
 async def cancel_ask(request_id: str, request: Request) -> JSONResponse:
     try:
-        api, ask, actor = _configured(request)
+        api, ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw

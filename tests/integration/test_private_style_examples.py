@@ -15,6 +15,7 @@ from test_profile_style_terminal import style_server as style_server  # noqa: F4
 from test_profile_vault import profile as profile  # noqa: F401
 
 from panestria.cli.profile_client import ProfileClient, StyleSource, style_document
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.contracts.profile import ProfileDocument
 from panestria.contracts.style import StyleExample, StyleProfile
 from panestria.kernel.errors import KernelDenied
@@ -220,12 +221,12 @@ def test_actual_cached_cpu_uses_private_examples_without_retaining_profile_outpu
     with psycopg.connect(dsn) as c:
         ready = service.prepare(UnitOfWork(c), actor, request)
     assert RESPONSE in ready.inference.prompt and RESPONSE not in ready.context.prompt
-    runtime = ModelRuntime(Path(cache), tmp_path / "owned-cpu", preserve_existing=True)
+    runtime = ModelRuntime(Path(cache), tmp_path / "owned-cpu", preserve_existing=True, threads=MIN_MODEL_THREADS)
     try:
         runtime.start()
         with psycopg.connect(dsn) as c:
             inferred = service.claim(UnitOfWork(c), actor, ready)
-        result = LocalProvider(runtime.socket_path).generate(inferred)
+        result = LocalProvider(runtime.socket_path, threads=runtime.threads).generate(inferred)
         assert result.text.strip() and result.finish_reason == "stop"
         with psycopg.connect(dsn) as c:
             service.finish(UnitOfWork(c), actor, request.request_id, result)

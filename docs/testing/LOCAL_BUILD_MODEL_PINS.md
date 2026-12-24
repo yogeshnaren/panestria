@@ -22,6 +22,12 @@ a qualification. `--json-output` derives a formatting expectation from the publi
 identity; `qualification: NOT_EVALUATED` is intentional. A raw-text expectation
 cannot silently become a JSON request during dispatch.
 
+The identity includes the program that Panestria runs next to the model. **Export it
+again after an update of Panestria that changes this program.** Until then a new run
+with the old file stops with `model_manifest_mismatch`. The update with more CPU
+threads for the model is such a change. A repair that stops this way
+cannot be tried again: its turn stays unconfirmed, and this goal gets no further repair draft or plan revision.
+
 Stop your own Ask server with Ctrl+C before running a separate local planner:
 Panestria preserves existing model controllers and the foreground primary lease.
 Do not stop unrelated services. Add this optional field to your existing private

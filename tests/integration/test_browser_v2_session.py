@@ -11,6 +11,7 @@ from test_local_provider import transport, valid_frames
 from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
 from panestria.api.sessions import COOKIE_NAME
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.resources.hardware import HardwareProbe
 
@@ -26,7 +27,7 @@ def test_cookie_scope_and_logout_span_api_versions(r1_task, tmp_path):
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )

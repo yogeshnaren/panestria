@@ -141,9 +141,9 @@ ui["ask-form"].addEventListener("submit", async (event) => {
     ui.result.hidden = false;
     ui.answer.textContent = answer.text || "No answer text retained. Only the receipt is available.";
     ui.receipt.textContent = `Request ${request.id} · ${answer.state} · ${answer.privacy_label} · offline · response not retained`;
-    for (const source of answer.sources || []) {
+    for (const [index, source] of (answer.sources || []).entries()) {  // The answer cites this number.
       const item = document.createElement("li");
-      item.textContent = `Source ${source.source_id} · revision ${source.revision_id}`;
+      item.textContent = `Source ${index + 1}: ${source.source_id} · revision ${source.revision_id}`;
       ui.sources.append(item);
     }
     if (!ui.sources.children.length) {

@@ -129,7 +129,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
       <p>Model <code>{receipt.model_ref}</code> · privacy {receipt.privacy_label} · {receipt.code??'no error code'}</p>
       <p>Context pack <code>{receipt.context_pack_id}</code> · trace <code>{receipt.trace_id}</code></p>
       <h3>Measured usage</h3>{receipt.usage===null?<p>Unavailable: no completed usage measurement.</p>:<pre>{JSON.stringify(receipt.usage,null,2)}</pre>}
-      <p>Source context IDs: {receipt.sources.map((source,i)=><code key={i}>{String(source.source_id??source.id??'unavailable')} </code>)}</p>
+      <p>Source context IDs: {receipt.sources.map((source,i)=><code key={i}>{i+1}: {String(source.source_id??source.id??'unavailable')} </code>)}</p>
     </div>}
     {answer!==null && <div aria-label="Local answer"><h3>Local answer</h3><pre data-testid="ask-answer">{answer}</pre></div>}
   </section>;

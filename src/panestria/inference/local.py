@@ -15,7 +15,7 @@ from typing import Any
 import httpx2 as httpx
 
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable, Usage
-from panestria.contracts.model_manifest import MIN_MODEL_THREADS, ModelManifest
+from panestria.contracts.model_manifest import ModelManifest
 from panestria.inference.runtime import MODEL, MODEL_CONTEXT_TOKENS, MODEL_DIGEST
 from panestria.telemetry.tracing import metadata_span
 
@@ -23,6 +23,14 @@ from panestria.telemetry.tracing import metadata_span
 @dataclass(frozen=True)
 class InferenceDelta:
     text: str
+
+
+def only_text(prompt: str) -> str:
+    """The model's format has marks such as ``<|im_end|>``. With a space in it, one in a prompt is ordinary text.
+
+    ``< |`` is two tokens, so the model still never reads more tokens than ``prompt`` has bytes.
+    """
+    return prompt.replace("<|", "< |")
 
 
 class LocalProvider:
@@ -35,7 +43,7 @@ class LocalProvider:
         gpu: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         json_output: bool = False,
-        threads: int = MIN_MODEL_THREADS,
+        threads: int,
     ) -> None:
         # ``threads`` belongs to the running model. Its bridge refuses any other number.
         self.socket_path, self.gpu, self.transport, self.threads = socket_path, gpu, transport, threads
@@ -107,8 +115,10 @@ class LocalProvider:
             raise InferenceUnavailable("model_output_incomplete")
         return terminal
 
-    async def _pinned(self, client: httpx.AsyncClient) -> None:
-        tags = await client.get("/api/tags")
+    async def _pinned(self, client: httpx.AsyncClient, wait_seconds: float = 0) -> None:
+        deadline = time.monotonic() + wait_seconds
+        while (tags := await client.get("/api/tags")).status_code == 429 and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
         if tags.status_code != 200 or len(tags.content) > 65536:
             raise InferenceUnavailable("model_catalog_unavailable")
         body = tags.json()
@@ -145,13 +155,14 @@ class LocalProvider:
         text, terminal = "", None
         try:
             async with self._client(request.deadline_seconds) as client, asyncio.timeout(request.deadline_seconds):
-                await self._pinned(client)
+                # The model may still be at the next word of an answer that was just cancelled.
+                await self._pinned(client, wait_seconds=1)
                 async with client.stream(
                     "POST",
                     "/api/generate",
                     json={
                         "model": MODEL,
-                        "prompt": request.prompt,
+                        "prompt": only_text(request.prompt),
                         "stream": True,
                         "keep_alive": "5m",
                         **({"format": "json"} if self.json_output else {}),

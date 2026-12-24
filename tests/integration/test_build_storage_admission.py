@@ -12,6 +12,7 @@ from test_registered_check_authority import git
 from typer.testing import CliRunner
 
 from panestria.cli.main import app
+from panestria.execution import native_plan as native_plan_module
 from panestria.execution.build_storage import build_storage_admission
 from panestria.kernel.errors import KernelDenied
 
@@ -44,18 +45,19 @@ def event_count(owner):
         return c.execute("SELECT count(*) FROM panestria.task_event").fetchone()
 
 
-def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(native_plan, prepared_plan):
+def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(native_plan, prepared_plan, monkeypatch):
     f, owner, _, plan = prepared_plan
     _, runner, _, state = native_plan
     path, policy = configure(f, owner, reserve=2**63 - 1)
     notices = []
     runner.on_storage_observation = notices.append
     before = event_count(owner)
-    existing = list((f.root / "plan-inventory").iterdir())
+    existing = list((f.root / "bases").iterdir())
     preview = invoke(f, "storage-preview")
     assert preview["decision"] == "DEFER" and preview["reason"] == "storage_reserve_at_risk"
     assert preview["report"]["capacity"]["status"] == "OBSERVED"
     assert preview["report"]["components"] == [] and preview["report"]["timeshift"] == {"status": "NOT_REQUESTED"}
+    monkeypatch.setattr(native_plan_module, "shared_base", lambda *_, **__: pytest.fail("used the disk"))
     with pytest.raises(KernelDenied, match="storage_reserve_at_risk"):
         runner.inventory(f.base)
     stopped = runner.run(plan.plan_id, public_subscription_run=True)
@@ -67,7 +69,7 @@ def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(na
     assert f.dsn not in cli.stderr
     assert notices[0]["cleanup_authority"] == "NONE"
     assert all("CREATED" == t["task_state"] for t in stopped["tasks"])
-    assert event_count(owner) == before and list((f.root / "plan-inventory").iterdir()) == existing
+    assert event_count(owner) == before and list((f.root / "bases").iterdir()) == existing
     assert git(f.bare, "rev-parse", "HEAD") == f.base
     with owner.connect() as c:
         assert c.execute(

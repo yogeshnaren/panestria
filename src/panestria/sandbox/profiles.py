@@ -27,7 +27,7 @@ class SandboxProfile:
     uid: int = 1000
     gid: int = 1000
     memory_bytes: int = 256 * 1024 * 1024
-    cpu_nanos: int = 500_000_000
+    cpu_nanos: int = 1_000_000_000  # One processor thread. More would let two workers and the owner compete.
     pids: int = 32
     wall_seconds: float = 30
     output_bytes: int = 128 * 1024

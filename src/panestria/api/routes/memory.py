@@ -37,7 +37,7 @@ class Suppression(BaseModel):
 @router.post("/v1/memory")
 async def add_memory(request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
@@ -57,7 +57,7 @@ async def add_memory(request: Request) -> JSONResponse:
 @router.get("/v1/memory/search")
 async def search_memory(request: Request, q: str, limit: int = 10) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         hits = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.search(u, actor, q, limit=limit))
         return JSONResponse(status_code=200, content={"hits": [asdict(hit) for hit in hits]})
     except LoopbackDenied as exc:
@@ -71,7 +71,7 @@ async def search_memory(request: Request, q: str, limit: int = 10) -> JSONRespon
 @router.post("/v1/memory/{item_id}/correct")
 async def correct_memory(item_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
@@ -103,7 +103,7 @@ async def correct_memory(item_id: str, request: Request) -> JSONResponse:
 @router.post("/v1/memory/{item_id}/suppress")
 async def suppress_memory(item_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
@@ -141,7 +141,7 @@ class ReviewDecision(BaseModel):
 @router.post("/v1/memory/{item_id}/privacy-review")
 async def propose_privacy_review(item_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
@@ -174,7 +174,7 @@ async def propose_privacy_review(item_id: str, request: Request) -> JSONResponse
 @router.post("/v1/memory-reviews/{review_id}/decision")
 async def decide_privacy_review(review_id: str, request: Request) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             return raw
@@ -205,7 +205,7 @@ async def decide_privacy_review(review_id: str, request: Request) -> JSONRespons
 @router.get("/v1/memory/{item_id}")
 async def memory_history(item_id: str, request: Request, after_revision: int = 0) -> JSONResponse:
     try:
-        api, _ask, actor = _configured(request)
+        api, _ask, actor = await _configured(request)
         history = await asyncio.to_thread(
             _transaction,
             request,

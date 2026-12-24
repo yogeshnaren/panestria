@@ -11,7 +11,7 @@ import psycopg
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, reauthorize_mutation
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, begin_snapshot, error_body, reauthorize_mutation
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.event_replay import EventReplay, ReplayPage, parse_cursor, sse_event
@@ -25,11 +25,9 @@ def _page(
     request: Request, api: GoalApi, actor: Actor, goal_id: str, after: int, *, metadata_only: bool = False
 ) -> ReplayPage:
     try:
-        if metadata_only:
-            authorize(request, api)
         with open_database(api.database_url) as connection:
             if metadata_only:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                begin_snapshot(request, api, connection)
             else:
                 reauthorize_mutation(request, api, connection)  # GET: expiry/revocation, no mutation CSRF.
             return _REPLAY.read(UnitOfWork(connection), actor, goal_id, after, metadata_only=metadata_only)
@@ -40,7 +38,7 @@ def _page(
 async def stream_events(
     request: Request, api: GoalApi, goal_id: str, after: str, *, metadata_only: bool = False
 ) -> StreamingResponse:
-    actor = await asyncio.to_thread(authorize, request, api)
+    actor = await authorized(request, api)
     header = request.headers.get("last-event-id")
     if header is not None and after != "0" and header != after:
         raise KernelDenied("cursor_conflict")
@@ -58,13 +56,13 @@ async def stream_events(
                 if page.resync:
                     # The initial page can predate revocation. A retained-event
                     # snapshot is private data just like an ordinary event.
-                    await asyncio.to_thread(authorize, request, api)
+                    await authorized(request, api)
                     yield f"event: resync\ndata: {json.dumps(page.snapshot, separators=(',', ':'))}\n\n".encode()
                     return
                 for event in page.events:
                     # Check again between deliveries; revocation cannot turn into a
                     # long-lived private stream under an expired browser session.
-                    await asyncio.to_thread(authorize, request, api)
+                    await authorized(request, api)
                     yield sse_event(event)
                     cursor = int(str(event["seq"]))
                 if not page.events:

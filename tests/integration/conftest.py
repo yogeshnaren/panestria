@@ -14,6 +14,7 @@ import psycopg
 import pytest
 
 from migration_harness import create_template, migrated_copy
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 
 ROOT = Path(__file__).resolve().parents[2]
 R1_DSN_TEMPLATE = "postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:{port}/panestria_synthetic"
@@ -134,7 +135,9 @@ def _seed_r1_task(r1_database: str) -> dict[str, str]:
 def offline_model(tmp_path_factory: pytest.TempPathFactory) -> Iterator[object]:
     from panestria.inference.runtime import ModelRuntime
 
-    runtime = ModelRuntime(ROOT / ".panestria-runtime/models", tmp_path_factory.mktemp("model-socket"), gpu=True)
+    runtime = ModelRuntime(
+        ROOT / ".panestria-runtime/models", tmp_path_factory.mktemp("model-socket"), gpu=True, threads=MIN_MODEL_THREADS
+    )
     try:
         runtime.start()
         yield runtime

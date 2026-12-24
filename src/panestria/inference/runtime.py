@@ -17,6 +17,8 @@ from uuid import uuid4
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
 from panestria.inference import process_memory
+from panestria.inference.artifacts import file_identity
+from panestria.inference.file_hashes import FileHashes
 from panestria.resources.primary import PrimaryLease, state_directory
 
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
@@ -38,6 +40,15 @@ try:
  print('CUDA_READY')
 except (OSError,AttributeError):sys.exit(1)
 """
+
+
+OLLAMA_BINARY, OLLAMA_LIBRARIES = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+BRIDGE = Path(__file__).with_name("runtime_bridge.py").resolve()
+
+
+def _engine_files() -> list[tuple[str, tuple[int, ...]]]:
+    files = [OLLAMA_BINARY, BRIDGE, *OLLAMA_LIBRARIES.rglob("*")]
+    return sorted((str(path), file_identity(path)) for path in files if path.is_file())
 
 
 def threads_for(manifest: ModelManifest | None = None) -> int:
@@ -78,17 +89,19 @@ class ModelRuntime:
         *,
         gpu: bool = False,
         preserve_existing: bool = False,
-        threads: int = MIN_MODEL_THREADS,
+        threads: int,
     ) -> None:
         if type(threads) is not int or not MIN_MODEL_THREADS <= threads <= MAX_MODEL_THREADS:
             raise ValueError("invalid_model_threads")
         self.threads = threads
         self.models, self.socket_directory, self.gpu = models.resolve(), socket_directory.resolve(), gpu
         self.primary = PrimaryLease(state_directory())
+        self.hashes = FileHashes(self.primary.directory)
         self.id: str | None = None
         self.preserve_existing = preserve_existing
         self.identity = uuid4().hex
         self.effective: dict[str, Any] = {}
+        self._started_with: list[tuple[str, tuple[int, ...]]] = []
         self.socket_path = self.socket_directory / "model.sock"
         self.uid, self.gid = os.getuid(), os.getgid()
         if self.uid == 0:
@@ -173,19 +186,16 @@ class ModelRuntime:
             path = self.models / "blobs" / blob["digest"].replace(":", "-")
             if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
                 raise InferenceUnavailable("model_blob_invalid")
-            digest = hashlib.sha256()
-            with path.open("rb") as stream:
-                while chunk := stream.read(1024 * 1024):
-                    digest.update(chunk)
-            if digest.hexdigest() != blob["digest"][7:]:
+            if self.hashes.of(path) != blob["digest"][7:]:
                 raise InferenceUnavailable("model_blob_invalid")
+        self.hashes.save()
         for node in self.models.rglob("*"):
             if node.is_symlink():
                 raise InferenceUnavailable("model_cache_link_denied")
         self.socket_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.socket_directory.stat().st_mode & 0o077 or self.socket_path.exists():
             raise InferenceUnavailable("model_socket_directory_not_private_or_busy")
-        binary, libraries = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+        binary, libraries = OLLAMA_BINARY, OLLAMA_LIBRARIES
         if not binary.is_file() or not libraries.is_dir():
             raise InferenceUnavailable("ollama_installation_missing")
         mounts = {
@@ -193,8 +203,9 @@ class ModelRuntime:
             "/usr/local/lib/ollama": (libraries, False),
             "/models": (self.models, False),
             "/bridge": (self.socket_directory, True),
-            "/runtime/bridge.py": (Path(__file__).with_name("runtime_bridge.py").resolve(), False),
+            "/runtime/bridge.py": (BRIDGE, False),
         }
+        self._started_with = _engine_files()
         devices = []
         if self.gpu:
             for device in ("/dev/nvidia0", "/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools"):
@@ -310,7 +321,11 @@ class ModelRuntime:
 
         if self.id is None or not self.effective or self.gpu:
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
-        descriptor = describe_cpu_model(self.models, self.threads)
+        descriptor = describe_cpu_model(self.models, self.threads, self.hashes)
+        # It describes the files of now. After an update of Ollama or Panestria, the container still runs the old ones.
+        if _engine_files() != self._started_with:
+            raise InferenceUnavailable("model_manifest_mismatch")
+        self.hashes.save()
         return descriptor.for_json_output() if json_output else descriptor
 
     def process_memory(self) -> dict[str, Any]:

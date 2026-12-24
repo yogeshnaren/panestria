@@ -14,23 +14,25 @@ A planning or research command looks for this socket first:
 
 - The app answers: the command uses its model.
 - Nobody answers: the command starts its own model, as before.
-- The app holds the lock but does not listen, for example while it starts: the command stops with `primary_in_use`, as before.
+- The app holds the lock but does not listen, for example while it starts: the command stops with `primary_in_use`, as before. This also happens if the full name of the socket is longer than the 107 bytes that Linux allows. The app works without it.
 
 Nothing else can be asked this way. One connection carries one request with the same limits as before, and one answer.
 
 ## The queue
 
-A command waits in the queue of the app's questions, for up to a minute. The order is the order of arrival. The app then checks memory, disk space and power supply, as it does for a question.
+Only one command at a time stands in the queue of the app's questions. The others wait behind it, up to eight of them, so a question always finds a place in the queue. A command waits for up to a minute. If it ends while it waits, its place is free at once. The app then checks memory, disk space and power supply, as it does for a question.
 
 A long plan can take the model for a minute. A question that arrives then waits for five seconds and is refused with `queued_deadline_exceeded`, like a second question today.
 
 ## The last permission check
 
-Research checks right before the model gets its text that nothing was withdrawn. This stays: the app says when it is the command's turn, the command checks, and then it says "go". Until then the app has not sent anything to the model.
+Research checks right before the model gets its text that nothing was withdrawn. This stays: the app says when it is the command's turn, the command checks, and then it says "go". Until then the app has not sent anything to the model. The command has 15 seconds for this. If it is stopped in between, for example with Ctrl-Z, the model waits that long, and a question in this time is refused.
 
 ## The JSON mode
 
 Planning and research need the model's JSON mode, which has its own pinned profile. The app uses a second provider with this mode for them. If a command pins the exact model, the app reads the engine's files once and compares. If they differ, the command stops with `model_manifest_mismatch`.
+
+The container goes on with the engine that it was started with, even if Ollama or Panestria is updated meanwhile. So the app notes the state of these files before the start. If one has changed since, it describes no engine at all, and a command that pins one stops with `model_manifest_mismatch` until the app is started again.
 
 ## One context size
 
@@ -40,10 +42,10 @@ Planning and research allow 4,096 tokens for a request, a question by default 2,
 
 | What happens | Result |
 |---|---|
-| The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model now notices this at once, also for a cancelled question. Before, it noticed it only at the next word of the answer |
+| The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model notices this at once before the first word of an answer, and otherwise at the next word. So the next request waits for up to a second for it. This also helps a question right after a cancelled one |
 | The app stops | The command stops with `model_timeout_or_response_unknown`. It does not try again by itself, because the model may have got its text |
-| The app was killed | Its socket is left, but nobody answers, so the command starts its own model. The next app replaces the socket |
+| The app was killed | Its socket and its model container are left, but nobody answers. The command starts no second model beside that container and stops with `existing_model_service_preserved`, as before. The app does not start either, with the same reason, until somebody removes the container. Item 1.20 of the [production readiness plan](../project/PRODUCTION-READINESS-PLAN.md) is about this |
 
 ## What the command trusts
 
-Before, a command checked the hash of the model by itself. Now it trusts the app of the same user, which has checked it at its start. This adds no new trust: a program of this user could change the command as well. The answer stays a proposal. Its content is checked as before, and nothing in it can approve anything.
+Before, a command checked the hash of the model by itself. Now it trusts the app of the same user, which has checked it at its start and notices a change of the engine. This adds no new trust: a program of this user could change the command as well. The answer stays a proposal. Its content is checked as before, and nothing in it can approve anything.

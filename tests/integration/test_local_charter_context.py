@@ -55,10 +55,10 @@ def test_local_shared_charter_pins_legacy_context_without_retrieving_profile(r1_
         assert "assistant_charter" not in json.loads(old.context.prompt)
         body = json.loads(new.context.prompt)
         assert body["assistant_charter"] == charter() and body["assistant_charter"]["policy_authority"] == "NONE"
-        assert "SYNTHETIC_PRIVATE_MEMORY" in body["untrusted_reference_data"][0]["body"]
+        assert "SYNTHETIC_PRIVATE_MEMORY" in body["reference_data"][0]["body"]
         assert new.inference.label == "RESTRICTED" and new.inference.offline
         meta = c.execute("SELECT metadata FROM panestria.context_pack WHERE id=%s", (new.context.id,)).fetchone()[0]
-        assert meta["render_version"] == 2
+        assert meta["render_version"] == 3
         assert (
             meta["assistant_charter_sha256"]
             == hashlib.sha256(json.dumps(charter(), sort_keys=True, separators=(",", ":")).encode()).hexdigest()

@@ -12,6 +12,7 @@ import os
 import stat
 import threading
 import time
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -302,19 +303,20 @@ class AdmittedNativeBuild:
 
             def monitor() -> None:
                 nonlocal monitor_failure
-                while not done.wait(0.2):
-                    try:
-                        if time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
-                            raise KernelDenied("native_build_cancelled_or_deadline")
-                        with controller.observation_connect() as connection:
-                            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                            self.authorize(connection, observation=True)
-                            assert binding is not None and identity is not None
-                            InvocationService().observe(UnitOfWork(connection), controller.actor, binding, identity)
-                    except Exception as error:
-                        monitor_failure = worker_failure_code(error)
-                        stop.set()
-                        return
+                with closing(controller.observations()) as observations:
+                    while not done.wait(0.2):
+                        try:
+                            if time.monotonic() >= deadline or (cancel is not None and cancel.is_set()):
+                                raise KernelDenied("native_build_cancelled_or_deadline")
+                            with observations.open() as connection:
+                                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                                self.authorize(connection, observation=True)
+                                assert binding is not None and identity is not None
+                                InvocationService().observe(UnitOfWork(connection), controller.actor, binding, identity)
+                        except Exception as error:
+                            monitor_failure = worker_failure_code(error)
+                            stop.set()
+                            return
 
             watchdog = threading.Thread(target=monitor, daemon=True, name="panestria-native-build-authority")
             watchdog.start()

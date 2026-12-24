@@ -21,6 +21,7 @@ from uuid import UUID, uuid5
 import psycopg
 
 from panestria.brokers.harness.bash_protocol import ScopedBashSession
+from panestria.connection_pool import Answering, ConnectionPool
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_build import bash_script
 from panestria.contracts.native_command import RegisteredCheckReceipt
@@ -74,6 +75,7 @@ class _EditAuthority(DurableToolAuthority):
     def __init__(self, controller: ScopedBashController, identity: str) -> None:
         super().__init__(controller.connect, controller.actor, identity)
         self.controller, self.claimed = controller, False
+        self.observations = controller.observations()
 
     def claim(self, permit: ToolPermit) -> None:
         self._operation(permit, "claim")
@@ -87,7 +89,7 @@ class _EditAuthority(DurableToolAuthority):
 
     def _operation(self, permit: ToolPermit, operation: Literal["claim", "check", "observe"]) -> None:
         try:
-            connect = self.controller.observation_connect if operation == "observe" else self.connect
+            connect = self.observations.open if operation == "observe" else self.connect
             with connect() as connection:
                 if operation == "observe":
                     connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
@@ -188,11 +190,19 @@ class ScopedBashController:
         # commits, so these wait behind other commits, the owner's included.
         # They share the owner Build bounds: 300 ms stopped workers on ordinary
         # contention, as if their authority had been lost.
-        return psycopg.connect(self.dsn, connect_timeout=1, options="-c statement_timeout=2000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=1,
+            # The database lets go of the locks if this process or the network falls silent.
+            options="-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
-    def observation_connect(self) -> psycopg.Connection[Any]:
-        # Read-only monitor snapshots take no locks; keep them quick to bound.
-        return psycopg.connect(self.dsn, connect_timeout=1, options="-c statement_timeout=300 -c lock_timeout=300")
+    def observations(self) -> ConnectionPool:
+        # For one monitor, which looks many times a second. Each look is a new transaction with a new
+        # snapshot, only the session stays. Its snapshots are read-only and take no locks; keep them quick to bound.
+        return ConnectionPool(
+            self.dsn, connect_timeout=1, options="-c statement_timeout=300 -c lock_timeout=300", patience=3
+        )
 
     def authorize(self, connection: psycopg.Connection[Any], *, observation: bool = False) -> None:
         # Match scheduler/cancellation order before taking an attempt/task lock.
@@ -460,3 +470,6 @@ class ScopedBashController:
                 except Exception:
                     pass  # Unknown effects remain fenced; transport reopen never redispatches.
             return RegisteredCheckReceipt(outcome="CANCELLED" if cancel.is_set() else "UNKNOWN")
+        finally:
+            if authority is not None:
+                authority.observations.close()

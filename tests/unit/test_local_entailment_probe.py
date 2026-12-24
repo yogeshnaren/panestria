@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable, Usage
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.execution.entailment_probe import LocalEntailmentProbe, observation_json
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL
@@ -37,7 +38,11 @@ def test_injected_outputs_keep_unknown_and_refuse_extra_or_duplicate_fields(monk
         return InferenceResult(MODEL, response, Usage(150, 12, cash_actual_microusd=0), 0.1, 0.01)
 
     monkeypatch.setattr(LocalProvider, "agenerate", injected)
-    result = asyncio.run(LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket"))).run(CORPUS, "calibration"))
+    result = asyncio.run(
+        LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket"), threads=MIN_MODEL_THREADS)).run(
+            CORPUS, "calibration"
+        )
+    )
     assert result.status == "COMPLETE" and len(calls) == len(result.cases) == 36
     assert all(c.reason == reason for c in result.cases)
     if reason == "invalid_verdict":
@@ -58,7 +63,11 @@ def test_provider_failure_retains_only_called_cases_and_has_no_fake_full_score(m
         return InferenceResult(MODEL, '{"verdict":"UNKNOWN"}', Usage(150, 12), 0.1, 0.01)
 
     monkeypatch.setattr(LocalProvider, "agenerate", injected)
-    result = asyncio.run(LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket"))).run(CORPUS, "qualification"))
+    result = asyncio.run(
+        LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket"), threads=MIN_MODEL_THREADS)).run(
+            CORPUS, "qualification"
+        )
+    )
     assert result.status == "INCOMPLETE" and result.reason == "local_provider_unavailable"
     assert len(calls) == 2 and len(result.cases) == 1 and result.score is None
 
@@ -68,7 +77,7 @@ def test_cancelled_or_changed_corpus_never_dispatches(monkeypatch, tmp_path):
         raise AssertionError("must not dispatch")
 
     monkeypatch.setattr(LocalProvider, "agenerate", forbidden)
-    probe = LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket")))
+    probe = LocalEntailmentProbe(LocalProvider(Path("/synthetic-no-socket"), threads=MIN_MODEL_THREADS))
     event = threading.Event()
     event.set()
     result = asyncio.run(probe.run(CORPUS, "qualification", cancel=event))
@@ -83,7 +92,10 @@ def test_no_custom_transport_gpu_or_provider_subclass_can_be_selected():
     class Fake(LocalProvider):
         pass
 
-    for provider in (LocalProvider(Path("/synthetic"), gpu=True), Fake(Path("/synthetic"))):
+    for provider in (
+        LocalProvider(Path("/synthetic"), gpu=True, threads=MIN_MODEL_THREADS),
+        Fake(Path("/synthetic"), threads=MIN_MODEL_THREADS),
+    ):
         with pytest.raises(ValueError, match="actual_local_provider_required"):
             LocalEntailmentProbe(provider)
 
@@ -93,6 +105,8 @@ def test_length_stopped_output_is_unknown_not_successful_closed_prediction(monke
         return InferenceResult(MODEL, '{"verdict":"SUPPORTED"}', Usage(150, 32), 0.1, 0.01, finish_reason="length")
 
     monkeypatch.setattr(LocalProvider, "agenerate", injected)
-    result = asyncio.run(LocalEntailmentProbe(LocalProvider(Path("/synthetic"))).run(CORPUS, "calibration"))
+    result = asyncio.run(
+        LocalEntailmentProbe(LocalProvider(Path("/synthetic"), threads=MIN_MODEL_THREADS)).run(CORPUS, "calibration")
+    )
     assert all(c.reason == "output_incomplete" and c.prediction.verdict == "UNKNOWN" for c in result.cases)
     assert result.score.supported_precision is None

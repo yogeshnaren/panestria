@@ -111,6 +111,19 @@ def test_forged_inference_denied(ask_profile, field, value):
         )
 
 
+@pytest.mark.parametrize("charter", [False, True])
+def test_e1_a_profile_ask_keeps_the_older_versions_of_the_prompt(ask_profile, charter):
+    """The database allows a profile only together with them."""
+    dsn, actor, _handle, _keys, vault, _service, request = ask_profile
+    service = AskService(include_charter=charter, profile_context=ProfileContext(vault))
+    ordinary = AskSubmission(request_id=str(uuid4()), project_id=actor.project_id, question="What is a database?")
+    with psycopg.connect(dsn) as c:
+        for submission, version, key in ((request, 2 if charter else 1, "standing_rules"), (ordinary, 3, "rules")):
+            pack = service.prepare(UnitOfWork(c), actor, submission).context
+            row = c.execute("SELECT metadata FROM panestria.context_pack WHERE id=%s", (pack.id,)).fetchone()
+            assert row[0].get("render_version", 1) == version and key in json.loads(pack.prompt)
+
+
 @pytest.mark.parametrize("fault", ["missing_selection", "content", "source", "binding"])
 def test_forged_selection_or_persisted_binding_denied(ask_profile, fault):
     dsn, actor, handle, keys, vault, service, request = ask_profile

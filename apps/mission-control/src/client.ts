@@ -20,6 +20,10 @@ export function event(value: unknown): value is Event {
     typeof x.kind === 'string' && x.kind.length <= 128 && typeof x.privacy_label === 'string';
 }
 export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
+  try {return await request<T>(path, signal, body, csrf, timeoutMs);}
+  finally {if (body && !path.startsWith('/v1/session/')) noticeChange();}  // Also after a failure: it may have been recorded.
+}
+async function request<T>(path: string, signal: AbortSignal, body: object | undefined, csrf: string | undefined, timeoutMs: number): Promise<T> {
   const response = await fetch(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin',
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]), headers: body ? {'Content-Type': 'application/json',
       ...(csrf ? {'X-Panestria-CSRF': csrf} : {})} : {}, body: body ? JSON.stringify(body) : undefined});
@@ -72,9 +76,43 @@ export function mergeEvents(prior: Event[], page: Timeline): Event[] {
   }
   return [...bySequence.values()].sort((a,b) => BigInt(a.seq) < BigInt(b.seq) ? -1 : 1).slice(-200);
 }
+const hidden = () => document.visibilityState === 'hidden';
+const page = new EventTarget();
+// The open goal has changed or this page sent something, so everything on the page may be out of date.
+export function noticeChange(): void {page.dispatchEvent(new Event('change'));}
+// Waits `ms`, or less if `signal` aborts or, with `early`, if the page changed or is shown again.
+function pause(ms: number, signal: AbortSignal, early = false): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => {clearTimeout(timer); signal.removeEventListener('abort', done);
+      page.removeEventListener('change', done); document.removeEventListener('visibilitychange', shown); resolve();};
+    const shown = () => {if (!hidden()) done();};
+    const timer = setTimeout(done, ms);
+    signal.addEventListener('abort', done);
+    if (early) {page.addEventListener('change', done); document.addEventListener('visibilitychange', shown);}
+    if (signal.aborted) done();
+  });
+}
+// A hidden tab reads nothing. Its last view goes stale as usual, and is read again at once when the tab is shown.
+export async function whenVisible(signal: AbortSignal): Promise<void> {
+  while (hidden() && !signal.aborted) await pause(3600000, signal, true);
+}
+const FLOOR = 2000;
+// For views that check protected evidence. The server locks the Build's tasks for that, so a running Build may have to wait.
+export const EVIDENCE_FLOOR = 10000;
+// Reads now, and again after `next()` ms or as soon as the page changed, but never twice within `floor` ms.
+export async function poll(read: () => Promise<void>, signal: AbortSignal, next: () => number = () => 10000, floor = FLOOR): Promise<void> {
+  for (;;) {
+    await whenVisible(signal); if (signal.aborted) return;
+    let changed = false; const mark = () => {changed = true;}; page.addEventListener('change', mark);
+    try {await read(); await pause(floor, signal);} finally {page.removeEventListener('change', mark);}
+    if (!changed) await pause(Math.max(0, next() - floor), signal, true);
+    if (signal.aborted) return;
+  }
+}
 // SSE is a change notification. Only a fresh canonical JSON snapshot advances the
 // display/cursor. Reconnect/backfill uses that cursor, never optimistic events.
-export async function waitForChange(path: string, after: string, signal: AbortSignal): Promise<void> {
+// Tells whether there was a change; after ten seconds without one the caller reads a new snapshot anyway.
+export async function waitForChange(path: string, after: string, signal: AbortSignal): Promise<boolean> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 10000);
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -87,7 +125,7 @@ export async function waitForChange(path: string, after: string, signal: AbortSi
     reader = response.body?.getReader(); if (!reader) throw new Error('Missing event connection.');
     const decoder = new TextDecoder(); let pending = '';
     for (;;) {
-      const {value, done} = await reader.read(); if (done) return;
+      const {value, done} = await reader.read(); if (done) return false;
       pending += decoder.decode(value, {stream:true});
       if (pending.length > 131072) throw new Error('Event exceeds local view limit.');
       let end: number;
@@ -98,9 +136,9 @@ export async function waitForChange(path: string, after: string, signal: AbortSi
           if (refused) throw new Denied(refused[1]);
           throw new Error('Event connection unavailable.');
         }
-        if (/^event: (task-event|resync)$/m.test(frame)) return;
+        if (/^event: (task-event|resync)$/m.test(frame)) return true;
       }
     }
-  } catch (error) { if (!timeout.signal.aborted || signal.aborted) throw error;
+  } catch (error) { if (!timeout.signal.aborted || signal.aborted) throw error; return false;
   } finally { clearTimeout(timer); await reader?.cancel().catch(() => {}); }
 }
