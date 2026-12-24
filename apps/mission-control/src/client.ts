@@ -97,13 +97,15 @@ export async function whenVisible(signal: AbortSignal): Promise<void> {
   while (hidden() && !signal.aborted) await pause(3600000, signal, true);
 }
 const FLOOR = 2000;
-// Reads now, and again after `next()` ms or as soon as the page changed, but never twice within two seconds.
-export async function poll(read: () => Promise<void>, signal: AbortSignal, next: () => number = () => 10000): Promise<void> {
+// For views that check protected evidence. The server locks the Build's tasks for that, so a running Build may have to wait.
+export const EVIDENCE_FLOOR = 10000;
+// Reads now, and again after `next()` ms or as soon as the page changed, but never twice within `floor` ms.
+export async function poll(read: () => Promise<void>, signal: AbortSignal, next: () => number = () => 10000, floor = FLOOR): Promise<void> {
   for (;;) {
     await whenVisible(signal); if (signal.aborted) return;
     let changed = false; const mark = () => {changed = true;}; page.addEventListener('change', mark);
-    try {await read(); await pause(FLOOR, signal);} finally {page.removeEventListener('change', mark);}
-    if (!changed) await pause(Math.max(0, next() - FLOOR), signal, true);
+    try {await read(); await pause(floor, signal);} finally {page.removeEventListener('change', mark);}
+    if (!changed) await pause(Math.max(0, next() - floor), signal, true);
     if (signal.aborted) return;
   }
 }

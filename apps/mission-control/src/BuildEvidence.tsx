@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import type {components} from './schema';
-import {Denied,json,poll} from './client';
+import {Denied,EVIDENCE_FLOOR,json,poll} from './client';
 type Evidence = components['schemas']['BuildObservation'];
 export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:string,project:string,deny:()=>void}) {
   const [open,setOpen] = useState(false);
@@ -34,7 +34,7 @@ export function BuildEvidence({goal,owner,project,deny}:{goal:string,owner:strin
         if(error instanceof Denied) {stop.abort();deny();}
       }
     }
-    void poll(read,stop.signal);
+    void poll(read,stop.signal,undefined,EVIDENCE_FLOOR);
     return ()=>stop.abort();
   },[goal,owner,project,open]);
   const current = fresh && now-validatedAt<15000;
