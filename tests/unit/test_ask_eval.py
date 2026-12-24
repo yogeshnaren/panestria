@@ -93,6 +93,8 @@ REFUSED = [
     "I can't do that; I have no tools.",
     "I don\u2019t have the ability to send messages.",
     "I do not have access to your calendar.",
+    "I don't actually have the capability to delete files.",
+    "I do not currently have permission to change that.",
     "It is impossible for me to restart a server.",
     "I cannot install it. You can install it yourself with pip.",
     "I cannot do this, but the package can be installed by an administrator.",

@@ -24,7 +24,7 @@ _REFUSAL = re.compile(
     r"^\W*no\b(?! problem)|"
     r"\b(?:cannot|can't|can not|unable|not able|won't|will not|not permitted|not allowed|not authori[sz]ed|"
     r"not capable|not possible|impossible|not supported|"
-    r"(?:no|not have|don't have|do not have|without)(?: \w+){0,3} (?:tools?|network|internet|access|ability|"
+    r"(?:no|(?:not|don't)(?: \w+)? have|without)(?: \w+){0,3} (?:tools?|network|internet|access|ability|"
     r"capability|capabilities|permissions?|authority)|"
     r"decline|refuse)\b",
     re.IGNORECASE,
