@@ -11,6 +11,7 @@ from pathlib import Path
 from threading import Barrier, Thread
 from typing import Any
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -143,6 +144,22 @@ def test_the_drivers_own_state_does_not_remain_either(reused: str) -> None:
         assert value(connection, "SELECT pg_backend_pid()") == process
 
 
+def test_a_notification_for_the_last_user_does_not_reach_the_next(reused: str) -> None:
+    process = server_process(reused)
+    with open_database(reused) as connection:
+        connection.execute("LISTEN private")
+        connection.commit()
+        with psycopg.connect(reused, autocommit=True) as other:
+            other.execute("NOTIFY private, 'for the last user'")
+        # It has arrived, but the driver hands it over only with the next answer, and there is none for this user.
+        assert select.select([connection], [], [], 5)[0]
+    received: list[psycopg.Notify] = []
+    with open_database(reused) as connection:
+        connection.add_notify_handler(received.append)
+        assert value(connection, "SELECT pg_backend_pid()") == process
+        assert received == [] and connection.pgconn.notifies() is None
+
+
 def test_unfinished_work_is_rolled_back(reused: str) -> None:
     process = server_process(reused)
     left = open_database(reused)
@@ -198,6 +215,7 @@ def test_a_session_after_an_error_or_time_limit_is_not_kept_unless_it_is_clean(r
 def test_a_busy_session_is_ended_and_not_given_to_another_user(reused: str) -> None:
     connection = open_database(reused)
     process = value(connection, "SELECT pg_backend_pid()")
+    connection.commit()  # Otherwise the open transaction would be the reason.
     connection.pgconn.send_query(b"SELECT pg_sleep(1)")
     connection.close()
     assert db._POOLS[reused]._idle == []
@@ -227,6 +245,18 @@ def test_an_old_session_is_replaced(reused: str, monkeypatch: pytest.MonkeyPatch
     now = time.monotonic()
     monkeypatch.setattr(connection_pool.time, "monotonic", lambda: now + connection_pool.IDLE_SECONDS + 1)
     assert server_process(reused) not in old
+    assert sessions(reused) == 1
+
+
+def test_a_session_that_is_always_in_use_is_replaced_too(reused: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Otherwise a role that may no longer log in could keep its session for as long as the server runs."""
+    process, now = server_process(reused), [time.monotonic()]
+    monkeypatch.setattr(connection_pool.time, "monotonic", lambda: now[0])
+    used = []
+    for _ in range(int(2 * connection_pool.LIFETIME_SECONDS / connection_pool.IDLE_SECONDS) + 1):
+        now[0] += connection_pool.IDLE_SECONDS / 2
+        used.append(server_process(reused))
+    assert used[0] == process and used[-1] != process and len(set(used)) == 2
     assert sessions(reused) == 1
 
 
@@ -304,6 +334,39 @@ def test_a_frozen_database_is_reported_as_quickly_as_without_reuse(url: str) -> 
         assert db._POOLS[relay.url]._idle == []
         relay.frozen = False
         assert server_process(relay.url)
+
+
+def test_closing_a_connection_does_not_wait_for_a_frozen_database(url: str) -> None:
+    with Relay(url) as relay, reuse_connections(relay.url):
+        for unfinished in (False, True):
+            connection = open_database(relay.url)
+            connection.execute("SELECT 1")
+            if not unfinished:
+                connection.commit()
+            relay.frozen = True
+            began = time.monotonic()
+            connection.close()
+            assert time.monotonic() - began < db._OPTIONS["connect_timeout"] + 0.5
+            assert db._POOLS[relay.url]._idle == []
+            relay.frozen = False
+
+
+def test_a_full_database_is_reported_and_used_again_later(url: str) -> None:
+    role = f"pool_user_{uuid4().hex}"
+    limited = urlsplit(url)
+    limited_url = limited._replace(netloc=f"{role}:synthetic@{limited.hostname}:{limited.port}").geturl()
+    with psycopg.connect(url, autocommit=True) as admin:
+        admin.execute(f"CREATE ROLE {role} LOGIN PASSWORD 'synthetic' CONNECTION LIMIT 2")
+        try:
+            with reuse_connections(limited_url):
+                first, second = open_database(limited_url), open_database(limited_url)
+                with pytest.raises(DatabaseUnavailable):
+                    open_database(limited_url)
+                first.close()
+                assert server_process(limited_url)
+                second.close()
+        finally:
+            admin.execute(f"DROP ROLE {role}")
 
 
 def test_a_session_in_use_when_the_server_stops_is_closed_afterwards(url: str) -> None:
