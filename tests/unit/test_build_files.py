@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -84,6 +87,80 @@ def test_a_copy_that_differs_from_git_is_never_used(
     verify_snapshot(second)
     for path, content in FILES.items():
         assert (second.directory / path).read_bytes() == content
+
+
+@pytest.mark.requires_nonroot
+@pytest.mark.parametrize(
+    "damage",
+    (
+        *DAMAGES.values(),
+        lambda path: path.with_name("link to a folder").symlink_to(path.parent / "a"),
+        lambda path: ((path.parents[1] / "empty").mkdir(), path.with_name("link").symlink_to("../empty")),
+        lambda path: path.with_name("link to nothing").symlink_to("nothing"),
+        lambda path: os.mkfifo(path.with_name("pipe")),
+        lambda path: (path.unlink(), os.mkfifo(path)),
+        lambda path: (path.chmod(0o600), path.open("ab").write(b"more")),
+        lambda path: shutil.rmtree(path.parent),
+        lambda path: (path.parent.rename(path.parents[1] / "real"), path.parent.symlink_to("real")),
+        lambda path: (path.parent / "a").chmod(0),
+        lambda path: ((path.parent / "closed").mkdir(), (path.parent / "closed").chmod(0)),
+    ),
+    ids=(
+        *DAMAGES.keys(),
+        "a link to a folder",
+        "a link to an empty folder",
+        "a link to nothing",
+        "a pipe",
+        "a pipe instead",
+        "longer",
+        "all missing",
+        "a link in place of the copy",
+        "an unreadable folder",
+        "another folder, unreadable",
+    ),
+)
+def test_a_check_finds_every_difference(base: tuple[Path, str, Path], damage: Callable[[Path], object]) -> None:
+    repository, name, copies = base
+    copy = shared_base(repository, name, copies)
+    verify_snapshot(copy)
+    damage(copy.directory / "no newline at the end.txt")
+    try:
+        with pytest.raises(SnapshotRejected, match="snapshot_changed"):
+            verify_snapshot(copy)
+    finally:  # So that pytest can remove the folder.
+        for closed in ("a", "closed"):
+            if (copy.directory / closed).is_dir():
+                (copy.directory / closed).chmod(0o700)
+
+
+def test_a_file_that_became_something_else_after_the_listing_is_not_read(tmp_path: Path) -> None:
+    file, link, pipe = (tmp_path / name for name in ("file", "link", "pipe"))
+    file.write_bytes(b"text")
+    link.symlink_to(file)
+    os.mkfifo(pipe)
+    assert git_snapshot._content(str(file), 4) == b"text"
+    with pytest.raises(OSError):
+        git_snapshot._content(str(link), 4)
+    with pytest.raises(SnapshotRejected, match="snapshot_changed"):
+        git_snapshot._content(str(pipe), 4)
+
+
+def test_a_check_compares_the_whole_list_too(base: tuple[Path, str, Path]) -> None:
+    repository, name, copies = base
+    copy = shared_base(repository, name, copies)
+    with pytest.raises(SnapshotRejected, match="snapshot_changed"):
+        verify_snapshot(replace(copy, manifest_sha256="0" * 64))
+
+
+def test_a_file_that_arrives_in_pieces_is_read_to_its_end(
+    base: tuple[Path, str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository, name, copies = base
+    copy = shared_base(repository, name, copies)
+    read = os.read
+    monkeypatch.setattr(git_snapshot.os, "read", lambda descriptor, most: read(descriptor, min(most, 1000)))
+    verify_snapshot(copy)
+    assert git_snapshot._content(str(copy.directory / "binary.bin"), 5000) == FILES["binary.bin"][:5001]
 
 
 def test_a_link_in_place_of_the_copy_is_replaced(base: tuple[Path, str, Path], tmp_path: Path) -> None:
