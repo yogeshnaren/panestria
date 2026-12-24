@@ -47,7 +47,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
-SCHEMA_HEAD = "0043_side_table_event_seq"
+SCHEMA_HEAD = "0044_activity_page_indexes"
 
 
 def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor: bool = False) -> PolicyContext:
