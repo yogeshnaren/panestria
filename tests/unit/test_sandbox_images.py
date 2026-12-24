@@ -76,9 +76,10 @@ def test_docker_errors_are_typed(monkeypatch: pytest.MonkeyPatch, error: Excepti
 def test_cli_reports_status_and_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     runner = CliRunner()
     monkeypatch.setattr(images.subprocess, "run", _Docker(present=True))
+    monkeypatch.setattr("panestria.cli.sandbox.prepare_compiled_library", lambda: "present")
     ok = runner.invoke(app, ["sandbox", "prepare-image"])
     assert ok.exit_code == 0
-    assert json.loads(ok.stdout) == {"status": "present", "image": DEFAULT_IMAGE}
+    assert json.loads(ok.stdout) == {"status": "present", "image": DEFAULT_IMAGE, "compiled_library": "present"}
     monkeypatch.setattr(images.subprocess, "run", _Docker(present=False, pull_ok=False))
     failed = runner.invoke(app, ["sandbox", "prepare-image"])
     assert failed.exit_code == 1
