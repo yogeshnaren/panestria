@@ -14,7 +14,7 @@ import pytest
 from test_owner_sessions import SESSION_SCOPES, _session
 from test_perf_request_budgets import Served, database, server  # noqa: F401  (fixtures)
 
-from panestria.api import auth, event_stream
+from panestria.api import auth, event_stream, security
 from panestria.api.db import DatabaseUnavailable
 from panestria.api.routes import activity
 from panestria.kernel.errors import KernelDenied
@@ -120,7 +120,12 @@ def test_without_a_database_the_reason_depends_on_who_asks(
         return response.status_code, response.json()["code"]
 
     assert code({}) == (401, "unauthorized")
-    assert code({**session, "Origin": "https://elsewhere.invalid"}) == (403, "origin_denied")
+    for name, value in (
+        ("Origin", "https://elsewhere.invalid"),
+        ("Sec-Fetch-Site", "cross-site"),
+        ("Referer", "https://elsewhere.invalid/page"),
+    ):  # Refused before a connection is opened.
+        assert code({**session, name: value}) == (403, "origin_denied")
     assert code(session) == (503, "database_unavailable")
     assert code(server.bearer)[0] == 503
 
@@ -147,6 +152,7 @@ def test_no_request_uses_the_database_on_the_request_listener(
         shipped(self, *args, **kwargs)
 
     monkeypatch.setattr(psycopg.Connection, "__init__", watched)
+    monkeypatch.setattr(security.RequestLimits, "admit", lambda *_: True)  # Every request reaches its handler.
     client, body = server.owner.client(), {"request_id": str(uuid4()), "question": "?"}
     tried = [
         (method.upper(), re.sub(r"{\w+}", server.goal, path))
@@ -160,7 +166,8 @@ def test_no_request_uses_the_database_on_the_request_listener(
             if session is not None:
                 headers = session.headers(csrf=session.csrf, origin=server.owner.origin)
             current = f"{method} {path}"
-            client.request(method, path, headers=headers, json=None if method == "GET" else body)
+            reply = client.request(method, path, headers=headers, json=None if method == "GET" else body)
+            assert reply.status_code != 429
     assert not on_listener, sorted(set(on_listener))
     assert len(tried) > 20 and uses > len(tried), "too few requests reached the database"
 

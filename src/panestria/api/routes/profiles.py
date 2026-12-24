@@ -12,8 +12,8 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable, run_database
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body
+from panestria.api.db import DatabaseUnavailable
 from panestria.api.routes.ask import _transaction
 from panestria.contracts.profile import ProfileDocument
 from panestria.kernel.errors import KernelDenied
@@ -67,11 +67,11 @@ class ViewProfile(ProfileVersion):
     purpose: Literal["OWNER_REVIEW"]
 
 
-def _configured(request: Request) -> tuple[GoalApi, ProfileApi, Actor]:
+async def _configured(request: Request) -> tuple[GoalApi, ProfileApi, Actor]:
     api, profiles = getattr(request.app.state, "goal_api", None), getattr(request.app.state, "profile_api", None)
     if not isinstance(api, GoalApi) or not isinstance(profiles, ProfileApi):
         raise LoopbackDenied("profile_not_configured", 503)
-    return api, profiles, authorize(request, api)
+    return api, profiles, await authorized(request, api)
 
 
 def _response(content: dict[str, object], status: int = 200) -> JSONResponse:
@@ -101,7 +101,7 @@ async def _write(
     status: int = 200,
 ) -> JSONResponse:
     try:
-        api, profiles, actor = await run_database(_configured, request)
+        api, profiles, actor = await _configured(request)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)

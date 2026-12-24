@@ -59,6 +59,10 @@ def _admit(request: Request, api: GoalApi) -> BrowserAccess | None:
     elif host not in _LOOPBACK_HOSTS:
         raise LoopbackDenied("invalid_host", 403)
     if isinstance(access, BrowserAccess) and request.cookies.get(access.cookie_name):
+        try:
+            access.validate_origin(request, mutation=request.method not in {"GET", "HEAD", "OPTIONS"})
+        except KernelDenied as exc:
+            raise LoopbackDenied(exc.code, 403) from None
         return access
     if phone:
         raise LoopbackDenied("unauthorized", 401)
