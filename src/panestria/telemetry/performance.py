@@ -15,6 +15,7 @@ from uuid import uuid4
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, FiniteFloat, StrictInt, model_validator
 
 from panestria.config_local import read_private
+from panestria.fsutil import make_private_folders
 
 CATALOG = {
     "latency.research_synthesis_lifecycle": "seconds",
@@ -253,7 +254,7 @@ def collect_performance(
 
 def save_snapshot(directory: Path, snapshot: PerformanceSnapshot) -> Path:
     """New private immutable file each capture; no pruning or overwriting history."""
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_folders(directory)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("metrics_directory_must_be_private")

@@ -6,11 +6,22 @@ import json
 import os
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from panestria.fsutil import LocalStateUnavailable, atomic_write_json, exclusive_lock, private_dir, waiting_lock
+from panestria.fsutil import (
+    LocalStateUnavailable,
+    atomic_write_json,
+    exclusive_lock,
+    make_private_folders,
+    private_dir,
+    waiting_lock,
+)
+from panestria.resources.primary import PrimaryLease
+from panestria.telemetry import ask_metrics, overview, performance
 from panestria_devkit.execution.proposal_demo import DemoUnavailable
 
 
@@ -41,6 +52,43 @@ def test_private_dir_refuses_an_unresolved_path(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir(mode=0o700)
     with pytest.raises(LocalStateUnavailable, match="^private_demo_root_required$"):
         private_dir(tmp_path / "a" / ".." / "a")
+
+
+@pytest.fixture(params=[0o022, 0o002], ids=["umask 022", "umask 002"])
+def usual_umask(request: pytest.FixtureRequest) -> Iterator[None]:
+    before = os.umask(request.param)
+    yield
+    os.umask(before)
+
+
+@pytest.mark.usefixtures("usual_umask")
+def test_every_missing_folder_is_private_and_the_others_stay_as_they_are(tmp_path: Path) -> None:
+    (tmp_path / "home").mkdir(mode=0o755)
+    wanted = tmp_path / "home/.local/state/panestria/metrics"
+    make_private_folders(wanted)
+    make_private_folders(wanted)
+    modes = [folder.stat().st_mode & 0o777 for folder in (wanted, *wanted.parents)][:5]
+    assert modes[:4] == [0o700] * 4 and modes[4] & 0o055
+
+
+@pytest.mark.requires_nonroot
+@pytest.mark.usefixtures("usual_umask")
+@pytest.mark.parametrize("kind", ["performance", "overview", "ask"])
+def test_saved_measurements_do_not_stop_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """Both are in ~/.local/state/panestria. The model refuses that folder if others may open it."""
+    state = tmp_path.resolve() / ".local/state/panestria"
+    report = SimpleNamespace(model_dump_json=lambda **_: "{}")
+    if kind == "performance":
+        performance.save_snapshot(state / "metrics", report)  # type: ignore[arg-type]
+    elif kind == "overview":
+        overview.save_overview(state / "metrics", report)  # type: ignore[arg-type]
+    else:
+        monkeypatch.setattr(ask_metrics, "ask_observation", lambda *_: {"measurements": {}})
+        ask_metrics.capture_ask_metrics(state / "metrics", "owner", "project", "request", {})
+    assert list((state / "metrics").glob("*.json"))
+    lease = PrimaryLease(state)
+    lease.acquire()
+    lease.release()
 
 
 def test_atomic_write_json_replaces_with_sorted_json_and_leaves_no_temp(tmp_path: Path) -> None:
