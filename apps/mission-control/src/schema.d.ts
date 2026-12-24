@@ -1416,9 +1416,9 @@ export interface components {
             /**
              * Capacity Ref
              * @default LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1
-             * @constant
+             * @enum {string}
              */
-            capacity_ref: "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1";
+            capacity_ref: "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1" | "LOCAL_PRIMARY_3CPU_2560MIB_FOREGROUND_RECHECK_V1" | "LOCAL_PRIMARY_4CPU_2560MIB_FOREGROUND_RECHECK_V1" | "LOCAL_PRIMARY_5CPU_2560MIB_FOREGROUND_RECHECK_V1" | "LOCAL_PRIMARY_6CPU_2560MIB_FOREGROUND_RECHECK_V1";
             /** Engine Sha256 */
             engine_sha256: string;
             /**
@@ -1430,9 +1430,9 @@ export interface components {
             /**
              * Generation
              * @default TEMPERATURE_0_SEED_7_THREADS_2_V1
-             * @constant
+             * @enum {string}
              */
-            generation: "TEMPERATURE_0_SEED_7_THREADS_2_V1";
+            generation: "TEMPERATURE_0_SEED_7_THREADS_2_V1" | "TEMPERATURE_0_SEED_7_THREADS_3_V1" | "TEMPERATURE_0_SEED_7_THREADS_4_V1" | "TEMPERATURE_0_SEED_7_THREADS_5_V1" | "TEMPERATURE_0_SEED_7_THREADS_6_V1";
             /** Libraries Sha256 */
             libraries_sha256: string;
             /** License Refs */

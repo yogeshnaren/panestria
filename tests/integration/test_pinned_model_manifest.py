@@ -30,6 +30,7 @@ from panestria.contracts.ask import AskSubmission
 from panestria.contracts.inference import InferenceResult, Usage
 from panestria.contracts.memory import MemorySubmission
 from panestria.inference.local import LocalProvider
+from panestria.inference.runtime import threads_for
 from panestria.kernel.ask import AskService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
@@ -110,7 +111,7 @@ def test_private_setting_reaches_startup_provider_and_canonical_http_receipt(
     path.write_text(json.dumps({**body, "pin_model_manifest": "true"}))
     with pytest.raises(LocalApplicationRejected):
         load_local_settings(path)
-    selected = model_manifest()
+    selected = model_manifest().with_threads(threads_for())
     monkeypatch.setattr(ModelFixture, "describe_manifest", lambda self: selected, raising=False)
     path.write_text(
         json.dumps(

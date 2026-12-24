@@ -115,6 +115,12 @@ back to a cloud model.
 | Power | not observed running on battery | unavailable, `battery_or_power_unknown` |
 | CPU | at least 4 logical cores | unavailable, `cpu_headroom_unknown_or_insufficient` |
 
+The model runs with half of the logical cores, but at least two and at most six.
+Its container may use as many CPUs. The server chooses the number when it starts,
+and a request cannot change it. With `pin_model_manifest`, each Ask records it. The
+Build scheduler keeps the same number of cores free for Ask, besides two for each
+Build worker.
+
 Disk is the space your user may write (`statvfs` available blocks) on the two
 directories in `local.json`, measured on every check. The PostgreSQL server's own
 storage is not measured here; watch it with
