@@ -32,6 +32,7 @@ from panestria.execution.owner_build import OwnerBuild
 from panestria.execution.registered_checks import RegisteredCheckController, _ReadAuthority
 from panestria.execution.research_collection import OwnerCollection
 from panestria.execution.research_fetch import AdmittedFetch
+from panestria.execution.research_policy import OwnerResearchPolicy
 from panestria.execution.research_synthesis import OwnerSynthesis
 from panestria.execution.scoped_bash import ScopedBashController
 from panestria.execution.search import AdmittedSearch
@@ -258,6 +259,7 @@ def test_the_job_itself_does_not_wait_for_a_silent_database_either(admitted_sear
         OwnerBuild,
         OwnerCollection,
         OwnerSynthesis,  # Planning a query uses the same one.
+        OwnerResearchPolicy,
         MissionRunService,
     ],
 )
