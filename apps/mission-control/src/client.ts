@@ -109,7 +109,7 @@ export async function poll(read: () => Promise<void>, signal: AbortSignal, next:
   }
 }
 // For views that check protected evidence. The server locks the Build's tasks for that, so a running Build may have to
-// wait. So these views read every ten seconds, and never earlier.
+// wait. So these views read every ten seconds, and never earlier. Only opening one, or a logout, starts it anew.
 export async function pollEvidence(read: () => Promise<void>, signal: AbortSignal): Promise<void> {await poll(read, signal, undefined, 10000);}
 // SSE is a change notification. Only a fresh canonical JSON snapshot advances the
 // display/cursor. Reconnect/backfill uses that cursor, never optimistic events.
