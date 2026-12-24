@@ -32,7 +32,7 @@ from pydantic import Field
 from panestria.contracts.ask import AskSubmission
 from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import MODEL, ModelRuntime
+from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
 from panestria.memory.context import ContextCompiler, reference_entry
 from panestria.verification.ask_eval import AskAttempt, GoldenCase, GoldenSet, grade
 
@@ -284,10 +284,10 @@ def main(arguments: list[str] | None = None) -> int:
         }
         with tempfile.TemporaryDirectory(prefix="panestria-perf-") as sockets:
             # A model that is already running belongs to someone else: stop here instead of sharing the CPU with it.
-            runtime = ModelRuntime(models, Path(sockets, "model"), preserve_existing=True)
+            runtime = ModelRuntime(models, Path(sockets, "model"), preserve_existing=True, threads=threads_for())
             try:
                 runtime.start()
-                provider = LocalProvider(runtime.socket_path)
+                provider = LocalProvider(runtime.socket_path, threads=runtime.threads)
                 run["model_cpus"] = runtime.effective["HostConfig"]["NanoCpus"] / 1e9
                 save(folder / "run.json", run)
                 for each in all_rounds:

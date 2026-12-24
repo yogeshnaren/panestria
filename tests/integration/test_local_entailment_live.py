@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.execution.entailment_probe import LocalEntailmentProbe, observation_json
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime
@@ -17,7 +18,11 @@ def actual_entailment_model(tmp_path_factory):
     if not cache:
         pytest.skip("explicit read-only existing model cache absent; actual observation not run")
     runtime = ModelRuntime(
-        Path(cache), tmp_path_factory.mktemp("entailment-model-socket"), gpu=False, preserve_existing=True
+        Path(cache),
+        tmp_path_factory.mktemp("entailment-model-socket"),
+        gpu=False,
+        preserve_existing=True,
+        threads=MIN_MODEL_THREADS,
     )
     try:
         runtime.start()
@@ -40,7 +45,7 @@ def actual_entailment_model(tmp_path_factory):
             not value.startswith(("ANTHROPIC_", "OPENAI_", "CLAUDE_", "PANESTRIA_DATABASE_URL=", "DBUS_"))
             for value in actual["Config"]["Env"]
         )
-        yield LocalProvider(runtime.socket_path, gpu=False)
+        yield LocalProvider(runtime.socket_path, gpu=False, threads=runtime.threads)
     finally:
         runtime.stop()  # Exact owned container/lease only, including failure cleanup.
 

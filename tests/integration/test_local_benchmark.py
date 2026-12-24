@@ -18,7 +18,7 @@ def test_physical_cold_warm(offline_model: ModelRuntime, record_property: pytest
     record_property("gate_case_id", "AOS-016-TC03")
     record_property("source_clauses", "AOS-016-F02,AOS-016-AC01,AOS-016-AC02")
     record_property("execution_mode", "LIVE")
-    provider = LocalProvider(offline_model.socket_path, gpu=True)
+    provider = LocalProvider(offline_model.socket_path, gpu=True, threads=offline_model.threads)
     asyncio.run(provider.unload())
     assert asyncio.run(provider.status())["models"] == []
     cold = provider.generate(
