@@ -77,7 +77,13 @@ def test_work_without_a_candidate_stays_until_the_next_build_is_done(owner_cli):
     assert left(f.root) == ({f.base}, 0)
 
 
-def test_what_may_still_be_in_use_is_kept(owner_cli, monkeypatch):  # noqa: F811
+def move(connect, goal, project):
+    with connect() as c:
+        c.execute("SET LOCAL session_replication_role=replica")  # Its tasks and approvals stay behind.
+        c.execute("UPDATE panestria.goal SET project_id=%s WHERE id=%s", (project, goal))
+
+
+def test_what_may_still_be_in_use_is_kept(owner_cli, monkeypatch, request):  # noqa: F811
     f = owner_cli
     ref = prepare(f)
     monkeypatch.setattr(files, "_delete_unused", lambda *_: None)
@@ -95,6 +101,9 @@ def test_what_may_still_be_in_use_is_kept(owner_cli, monkeypatch):  # noqa: F811
     leftover, other_commit = f.root / "bases" / str(uuid4()), f.root / "bases" / ("ab" * 20)
     for name in (leftover, other_commit, f.root / "bases/notes of the owner", f.root / "workspaces/notes of the owner"):
         name.mkdir()
+    # Other tests back up this database and restore it, so the goal has to come back.
+    request.addfinalizer(lambda: move(owner.connect, goals[-1], owner.actor.project_id))
+    move(owner.connect, goals[-1], str(uuid4()))
     with owner.connect() as c:
         c.execute("SET LOCAL session_replication_role=replica")  # A trigger rightly refuses to change an ended worker.
         c.execute("UPDATE panestria.task_attempt SET status='RUNNING',finished_at=NULL WHERE id=%s", (running,))
@@ -105,11 +114,6 @@ def test_what_may_still_be_in_use_is_kept(owner_cli, monkeypatch):  # noqa: F811
                 "WHERE id=(SELECT id FROM panestria.worker_invocation WHERE attempt_id=%s LIMIT 1)",
                 (state, state, identity),
             )
-        c.execute(
-            "UPDATE panestria.goal SET project_id=%s WHERE id=("
-            "SELECT t.goal_id FROM panestria.task t JOIN panestria.task_attempt a ON a.task_id=t.id WHERE a.id=%s)",
-            (str(uuid4()), elsewhere),
-        )
         # Attempts without evidence: one of the last Build that ended, and two of an earlier one.
         for number, (identity, status, of) in enumerate(
             ((unfinished_work, "FAILED", done), (lost, "LOST", running), (cancelled, "CANCELLED", running)), 7
