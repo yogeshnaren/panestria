@@ -20,12 +20,13 @@ from panestria.contracts.acceptance import GitDiffPathCheck, PolicyDecision, Tru
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_tools import ToolScope
 from panestria.contracts.policy import AutonomyAxis, PrivacyAxis, TrustAxis
+from panestria.execution.build_files import attempt_folder, base_copies, build_files
 from panestria.execution.build_merge import VerifiedGitTarget, prepare_merge
 from panestria.execution.native_build import AdmittedNativeBuild, runtime_versions
 from panestria.execution.native_connection import preflight_connection, selected_authority
 from panestria.execution.outbox import EffectExecutor
 from panestria.execution.scoped_bash import ScopedBashController
-from panestria.fsutil import exclusive_lock, private_dir
+from panestria.fsutil import exclusive_lock
 from panestria.kernel.approvals import ApprovalService
 from panestria.kernel.build import BuildEvidenceService, BuildEvidenceStore
 from panestria.kernel.cancellation import CancellationService
@@ -42,7 +43,7 @@ from panestria.kernel.retries import RetryService
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from panestria.sandbox.compiled import prepare_in_background
-from panestria.verification.git_snapshot import materialize, protected_git
+from panestria.verification.git_snapshot import protected_git, shared_base
 from panestria.verification.repository import tidy_afterwards
 
 
@@ -204,7 +205,11 @@ class OwnerBuild:
             raise KernelDenied("owner_build_required_checks_incomplete")
         task = str(UUID(bytes=uuid5(UUID(contract.goal_id), "owner-native-build").bytes, version=4))
         s = self.settings
-        with exclusive_lock(s.root / "operation.lock"), tidy_afterwards(s.repository):
+        with (
+            exclusive_lock(s.root / "operation.lock"),
+            tidy_afterwards(s.repository),
+            build_files(s, self.connect),
+        ):
             preflight_connection(self)
             if s.repository.is_symlink() or s.repository.resolve() != s.repository:
                 raise KernelDenied("build_repository_scope_mismatch")
@@ -260,7 +265,7 @@ class OwnerBuild:
                 contract_sha256=contract_sha256(contract),
                 policy_ref=contract.autonomy_profile_ref,
             )
-            parent = private_dir(s.root / "attempts")
+            parent = attempt_folder(s.root, lease.attempt_id)
             try:
                 return self._run(contract, selected, base, task, lease, scope, parent)
             except (Exception, KeyboardInterrupt):
@@ -285,7 +290,7 @@ class OwnerBuild:
     ) -> dict[str, Any]:
         s = self.settings
         prepare_in_background()
-        snapshot = materialize(s.repository, base, base, parent / (lease.attempt_id + "-source"))
+        snapshot = shared_base(s.repository, base, base_copies(s.root))
         controller = ScopedBashController(
             self.dsn,
             self.actor,
@@ -293,7 +298,7 @@ class OwnerBuild:
             contract,
             uuid5(UUID(task), "native-session"),
             snapshot,
-            parent / lease.attempt_id,
+            parent / "work",
             self.certificates,
             self.reports,
         )
@@ -310,7 +315,7 @@ class OwnerBuild:
                 s.protected,
                 s.repository,
                 base,
-                parent / (lease.attempt_id + "-verified"),
+                parent / "verified",
                 self.registry,
                 cancel=cancel,
             )

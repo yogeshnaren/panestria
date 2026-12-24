@@ -15,6 +15,7 @@ from build_support import build as build  # noqa: F401
 from plan_support import PATHS, accepted, claim, verified_handoff
 from plan_support import r1_task as r1_task  # noqa: F401
 
+from panestria.execution.build_files import base_copies
 from panestria.execution.build_plan import BuildIntegrator
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.scheduler import Scheduled, Scheduler
@@ -121,6 +122,7 @@ def test_two_verified_siblings_require_full_exact_combined_checks_before_owner_r
         build.bare,
         tmp_path / "integration",
         build.registry,
+        bases=base_copies(tmp_path),
     )
     assert result.review is not None
     assert result.status == ("FAILED" if wrong_combined_output else "WAITING_APPROVAL")
@@ -218,6 +220,7 @@ def test_conflicting_verified_edits_stop_without_candidate_pass_or_merge(build, 
         build.bare,
         tmp_path / "conflicting-integration",
         build.registry,
+        bases=base_copies(tmp_path),
     )
     assert result.status == "CONFLICT" and result.review is None
     report = json.loads(build.service.store.read_blob(result.report_sha256))
@@ -275,6 +278,7 @@ def test_cancellation_after_actual_full_checks_cannot_publish_or_request_merge(b
             build.bare,
             tmp_path / "cancelled-integration",
             build.registry,
+            bases=base_copies(tmp_path),
         )
     with connected(build)() as c:
         assert c.execute(
@@ -316,6 +320,7 @@ def test_uncertain_verifier_cleanup_retains_claim_and_cannot_publish_or_redispat
         build.bare,
         tmp_path / "unconfirmed",
         build.registry,
+        bases=base_copies(tmp_path),
     )
     assert outcome.status == "RECONCILING" and outcome.review is None
     with connected(build)() as c:
@@ -339,6 +344,7 @@ def test_uncertain_verifier_cleanup_retains_claim_and_cannot_publish_or_redispat
             build.bare,
             tmp_path / "do-not-replay",
             build.registry,
+            bases=base_copies(tmp_path),
         )
     assert not (tmp_path / "do-not-replay").exists()
     assert _git(build.bare, "rev-parse", "refs/heads/main") == build.base

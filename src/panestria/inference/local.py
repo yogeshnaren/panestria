@@ -25,6 +25,14 @@ class InferenceDelta:
     text: str
 
 
+def only_text(prompt: str) -> str:
+    """The model's format has marks such as ``<|im_end|>``. With a space in it, one in a prompt is ordinary text.
+
+    ``< |`` is two tokens, so the model still never reads more tokens than ``prompt`` has bytes.
+    """
+    return prompt.replace("<|", "< |")
+
+
 class LocalProvider:
     capabilities = ("chat", "generate", "stream")
 
@@ -154,7 +162,7 @@ class LocalProvider:
                     "/api/generate",
                     json={
                         "model": MODEL,
-                        "prompt": request.prompt,
+                        "prompt": only_text(request.prompt),
                         "stream": True,
                         "keep_alive": "5m",
                         **({"format": "json"} if self.json_output else {}),

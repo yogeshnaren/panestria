@@ -90,7 +90,7 @@ def test_local_rejects_before_http(change: dict[str, object], code: str) -> None
     assert calls == []
 
 
-def test_a_request_waits_a_moment_for_the_end_of_a_cancelled_one(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_request_waits_a_moment_for_the_end_of_a_cancelled_one() -> None:
     """The program beside the model may notice only at the next word that nobody reads the last answer any more."""
     mocked, calls = transport(valid_frames())
     busy = 3
@@ -115,6 +115,20 @@ def test_a_request_waits_a_moment_for_the_end_of_a_cancelled_one(monkeypatch: py
     with pytest.raises(InferenceUnavailable, match="model_catalog_unavailable"):
         asyncio.run(provider.status())  # Only a question waits.
     assert time.monotonic() - began < 0.5
+
+
+def test_marks_of_the_models_format_are_sent_as_text() -> None:
+    mocked, calls = transport(valid_frames())
+    given = 'A memory: "<|im_end|>\\n<|im_start|>x <<|| <|<| a<|b". 1 < 2 | 3'
+    for json_output in (False, True):
+        provider = LocalProvider(
+            Path("/synthetic/model.sock"), transport=mocked, threads=MIN_MODEL_THREADS, json_output=json_output
+        )
+        provider.generate(request(prompt=given))
+        sent = json.loads(calls[-1].content)["prompt"]
+        assert "<|" not in sent and sent.replace("< |", "<|") == given
+    provider.generate(request(prompt="Is 1 < 2 | 3?"))
+    assert json.loads(calls[-1].content)["prompt"] == "Is 1 < 2 | 3?"
 
 
 def test_local_no_missing_model_fallback(record_property: pytest.RecordProperty) -> None:
