@@ -137,9 +137,39 @@ try {
   await expect(page.getByRole('button',{name:/^Log out/})).toHaveCount(0);
 
   // An activity session logs out alone; the Ask cookie still reads activity.
+  // A read that is still open at that moment used the Activity cookie, so the server refuses it. That must not
+  // end the other sessions in this tab. Both answers come from the server; only their order is fixed here.
+  const held = [], refused = [];
+  const activityCookie = async () => (await context.cookies(f.origin)).find(c=>c.name.startsWith('panestria_owner_activity_'));
+  const openRead = async route => {
+    const cookie = await activityCookie();
+    if (cookie) held.push({route,cookie:`${cookie.name}=${cookie.value}`}); else await route.continue();
+  };
+  const revoke = async route => {
+    const reply = await route.fetch();
+    for (const read of held) {
+      const refusal = await read.route.fetch({headers:{...read.route.request().headers(),cookie:read.cookie}});
+      refused.push(refusal.status());
+      await read.route.fulfill({response:refusal}).catch(()=>{});  // The page may have given this read up.
+    }
+    await page.waitForTimeout(500);
+    await route.fulfill({response:reply});
+  };
+  await page.route('**/v1/activity?*',openRead);
+  await page.route('**/v1/session/activity/logout',revoke);
   assert.ok((await pair('activity',code('activity'))).ok());
+  await expect.poll(()=>held.length).toBeGreaterThan(0);
+  // An open goal's event stream also used the Activity cookie. The server ends it by itself soon after the logout.
+  const timeline = page.getByRole('region',{name:'Goal timeline'});
+  await activity.getByRole('button',{name:/^Open goal /}).first().click();
+  await expect(timeline).toContainText('Canonical snapshot confirmed.');
   assert.equal(await readAfter(()=>row('activity').getByRole('button',{name:'Log out of Activity',exact:true}).click(),'/v1/session/activity/logout'),'200');
+  assert.ok(refused.length>0 && refused.every(status=>status===401),String(refused));
+  await page.unroute('**/v1/activity?*',openRead);
+  await page.unroute('**/v1/session/activity/logout',revoke);
   await expect(notice('activity')).toHaveText('Activity session revoked.');
+  await page.waitForTimeout(1500);  // The server checks an open stream's session about every 0.1 seconds.
+  await expect(timeline).toContainText('Canonical snapshot confirmed.');
   await expect(activity).toBeVisible();
 
   // With the last session logged out, the dashboard shows nothing until paired again.
