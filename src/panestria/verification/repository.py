@@ -53,12 +53,14 @@ def tidy(repository: Path) -> int:
         look = ("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")
         try:
             found = git(look).decode("ascii")
-        except SnapshotRejected:
+        except SnapshotRejected as reason:
+            if str(reason) == "git_timeout":
+                raise
             found = git(look).decode("ascii")  # It can stumble over a candidate that another Build is just adding.
         # It says "dangling" in a repository without any branch.
         commits = re.findall(r"^(?:unreachable|dangling) commit ([0-9a-f]{40})$", found, re.MULTILINE)
         try:
-            _name(git, commits)
+            _name(git, _complete(git, commits))
             git(("pack-refs", "--all"))
         finally:
             _pack(repository, git)
@@ -66,6 +68,21 @@ def tidy(repository: Path) -> int:
         if fewer > 0:
             unfinished.unlink()
     return fewer
+
+
+def _complete(git: Callable[..., bytes], commits: list[str]) -> list[str]:
+    """Without the commits that miss an object. With a name, one of them would make every "git gc" fail."""
+
+    def complete(*some: str) -> bool:
+        try:
+            git(("fsck", "--connectivity-only", "--no-progress", *some))
+        except SnapshotRejected as reason:
+            if str(reason) == "git_timeout":
+                raise
+            return False
+        return True
+
+    return commits if not commits or complete(*commits) else [commit for commit in commits if complete(commit)]
 
 
 def _name(git: Callable[..., bytes], commits: list[str]) -> None:

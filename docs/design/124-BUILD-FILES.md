@@ -22,7 +22,8 @@ its difference can then no longer be shown.
 When a Build has ended without an error, `verification/repository.py` looks how many small objects (at most 256 KiB)
 are files of their own. With 500 or more, it
 
-1. finds commits without a name and gives them one, for candidates from before this change,
+1. finds commits without a name and gives them one, for candidates from before this change. One that misses an object
+   gets none, because with a name it would make every `git gc` fail,
 2. writes all names into one file,
 3. writes up to 4 MiB of the small objects into a pack, and removes the files of those that are in a pack. The next
    Build does the rest. Contents of more than 64 KiB are only compressed: to look for what they have in common can take
@@ -34,7 +35,7 @@ candidate has its name. Only a lock that a killed Git left (`refs/panestria/cand
 and only for its own candidate.
 
 - **A repository that a Build refuses is never touched:** a link, a folder behind a link, or one with a working tree.
-- **An object is missing:** nothing is changed. The contents are only read when they are packed. If one is damaged,
+- **An object of something that has a name is missing:** nothing is changed. The contents are only read when they are packed. If one is damaged,
   packing fails and all files stay.
 - **Less than 1 GiB is free:** nothing is packed, because a pack needs space before the files go.
 - **Git is stopped halfway,** by its time limit of ten seconds, a full disk or Ctrl-C: the incomplete pack is removed.
