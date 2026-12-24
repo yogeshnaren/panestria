@@ -224,6 +224,11 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.14"
     },
     {
+      "match": "added import_graph[inference -> (top-level)]",
+      "reason": "The start of the local model uses panestria.file_reading to decide when one of its files need not be hashed again. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "EFFICIENCY-PLAN E6"
+    },
+    {
       "match": "added import_graph[brokers -> (top-level)]",
       "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps the rest of Panestria out of it.",
       "finding": "EFFICIENCY-PLAN E15"

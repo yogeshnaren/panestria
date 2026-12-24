@@ -217,7 +217,7 @@ def test_the_model_is_still_refused_when_one_of_its_files_differs(
 
     def refusal() -> str:
         with pytest.raises(InferenceUnavailable) as raised:
-            runtime.ModelRuntime(models, model.parent / "socket").start()
+            runtime.ModelRuntime(models, model.parent / "socket", threads=2).start()
         return raised.value.code
 
     # Without an installed Ollama, as in CI, it ends one step earlier.

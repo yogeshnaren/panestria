@@ -116,8 +116,10 @@ def test_a_writer_that_comes_at_the_wrong_moment_does_not_end_the_program(path: 
     """The kernel sends a signal to the holder of a lease. The usual one would end the process, so this is another."""
     program = """
 import os, signal, sys, threading
+from panestria import file_reading
 from panestria.file_reading import Reading
 
+file_reading._on_a_disk = lambda _: True  # The folder for tests may be in memory.
 assert signal.getsignal(signal.SIGURG) == signal.SIG_DFL
 stop = threading.Event()
 
@@ -127,7 +129,7 @@ def write():
         os.close(os.open(sys.argv[1], os.O_WRONLY))
 
 
-writers = [threading.Thread(target=write) for _ in range(2)]
+writers = [threading.Thread(target=write, daemon=True) for _ in range(2)]
 for writer in writers:
     writer.start()
 descriptor = os.open(sys.argv[1], os.O_RDONLY)
