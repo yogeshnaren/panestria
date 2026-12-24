@@ -47,7 +47,7 @@ The reviewer has to do that.
   counted, because only it may open connections that later ones reuse. Each test has its own database, and only
   connections to that database count, so nothing from another test is included.
 - **Connections:** a running server reuses them, so a request opens no new one after the first. "Connections used"
-  also counts the reused ones: each costs about half a millisecond, and a request rarely needs more than one.
+  also counts the reused ones: each costs about half a millisecond.
 - **Queries** are the SQL statements that the code sends, without the BEGIN, COMMIT and ROLLBACK that psycopg adds.
 - **Readiness** is counted by calling the check directly. The server runs it in a helper process.
 - **Sandbox command:** the test uses a real container. The runner asks again whether the container still runs
