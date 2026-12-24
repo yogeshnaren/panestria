@@ -186,13 +186,14 @@ function Dashboard() {
   }
   async function logoutScope(scope: Scope) {
     const session = sessions[scope]; if (!session || busy) return; setBusy(true);
+    // An open read may use the session that ends here. Its refusal would end the other sessions in this tab too.
+    reads.current?.abort();
     try {
       await json(`/v1/session/${scope}/logout`,AbortSignal.timeout(5000),{},session.csrf);
       setSessions(prior => {const next = {...prior}; delete next[scope]; return next;});
       setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} session revoked.`}));
-      setReadEpoch(value => value + 1);  // Confirm what the remaining sessions can still read.
     } catch {setScopeNotice(prior => ({...prior, [scope]: 'Logout unconfirmed. The server session may still be active; retry.'}));}
-    finally {setBusy(false);}
+    finally {setBusy(false); setReadEpoch(value => value + 1);}  // Confirm what the remaining sessions can still read.
   }
   async function logout() {
     if (!csrf || busy) return; setBusy(true);
