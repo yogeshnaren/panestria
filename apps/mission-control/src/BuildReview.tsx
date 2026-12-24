@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState, type FormEvent} from 'react';
 import type {components, operations} from './schema';
-import {Denied,EVIDENCE_FLOOR,json,poll} from './client';
+import {Denied,json,pollEvidence} from './client';
 type Review = components['schemas']['BuildReview'];
 type Receipt = components['schemas']['BuildReviewReceipt'];
 type Decision = operations['decide_review_v1_mission_goals__goal_id__build_review_decision_post']['requestBody']['content']['application/json'];
@@ -35,7 +35,7 @@ export function BuildReview({goal,owner,project,csrf,deny}:{goal:string,owner:st
         if(error instanceof Denied){stop.abort();deny(error);}
       }
     }
-    void poll(read,stop.signal,undefined,EVIDENCE_FLOOR);return()=>stop.abort();
+    void pollEvidence(read,stop.signal);return()=>stop.abort();
   },[goal,owner,project,open,revision,busy]);
   const fresh=Boolean(view) && now-at<15000;
   const canDecide=fresh && view?.decision_available && csrf && digest===view.effect_digest && confirm && !busy;

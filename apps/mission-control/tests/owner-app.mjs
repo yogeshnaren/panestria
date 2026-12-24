@@ -160,17 +160,21 @@ try {
     await page.waitForTimeout(500);
     await route.fulfill({response:reply});
   };
-  await page.route('**/v1/activity?*',openRead);
+  // The list of activity, the pending reviews and the open goal's evidence: every session may read these.
+  const shared = ['**/v1/activity?*','**/v1/activity/reviews?*','**/v1/activity/goals/*/build-progress'];
+  for (const path of shared) await page.route(path,openRead);
   await page.route('**/v1/session/activity/logout',revoke);
   assert.ok((await pair('activity',code('activity'))).ok());
-  await expect.poll(()=>held.length).toBeGreaterThan(0);
+  await expect.poll(()=>held.length).toBeGreaterThan(1);
   // An open goal's event stream also used the Activity cookie. The server ends it by itself soon after the logout.
   const timeline = page.getByRole('region',{name:'Goal timeline'});
   await activity.getByRole('button',{name:/^Open goal /}).first().click();
   await expect(timeline).toContainText('Canonical snapshot confirmed.');
+  await page.getByRole('button',{name:'Inspect Build evidence',exact:true}).click();
+  await expect.poll(()=>held.filter(({route})=>route.request().url().endsWith('/build-progress')).length).toBe(1);
   assert.equal(await readAfter(()=>row('activity').getByRole('button',{name:'Log out of Activity',exact:true}).click(),'/v1/session/activity/logout'),'200');
   assert.ok(refused.length>0 && refused.every(status=>status===401),String(refused));
-  await page.unroute('**/v1/activity?*',openRead);
+  for (const path of shared) await page.unroute(path,openRead);
   await page.unroute('**/v1/session/activity/logout',revoke);
   await expect(notice('activity')).toHaveText('Activity session revoked.');
   await page.waitForTimeout(1500);  // The server checks an open stream's session about every 0.1 seconds.
