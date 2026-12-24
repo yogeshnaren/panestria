@@ -381,3 +381,10 @@ def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeyp
         worker.join(timeout=8)
         listener.close()
         assert not worker.is_alive() and app.state.local_model.stopped_fixture
+
+
+def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, monkeypatch):
+    monkeypatch.setattr("panestria.inference.runtime.os.cpu_count", lambda: 10)
+    config, _ = load_local_settings(configuration(tmp_path)[0])
+    created = local_server.AskRuntime.create(config)
+    assert created.model.threads == created.provider.threads == 5
