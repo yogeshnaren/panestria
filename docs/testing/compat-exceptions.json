@@ -172,6 +172,11 @@
       "match": "changed openapi_sha256",
       "reason": "Readiness can report ready. DependencyCheck.name adds schema, model and docker; DependencyCheck.reason adds database_schema_behind_package, database_schema_newer_than_package, model_unavailable, docker_unavailable and not_enabled. /readyz now lists database, schema, model, docker and executor; a dependency the server does not use is not_configured/not_enabled. Every existing name, reason and status is unchanged; /readyz is 200 only when ready, 503 otherwise, as before.",
       "finding": "PRODUCTION-READINESS-PLAN 1.14"
+    },
+    {
+      "match": "added import_graph[brokers -> (top-level)]",
+      "reason": "The brokers use panestria.file_reading, a small module that imports only the standard library: it decides when a file need not be read again. An import contract keeps the rest of Panestria out of it.",
+      "finding": "EFFICIENCY-PLAN E15"
     }
   ]
 }
