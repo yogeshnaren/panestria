@@ -267,6 +267,8 @@ class Relay:
         while not self.stopped:
             ready, _, _ = select.select([self.listener, *other], [], [], 0.02)
             for each in [] if self.frozen else ready:
+                if each.fileno() < 0:
+                    continue  # Closed a moment ago together with its other end.
                 if each is self.listener:
                     client, server = self.listener.accept()[0], socket.create_connection(self.target)
                     other.update({client: server, server: client})
