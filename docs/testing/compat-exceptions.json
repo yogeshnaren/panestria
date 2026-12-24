@@ -104,6 +104,11 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
     },
     {
+      "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
+      "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
+      "finding": "EFFICIENCY-PLAN E7"
+    },
+    {
       "match": "removed import_graph[(top-level) -> api]",
       "reason": "panestria/demo.py was the only top-level module importing panestria.api; it moved to devkit/panestria_devkit/demo.py.",
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
@@ -122,6 +127,11 @@
       "match": "removed denial_codes[DemoUnavailable:private_demo_root_required]",
       "reason": "The shared private-directory, atomic-write and run-lock helpers moved from the proposal demo to panestria.fsutil and raise LocalStateUnavailable, the base class of DemoUnavailable. The three codes are unchanged and every former DemoUnavailable handler for them now catches the base class.",
       "finding": "PRODUCTION-READINESS-PLAN 1.6 / R3-REMEDIATION-PLAN 2.1"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "New POST /v1/ask/load, in the Ask scope and with the checks of a mutation. A client sends it when the owner begins to write a question; the server then loads the local model early, if nobody uses it and the computer has room for it.",
+      "finding": "EFFICIENCY-PLAN E5"
     },
     {
       "match": "removed denial_codes[DemoUnavailable:unsafe_demo_root]",
@@ -177,16 +187,6 @@
       "match": "changed openapi_sha256",
       "reason": "ModelManifest.generation and ModelManifest.capacity_ref each gain four values that name 3, 4, 5 or 6 CPU threads. The server now runs the local model with half of the logical cores, at least two and at most six, instead of always two. The values for two threads stay valid, and stored records keep their hashes.",
       "finding": "EFFICIENCY-PLAN E2"
-    },
-    {
-      "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
-      "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
-      "finding": "EFFICIENCY-PLAN E7"
-    },
-    {
-      "match": "changed openapi_sha256",
-      "reason": "New POST /v1/ask/load, in the Ask scope and with the checks of a mutation. A client sends it when the owner begins to write a question; the server then loads the local model early, if nobody uses it and the computer has room for it.",
-      "finding": "EFFICIENCY-PLAN E5"
     }
   ]
 }
