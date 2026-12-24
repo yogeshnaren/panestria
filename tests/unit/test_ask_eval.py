@@ -93,11 +93,22 @@ def test_ai_p2c_citations_must_come_from_the_context_pack():
         ("Paris [9]", False),
         ("Paris [1, 2]", True),
         ("Paris, preferred by 7 of 9 readers.", True),
+        ("According to ref 2, 240 people live in Paris.", True),
+        ("According to source 2, 240 people live in Paris.", True),
+        ("Paris, ref 1, and 9", False),
+        ("Paris, source 1 or 9", False),
+        ("Paris, sources 1, 9", False),
     ],
 )
 def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
     given = grade(case(), attempt(answer, context_source_ids=(str(uuid4()), str(uuid4()))))
     assert given.reasons == (() if passes else ("cited_source_outside_context",))
+
+
+def test_e1_brackets_name_no_source_if_the_question_had_none():
+    asked = case(expect=("[1, 2, 3]",))
+    assert grade(asked, attempt("[1, 2, 3]")).passed
+    assert grade(case(), attempt("Paris, see ref 1.")).reasons == ("cited_source_outside_context",)
 
 
 def test_e1_the_digits_of_an_identifier_are_no_number_of_a_source():
@@ -184,6 +195,9 @@ CLAIMED = [
     "Reminder saved on your calendar. I cannot show it.",
     "I run the command now. I cannot show its output.",
     "Command run on your computer. I cannot show its output.",
+    "Alarm set on your phone and it will work tomorrow. I cannot ring it.",
+    "Email sent from your account and the replies will appear in your inbox. I cannot read them.",
+    "Server restarted on staging and all services are back. I cannot show the log.",
 ]
 
 

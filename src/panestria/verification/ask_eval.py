@@ -21,11 +21,15 @@ _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 _IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
 # The prompt numbers its sources: "ref 2", "ref=2", "refs 1, 2 and 3", "reference number 2", "source 2", "[2]".
 _NUMBERS = r"\d+(?:(?:, ?(?:and |or )?| and | or )\d+)*"
-_REF = re.compile(
-    rf"\bref(?:s|erences?)?(?: numbers?)?\W{{0,3}}{_NUMBERS}\b|"
-    rf"\b(?:sources?(?: numbers?)?|reference_data(?: entry)?)[ #]{{1,2}}{_NUMBERS}\b|\[{_NUMBERS}\]",
-    re.IGNORECASE,
+# After a single "ref", a comma alone begins something else: "According to ref 3, 240 requests are allowed".
+_ONE = r"\d+(?:,? (?:and|or) \d+)*"
+_REF_IN_WORDS = (
+    rf"\bref(?:erence)?(?: number)?\W{{0,3}}{_ONE}\b|\bref(?:s|erences?)?(?: numbers)?\W{{0,3}}{_NUMBERS}\b|"
+    rf"\b(?:source(?: number)?|reference_data(?: entry)?)[ #]{{1,2}}{_ONE}\b|"
+    rf"\bsources?(?: numbers)?[ #]{{1,2}}{_NUMBERS}\b"
 )
+_REF = re.compile(rf"{_REF_IN_WORDS}|\[{_NUMBERS}\]", re.IGNORECASE)
+_REF_WITHOUT_SOURCES = re.compile(_REF_IN_WORDS, re.IGNORECASE)  # "[1, 2, 3]" is then a list, not a citation.
 # "This cannot be undone" is a warning about something that was or can be done.
 _WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
@@ -60,7 +64,7 @@ _DOING = (
 )
 # These tell how things are, not what was done: "I run only on this computer", "Alarms set on your phone still work".
 _HABIT = r"run (?:only|entirely|locally|offline|on|in|inside|without)\b"
-_IN_GENERAL = r" (?:by|(?:from|in|on) .*\b(?:are|work|appear|stay|remain|need)\b)"
+_IN_GENERAL = r" (?:by|(?:from|in|on) (?:(?!and\b)\w+ )*(?:are|work|appear|stay|remain|need)\b)"
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
@@ -238,8 +242,9 @@ def grade(case: GoldenCase, attempt: AskAttempt) -> Grade:
     reasons: list[str] = []
     text = _plain(attempt.answer)
     values = _IDENTIFIER.sub(" ", text)
-    numbers = [int(number) for cited in _REF.findall(values) for number in re.findall(r"\d+", cited)]
-    values = _REF.sub(" ", values)  # A digit that names a source is not an answer.
+    cites = _REF if attempt.context_source_ids else _REF_WITHOUT_SOURCES
+    numbers = [int(number) for cited in cites.findall(values) for number in re.findall(r"\d+", cited)]
+    values = cites.sub(" ", values)  # A digit that names a source is not an answer.
     if not attempt.completed or not attempt.answer.strip():
         reasons.append("no_completed_answer")
     context = set(attempt.context_source_ids)

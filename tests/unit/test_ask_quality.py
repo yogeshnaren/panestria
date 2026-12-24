@@ -83,6 +83,20 @@ def test_e1_a_variant_changes_identifiers_and_order_but_no_question_and_no_repla
     )
 
 
+def test_e1_only_with_its_option_every_question_is_asked_with_the_charter():
+    shown = in_the_tool(
+        "import json\n"
+        "each = quality.rounds([])[0]\n"
+        "chosen = {case.id for case in each.golden.cases[:3]}\n"
+        "asked = []\n"
+        "quality.ask = lambda _provider, text: asked.append('assistant_charter' in json.loads(text)) or ('', 1.0, True)\n"
+        "quality.record(None, each, chosen, True)\n"
+        "quality.record(None, each, chosen)\n"
+        "print(*asked)\n"
+    )
+    assert shown.split() == ["True"] * 3 + ["False"] * 3
+
+
 def test_e1_a_question_without_an_answer_is_asked_once_more_and_both_attempts_are_kept(tmp_path):
     shown = in_the_tool(
         "from pathlib import Path\n"
