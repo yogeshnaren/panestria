@@ -100,11 +100,40 @@ def test_e2_the_bridge_refuses_a_request_with_another_number(tmp_path, monkeypat
             for body in ({"prompt": "x"}, {"prompt": "x", "options": {}}, {"messages": []}):  # Ollama would choose.
                 path = "/api/chat" if "messages" in body else "/api/generate"
                 assert client.post(path, json={"model": MODEL, **body}).status_code == 400
+            for twice in (
+                '"options":{"num_thread":24},"options":{"num_thread":4}',
+                '"options":{"num_thread":24,"num_thread":4}',
+                '"options":{"num_thread":4,"Num_Thread":24}',
+                '"options":{"num_thread":4},"prompt":"y"',
+            ):
+                text = f'{{"model":"{MODEL}","prompt":"x",{twice}}}'
+                assert client.post("/api/generate", content=text).status_code == 400
             assert forwarded == []
             with pytest.raises(httpx.HTTPError):
                 client.post("/api/generate", json={"model": MODEL, "prompt": "x", "options": {"num_thread": 4}})
         server.shutdown()
     assert forwarded == [4]
+
+
+def test_e2_the_bridge_takes_the_number_that_it_was_started_with(monkeypatch):
+    def not_here(*_: object, **__: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(runtime_bridge, "_THREADS", 2)
+    monkeypatch.setattr(runtime_bridge.sys, "argv", ["bridge.py", "5"])
+    monkeypatch.setattr(runtime_bridge.subprocess, "Popen", not_here)
+    with pytest.raises(OSError):
+        runtime_bridge.main()
+    assert runtime_bridge._THREADS == 5
+
+
+def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "panestria.inference.manifest.describe_cpu_model", lambda _, threads: model_manifest().with_threads(threads)
+    )
+    model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
+    model.id, model.effective = "synthetic", {"synthetic": True}
+    assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
 
 
 def test_e2_a_request_names_the_number_of_the_running_model():
