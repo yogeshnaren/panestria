@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body
 from panestria.api.db import DatabaseUnavailable
 from panestria.api.routes.ask import _transaction
 from panestria.contracts.quota import QueryQuota, QuotaObservation, SubmitQuota
@@ -63,7 +63,7 @@ def _api(request: Request) -> GoalApi:
 async def submit_observation(request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)
@@ -83,7 +83,7 @@ async def submit_observation(request: Request) -> JSONResponse:
 async def read_observation(observation_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         view = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.read(u, actor, observation_id))
         return _response(_body(view))
     except (LoopbackDenied, KernelDenied, ValidationError, DatabaseUnavailable) as exc:
@@ -94,7 +94,7 @@ async def read_observation(observation_id: str, request: Request) -> JSONRespons
 async def current_quota(request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)

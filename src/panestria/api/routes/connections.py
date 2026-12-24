@@ -9,7 +9,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body
 from panestria.api.db import DatabaseUnavailable
 from panestria.api.routes.ask import _transaction
 from panestria.api.sessions import browser_wired
@@ -82,7 +82,7 @@ def _review(view: ConnectionReview) -> dict[str, object]:
 async def connection_scope(request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         view = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.scope(u, actor))
         return _response(view.model_dump(mode="json"))
     except (LoopbackDenied, KernelDenied, DatabaseUnavailable) as error:
@@ -93,7 +93,7 @@ async def connection_scope(request: Request) -> JSONResponse:
 async def propose_connection(request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)
@@ -114,7 +114,7 @@ async def propose_connection(request: Request) -> JSONResponse:
 async def preview_connection(proposal_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         view = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.preview(u, actor, proposal_id))
         return _response(_review(view))
     except (LoopbackDenied, KernelDenied, DatabaseUnavailable) as error:
@@ -125,7 +125,7 @@ async def preview_connection(proposal_id: str, request: Request) -> JSONResponse
 async def decide_connection(proposal_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         raw = await read_capped_body(request)
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)
@@ -148,7 +148,7 @@ async def decide_connection(proposal_id: str, request: Request) -> JSONResponse:
 async def read_connection(grant_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         view = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.current(u, actor, grant_id))
         return _response(
             {
