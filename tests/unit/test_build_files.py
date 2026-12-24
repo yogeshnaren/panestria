@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import os
 import shutil
 from collections.abc import Callable
@@ -155,6 +156,7 @@ def test_a_check_compares_the_whole_list_too(base: tuple[Path, str, Path]) -> No
 def test_a_check_leaves_no_file_open(base: tuple[Path, str, Path]) -> None:
     repository, name, copies = base
     copy = shared_base(repository, name, copies)
+    gc.collect()  # What earlier tests left open could otherwise be closed in between.
     before = len(os.listdir("/proc/self/fd"))
     verify_snapshot(copy)
     (copy.directory / "a.txt").chmod(0o600)
