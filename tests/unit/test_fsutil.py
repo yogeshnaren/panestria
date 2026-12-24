@@ -6,9 +6,10 @@ import json
 import os
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -20,7 +21,10 @@ from panestria.fsutil import (
     private_dir,
     waiting_lock,
 )
+from panestria.kernel.build import BuildEvidenceStore
+from panestria.resources.manifests import ManifestStore
 from panestria.resources.primary import PrimaryLease
+from panestria.resources.storage_history import StorageHistory
 from panestria.telemetry import ask_metrics, overview, performance
 from panestria_devkit.execution.proposal_demo import DemoUnavailable
 
@@ -69,6 +73,57 @@ def test_every_missing_folder_is_private_and_the_others_stay_as_they_are(tmp_pat
     make_private_folders(wanted)
     modes = [folder.stat().st_mode & 0o777 for folder in (wanted, *wanted.parents)][:5]
     assert modes[:4] == [0o700] * 4 and modes[4] & 0o055
+
+
+@pytest.mark.usefixtures("usual_umask")
+def test_private_dir_opens_no_folder_above_it(tmp_path: Path) -> None:
+    private_dir(tmp_path.resolve() / "state/builds")
+    assert (tmp_path / "state").stat().st_mode & 0o777 == 0o700
+
+
+def _lock(folder: Path) -> None:
+    lease = PrimaryLease(folder)
+    lease.acquire()
+    lease.release()
+
+
+def _history(folder: Path) -> None:
+    settings: Any = SimpleNamespace(
+        history_directory=folder, notifications_enabled=True, filesystem=folder, model_dump_json=lambda: "{}"
+    )
+    with StorageHistory(settings) as history:
+        assert history.state == "READY"
+
+
+STORES: dict[str, Callable[[Path], object]] = {
+    "lock of the primary": _lock,
+    "model manifests": lambda folder: ManifestStore(folder, b"k" * 32),
+    "evidence of Builds": BuildEvidenceStore,
+    "storage history": _history,
+}
+
+
+@pytest.mark.usefixtures("usual_umask")
+@pytest.mark.parametrize("store", STORES.values(), ids=STORES.keys())
+def test_no_store_opens_a_folder_above_its_own(tmp_path: Path, store: Callable[[Path], object]) -> None:
+    folder = tmp_path.resolve() / "state/more/store"
+    store(folder)
+    assert [each.stat().st_mode & 0o777 for each in (folder, *folder.parents[:2])] == [0o700] * 3
+
+
+@pytest.mark.parametrize("name", ["file", "link"])
+def test_a_file_in_the_place_of_a_folder_is_an_error(tmp_path: Path, name: str) -> None:
+    (tmp_path / "file").touch()
+    (tmp_path / "link").symlink_to(tmp_path / "file")
+    with pytest.raises(FileExistsError):
+        make_private_folders(tmp_path / name)
+
+
+def test_another_process_may_make_the_same_folders_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a/b").mkdir(parents=True)
+    monkeypatch.setattr(Path, "exists", lambda path: path not in (tmp_path / "a", tmp_path / "a/b"))  # Just before.
+    make_private_folders(tmp_path / "a/b/c")
+    assert (tmp_path / "a/b/c").is_dir()
 
 
 @pytest.mark.requires_nonroot
