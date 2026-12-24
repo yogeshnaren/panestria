@@ -14,7 +14,10 @@ try {
   await page.getByRole('button',{name:'Pair',exact:true}).click();
   const ask = page.getByRole('region',{name:'Offline Ask'});
   await expect(ask).toBeVisible();
+  // The model gets a head start when the owner begins to write.
+  const early = page.waitForResponse(r => new URL(r.url()).pathname==='/v1/ask/load');
   await ask.getByLabel('Question',{exact:true}).fill('é'.repeat(2100));
+  assert.equal((await early).status(),200);
   await expect(ask.getByRole('button',{name:'Ask offline',exact:true})).toBeDisabled();
   async function submit(question) {
     await ask.getByLabel('Question',{exact:true}).fill(question);

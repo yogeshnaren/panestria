@@ -142,6 +142,18 @@ def offline_model(tmp_path_factory: pytest.TempPathFactory) -> Iterator[object]:
         runtime.stop()
 
 
+@pytest.fixture
+def loads_early() -> None:
+    """For tests of the early loading of the model."""
+
+
+@pytest.fixture(autouse=True)
+def _model_loads_with_the_first_question(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most tests count what the model gets for a question, so they do without the server's head start."""
+    if "loads_early" not in request.fixturenames:
+        monkeypatch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: False)
+
+
 @pytest.fixture(autouse=True)
 def r1_evidence_metadata(request: pytest.FixtureRequest, record_property: pytest.RecordProperty) -> None:
     import hashlib

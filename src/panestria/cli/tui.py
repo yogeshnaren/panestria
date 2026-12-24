@@ -135,6 +135,8 @@ class AskTerminal:
                         v.request_id, v.state = None, "Not submitted"
                         v.notice = result.code + "; question was not sent. Check the server, then submit explicitly."
                 continue
+            if kind == "load":
+                continue  # Only a head start for the question.
             if kind == "storage":
                 v.storage = StorageStatus.model_validate_json(json.dumps(result))
                 v.storage_next_check = time.monotonic() + v.storage.next_check_seconds
@@ -559,6 +561,7 @@ class AskTerminal:
                 elif key in {curses.KEY_F2, "n"}:
                     if "ask" not in self.busy:
                         v.question, v.editing = "", True
+                        self.start("load", self.client.load_model)
                         leaving = False
                 elif key in {curses.KEY_F5, "r"}:
                     self.refresh()

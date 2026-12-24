@@ -17,7 +17,7 @@ from pydantic import ValidationError
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
-from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt
+from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
@@ -26,6 +26,7 @@ from panestria.kernel.ask import AskService, PreparedAsk
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.context import ContextCompiler
 from panestria.memory.presentation import present
 from panestria.resources.admission import RuntimeGovernor, admit
 from panestria.resources.hardware import ProbeUnavailable
@@ -33,6 +34,7 @@ from panestria.resources.hardware import ProbeUnavailable
 T = TypeVar("T")
 router = APIRouter()
 _SERVICE = AskService()
+_LOAD_SECONDS = 30.0
 
 
 @dataclass
@@ -45,6 +47,7 @@ class AskApi:
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
     require_ac_power: bool = False
+    loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.provider, LocalProvider):
@@ -57,6 +60,25 @@ class AskApi:
             raise TypeError("invalid_model_manifest_setting")
         if type(self.require_ac_power) is not bool:
             raise TypeError("invalid_power_setting")
+
+    def load_early(self) -> bool:
+        """Begin to load the model for a question that will probably follow. False if somebody uses it already."""
+        ticket = self.governor.begin_loading()
+        if ticket is None:
+            return False
+        self.loading = asyncio.create_task(self._load(ticket))
+        return True
+
+    async def _load(self, ticket: str) -> None:
+        try:
+            await self.require_capacity(0)
+            # Every question begins with the same rules, and with the charter if that is on.
+            rules = ContextCompiler(include_charter=self.include_charter).render("", [])
+            await self.provider.load(rules, _LOAD_SECONDS)
+        except (InferenceUnavailable, ProbeUnavailable):
+            pass  # Nobody waits for this. A question tries again and says what is wrong.
+        finally:
+            self.governor.release(ticket)
 
     async def require_capacity(
         self, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
@@ -331,6 +353,21 @@ async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
         api, _ask, actor = _configured(request)
         receipt = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.receipt(u, actor, request_id))
         return JSONResponse(status_code=200, content=receipt)
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    except KernelDenied as exc:
+        return JSONResponse(status_code=_status(exc.code), content=error_body(exc.code))
+    except DatabaseUnavailable:
+        return JSONResponse(status_code=503, content=error_body("database_unavailable"))
+
+
+@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}})
+async def load_model(request: Request) -> JSONResponse:
+    """The owner begins to write a question. Load the model now, so that the answer comes sooner."""
+    try:
+        api, ask, _ = _configured(request)
+        await asyncio.to_thread(_transaction, request, api, lambda _: None)  # The checks of a mutation.
+        return JSONResponse(content={"state": "LOADING" if ask.load_early() else "IN_USE"})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:

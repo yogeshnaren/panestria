@@ -75,10 +75,19 @@ async function api(path, {body, signal} = {}) {
   if (!response.ok) throw new Error(safeCode(result));
   return result;
 }
+async function loadModel() {
+  if (!project || active) return;
+  try {
+    await api("/v1/ask/load", {body: {}});
+  } catch {
+    // Only a head start. The question itself says what is wrong.
+  }
+}
 function reason(error) {
   return error instanceof Error && /^[a-z0-9_]{1,80}$/.test(error.message) ? error.message : "local_connection_unavailable";
 }
 
+ui.question.addEventListener("focus", loadModel);
 ui["pair-form"].addEventListener("submit", async (event) => {
   event.preventDefault();
   const code = ui["pair-code"].value.trim().toUpperCase();

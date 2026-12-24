@@ -182,6 +182,11 @@
       "match": "added denial_codes[InferenceUnavailable:shared_model_not_private]",
       "reason": "Planning and research can use the model of the running app through a private socket. They stop with this code if the socket belongs to another user or is not a socket.",
       "finding": "EFFICIENCY-PLAN E7"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "New POST /v1/ask/load, in the Ask scope and with the checks of a mutation. A client sends it when the owner begins to write a question; the server then loads the local model early, if nobody uses it and the computer has room for it.",
+      "finding": "EFFICIENCY-PLAN E5"
     }
   ]
 }

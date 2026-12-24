@@ -215,6 +215,7 @@ class LocalAskRuntime:
                     provider.bind_manifest(descriptor)
                 share = ModelShare(model, ask.governor, ask.require_capacity)
                 async with base_lifespan(application), share.open():
+                    ask.load_early()
                     yield
             except (KernelDenied, InferenceUnavailable, LocalApplicationRejected) as exc:
                 app.state.local_failure = exc.code
@@ -227,7 +228,7 @@ class LocalAskRuntime:
                 raise LocalApplicationRejected("local_runtime_unavailable") from None
             finally:
                 ask.governor.stop_admissions()
-                active = list(ask.active.values())
+                active: list[asyncio.Task[Any]] = [*ask.active.values(), *([ask.loading] if ask.loading else [])]
                 for task in active:
                     task.cancel()
                 await asyncio.gather(*active, return_exceptions=True)

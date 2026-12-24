@@ -32,6 +32,12 @@ class AskAnswer(AskReceipt):
     replayed_receipt: bool = False
 
 
+class ModelLoading(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    # IN_USE: somebody asks right now, or the model is already being loaded.
+    state: Literal["LOADING", "IN_USE"]
+
+
 class AskCancellation(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     request_id: str

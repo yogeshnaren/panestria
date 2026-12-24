@@ -83,6 +83,7 @@ class RuntimeGovernor:
             raise ValueError("queue_limit")
         self.max_queue = max_queue
         self.active: str | None = None
+        self.loading: str | None = None
         self.queue: deque[str] = deque()
         self.stopped = False
 
@@ -91,7 +92,9 @@ class RuntimeGovernor:
             raise InferenceUnavailable("admissions_stopped")
         if not 0 < wait_seconds <= 60:
             raise ValueError("queue_deadline")
-        if (self.active is not None or self.queue) and len(self.queue) >= self.max_queue:
+        # Whoever comes while the model is loading would have to load it too. So this neither costs a place nor time.
+        places = self.max_queue + (self.loading is not None)
+        if (self.active is not None or self.queue) and len(self.queue) >= places:
             raise InferenceUnavailable("queue_capacity")
         ticket, deadline = uuid4().hex, time.monotonic() + wait_seconds
         self.queue.append(ticket)
@@ -103,17 +106,24 @@ class RuntimeGovernor:
                     self.queue.popleft()
                     self.active = ticket
                     return ticket
-                if time.monotonic() >= deadline:
+                if time.monotonic() >= deadline and self.loading is None:
                     raise InferenceUnavailable("queued_deadline_exceeded")
                 await asyncio.sleep(0.02)
         except BaseException:
             self.queue.remove(ticket)
             raise
 
+    def begin_loading(self) -> str | None:
+        """The place for loading the model early. None if anybody has it or waits for it: they load it themselves."""
+        if self.stopped or self.active is not None or self.queue:
+            return None
+        self.active = self.loading = uuid4().hex
+        return self.active
+
     def release(self, ticket: str) -> None:
         if self.active != ticket:
             raise ValueError("admission_identity_mismatch")
-        self.active = None
+        self.active = self.loading = None
 
     def stop_admissions(self) -> None:
         self.stopped = True  # Existing work retains its ticket; no new work is admitted.

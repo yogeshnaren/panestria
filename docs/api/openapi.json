@@ -1737,6 +1737,24 @@
         "title": "MissionCapabilities",
         "type": "object"
       },
+      "ModelLoading": {
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "enum": [
+              "LOADING",
+              "IN_USE"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ModelLoading",
+        "type": "object"
+      },
       "ModelManifest": {
         "additionalProperties": false,
         "properties": {
@@ -4172,6 +4190,25 @@
           }
         },
         "summary": "Ask Question"
+      }
+    },
+    "/v1/ask/load": {
+      "post": {
+        "description": "The owner begins to write a question. Load the model now, so that the answer comes sooner.",
+        "operationId": "load_model_v1_ask_load_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelLoading"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Load Model"
       }
     },
     "/v1/ask/{request_id}": {

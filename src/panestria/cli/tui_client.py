@@ -147,6 +147,13 @@ class LocalAskClient:
             error.uncertain = True  # Inspect durable receipt; never assume that a POST did not commit.
             raise
 
+    def load_model(self) -> dict[str, Any]:
+        """Only a head start for the question that the owner begins to write. The question itself reports errors."""
+        try:
+            return self._request("POST", "/v1/ask/load", {})
+        except TerminalUnavailable:
+            return {}
+
     def receipt(self, request_id: str) -> dict[str, Any]:
         identity = str(UUID(request_id))
         return self._receipt(self._request("GET", "/v1/ask/" + identity), identity)
