@@ -237,6 +237,16 @@
       "match": "added import_graph[verification -> (top-level)]",
       "reason": "Tidying the Build repository uses exclusive_lock of panestria.fsutil, as every other lock of a Build does. That module imports only the standard library, which an import contract keeps so.",
       "finding": "EFFICIENCY-PLAN E33"
+    },
+    {
+      "match": "added import_graph[kernel -> (top-level)]",
+      "reason": "The primary lock makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "EFFICIENCY-PLAN E15"
+    },
+    {
+      "match": "added import_graph[sandbox -> (top-level)]",
+      "reason": "The compiled library makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "EFFICIENCY-PLAN E11"
     }
   ]
 }
