@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).parents[2]
+LEFT_OUT = {"openai", "jiter", "sniffio"}
+ONLY = "panestria.inference.sdk_provider"
 PROGRAM = """
 import importlib, pkgutil, sys
-sys.modules["openai"] = None  # As if it were not installed.
+sys.modules.update(dict.fromkeys(("openai", "jiter", "sniffio")))  # As if they were not installed.
 import panestria
 ONLY = "panestria.inference.sdk_provider"
 SCRIPTS = {"panestria.verification.sandbox_launch"}  # Runs alone in a sandbox and uses only the standard library.
@@ -28,6 +31,28 @@ def test_everything_else_loads_without_the_sdk() -> None:
     assert int(loaded.stdout) > 300
 
 
+def imported(source: str) -> set[str]:
+    """Every module that this source imports, also inside functions."""
+    found = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found |= {each.name for each in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            found |= {node.module} | {f"{node.module}.{each.name}" for each in node.names}
+    return found
+
+
+def test_no_function_loads_the_sdk_either() -> None:
+    assert ONLY in imported("def later():\n    from panestria.inference import sdk_provider")
+    users = {
+        path.name
+        for path in (ROOT / "src").rglob("*.py")
+        for name in imported(path.read_text())
+        if name.split(".")[0] in LEFT_OUT or name == ONLY or name.startswith(ONLY + ".")
+    }
+    assert users == {"sdk_provider.py"}
+
+
 def test_the_installation_leaves_the_sdk_out() -> None:
     names = {line.split("==")[0] for line in (ROOT / "constraints/runtime.txt").read_text().splitlines()}
-    assert "fastapi" in names and not names & {"openai", "jiter", "sniffio"}
+    assert "fastapi" in names and not names & LEFT_OUT

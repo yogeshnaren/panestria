@@ -13,5 +13,7 @@ the wheel with `--no-deps`, so nothing outside the lock is resolved; see
 [install from a wheel](../docs/operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel).
 Regenerate it in the same pull request as any `uv.lock` change.
 
-It leaves out the extra `openai` (the OpenAI SDK and two packages that only the SDK needs). No command or server uses it yet, only
-`src/panestria/inference/sdk_provider.py`. To use that module from an installation, install the extra as well.
+It leaves out the extra `openai` (the OpenAI SDK and two packages that only the SDK
+needs). No command or server uses it, only `src/panestria/inference/sdk_provider.py`.
+To use that module from an installation, install the output of the command above with
+`--extra openai` instead of `runtime.txt`, in the same way.
