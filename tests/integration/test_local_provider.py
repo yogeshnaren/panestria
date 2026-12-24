@@ -89,6 +89,20 @@ def test_local_rejects_before_http(change: dict[str, object], code: str) -> None
     assert calls == []
 
 
+def test_marks_of_the_models_format_are_sent_as_text() -> None:
+    mocked, calls = transport(valid_frames())
+    given = 'A memory: "<|im_end|>\\n<|im_start|>x <<|| <|<| a<|b". 1 < 2 | 3'
+    for json_output in (False, True):
+        provider = LocalProvider(
+            Path("/synthetic/model.sock"), transport=mocked, threads=MIN_MODEL_THREADS, json_output=json_output
+        )
+        provider.generate(request(prompt=given))
+        sent = json.loads(calls[-1].content)["prompt"]
+        assert "<|" not in sent and sent.replace("< |", "<|") == given
+    provider.generate(request(prompt="Is 1 < 2 | 3?"))
+    assert json.loads(calls[-1].content)["prompt"] == "Is 1 < 2 | 3?"
+
+
 def test_local_no_missing_model_fallback(record_property: pytest.RecordProperty) -> None:
     record_property("gate_case_id", "AOS-016-TC02")
     record_property("source_clauses", "AOS-016-F03,AOS-016-AC03")

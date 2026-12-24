@@ -115,7 +115,9 @@
   ],
   "sandbox_profile_sha256": [
     {
-      "fields": {},
+      "fields": {
+        "cpu_nanos": 500000000
+      },
       "sha256": "19d9aa4d5afcae01b7fa66179cc4636e2587742b75734bb15007354ef443c6eb"
     },
     {
@@ -124,13 +126,15 @@
         "uid": 1001,
         "gid": 1001,
         "wall_seconds": 10,
-        "output_bytes": 1048576
+        "output_bytes": 1048576,
+        "cpu_nanos": 500000000
       },
       "sha256": "f817a9482fb0c900db96c30034c14e6c20eb2b5a107e06157d624309b23add90"
     },
     {
       "fields": {
-        "stdin_mode": "native-frame-v1"
+        "stdin_mode": "native-frame-v1",
+        "cpu_nanos": 500000000
       },
       "sha256": "f61810cd73781350ab79305e5be4a032d320bbe755d060a5628b984085aea7da"
     }

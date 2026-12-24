@@ -32,6 +32,8 @@ CONNECTED is readiness, not a successful inference or release-gate pass.
    question is a separate request, not an automatically retained conversation.
 3. **PgUp/PgDn** scroll the answer. Context source IDs appear only when sources
    were actually included; this is provenance, not factual support verification.
+   They are listed below the answer, each with a number. If the answer says "ref 2",
+   it means the source with that number.
 4. **c/F6** requests cancellation. Wait for CANCELLED or another actual terminal
    state. Already completed work remains COMPLETED.
 5. **r/F5** checks the server and refreshes the receipt. After a lost response,

@@ -177,8 +177,8 @@ class AskTerminal:
             if v.state == "COMPLETED" and kind == "ask" and "text" in result:
                 v.answer = literal(result["text"])
                 v.sources = [
-                    literal(str(source.get("source_id", "unknown")))[:128]
-                    for source in result.get("sources", [])
+                    f"{number}: {literal(str(source.get('source_id', 'unknown')))[:128]}"  # The answer cites it.
+                    for number, source in enumerate(result.get("sources", []), 1)
                     if isinstance(source, dict)
                 ]
                 v.notice = "Answer shown only in this terminal; it is not automatically saved."
@@ -462,8 +462,10 @@ class AskTerminal:
                     line(5, v.question[-max(1, cols - 3) :] or "No question entered.")
                     line(7, "Request status: " + v.state)
                     line(8, "Request: " + (v.request_id or "none"))
-                    line(9, "Context source IDs: " + (", ".join(v.sources) or "none included"))
+                    line(9, f"Context sources: {len(v.sources) or 'none included'}" + (", below" if v.sources else ""))
                     answer = wrapped(v.answer or "No answer received.", max(1, cols - 3))
+                    if v.sources:
+                        answer += ["", "Context source IDs:", *v.sources]
                     v.scroll = min(v.scroll, max(0, len(answer) - (rows - 15)))
                     line(10, "Answer [PgUp/PgDn scroll]")
                     for row, value in enumerate(answer[v.scroll : v.scroll + rows - 15], 11):

@@ -95,7 +95,7 @@ def test_confirmed_archive_exact_review_concurrent_import_and_offline_ask_withou
         )
         c.commit()
         assert len(prepared.context.sources) == 1 and prepared.context.sources[0].item_id == item
-        assert document["body"] == json.loads(prepared.context.prompt)["untrusted_reference_data"][0]["body"]
+        assert document["body"] == json.loads(prepared.context.prompt)["reference_data"][0]["body"]
         inference = ask.claim(uow, owner.actor, prepared)
         c.commit()
         mocked, calls = transport(valid_frames())

@@ -104,3 +104,7 @@ def test_e1_a_folder_without_answers_and_two_sets_with_one_name_are_refused(tmp_
     for arguments in (("--grade", str(tmp_path)), ("--grade", str(tmp_path), "--set", same, "--set", same)):
         command = [sys.executable, "tools/perf/quality.py", *arguments]
         assert subprocess.run(command, cwd=ROOT, capture_output=True).returncode == 1
+    # Said at once, not after every question has been asked.
+    command = [sys.executable, "tools/perf/quality.py", "--compare", str(tmp_path)]
+    refused = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+    assert refused.returncode == 1 and "no recorded answers" in refused.stderr
