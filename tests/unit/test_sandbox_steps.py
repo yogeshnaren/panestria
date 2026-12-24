@@ -158,6 +158,45 @@ def test_the_output_is_read_until_the_worker_has_stopped(tmp_path: Path, attach:
     assert threading.active_count() == before and children[0].stdout.closed
 
 
+def test_without_a_thread_to_spare_the_worker_is_still_stopped(
+    tmp_path: Path, attach: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    children, start = attach(LINGERS), threading.Thread.start
+
+    def none_left(self: threading.Thread) -> None:
+        if self.name == "sandbox-output":
+            raise RuntimeError("can't start new thread")
+        start(self)
+
+    monkeypatch.setattr(threading.Thread, "start", none_left)
+    sandbox = Scripted(tmp_path, RUNNING, RUNNING, KILLED)
+    assert execute(sandbox, wall_seconds=0.1).reason == "deadline_exceeded" and "kill" in sandbox.steps
+    assert children[0].returncode == -9 and children[0].stdout.closed
+
+
+def test_the_output_is_closed_after_its_reader_has_ended_and_even_if_the_program_does_not_end(
+    tmp_path: Path, attach: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    children, steps, join = attach(LINGERS), [], threading.Thread.join
+
+    def joined(self: threading.Thread, timeout: float | None = None) -> None:
+        if self.name == "sandbox-output":
+            steps.append((children[0].poll() is not None, children[0].stdout.closed))
+        join(self, timeout)
+
+    monkeypatch.setattr(threading.Thread, "join", joined)
+    execute(Scripted(tmp_path, RUNNING, RUNNING, KILLED), wall_seconds=0.1)
+    assert steps == [(True, False)] and children[0].stdout.closed
+
+    def never(_self: object, timeout: float | None = None) -> int:
+        raise subprocess.TimeoutExpired("docker", timeout or 0)
+
+    with monkeypatch.context() as patch, pytest.raises(subprocess.TimeoutExpired):
+        patch.setattr(type(children[0]), "wait", never)
+        execute(Scripted(tmp_path, RUNNING, RUNNING, KILLED), wall_seconds=0.1)
+    assert children[1].stdout.closed
+
+
 def test_a_worker_may_use_its_whole_time(tmp_path: Path, attach: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     attach(LINGERS)
     asked = []

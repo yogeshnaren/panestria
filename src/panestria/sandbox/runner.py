@@ -315,8 +315,12 @@ class _Attachment:
             while os.read(self.output.fileno(), 65_536):
                 pass
 
-        self._draining = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
-        self._draining.start()
+        thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            return  # The computer has no thread left. Most workers stop without this too.
+        self._draining = thread
 
     def close_input(self) -> None:
         if self.input is not None:
@@ -338,12 +342,14 @@ class _Attachment:
 
     def close(self) -> None:
         self.close_input()
-        if not self.ended():
-            self._process.kill()
-            self._process.wait(timeout=5)
-        if self._draining is not None:
-            self._draining.join(timeout=5)  # The program has ended, so its output has too.
-        self.output.close()
+        try:
+            if not self.ended():
+                self._process.kill()
+                self._process.wait(timeout=5)
+            if self._draining is not None:
+                self._draining.join(timeout=5)  # The program has ended, so its output has too.
+        finally:
+            self.output.close()
 
 
 class DockerSandbox:
