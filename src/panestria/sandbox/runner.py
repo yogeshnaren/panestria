@@ -305,6 +305,18 @@ class _Attachment:
         assert self._process.stdout is not None
         self.output: IO[bytes] = self._process.stdout
         self.input: IO[bytes] | None = self._process.stdin
+        self._draining: threading.Thread | None = None
+
+    def drain(self) -> None:
+        """Read the rest and throw it away. Docker cannot stop a worker while nobody takes its output."""
+
+        def read_all() -> None:
+            os.set_blocking(self.output.fileno(), True)
+            while os.read(self.output.fileno(), 65_536):
+                pass
+
+        self._draining = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
+        self._draining.start()
 
     def close_input(self) -> None:
         if self.input is not None:
@@ -326,10 +338,12 @@ class _Attachment:
 
     def close(self) -> None:
         self.close_input()
-        self.output.close()
         if not self.ended():
             self._process.kill()
             self._process.wait(timeout=5)
+        if self._draining is not None:
+            self._draining.join(timeout=5)  # The program has ended, so its output has too.
+        self.output.close()
 
 
 class DockerSandbox:
@@ -926,6 +940,7 @@ class DockerSandbox:
         The Docker program ends like the worker, so that is no success either if the worker failed.
         """
         if reason != "completed":
+            attached.drain()
             if self._inspect(container_id)["State"]["Running"]:
                 try:
                     self._docker(["kill", container_id])

@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -138,6 +139,33 @@ def test_the_attach_program_does_not_stay_if_nothing_can_follow_it(
     with pytest.raises(OSError, match="too many open files"):
         execute(Scripted(tmp_path, RUNNING))
     assert children[0].returncode == -9 and children[0].stdout.closed
+
+
+def test_the_output_is_read_until_the_worker_has_stopped(tmp_path: Path, attach: Any) -> None:
+    """Docker confirms the end of a worker only when somebody has taken its output."""
+    children = attach("import os\nfor _ in range(100): os.write(1, b'x' * 65536)")
+
+    class WaitsForReader(Scripted):
+        def _docker(self, args: list[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
+            if args[0] == "kill":
+                children[0].wait(timeout=5)  # Its last words are out.
+                self.states = [KILLED]
+            return super()._docker(args, timeout=timeout)
+
+    before = threading.active_count()
+    receipt = execute(WaitsForReader(tmp_path, RUNNING), output_bytes=4096)
+    assert receipt.reason == "output_limit" and receipt.output == b"x" * 4096
+    assert threading.active_count() == before and children[0].stdout.closed
+
+
+def test_a_worker_may_use_its_whole_time(tmp_path: Path, attach: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    attach(LINGERS)
+    asked = []
+    monkeypatch.setattr(DockerSandbox, "_exited_within", lambda _self, _id, *span: asked.append(span) or False)
+    began = time.time()
+    execute(Scripted(tmp_path, KILLED), wall_seconds=0.25)
+    (start, end) = asked[0]
+    assert end - start == pytest.approx(0.25) and began <= start <= began + 1
 
 
 def test_an_exit_counts_as_in_time_up_to_the_last_moment(tmp_path: Path) -> None:
