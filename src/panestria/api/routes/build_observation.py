@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorize, authorized, error_body
 from panestria.api.db import open_database, run_database
 from panestria.api.routes.goals import _api
 from panestria.contracts.build_observation import BuildObservation
@@ -25,7 +25,7 @@ async def build_progress(goal_id: str, request: Request) -> JSONResponse:
         if str(UUID(goal_id)) != goal_id:
             raise ValueError
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
         evidence = getattr(request.app.state, "build_evidence_reader", None)
         if not isinstance(evidence, BuildEvidenceService) or not evidence.store.read_only:
             return JSONResponse(status_code=409, content=error_body("build_evidence_not_configured"))

@@ -25,7 +25,7 @@ cache and runtime fields:
 The identity includes the program that Panestria runs next to the model. **Export it
 again after an update of Panestria that changes this program.** Until then a new run
 with the old file stops with `model_manifest_mismatch`. The update with more CPU
-threads for the model is such a change.
+threads for the model is such a change. The stopped run still uses up its request.
 
 Then use the existing [query proposal](LOCAL_RESEARCH_QUERY_PLAN.md) or
 [synthesis workflow](LOCAL_RESEARCH_SYNTHESIS.md). Query proposals need a staged

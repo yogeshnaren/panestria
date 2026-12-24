@@ -24,18 +24,53 @@
       "finding": "R3-REMEDIATION-PLAN 1.4 / SEC-M1"
     },
     {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_failed]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the container that compiles ended with an error. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_folder_unsafe]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the state folder belongs to someone else, is writable by others or may not hold programs. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_usable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the new copy failed its own check. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_written]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the copy could not be saved. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_timeout]",
+      "reason": "New reason why the sandbox works without the compiled Python library: compiling took longer than three minutes. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_unexpected]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the result does not have the pinned hash. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:docker_unavailable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: Docker could not be started. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
       "match": "added denial_codes[SandboxRejected:workspace_quota_exceeded]",
       "reason": "A workspace already over its quota is refused before launch; the same reason names a receipt stopped by the quota watchdog.",
       "finding": "R3-REMEDIATION-PLAN 1.4 / SEC-M1"
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {

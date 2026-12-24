@@ -21,7 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.app import Activity, AppProfile, Ask, Browser, Feature, Profiles, build_app, scope_dependencies
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
+from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.local_web import LocalWeb
@@ -47,7 +47,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
-SCHEMA_HEAD = "0043_side_table_event_seq"
+SCHEMA_HEAD = "0044_activity_page_indexes"
 
 
 def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor: bool = False) -> PolicyContext:
@@ -240,7 +240,7 @@ class LocalAskRuntime:
         @app.get("/v1/local/status", dependencies=scope_dependencies(self.scope))
         async def status(request: Request) -> JSONResponse:
             try:
-                authorize(request, api)
+                await authorized(request, api)
                 policy = await asyncio.to_thread(require_setup, settings, actor, accept_successor=successor)
                 return JSONResponse(
                     content={

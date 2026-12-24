@@ -19,6 +19,13 @@ _CAPACITY = BoundedSemaphore(1)
 _THREADS = 2  # The controller names the real number when it starts this program. A request cannot change it.
 
 
+def _named_once(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    """Ollama gets the original text. It could read a name that appears twice differently from the checks here."""
+    if len({name for name, _ in pairs}) != len(pairs):
+        raise ValueError()
+    return dict(pairs)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -49,7 +56,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(body) != size:
                 raise ValueError()
             if self.command == "POST":
-                payload = json.loads(body)
+                payload = json.loads(body, object_pairs_hook=_named_once)
                 if not isinstance(payload, dict) or payload.get("model") != MODEL:
                     raise ValueError()
                 allowed = {"model", "prompt", "messages", "stream", "options", "keep_alive"}

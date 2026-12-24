@@ -8,7 +8,15 @@ from typing import Any
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
+from panestria.api.auth import (
+    GoalApi,
+    LoopbackDenied,
+    authorize,
+    authorized,
+    error_body,
+    read_capped_body,
+    reauthorize_mutation,
+)
 from panestria.api.db import DatabaseUnavailable, open_database, run_database
 from panestria.api.routes.goals import _api, _kick, _unavailable
 from panestria.api.views import ApprovalList, ApprovalPreviewBody, DecisionReceipt
@@ -93,7 +101,7 @@ def read_approval(approval_id: str, request: Request) -> JSONResponse:
 async def decide_approval(approval_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     raw = await read_capped_body(request)

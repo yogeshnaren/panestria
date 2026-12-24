@@ -25,7 +25,7 @@ cannot silently become a JSON request during dispatch.
 The identity includes the program that Panestria runs next to the model. **Export it
 again after an update of Panestria that changes this program.** Until then a new run
 with the old file stops with `model_manifest_mismatch`. The update with more CPU
-threads for the model is such a change.
+threads for the model is such a change. A repair turn that stops this way still counts.
 
 Stop your own Ask server with Ctrl+C before running a separate local planner:
 Panestria preserves existing model controllers and the foreground primary lease.

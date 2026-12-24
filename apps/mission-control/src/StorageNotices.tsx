@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Denied,json} from './client';
+import {Denied,json,poll} from './client';
 import type {components} from './schema';
 
 type Status=components['schemas']['StorageStatus'];
@@ -23,9 +23,9 @@ export function StorageNotices({owner,project,now,deny}:{owner:string,project:st
   const [view,setView]=useState<Status|null>(null);
   const [notice,setNotice]=useState('Reading selected owner host metadata…');
   useEffect(()=>{
-    const controller=new AbortController();let timer:ReturnType<typeof setTimeout>|undefined;
+    const controller=new AbortController();let delay=60000;
     async function read() {
-      let delay=60000;
+      delay=60000;
       try {
         const data=valid(await json<Status>('/v1/activity/storage',controller.signal),owner,project);
         if(controller.signal.aborted)return;
@@ -34,11 +34,10 @@ export function StorageNotices({owner,project,now,deny}:{owner:string,project:st
       } catch(error) {
         if(controller.signal.aborted)return;
         setView(null);setNotice('Storage UNCONFIRMED. Check the private settings or server; no cleanup is performed.');
-        if(error instanceof Denied){deny();return;}
+        if(error instanceof Denied){controller.abort();deny();}
       }
-      if(!controller.signal.aborted)timer=setTimeout(()=>void read(),delay);
     }
-    void read();return()=>{controller.abort();clearTimeout(timer);};
+    void poll(read,controller.signal,()=>delay);return()=>controller.abort();
   },[owner,project]);
   const stamp=view?.observed_at?Date.parse(view.observed_at):NaN;
   const fresh=!!view && Number.isFinite(stamp) && stamp<=now+5000 && now-stamp<=(view.sample_interval_seconds+35)*1000;

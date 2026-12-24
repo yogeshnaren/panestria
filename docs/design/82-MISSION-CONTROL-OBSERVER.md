@@ -12,6 +12,12 @@ new ledger, migrations, model runtime, job endpoint or provider choice is added.
 Built assets are an explicit trusted local input bounded in memory and loaded
 once; static paths never map a request path onto the filesystem.
 
+The page asks for the script and the stylesheet under an address that names their
+content, such as `/ui/mission.js?v=23db9923d46e471b`. A browser may keep these two
+files, but only when `v` names their content. They hold no project data. Every other
+reply, the page itself included, stays `no-store`: BrowserSecurity knows the two
+paths and overwrites the header of all others. The files are sent compressed.
+
 Mission session hashes use a distinct purpose and exact origin. A fixed namespace
 selects an origin-derived cookie name; default Ask sessions keep their original
 name and service. Shared SessionService retains one-use/expiry/revocation/CSRF

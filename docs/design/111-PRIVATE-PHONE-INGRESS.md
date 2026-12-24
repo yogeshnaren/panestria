@@ -75,7 +75,9 @@ not remote bearer endpoints. Reject other routes/methods on the server even with
 valid device cookie and CSRF. Keep session-control writes separate from task/data
 mutation. No model/provider/native auth/secret store is initialized by this mode.
 
-All responses use no-store and existing browser security headers. No service
+All responses use no-store and existing browser security headers. The only
+exception is the script and the stylesheet under an address that names their
+content: a browser may keep them, and they hold no project data. No service
 worker or restricted-data cache. Reuse the pairing form with its distinct code
 length; display observer authority honestly. Full responsive attention/reconnect/
 stale/offline behavior is S5, and actual target-phone evidence is S6.

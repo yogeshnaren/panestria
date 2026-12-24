@@ -14,6 +14,7 @@ from uuid import UUID, uuid5
 import psycopg
 
 from panestria.brokers.harness.command_protocol import RegisteredCheckSession
+from panestria.connection_pool import ConnectionPool
 from panestria.contracts.acceptance import TrustedCommandRef
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_command import RegisteredCheckReceipt
@@ -37,6 +38,8 @@ from panestria.sandbox.native_tool_gateway import (
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.verification.git_snapshot import GitSnapshot, verify_snapshot
 
+_CONNECTION: dict[str, Any] = {"connect_timeout": 1, "options": "-c statement_timeout=300 -c lock_timeout=300"}
+
 
 class RegisteredCheckUnavailable(ValueError):
     pass
@@ -47,6 +50,8 @@ class _ReadAuthority(DurableToolAuthority):
         super().__init__(controller.connect, controller.actor, identity)
         self.controller = controller
         self.claimed = False
+        # The gateway checks many times a second. Each check is a new transaction, only the session stays.
+        self.checks = ConnectionPool(controller.dsn, **_CONNECTION)
 
     def claim(self, permit: ToolPermit) -> None:
         with self.connect() as connection:
@@ -55,7 +60,7 @@ class _ReadAuthority(DurableToolAuthority):
         self.claimed = True  # Only after this controller's claim commit returned.
 
     def check(self, permit: ToolPermit) -> None:
-        with self.connect() as connection:
+        with self.checks.open() as connection:
             self.controller.authorize(connection)
             self.service.check(UnitOfWork(connection), self.actor, tool_binding(permit), self.identity)
 
@@ -128,7 +133,7 @@ class RegisteredCheckController:
             raise RegisteredCheckUnavailable("invalid_registered_check_binding") from None
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=1, options="-c statement_timeout=300 -c lock_timeout=300")
+        return psycopg.connect(self.dsn, **_CONNECTION)
 
     def authorize(self, connection: psycopg.Connection[Any]) -> None:
         policy = PolicyService(self.certificates).get(UnitOfWork(connection), self.actor)
@@ -260,3 +265,6 @@ class RegisteredCheckController:
                 except Exception:
                     pass  # A lost DB reply stays fenced/uncertain, never safe to redispatch.
             return RegisteredCheckReceipt(outcome="CANCELLED" if cancel.is_set() else "UNKNOWN")
+        finally:
+            if authority is not None:
+                authority.checks.close()

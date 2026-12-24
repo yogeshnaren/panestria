@@ -24,8 +24,8 @@ a migration run and what every later migration PR must prove.
   disposable copy empties it first, as `test_aos_002_migration.py` does.
   Migrations 0018–0041 predate the shared guard and carry equivalent inline
   guards: each checks a root table, and every child table it drops has a
-  NOT NULL foreign key chain to that root. 0042 and 0043 drop no table or
-  column, so they have no guard.
+  NOT NULL foreign key chain to that root. 0042, 0043 and 0044 drop no
+  table or column, so they have no guard.
 - **No product downgrade.** The `panestria` CLI has no downgrade or rollback
   command or option. No product module calls an alembic downgrade.
   `tests/contract/test_forward_only_migrations.py` enforces both.
@@ -61,8 +61,8 @@ directory it already has.
    `refuse_populated_drop(revision, tables=(...), columns={table: (...)})` first,
    naming every table and every non-generated column the downgrade drops.
    A downgrade that drops no table or column has nothing to guard and calls
-   no guard: 0042 drops two indexes, and 0043 restores the `seq` column
-   defaults it removed, changing no row.
+   no guard: 0042 and 0044 drop two indexes each, and 0043 restores the
+   `seq` column defaults it removed, changing no row.
 2. **An N-1 upgrade test** with `upgrade_from_previous_head` from
    `tests/migration_harness.py`:
 
