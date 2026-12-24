@@ -1,17 +1,23 @@
-"""A snapshot holds exactly what Git stores, although one git process reads many files."""
+"""Snapshots and captures hold exactly the same as with one git process per file and folder."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import subprocess
+import tempfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from panestria.verification import candidate as capture
 from panestria.verification import git_snapshot
+from panestria.verification.candidate import capture_candidate
 from panestria.verification.git_snapshot import MAX_FILE_BYTES, SnapshotRejected, materialize, verify_snapshot
 
 ENVIRONMENT = {
@@ -207,3 +213,156 @@ def test_an_object_that_changes_after_the_listing_is_refused(
     monkeypatch.setattr(git_snapshot, "protected_git", changed)
     with pytest.raises(SnapshotRejected, match=code):
         materialize(repository, candidate, candidate, tmp_path / "snapshot")
+
+
+def fill(workspace: Path, files: dict[str, bytes], executable: tuple[str, ...] = ()) -> Path:
+    workspace.mkdir()
+    for name, content in files.items():
+        path = workspace / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        path.chmod(0o755 if name in executable else 0o644)
+    return workspace.resolve()
+
+
+def tree_of(repository: Path, workspace: Path) -> str:
+    """The way it was done before: one `git hash-object` per file and one `git mktree` per folder."""
+    entries = b""
+    for path in sorted(workspace.iterdir()):
+        if path.is_dir():
+            if not any(child.is_file() for child in path.rglob("*")):
+                continue  # Git does not store empty folders.
+            entry = f"040000 tree {tree_of(repository, path)}"
+        else:
+            oid = git(repository, "hash-object", "-w", "--no-filters", "--stdin", data=path.read_bytes())
+            entry = f"{'100755' if os.access(path, os.X_OK) else '100644'} blob {oid.decode().strip()}"
+        entries += f"{entry}\t{path.name}".encode() + b"\0"
+    return git(repository, "mktree", "-z", data=entries).decode().strip()
+
+
+MANY_FOLDERS = {f"pkg{i % 9}/own{i}/{'deeper/' * (i % 4)}file{i}.txt": b"%d" % (i % 50) for i in range(400)}
+
+
+@pytest.mark.parametrize("files", (FILES, MANY_FOLDERS, {}), ids=("unusual files", "400 folders", "no files"))
+def test_a_capture_equals_one_git_call_per_file_and_folder(tmp_path: Path, files: dict[str, bytes]) -> None:
+    executable = tuple(files)[::5]
+    # The old way gets a repository of its own, so that it cannot store an object that the capture has to store.
+    protected, reference = tmp_path.resolve() / "protected.git", tmp_path.resolve() / "reference.git"
+    base = commit(protected, {"only in the base.txt": b"base"})
+    commit(reference, {})
+    workspace = fill(tmp_path / "workspace", files, executable)
+    (workspace / "empty folder/another").mkdir(parents=True)
+
+    candidate = capture_candidate(protected, base, workspace)
+
+    assert git(protected, "rev-parse", candidate + "^{tree}").decode().strip() == tree_of(reference, workspace)
+    assert git(protected, "rev-parse", candidate + "^").decode().strip() == base
+    # `git fsck` reads every object that the commit needs and compares it with its name.
+    git(protected, "fsck", "--full", "--strict", "--no-dangling", candidate)
+    snapshot = materialize(protected, base, candidate, tmp_path / "snapshot")
+    assert {name: (snapshot.directory / name).read_bytes() for name, _, _, _ in snapshot.files} == files
+    assert {name for name, _, _, mode in snapshot.files if mode == "100755"} == set(executable)
+
+
+def test_a_capture_stores_only_what_changed(tmp_path: Path) -> None:
+    repository = tmp_path.resolve() / "protected.git"
+    base = commit(repository, MANY_FOLDERS)
+    workspace = fill(tmp_path / "workspace", MANY_FOLDERS)
+    before = {path for path in (repository / "objects").rglob("*") if path.is_file()}
+    changed = next(iter(MANY_FOLDERS))
+    (workspace / changed).write_bytes(b"changed")
+    capture_candidate(repository, base, workspace)
+    new = {path for path in (repository / "objects").rglob("*") if path.is_file()} - before
+    # The file, each of its folders, the root and the commit.
+    assert len(new) == 1 + changed.count("/") + 1 + 1
+
+
+@pytest.mark.parametrize(
+    ("command", "code"), (("hash-object", "invalid_candidate_object"), ("mktree", "invalid_candidate_tree"))
+)
+def test_a_capture_refuses_a_reply_with_a_name_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str, code: str
+) -> None:
+    base = commit(tmp_path / "protected.git", {"a.txt": b"a"})
+    workspace = fill(tmp_path / "workspace", {"a/b.txt": b"b", "c/d.txt": b"d"})
+    real = git_snapshot.protected_git
+
+    def shortened(repository: Path, args: tuple[str, ...], **options: object) -> bytes:
+        reply = real(repository, args, **options)  # type: ignore[arg-type]
+        return reply[41:] if args[0] == command else reply
+
+    monkeypatch.setattr(capture, "protected_git", shortened)
+    with pytest.raises(SnapshotRejected, match=code):
+        capture_candidate(tmp_path.resolve() / "protected.git", base, workspace)
+
+
+def test_a_capture_without_room_for_copies_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    base = commit(tmp_path / "protected.git", {"a.txt": b"a"})
+    workspace = fill(tmp_path / "workspace", {"a.txt": b"b"})
+
+    def full(**_: object) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(capture.tempfile, "TemporaryDirectory", full)
+    with pytest.raises(SnapshotRejected, match="candidate_capture_unavailable"):
+        capture_candidate(tmp_path.resolve() / "protected.git", base, workspace)
+
+
+def before_storing(monkeypatch: pytest.MonkeyPatch, action: Callable[[Path], None]) -> None:
+    """Run ``action`` on the folder of private copies just before Git reads them."""
+    real = capture.protected_git
+
+    def watched(repository: Path, args: tuple[str, ...], **options: Any) -> bytes:
+        if args[0] == "hash-object":
+            action(Path(os.fsdecode(options["input_data"]).split("\n", 1)[0]).parent)
+        return real(repository, args, **options)
+
+    monkeypatch.setattr(capture, "protected_git", watched)
+
+
+def test_a_capture_runs_no_filter_of_the_repository(tmp_path: Path) -> None:
+    repository, ran = tmp_path / "protected.git", tmp_path / "filter-ran"
+    base = commit(repository, {})
+    git(repository, "config", "filter.synthetic.clean", f"touch '{ran}'; tr a-z A-Z")
+    (repository / "info").mkdir(exist_ok=True)
+    (repository / "info" / "attributes").write_text("* text eol=crlf filter=synthetic\n")
+    content = b"stays as it is\r\n"
+    # The filter does apply when nobody forbids it. Otherwise this test would prove nothing.
+    filtered = git(repository, "hash-object", "--path=a.txt", "--stdin", data=content)
+    assert ran.exists() and filtered != git(repository, "hash-object", "--no-filters", "--stdin", data=content)
+    ran.unlink()
+
+    candidate = capture_candidate(repository, base, fill(tmp_path / "work", {"a.txt": content}))
+    assert git(repository, "cat-file", "blob", f"{candidate}:a.txt") == content
+    assert not ran.exists()
+
+
+def test_a_worker_file_that_changes_after_it_was_read_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository = tmp_path / "protected.git"
+    base = commit(repository, {})
+    workspace = fill(tmp_path / "work", {"a.txt": b"as it was read"})
+    seen = []
+
+    def change(copies: Path) -> None:
+        seen.append((copies, copies.stat().st_mode & 0o777))
+        (workspace / "a.txt").write_bytes(b"changed afterwards")
+
+    before_storing(monkeypatch, change)
+    candidate = capture_candidate(repository, base, workspace)
+    assert git(repository, "cat-file", "blob", f"{candidate}:a.txt") == b"as it was read"
+    ((copies, mode),) = seen
+    assert mode == 0o700  # No other user can read or change the copies,
+    assert not copies.exists()  # and none stay behind.
+
+
+def test_a_capture_works_with_any_name_of_the_temporary_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repository = tmp_path / "protected.git"
+    base = commit(repository, {})
+    folder = Path(os.fsdecode(os.fsencode(tmp_path) + b'/not utf-8 \xff and "quoted"'))
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    candidate = capture_candidate(repository, base, fill(tmp_path / "work", FILES))
+    assert {name: git(repository, "cat-file", "blob", f"{candidate}:{name}") for name in FILES} == FILES
+    assert list(folder.iterdir()) == []

@@ -22,7 +22,7 @@ from panestria.api.app import AppProfile, Middleware, State, build_app
 from panestria.api.auth import error_body
 from panestria.api.mission_web import MissionControl
 from panestria.api.security import _SECURITY_HEADERS, RequestLimits
-from panestria.api.serving import server_config
+from panestria.api.serving import server_config, tcp_socket
 from panestria.api.sessions import BrowserAccess
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_local import LocalApplicationRejected, read_private
@@ -173,7 +173,7 @@ def serve_phone(path: Path, assets: Path) -> None:
     settings = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     app = build_phone_app(config, settings, token.get_secret_value(), assets)
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener = tcp_socket(socket.AF_INET)
     try:
         runtime = tls_server_config(app, config)
         try:

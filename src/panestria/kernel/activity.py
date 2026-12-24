@@ -41,14 +41,29 @@ def project_activity(uow: UnitOfWork, actor: Actor, *, before: str | None = None
         anchor = (found[0], value, kind)
     observed = uow.execute("SELECT clock_timestamp()").fetchone()
     assert observed is not None
+    # Choose the rows of the page first, then work out their details. A request's ID is only
+    # unique within its project, so the details name the owner and the project again.
+    scope = (actor.owner_id, actor.project_id)
     rows = uow.execute(
-        """WITH entries AS (
+        """WITH page AS (
+          (SELECT a.id,a.created_at,'ASK'::text AS source FROM panestria.ask_request a
+           WHERE a.owner_id=%s AND a.project_id=%s AND (%s::timestamptz IS NULL
+            OR (a.created_at,a.id,'ASK'::text)<(%s::timestamptz,%s::uuid,%s::text))
+           ORDER BY a.created_at DESC,a.id DESC LIMIT %s)
+          UNION ALL
+          (SELECT g.id,g.created_at,'GOAL'::text FROM panestria.goal g
+           WHERE g.owner_id=%s AND g.project_id=%s AND (%s::timestamptz IS NULL
+            OR (g.created_at,g.id,'GOAL'::text)<(%s::timestamptz,%s::uuid,%s::text))
+           ORDER BY g.created_at DESC,g.id DESC LIMIT %s)
+          ORDER BY created_at DESC,id DESC,source DESC LIMIT %s
+        ), entries AS (
           SELECT a.id,a.created_at,'ASK'::text AS source,'ASK'::text AS workflow,a.state,
             CASE WHEN a.state IN ('PREPARED','RUNNING') THEN 1 ELSE 0 END AS active,
             0::bigint AS reviews, NULL::bigint AS held,
             (a.state='UNAVAILABLE' OR (a.state IN ('PREPARED','RUNNING')
              AND a.deadline_at<=clock_timestamp())) AS attention
-          FROM panestria.ask_request a WHERE a.owner_id=%s AND a.project_id=%s
+          FROM page JOIN panestria.ask_request a ON page.source='ASK' AND a.id=page.id
+          WHERE a.owner_id=%s AND a.project_id=%s
           UNION ALL
           SELECT g.id,g.created_at,'GOAL'::text,
             CASE WHEN EXISTS(SELECT 1 FROM panestria.research_request r WHERE r.goal_id=g.id) THEN 'DELEGATE'
@@ -68,11 +83,10 @@ def project_activity(uow: UnitOfWork, actor: Actor, *, before: str | None = None
                 WHERE t.goal_id=g.id AND (a.lease_expires_at<=clock_timestamp()
                 OR EXISTS(SELECT 1 FROM panestria.worker_invocation i WHERE i.attempt_id=c.attempt_id
                           AND i.state='UNKNOWN'))))
-          FROM panestria.goal g WHERE g.owner_id=%s AND g.project_id=%s
-        ) SELECT * FROM entries WHERE (%s::timestamptz IS NULL
-            OR (created_at,id,source)<(%s::timestamptz,%s::uuid,%s::text))
-          ORDER BY created_at DESC,id DESC,source DESC LIMIT %s""",
-        (actor.owner_id, actor.project_id, actor.owner_id, actor.project_id, anchor[0], *anchor, limit + 1),
+          FROM page JOIN panestria.goal g ON page.source='GOAL' AND g.id=page.id
+          WHERE g.owner_id=%s AND g.project_id=%s
+        ) SELECT * FROM entries ORDER BY created_at DESC,id DESC,source DESC""",
+        (*(*scope, anchor[0], *anchor, limit + 1) * 2, limit + 1, *scope, *scope),
     ).fetchall()
     entries = tuple(
         ActivityEntry(
