@@ -59,6 +59,34 @@ Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
 disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
 signing, provenance and `setup`/`service` commands are later plan items (4.4, 3.2, 3.4).
 
+## Find a problem: `panestria doctor`
+
+`panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
+changes and downloads nothing. The only program that it runs is `docker`, with two commands that only read.
+
+```bash
+panestria doctor
+panestria doctor --json
+```
+
+Each check has one line: `OK`, `PROBLEM`, or `OPTIONAL` for what only Builds need. After a problem comes one sentence that
+says what to do. The exit code is 0 if Ask can run, and 1 if not. The output never contains a password, a token or the
+address of the database, so you can show it to others. It does contain the names of folders, and so your user name.
+
+| Check | What it means |
+|---|---|
+| `system`, `user`, `python` | Linux on x86-64, a normal user, Python 3.12 or newer |
+| `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
+| `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them |
+| `processor`, `memory`, `disk`, `power` | The same rules by which Ask starts: 4 processor threads, 4.5 GiB of memory available, 2 GiB of disk space, not on battery |
+| `images` | The pinned images for the model, the workers and the database are here |
+| `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |
+| `files` | Only you can use the settings, the token and the stored address, and they belong together |
+| `database` | It answers, has the tables of this version and knows the owner of the installation |
+| `port` | It is free, or this user's own Panestria answers there |
+| `dashboard` | The package contains it |
+| `claude` | Claude Code has the version that Builds need. It is not started |
+
 ## Trial record
 
 Fourteen-day trial records date/candidate/task kind/verified result/human acceptance/corrections/approval burden/resources/egress/refusals/incidents. Scope is explicit; no unapproved employer/private data. Candidate-changing fixes revalidate tests and extend/restart relevant observation. Owner accepts/rejects exact candidate/evidence; separate record authorizes SOTA implementation. Maintain accepted MVP and rollback while deciding advanced work.
