@@ -39,6 +39,7 @@ This is decided when a sandbox is made, not in the middle of a command. If a ste
 | The connection ends in the middle of a piece of output | `attachment_failed` |
 | The connection ends between two pieces, and the worker goes on | The worker may have closed its output, so the runner keeps asking Docker until it has ended or has to stop |
 | Docker writes something that is not the worker's output | `attachment_failed`, and the text is not kept |
+| The worker has to stop, but still writes | Its output is read until it has stopped and thrown away, as with the program. Docker cannot stop a worker while nobody takes its output |
 | Docker does not answer | Each step has a time limit, as with the program |
 | Cancelled, or out of time, before the worker has started | The runner does not wait for the start; the worker is stopped if it started after all |
 
