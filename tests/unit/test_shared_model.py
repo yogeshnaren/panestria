@@ -526,7 +526,7 @@ def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monk
                             time.sleep(0.05)
                             upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
                             reply = b""
-                            with contextlib.suppress(ConnectionResetError):  # After the reply: nobody has read ``more``.
+                            with contextlib.suppress(ConnectionResetError):  # At the end: nobody read ``more``.
                                 while part := client.recv(65536):
                                     reply += part
                             assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(b"{}")
