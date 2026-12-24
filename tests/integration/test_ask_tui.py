@@ -56,7 +56,9 @@ def terminal_server(configured, tmp_path, record_property):  # noqa: F811
         calls=0,
         requests=[],
         text="SYNTHETIC TUI ANSWER",
+        holds_first_reply=False,
     )
+    asked: list[bool] = []
 
     @server_app.middleware("http")
     async def slow_status(request, call_next):
@@ -70,7 +72,12 @@ def terminal_server(configured, tmp_path, record_property):  # noqa: F811
                 yield b"true}"
 
             return StreamingResponse(drip(), media_type="application/json")
-        return await call_next(request)
+        reply = await call_next(request)
+        if request.url.path == "/v1/ask":
+            asked.append(True)
+            while state.holds_first_reply and len(asked) == 1:
+                await asyncio.sleep(0.02)
+        return reply
 
     async def model(request):
         if request.url.path == "/api/tags":
@@ -117,6 +124,7 @@ def terminal_server(configured, tmp_path, record_property):  # noqa: F811
             token=token,
         )
     finally:
+        state.holds_first_reply = False
         server.should_exit = True
         thread.join(timeout=8)
         listener.close()
@@ -198,9 +206,11 @@ def test_actual_terminal_question_answer_resize_quit_and_terminal_restoration(te
         ).fetchall() == [("COMPLETED",)]
 
 
-def test_actual_terminal_cancellation_is_canonical_and_reuse_is_explicit(terminal_server):
+@pytest.mark.parametrize("then", ["ask again", "quit"])
+def test_actual_terminal_cancellation_is_canonical_and_reuse_is_explicit(terminal_server, then):
     f = terminal_server
     f.state.delay = True
+    f.state.holds_first_reply = True  # The server confirms the cancellation on another connection.
     with terminal(f.config) as t:
         t.until(b"CONNECTED")
         os.write(t.master, b"nPUBLIC delayed question\r")
@@ -212,10 +222,12 @@ def test_actual_terminal_cancellation_is_canonical_and_reuse_is_explicit(termina
                 "SELECT state FROM panestria.ask_request WHERE project_id=%s", (f.settings.project_id,)
             ).fetchall() == [("CANCELLED",)]
         f.state.delay = False
-        os.write(t.master, b"nPUBLIC fresh question\r")
-        t.until(b"COMPLETED")
+        if then == "ask again":
+            os.write(t.master, b"nPUBLIC fresh question\r")
+            t.until(b"COMPLETED")
         os.write(t.master, b"q")
-    assert f.state.calls == 2
+    f.state.holds_first_reply = False
+    assert f.state.calls == (2 if then == "ask again" else 1)
 
 
 def test_actual_terminal_authentication_loss_clears_view(terminal_server):

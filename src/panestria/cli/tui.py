@@ -194,7 +194,7 @@ class AskTerminal:
         v = self.view
         if v.activity_active:
             return
-        if not v.connected or "ask" in self.busy or not v.question.strip():
+        if not v.connected or self.may_still_run() or not v.question.strip():
             v.notice = "Connect first; enter a question; allow only one submission at a time."
             return
         if v.request_id and v.state not in {"COMPLETED", "CANCELLED", "FAILED", "UNAVAILABLE"}:
@@ -561,7 +561,7 @@ class AskTerminal:
                     else:
                         return
                 elif key in {curses.KEY_F2, "n"}:
-                    if "ask" not in self.busy:
+                    if not self.may_still_run():
                         v.question, v.editing = "", True
                         leaving = False
                 elif key in {curses.KEY_F5, "r"}:
