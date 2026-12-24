@@ -19,6 +19,7 @@ from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
+from panestria.sandbox.compiled import LIBRARY, compiled_library
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -430,6 +431,9 @@ class DockerSandbox:
         ]
         for mount in self.mounts:
             args.extend(["--mount", f"type=bind,src={mount.source.resolve()},dst={mount.destination},readonly"])
+        library = compiled_library(profile.image)
+        if library is not None:
+            args.extend(["--mount", f"type=bind,src={library},dst={LIBRARY},readonly"])
         if profile.stdin_mode == "native-frame-v1":
             args.extend(["--interactive", "--attach", "stdin", "--attach", "stdout", "--attach", "stderr"])
         args.extend([profile.image, "-I", "/runtime/panestria-no-network.py", *argv])
@@ -453,7 +457,7 @@ class DockerSandbox:
             observed = self.reconcile_launch(launch)
             raise SandboxLaunchUncertain(launch, observed) from None
         try:
-            self._validate_effective(effective, image_id, workspace, profile, str(identity))
+            self._validate_effective(effective, image_id, workspace, profile, str(identity), library)
             if self._before_start is not None:
                 try:
                     self._before_start()
@@ -582,12 +586,19 @@ class DockerSandbox:
         return state
 
     def _validate_effective(
-        self, actual: dict[str, Any], image_id: str, workspace: Path, profile: SandboxProfile, attempt_id: str
+        self,
+        actual: dict[str, Any],
+        image_id: str,
+        workspace: Path,
+        profile: SandboxProfile,
+        attempt_id: str,
+        library: Path | None = None,
     ) -> None:
         host, config = actual["HostConfig"], actual["Config"]
         expected_mounts = {
             ("/workspace", str(workspace), not profile.workspace_readonly),
             *((mount.destination, str(mount.source.resolve()), False) for mount in self.mounts),
+            *([(LIBRARY, str(library), False)] if library is not None else []),
         }
         observed_mounts = {
             (entry["Destination"], entry["Source"], entry["RW"])

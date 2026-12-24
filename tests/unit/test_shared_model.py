@@ -322,7 +322,8 @@ def test_e7_a_program_never_takes_a_broken_reply_for_an_answer(directory, reply)
 def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monkeypatch):
     """Without this, the next request would find the model busy until the first word of the lost answer."""
     connect = runtime_bridge.http.client.HTTPConnection
-    body = json.dumps({"model": MODEL, "prompt": "x"}).encode()
+    options = {"num_thread": runtime_bridge._THREADS}
+    body = json.dumps({"model": MODEL, "prompt": "x", "options": options}).encode()
     head = b"POST /api/generate HTTP/1.1\r\nHost: model\r\nContent-Length: %d\r\n\r\n" % len(body)
     path = str(directory / "bridge.sock")
     with socket.create_server(("127.0.0.1", 0)) as model, runtime_bridge.Server(path, runtime_bridge.Handler) as server:

@@ -13,6 +13,7 @@ from test_ask_kernel import initialize
 from test_local_provider import request, transport, valid_frames
 
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime
 from panestria.resources.admission import RuntimeGovernor, admit
@@ -28,7 +29,7 @@ def test_offline_dns_no_provider(record_property: pytest.RecordProperty) -> None
     # The actual OS denial is independently asserted by test_model_os_boundary.
     mocked, calls = transport(valid_frames(), pin="00" * 32)
     with pytest.raises(InferenceUnavailable, match="model_missing_or_digest_mismatch"):
-        LocalProvider(Path("/synthetic"), transport=mocked).generate(request())
+        LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request())
     assert len(calls) == 1 and calls[0].url.path == "/api/tags" and calls[0].url.host == "local-model"
 
 
@@ -39,7 +40,7 @@ def test_oom_disk_model_restart(
     record_property("gate_case_id", "AOS-018-TC02")
     record_property("source_clauses", "AOS-018-F01,AOS-018-F03")
     record_property("execution_mode", "LIVE")
-    provider = LocalProvider(offline_model.socket_path, gpu=True)
+    provider = LocalProvider(offline_model.socket_path, gpu=True, threads=offline_model.threads)
 
     async def kill_during_stream() -> None:
         seen_delta = False
@@ -106,7 +107,7 @@ def test_foreground_pressure_profile(
     record_property("source_clauses", "AOS-018-F02,AOS-018-AC02,AOS-018-AC03")
     record_property("execution_mode", "LIVE")
     initialize(r1_task, tmp_path)
-    provider = LocalProvider(offline_model.socket_path, gpu=True)
+    provider = LocalProvider(offline_model.socket_path, gpu=True, threads=offline_model.threads)
     provider.generate(request(prompt="Reply with exactly READY.", deadline_seconds=60.0))
     probe = HardwareProbe(ARCHIVE)
     before = probe.collect()

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -76,6 +77,13 @@ def test_dashboard_namespace_read_only_routes_and_envelope(r1_task, tmp_path):
             assert client.get("/").status_code == 200
             assert "default-src" in client.get("/").headers["content-security-policy"]
             assert client.get("/ui/mission.js").headers["cache-control"] == "no-store"
+            # The page names the content of its two files, and only under these addresses may a browser keep them.
+            files = re.findall(r'"(/ui/mission\.(?:js|css)\?v=[0-9a-f]{16})"', client.get("/").text)
+            assert len(files) == 2 and client.get("/").headers["cache-control"] == "no-store"
+            for path in files:
+                kept = client.get(path)
+                assert kept.headers["cache-control"] == "private, max-age=31536000, immutable"
+                assert kept.content == (ASSETS / path[4:].split("?")[0]).read_bytes()
             assert client.get("/v1/activity").status_code == 401
             bearer = {"Authorization": "Bearer " + token}
             origin = {"Origin": config.origin}
@@ -239,6 +247,17 @@ def test_actual_chromium_pair_reconnect_large_cursor_resync_and_revoke(r1_migrat
                 payload={},
             )
             EventReplay().retire_before(UnitOfWork(c), Actor(f["owner"], f["project"]), f["goal"], seq, 0)
+        advance()
+        wait("CHANGE")
+        with psycopg.connect(f["dsn"]) as c:
+            append_event(
+                UnitOfWork(c),
+                goal_id=f["goal"],
+                task_id=f["task"],
+                actor=f["owner"],
+                kind="mission.changed",
+                payload={},
+            )
         advance()
         wait("REVOKE")
         with psycopg.connect(f["dsn"]) as c:

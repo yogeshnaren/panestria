@@ -40,6 +40,9 @@ except (OSError,AttributeError):sys.exit(1)
 """
 
 
+OLLAMA_BINARY, OLLAMA_LIBRARIES = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+
+
 def threads_for(manifest: ModelManifest | None = None) -> int:
     """Threads for a model that is about to start: this machine's number, or the smaller one that ``manifest`` pins."""
     most = model_threads(os.cpu_count())
@@ -78,7 +81,7 @@ class ModelRuntime:
         *,
         gpu: bool = False,
         preserve_existing: bool = False,
-        threads: int = MIN_MODEL_THREADS,
+        threads: int,
     ) -> None:
         if type(threads) is not int or not MIN_MODEL_THREADS <= threads <= MAX_MODEL_THREADS:
             raise ValueError("invalid_model_threads")
@@ -185,7 +188,7 @@ class ModelRuntime:
         self.socket_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.socket_directory.stat().st_mode & 0o077 or self.socket_path.exists():
             raise InferenceUnavailable("model_socket_directory_not_private_or_busy")
-        binary, libraries = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+        binary, libraries = OLLAMA_BINARY, OLLAMA_LIBRARIES
         if not binary.is_file() or not libraries.is_dir():
             raise InferenceUnavailable("ollama_installation_missing")
         mounts = {

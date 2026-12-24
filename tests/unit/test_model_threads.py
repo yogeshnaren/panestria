@@ -2,22 +2,27 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
+from uuid import uuid4
 
 import httpx2 as httpx
 import pytest
 from pydantic import ValidationError
 
 from model_manifest_support import model_manifest
-from panestria.contracts.inference import InferenceUnavailable
+from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest, model_threads
+from panestria.execution import local_plan, research_synthesis
 from panestria.inference import runtime, runtime_bridge
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
-from panestria.resources.admission import admit
+from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
+from panestria.resources.admission import Admission, admit
 from panestria.resources.hardware import read_host_capacity
+from panestria.resources.primary import PrimaryLease
 
 
 @pytest.mark.parametrize(
@@ -28,11 +33,8 @@ def test_e2_up_to_six_threads_and_at_most_half_of_the_cores(cores, threads):
     host = read_host_capacity().model_copy(
         update={"logical_cores": cores, "ram_available_gib": 16.0, "disk_free_gib": 16.0, "on_ac_power": True}
     )
-    decision = admit(host, gpu=False)
-    if cores is None or cores < 4:
-        assert decision.decision == "UNAVAILABLE"
-    else:
-        assert (decision.decision, decision.cpu_limit) == ("PERMIT", threads)
+    enough = cores is not None and cores >= 4
+    assert admit(host, gpu=False).decision == ("PERMIT" if enough else "UNAVAILABLE")
 
 
 def test_e2_a_record_names_the_real_threads_and_older_records_stay_the_same():
@@ -95,8 +97,190 @@ def test_e2_the_bridge_refuses_a_request_with_another_number(tmp_path, monkeypat
             for threads in (2, 3, 5, 6, 24, "4"):
                 body = {"model": MODEL, "prompt": "x", "options": {"num_thread": threads}}
                 assert client.post("/api/generate", json=body).status_code == 400
+            for body in ({"prompt": "x"}, {"prompt": "x", "options": {}}, {"messages": []}):  # Ollama would choose.
+                path = "/api/chat" if "messages" in body else "/api/generate"
+                assert client.post(path, json={"model": MODEL, **body}).status_code == 400
+            for twice in (
+                '"options":{"num_thread":24},"options":{"num_thread":4}',
+                '"options":{"num_thread":24,"num_thread":4}',
+                '"options":{"num_thread":4,"Num_Thread":24}',
+                '"options":{"num_thread":4},"prompt":"y"',
+            ):
+                text = f'{{"model":"{MODEL}","prompt":"x",{twice}}}'
+                assert client.post("/api/generate", content=text).status_code == 400
             assert forwarded == []
             with pytest.raises(httpx.HTTPError):
                 client.post("/api/generate", json={"model": MODEL, "prompt": "x", "options": {"num_thread": 4}})
         server.shutdown()
     assert forwarded == [4]
+
+
+def test_e2_the_bridge_takes_the_number_that_it_was_started_with(monkeypatch):
+    def not_here(*_: object, **__: object) -> None:
+        raise OSError
+
+    monkeypatch.setattr(runtime_bridge, "_THREADS", 2)
+    monkeypatch.setattr(runtime_bridge.sys, "argv", ["bridge.py", "5"])
+    monkeypatch.setattr(runtime_bridge.subprocess, "Popen", not_here)
+    with pytest.raises(OSError):
+        runtime_bridge.main()
+    assert runtime_bridge._THREADS == 5
+
+
+def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "panestria.inference.manifest.describe_cpu_model", lambda _, threads: model_manifest().with_threads(threads)
+    )
+    model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
+    model.id, model.effective = "synthetic", {"synthetic": True}
+    assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
+
+
+def test_e2_a_request_names_the_number_of_the_running_model():
+    sent = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": MODEL, "digest": MODEL_DIGEST}]})
+        sent.append(json.loads(request.content)["options"]["num_thread"])
+        return httpx.Response(503)
+
+    provider = LocalProvider(Path("/synthetic"), threads=5, transport=httpx.MockTransport(answer))
+    with pytest.raises(InferenceUnavailable, match="model_request_rejected"):
+        provider.generate(inference_request())
+    assert sent == [5]
+
+
+def inference_request(**change):
+    owner, project, request = (str(uuid4()) for _ in range(3))
+    return InferenceRequest(
+        owner_id=owner,
+        project_id=project,
+        request_id=request,
+        trace_id=uuid4().hex,
+        model_ref=MODEL,
+        prompt="Synthetic",
+        label="PUBLIC",
+        **change,
+    )
+
+
+class Docker:
+    """Stands for Docker. It reports the container that it was asked to make, but may change a part of it."""
+
+    def __init__(self, model: ModelRuntime, change: dict[str, object]) -> None:
+        self.model, self.change, self.started = model, change, False
+
+    def __call__(self, args: list[str], **_: object) -> str:
+        if args[0] == "create":
+            self.create(args)
+        elif args[0] == "inspect":
+            return json.dumps([self.container])
+        elif args[0] == "start":
+            self.started = True
+            self.model.socket_path.touch()
+        return "" if args[0] == "ps" else "synthetic"
+
+    def create(self, args: list[str]) -> None:
+        pairs = list(zip(args, args[1:], strict=False))
+        options = dict(pairs)
+        self.cpus, self.command = options["--cpus"], args[args.index(runtime.IMAGE) + 1 :]
+        mounts = [value.split(",") for name, value in pairs if name == "--mount"]
+        self.container = {
+            "Id": "synthetic",
+            "Mounts": [
+                {"Type": "bind", "Source": source[4:], "Destination": target[4:], "RW": not readonly}
+                for _, source, target, *readonly in mounts
+            ],
+            "HostConfig": {
+                **{"NetworkMode": "none", "ReadonlyRootfs": True, "Privileged": False, "PidsLimit": 128},
+                **{"PortBindings": {}, "CapAdd": None, "CapDrop": ["ALL"]},
+                **{"Memory": int(options["--memory"]), "MemorySwap": int(options["--memory-swap"])},
+                "SecurityOpt": ["no-new-privileges=true"],
+                "NanoCpus": self.change.get("NanoCpus", int(self.cpus) * 1_000_000_000),
+            },
+            "Config": {
+                "User": options["--user"],
+                "Labels": {"panestria.runtime": self.model.identity},
+                "Cmd": self.change.get("Cmd", self.command),
+            },
+        }
+
+
+@pytest.fixture
+def startable(tmp_path, monkeypatch):
+    """A model folder and an installation that pass the checks before the container is made."""
+    models = tmp_path / "models"
+    pinned = models / "manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct"
+    pinned.parent.mkdir(parents=True)
+    empty = {"digest": "sha256:" + hashlib.sha256(b"").hexdigest(), "size": 0}
+    pinned.write_text(json.dumps({"config": empty, "layers": []}))
+    (models / "blobs").mkdir()
+    (models / "blobs" / empty["digest"].replace(":", "-")).touch()
+    (tmp_path / "ollama").touch()
+    monkeypatch.setattr(runtime, "MODEL_DIGEST", hashlib.sha256(pinned.read_bytes()).hexdigest())
+    monkeypatch.setattr(runtime, "OLLAMA_BINARY", tmp_path / "ollama")
+    monkeypatch.setattr(runtime, "OLLAMA_LIBRARIES", tmp_path)
+    model = ModelRuntime(models, tmp_path / "socket", threads=5)
+    model.primary = PrimaryLease(tmp_path / "primary")
+    return model
+
+
+@pytest.mark.requires_nonroot
+@pytest.mark.parametrize(
+    "change", [{}, {"NanoCpus": 6_000_000_000}, {"NanoCpus": 0}, {"Cmd": ["-I", "/runtime/bridge.py", "6"]}]
+)
+def test_e2_the_container_gets_the_number_and_the_start_checks_it(startable, monkeypatch, change):
+    docker = Docker(startable, change)
+    monkeypatch.setattr(startable, "_docker", docker)
+    if change:
+        with pytest.raises(InferenceUnavailable, match="model_profile_not_enforced"):
+            startable.start()
+    else:
+        startable.start()
+    assert (docker.cpus, docker.command, docker.started) == ("5", ["-I", "/runtime/bridge.py", "5"], not change)
+
+
+@pytest.mark.parametrize("pinned,expected", [(None, 6), (3, 3)])
+@pytest.mark.parametrize("module", [local_plan, research_synthesis])
+def test_e2_planning_and_research_use_the_pinned_number(tmp_path, monkeypatch, module, pinned, expected):
+    manifest = None if pinned is None else model_manifest().with_threads(pinned).for_json_output()
+    used = []
+
+    class Model:
+        socket_path = Path("/synthetic")
+
+        def __init__(self, *_: object, threads: int, **__: object) -> None:
+            used.append(threads)
+
+        def start(self) -> None:
+            pass
+
+        def stop(self) -> None:
+            pass
+
+        def describe_manifest(self, *, json_output: bool) -> ModelManifest | None:
+            assert json_output
+            return manifest
+
+    class Provider(LocalProvider):
+        def __init__(self, socket_path: Path, *, threads: int, **options: object) -> None:
+            super().__init__(socket_path, threads=threads, **options)  # Binding refuses a manifest with another number.
+            used.append(threads)
+
+        def generate(self, _request: InferenceRequest) -> None:
+            pass
+
+    monkeypatch.setattr(runtime.os, "cpu_count", lambda: 24)
+    monkeypatch.setattr(module, "ModelRuntime", Model)
+    monkeypatch.setattr(module, "LocalProvider", Provider)
+    monkeypatch.setattr(module, "admit", lambda *_, **__: Admission("PERMIT", ()))
+    settings = SimpleNamespace(model_cache=tmp_path, runtime_directory=tmp_path / "run", model_manifest_file=None)
+    request = inference_request(model_manifest_sha256=manifest and manifest.sha256())
+    if module is local_plan:
+        (tmp_path / "run").mkdir(mode=0o700)
+        monkeypatch.setattr(local_plan, "expected_plan_manifest", lambda _settings: None)
+        local_plan.LocalPlanModel(settings, manifest=manifest).generate(request)
+    else:
+        research_synthesis.LocalDraftModel(settings, lambda: None, manifest=manifest).generate(request)
+    assert used == [expected, expected]

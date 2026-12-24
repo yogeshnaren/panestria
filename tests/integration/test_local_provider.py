@@ -11,6 +11,7 @@ import httpx2 as httpx
 import pytest
 
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import InferenceDelta, LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
 
@@ -57,7 +58,7 @@ def test_local_only_stream_and_usage(record_property: pytest.RecordProperty) -> 
     record_property("gate_case_id", "AOS-016-TC01")
     record_property("source_clauses", "AOS-016-F01,AOS-016-F04")
     mocked, calls = transport(valid_frames())
-    provider = LocalProvider(Path("/synthetic/model.sock"), transport=mocked)
+    provider = LocalProvider(Path("/synthetic/model.sock"), transport=mocked, threads=MIN_MODEL_THREADS)
 
     async def collect() -> list[InferenceDelta | InferenceResult]:
         return [e async for e in provider.stream(request())]
@@ -84,7 +85,7 @@ def test_local_only_stream_and_usage(record_property: pytest.RecordProperty) -> 
 def test_local_rejects_before_http(change: dict[str, object], code: str) -> None:
     mocked, calls = transport(valid_frames())
     with pytest.raises(InferenceUnavailable, match=code):
-        LocalProvider(Path("/synthetic"), transport=mocked).generate(request(**change))
+        LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request(**change))
     assert calls == []
 
 
@@ -93,7 +94,7 @@ def test_local_no_missing_model_fallback(record_property: pytest.RecordProperty)
     record_property("source_clauses", "AOS-016-F03,AOS-016-AC03")
     mocked, calls = transport(valid_frames(), pin="00" * 32)
     with pytest.raises(InferenceUnavailable, match="model_missing_or_digest_mismatch"):
-        LocalProvider(Path("/synthetic"), transport=mocked).generate(request())
+        LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request())
     assert len(calls) == 1 and calls[0].url.path == "/api/tags"
 
 
@@ -109,7 +110,7 @@ def test_local_no_missing_model_fallback(record_property: pytest.RecordProperty)
 )
 def test_local_incomplete_never_success(frames: list[dict[str, object]], code: str) -> None:
     mocked, _ = transport(frames)
-    provider = LocalProvider(Path("/synthetic"), transport=mocked)
+    provider = LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS)
     with pytest.raises(InferenceUnavailable, match=code):
         provider.generate(request())
     assert provider.capacity.acquire(blocking=False)
@@ -121,7 +122,7 @@ def test_absolute_timeout_and_cancel_release() -> None:
         await asyncio.sleep(1)
         return httpx.Response(200)
 
-    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(slow))
+    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(slow), threads=MIN_MODEL_THREADS)
     with pytest.raises(InferenceUnavailable, match="model_timeout_or_response_unknown"):
         provider.generate(request(deadline_seconds=0.1))
 
@@ -139,10 +140,10 @@ def test_absolute_timeout_and_cancel_release() -> None:
 
 def test_structured_output_is_explicit_local_json_only() -> None:
     mocked, calls = transport(valid_frames())
-    LocalProvider(Path("/synthetic"), transport=mocked, json_output=True).generate(request())
+    LocalProvider(Path("/synthetic"), transport=mocked, json_output=True, threads=MIN_MODEL_THREADS).generate(request())
     assert json.loads(calls[-1].content)["format"] == "json"
     mocked, calls = transport(valid_frames())
-    LocalProvider(Path("/synthetic"), transport=mocked).generate(request())
+    LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request())
     assert "format" not in json.loads(calls[-1].content)
     with pytest.raises(ValueError, match="invalid_local_output_format"):
-        LocalProvider(Path("/synthetic"), json_output="json")  # type: ignore[arg-type]
+        LocalProvider(Path("/synthetic"), json_output="json", threads=MIN_MODEL_THREADS)  # type: ignore[arg-type]

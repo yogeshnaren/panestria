@@ -23,6 +23,7 @@ from test_local_server import ARCHIVE
 from test_owner_sessions import Owner, _app, _session
 
 from migration_harness import MigrationDatabase, migrated_copy
+from panestria.api.db import open_database, reuse_connections
 from panestria.api.health import default_readiness_probe
 from panestria.api.routes import activity
 from panestria.contracts.memory import MemorySubmission
@@ -108,8 +109,9 @@ def server(database: MigrationDatabase, tmp_path: Path, monkeypatch: pytest.Monk
             MemoryService().add(
                 UnitOfWork(c), actor, MemorySubmission(body=f"Synthetic fact {goal}", label="PUBLIC", pinned=True)
             )
-    # No lifespan: no model starts and nothing runs between requests.
-    yield served
+    # No lifespan, so no model starts and nothing runs between requests. It would also reuse connections.
+    with reuse_connections(database.dsn):
+        yield served
     owner.app.state.health.shutdown()
 
 
@@ -148,14 +150,26 @@ REQUESTS: dict[str, Callable[[Served], Send]] = {
 def measure(served: Served, name: str, send: Send) -> dict[str, int]:
     with database_work(served.database.dsn) as work:
         send()
-    return {f"{name}: connections": work.connections, f"{name}: queries": work.queries}
+    return {
+        f"{name}: new connections": work.connections,
+        f"{name}: connections used": work.uses,
+        f"{name}: queries": work.queries,
+    }
 
 
 def test_an_ordinary_and_a_server_side_cursor_both_count(database: MigrationDatabase) -> None:
     with database_work(database.dsn) as work, database.connect() as c, c.cursor("server_side") as cursor:
         c.execute("SELECT 1")
         cursor.execute("SELECT 1")
-    assert (work.connections, work.queries) == (1, 2)
+    assert (work.connections, work.uses, work.queries) == (1, 1, 2)
+
+
+def test_a_reused_connection_counts_as_used_but_not_as_new(database: MigrationDatabase) -> None:
+    with reuse_connections(database.dsn), database_work(database.dsn) as work:
+        for _ in range(3):
+            with open_database(database.dsn) as c:
+                c.execute("SELECT 1")
+    assert (work.connections, work.uses, work.queries) == (1, 3, 3)
 
 
 @pytest.mark.parametrize("name", REQUESTS)
@@ -169,7 +183,7 @@ def test_one_extra_connection_or_query_fails_the_check(server: Served, monkeypat
     name = "GET /v1/activity with a browser session"
     send, shipped = REQUESTS[name](server), activity.project_activity
     send()
-    connections, queries = measure(server, name, send).values()
+    connections, _, queries = measure(server, name, send).values()
 
     def with_extra_connection(*args: Any, **kwargs: Any) -> Any:
         psycopg.connect(server.database.dsn).close()
@@ -179,14 +193,18 @@ def test_one_extra_connection_or_query_fails_the_check(server: Served, monkeypat
         uow.execute("SELECT 1")
         return shipped(uow, *args, **kwargs)
 
-    for changed, message in (
-        (with_extra_connection, f"'{name}: connections' is {connections + 1}, above its limit of {connections}."),
-        (with_extra_query, f"'{name}: queries' is {queries + 1}, above its limit of {queries}."),
+    for changed, message, above in (  # A new connection is also one more that is used.
+        (
+            with_extra_connection,
+            f"'{name}: new connections' is {connections + 1}, above its limit of {connections}.",
+            2,
+        ),
+        (with_extra_query, f"'{name}: queries' is {queries + 1}, above its limit of {queries}.", 1),
     ):
         monkeypatch.setattr(activity, "project_activity", changed)
         with pytest.raises(AssertionError) as failure:
             check(measure(server, name, send))
-        assert message in str(failure.value) and str(failure.value).count("above its limit") == 1
+        assert message in str(failure.value) and str(failure.value).count("above its limit") == above
     monkeypatch.setattr(activity, "project_activity", shipped)
     check(measure(server, name, send))
 

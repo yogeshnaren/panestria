@@ -9,7 +9,15 @@ from uuid import uuid4
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
+from panestria.api.auth import (
+    GoalApi,
+    LoopbackDenied,
+    authorize,
+    authorized,
+    error_body,
+    read_capped_body,
+    reauthorize_mutation,
+)
 from panestria.api.db import DatabaseUnavailable, open_database, run_database
 from panestria.api.views import CancelResult, GoalStatus, GoalSubmission
 from panestria.kernel.cancellation import CancellationService
@@ -39,7 +47,7 @@ def _denied(exc: KernelDenied) -> JSONResponse:
 async def submit_goal(request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     raw = await read_capped_body(request)
@@ -121,7 +129,7 @@ def read_goal(goal_id: str, request: Request) -> JSONResponse:
 async def cancel_goal(goal_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
-        actor = authorize(request, api)
+        actor = await authorized(request, api)
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     raw = await read_capped_body(request)

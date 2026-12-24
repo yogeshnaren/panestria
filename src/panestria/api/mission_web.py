@@ -8,19 +8,22 @@ the one-mode rule.
 """
 
 import asyncio
+import gzip
 import hashlib
 import hmac
 import os
+import re
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import Response
 
 from panestria.api.app import Browser, scope_dependencies
+from panestria.api.security import KEEP_FILE
 from panestria.api.sessions import BrowserAccess, BrowserNamespace, SessionScope
 from panestria.config_activity import ActivitySettings
 from panestria.config_local import LocalApplicationRejected
@@ -69,27 +72,62 @@ def load_mission_assets(
     return assets
 
 
+class _KeptFile:
+    def __init__(self, path: str, content: bytes, media_type: str) -> None:
+        self.path, self.content, self.media_type = path, content, media_type
+        self.version = hashlib.sha256(content).hexdigest()[:16]
+        self.compressed = gzip.compress(content, mtime=0)
+
+    def named_in(self, page: bytes) -> bytes:
+        """The page with this file's address naming its content."""
+        return page.replace(f'"{self.path}"'.encode(), f'"{self.path}?v={self.version}"'.encode())
+
+    def response(self, request: Request) -> Response:
+        headers = {"vary": "accept-encoding"}
+        if request.url.query == f"v={self.version}":  # Otherwise a browser would keep it under a wrong name.
+            headers["cache-control"] = KEEP_FILE
+        if accepts_gzip(",".join(request.headers.getlist("accept-encoding"))):
+            headers["content-encoding"] = "gzip"
+        body = self.compressed if "content-encoding" in headers else self.content
+        return Response(body, media_type=self.media_type, headers=headers)
+
+
+def accepts_gzip(header: str) -> bool:
+    """Whether an Accept-Encoding header names gzip and does not refuse it. If in doubt, the answer is no."""
+    named = [part for part in re.sub(r"[ \t]", "", header.lower()).split(",") if part.partition(";")[0] == "gzip"]
+    return bool(named) and all(re.fullmatch(r"gzip(;q=(1(\.0{0,3})?|0\.(?!0+$)\d{1,3}))?", part) for part in named)
+
+
 @dataclass(frozen=True)
 class MissionAssets:
-    """The dashboard page, script and stylesheet, served from memory."""
+    """The dashboard page, script and stylesheet, served from memory.
+
+    The page asks for the other two under an address that names their content, such as ``/ui/mission.js?v=1a2b...``.
+    A browser keeps what it gets there, and a new version of Panestria has a new address.
+    """
 
     assets: Mapping[str, bytes]
 
     def mount(self, app: FastAPI) -> None:
         assets = self.assets
         app.state.mission_build_sha256 = hashlib.sha256(b"".join(assets.values())).hexdigest()
+        script_file, style_file = (
+            _KeptFile(f"/ui/{name}", assets[name], media)
+            for name, media in (("mission.js", "text/javascript"), ("mission.css", "text/css"))
+        )
+        page = script_file.named_in(style_file.named_in(assets["index.html"]))
 
         @app.get("/", include_in_schema=False)
         def index() -> Response:
-            return Response(assets["index.html"], media_type="text/html")
+            return Response(page, media_type="text/html")
 
         @app.get("/ui/mission.js", include_in_schema=False)
-        def script() -> Response:
-            return Response(assets["mission.js"], media_type="text/javascript")
+        def script(request: Request) -> Response:
+            return script_file.response(request)
 
         @app.get("/ui/mission.css", include_in_schema=False)
-        def style() -> Response:
-            return Response(assets["mission.css"], media_type="text/css")
+        def style(request: Request) -> Response:
+            return style_file.response(request)
 
 
 @dataclass(frozen=True)

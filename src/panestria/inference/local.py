@@ -15,7 +15,7 @@ from typing import Any
 import httpx2 as httpx
 
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable, Usage
-from panestria.contracts.model_manifest import MIN_MODEL_THREADS, ModelManifest
+from panestria.contracts.model_manifest import ModelManifest
 from panestria.inference.runtime import MODEL, MODEL_CONTEXT_TOKENS, MODEL_DIGEST
 from panestria.telemetry.tracing import metadata_span
 
@@ -35,7 +35,7 @@ class LocalProvider:
         gpu: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         json_output: bool = False,
-        threads: int = MIN_MODEL_THREADS,
+        threads: int,
     ) -> None:
         # ``threads`` belongs to the running model. Its bridge refuses any other number.
         self.socket_path, self.gpu, self.transport, self.threads = socket_path, gpu, transport, threads

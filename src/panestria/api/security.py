@@ -24,6 +24,11 @@ _SECURITY_HEADERS = {
     "base-uri 'none'; object-src 'none'; form-action 'self'",
 }
 
+# The dashboard's script and stylesheet hold no data of the owner. A browser may keep one of them, but only under an
+# address that names its content (api/mission_web.py). Everything else, and these files under another address, stays
+# "no-store".
+KEPT_FILES = frozenset({"/ui/mission.js", "/ui/mission.css"})
+KEEP_FILE = "private, max-age=31536000, immutable"
 
 _PAIRING_PATHS = frozenset({"/v1/session/pair", *(f"/v1/session/{scope}/pair" for scope in SESSION_SCOPES)})
 
@@ -61,8 +66,15 @@ class BrowserSecurity:
             if message["type"] == "http.response.start":
                 original = message.get("headers", [])
                 names = {key.encode() for key in _SECURITY_HEADERS}
+                ours = dict(_SECURITY_HEADERS)
+                if (
+                    scope.get("path") in KEPT_FILES
+                    and message["status"] == 200
+                    and [value for name, value in original if name.lower() == b"cache-control"] == [KEEP_FILE.encode()]
+                ):
+                    ours["cache-control"] = KEEP_FILE
                 message["headers"] = [(name, value) for name, value in original if name.lower() not in names]
-                message["headers"] += [(key.encode(), value.encode()) for key, value in _SECURITY_HEADERS.items()]
+                message["headers"] += [(key.encode(), value.encode()) for key, value in ours.items()]
             await send(message)
 
         async def deny(code: str, status: int) -> None:
