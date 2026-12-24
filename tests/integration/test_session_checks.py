@@ -137,9 +137,9 @@ def test_a_token_with_any_characters_is_only_a_wrong_one(server: Served, path: s
     """The server reads each byte of a header as one character. This one has as many as the token."""
     size = len(server.bearer["Authorization"].removeprefix("Bearer "))
     supplied = odd + "x" * (size - len(odd.encode()))
-    url, headers = path.format(goal=server.goal), {"Authorization": f"Bearer {supplied}"}
+    url, headers = path.format(goal=server.goal), {"Authorization": f"Bearer {supplied}".encode()}
     client = server.owner.client()
-    reply = client.post(url, headers=headers) if path.endswith("/code") else client.get(url, headers=headers)
+    reply = client.post(url, json={}, headers=headers) if path.endswith("/code") else client.get(url, headers=headers)
     assert (reply.status_code, reply.json()["code"]) == (401, "unauthorized")
 
 
