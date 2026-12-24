@@ -141,12 +141,19 @@ def test_e5_the_server_loads_at_its_start_and_stops_loading_at_its_end(configure
     ask = app.state.ask_api
     ask.provider.transport = httpx.MockTransport(model.handle)
     headers = {"Authorization": "Bearer " + token}
+    stop, cancelled_in_time = app.state.local_model.stop, []
+
+    def stop_model():
+        cancelled_in_time.append(model.cancelled)
+        stop()
+
+    app.state.local_model.stop = stop_model
     with TestClient(app, base_url=config.origin) as client:
         deadline = time.monotonic() + 5
         while not model.sent and time.monotonic() < deadline:
             time.sleep(0.01)
         assert client.get("/v1/local/status", headers=headers).json()["admission"]["active"]  # Already answers.
-    assert model.cancelled and [body["stream"] for body in model.sent] == [False]
+    assert cancelled_in_time == [True] and [body["stream"] for body in model.sent] == [False]
     assert not ask.governor.status()["active"] and app.state.local_failure is None
 
 

@@ -258,7 +258,7 @@ class LocalProvider:
         try:
             async with self._client(seconds) as client, asyncio.timeout(seconds):
                 await self._pinned(client)
-                body = {"model": MODEL, "prompt": prompt, "stream": False, "keep_alive": "5m"}
+                body = {"model": MODEL, "prompt": only_text(prompt), "stream": False, "keep_alive": "5m"}
                 result = await client.post("/api/generate", json={**body, "options": self._options(1)})
                 if result.status_code != 200:
                     raise InferenceUnavailable("model_request_rejected")

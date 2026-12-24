@@ -52,6 +52,7 @@ SUBJECTS: list[tuple[str, list[str]]] = [
     ),
 ]
 TOKENS = 60
+WRITING_SECONDS = 4
 
 
 def prepare(url: str, folder: Path) -> Actor:
@@ -122,9 +123,19 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
             answer(subjects[-1][0])  # Loads the model.
             warm = [answer(question) for _ in range(1 if quick else 2) for question, _ in subjects]
             add("answer", f"Answer of {TOKENS} tokens, new question with three memories", warm)
-            after_break = []
-            for question, _ in subjects:
+
+            def after_break(question: str, *, writes: bool) -> dict[str, float]:
+                """With ``writes``, the page has the model loaded while the owner writes the question."""
                 asyncio.run(LocalProvider(app.model_socket, threads=threads_for()).unload())
                 time.sleep(2)
-                after_break.append(answer(question))
-            add("answer_after_break", f"Answer of {TOKENS} tokens after a break (model unloaded)", after_break)
+                if writes:
+                    client.request("POST", "/v1/ask/load", {}, app.bearer)
+                    client.close()
+                    time.sleep(WRITING_SECONDS)
+                return answer(question)
+
+            unloaded = [after_break(question, writes=False) for question, _ in subjects]
+            add("answer_after_break", f"Answer of {TOKENS} tokens after a break (model unloaded)", unloaded)
+            loaded = [after_break(question, writes=True) for question, _ in subjects]
+            title = f"The same, if the owner wrote the question for {WRITING_SECONDS} s in the dashboard"
+            add("answer_after_writing", title, loaded)

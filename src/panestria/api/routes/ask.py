@@ -365,7 +365,7 @@ async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
 async def load_model(request: Request) -> JSONResponse:
     """The owner begins to write a question. Load the model now, so that the answer comes sooner."""
     try:
-        api, ask, _ = _configured(request)
+        api, ask, _ = await _configured(request)
         await asyncio.to_thread(_transaction, request, api, lambda _: None)  # The checks of a mutation.
         return JSONResponse(content={"state": "LOADING" if ask.load_early() else "IN_USE"})
     except LoopbackDenied as exc:
