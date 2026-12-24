@@ -182,7 +182,35 @@ def inventory_skill(archive: Path) -> tuple[SkillMember, ...]:
     return tuple(members)
 
 
+# What a file was when it was read, and its hash. Every change to a file sets its ctime, which no program can choose.
+_FileState = tuple[int, int, int, int, int]
+_digests: dict[_FileState, str] = {}
+# A second change within one tick of the clock can keep the ctime, so a file that has just changed is read each time.
+_SETTLED_SECONDS = 2.0
+
+
+def _state(fd: int) -> _FileState:
+    info = os.fstat(fd)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+
+
 def _digest(fd: int, deadline: float) -> str:
+    """The hash of an open file. This process reads the file again only if it has changed since."""
+    before, began = _state(fd), time.time()
+    known = _digests.get(before)
+    if known is not None:
+        if time.monotonic() >= deadline:
+            raise NativeProbeUnavailable("binary_size_or_deadline")
+        return known
+    digest = _read_digest(fd, deadline)
+    if _state(fd) == before and before[-1] / 1e9 + _SETTLED_SECONDS < began:
+        if len(_digests) >= 8:  # One program, and perhaps a few versions of it.
+            _digests.clear()
+        _digests[before] = digest
+    return digest
+
+
+def _read_digest(fd: int, deadline: float) -> str:
     os.lseek(fd, 0, os.SEEK_SET)
     digest = hashlib.sha256()
     total = 0
