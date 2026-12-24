@@ -93,7 +93,8 @@ class ModelShare:
             return self._plain
         if self._pinned is None:  # Reads the engine's files once, so only if a program pins them.
             pinned = LocalProvider(self.runtime.socket_path, json_output=True, threads=self.runtime.threads)
-            pinned.bind_manifest(await asyncio.to_thread(self.runtime.describe_manifest, json_output=True))
+            manifest = await asyncio.to_thread(self.runtime.describe_manifest, json_output=True)
+            pinned.bind_manifest(manifest, self.runtime.require_first_engine)
             self._pinned = pinned
         return self._pinned
 

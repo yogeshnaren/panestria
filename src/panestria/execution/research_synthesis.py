@@ -177,7 +177,7 @@ class LocalDraftModel:
             model.start()
             provider = LocalProvider(model.socket_path, json_output=True, threads=threads)
             if self.manifest is not None:
-                provider.bind_manifest(model.describe_manifest(json_output=True))
+                provider.bind_manifest(model.describe_manifest(json_output=True), model.require_first_engine)
             self.before_dispatch()
             return provider.generate(request)
         finally:
