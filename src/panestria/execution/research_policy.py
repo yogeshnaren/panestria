@@ -7,6 +7,7 @@ from uuid import UUID, uuid5
 import psycopg
 
 from panestria.config_research import ResearchSettings, validate_research_settings
+from panestria.connection_pool import Answering
 from panestria.contracts.goal import contract_sha256, load_contract
 from panestria.contracts.policy import AutonomyAxis, PolicyContext, PrivacyAxis, TrustAxis
 from panestria.execution.research_runtime import research_runtime_versions
@@ -32,7 +33,11 @@ class OwnerResearchPolicy:
         self.task_id = str(UUID(bytes=uuid5(UUID(self.goal_id), "policy-review").bytes, version=4))
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def _validate(self, trust: TrustAxis) -> None:
         validate_research_settings(self.settings)
