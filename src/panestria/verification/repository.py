@@ -20,7 +20,7 @@ MANY_OBJECTS = 500
 # One Build packs at most this much, so that it neither waits long nor fills the disk. Larger objects stay files of
 # their own: there are few of them, and packing them saves nothing.
 LARGEST_OBJECT = 256 * 1024
-AT_ONCE = 8 * 1024 * 1024
+AT_ONCE = 4 * 1024 * 1024
 FREE_DISK = 1024**3
 PAUSE_SECONDS = 24 * 60 * 60
 
@@ -42,14 +42,19 @@ def tidy(repository: Path) -> int:
     if (
         many < MANY_OBJECTS
         or shutil.disk_usage(repository).free < FREE_DISK
-        or (unfinished.exists() and time.time() - unfinished.stat().st_mtime < PAUSE_SECONDS)
+        # A time in the future comes from a wrong clock. It does not count.
+        or (unfinished.exists() and 0 <= time.time() - unfinished.stat().st_mtime < PAUSE_SECONDS)
     ):
         return 0
     # A foreground and a background Build can end at the same time. One of them is enough.
     with exclusive_lock(repository / "panestria-tidy.lock"):
         unfinished.touch()  # It stays after a failure, so that not every Build waits for the next one.
         # Fails if an object is missing. Then nothing is changed.
-        found = git(("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")).decode("ascii")
+        look = ("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")
+        try:
+            found = git(look).decode("ascii")
+        except SnapshotRejected:
+            found = git(look).decode("ascii")  # It can stumble over a candidate that another Build is just adding.
         # It says "dangling" in a repository without any branch.
         commits = re.findall(r"^(?:unreachable|dangling) commit ([0-9a-f]{40})$", found, re.MULTILINE)
         try:

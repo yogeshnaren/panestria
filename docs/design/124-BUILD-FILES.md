@@ -24,7 +24,7 @@ are files of their own. With 500 or more, it
 
 1. finds commits without a name and gives them one, for candidates from before this change,
 2. writes all names into one file,
-3. writes up to 8 MiB of the small objects into a pack, and removes the files of those that are in a pack. The next
+3. writes up to 4 MiB of the small objects into a pack, and removes the files of those that are in a pack. The next
    Build does the rest. Contents of more than 64 KiB are only compressed: to look for what they have in common can take
    Git minutes, even if they need little space.
 
