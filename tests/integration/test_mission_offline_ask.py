@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from test_local_server import ModelFixture, configuration
 
 from browser_support import browser_node
+from hardware_support import pretend_hardware
 from panestria.api import local_server
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.mission_web import mount_mission_control
@@ -48,7 +49,7 @@ def ask_application(r1_database, tmp_path, monkeypatch):
     monkeypatch.setattr(local_server, "ModelRuntime", ModelFixture)
     archive = ROOT / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
     manifest = HardwareProbe(archive).collect(preset="omen-8gb")
-    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: manifest)
+    pretend_hardware(monkeypatch, manifest)
     settings = Settings(database_url=r1_database).validate_profile()
     app = local_server.build_local_app(config, settings, token.get_secret_value(), mission_assets=ASSETS)
     calls = []

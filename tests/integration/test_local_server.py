@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from test_local_provider import transport, valid_frames
 from test_resource_admission import volumes_with_free_space
 
+from hardware_support import pretend_hardware
 from panestria.api import local_server
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.config import Settings
@@ -178,7 +179,7 @@ def configured(r1_database, tmp_path, monkeypatch):
     monkeypatch.setattr(local_server, "ModelRuntime", ModelFixture)
     archive = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
     manifest = HardwareProbe(archive).collect(preset="omen-8gb")
-    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: manifest)
+    pretend_hardware(monkeypatch, manifest)
     settings = Settings(database_url=r1_database).validate_profile()
     app = local_server.build_local_app(config, settings, token.get_secret_value())
     mocked, calls = transport(valid_frames())
@@ -244,10 +245,10 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
         config.runtime_directory.chmod(0o750)
     elif fault == "resources":
         manifest = app.state.ask_api.probe().model_copy(update={"ram_available_gib": None})
-        monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: manifest)
+        pretend_hardware(monkeypatch, manifest)
     elif fault == "battery":
         battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
-        monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: battery)
+        pretend_hardware(monkeypatch, battery)
     elif fault == "model_volume_full":
         # The probe's own number stays ample; only the model cache's filesystem is nearly full.
         volumes_with_free_space(monkeypatch, {config.model_cache: 1.0})
@@ -272,7 +273,7 @@ def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
     """A battery-less desktop or a VM shows no mains supply, so the probe reports unknown power."""
     config, token, settings, app, calls = configured
     desktop = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": None})
-    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: desktop)
+    pretend_hardware(monkeypatch, desktop)
     with TestClient(app, base_url=config.origin) as client:
         headers = {"Authorization": "Bearer " + token}
         assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "UNKNOWN_ALLOWED"
@@ -282,13 +283,41 @@ def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
     assert app.state.local_failure is None and sum(r.method == "POST" for r in calls) == 1
 
 
+def test_the_start_runs_the_pinned_probe_and_each_ask_reads_again(configured, monkeypatch):
+    config, token, _, app, calls = configured
+    machine = HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
+    looked = []
+    monkeypatch.setattr(
+        local_server.HardwareProbe, "collect_cpu", lambda self: (looked.append("pinned probe"), machine)[1]
+    )
+    monkeypatch.setattr(local_server, "read_host_capacity", lambda: (looked.append("direct"), machine)[1])
+
+    def ask(client):
+        # An Ask waits for resources until its deadline, and looks again every 0.2 seconds.
+        payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+        payload["deadline_seconds"] = 1
+        return client.post("/v1/ask", json=payload, headers={"Authorization": "Bearer " + token})
+
+    with TestClient(app, base_url=config.origin) as client:
+        assert looked == ["pinned probe"]
+        assert ask(client).status_code == 200
+        assert looked == ["pinned probe", "direct"]
+        # A disk that fills up while the server runs refuses the next Ask with no model call.
+        answered = len(calls)
+        for volume in (config.model_cache, config.runtime_directory):
+            with monkeypatch.context() as full:
+                volumes_with_free_space(full, {volume: 1.0})
+                refused = ask(client)
+            assert (refused.status_code, refused.json()["code"]) == (503, "disk_pressure")
+        assert looked.count("pinned probe") == 1 and len(calls) == answered
+
+
 def test_required_ac_power_refuses_unknown_power_before_and_during_service(configured, monkeypatch):
     config, token, settings, previous, _ = configured
     previous.state.health.shutdown()
     strict = config.model_copy(update={"require_ac_power": True})
     desktop = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": None})
-    observed = {"manifest": desktop}
-    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda self: observed["manifest"])
+    pretend_hardware(monkeypatch, desktop)
     app = local_server.build_local_app(strict, settings, token)
     with pytest.raises(InferenceUnavailable, match="^power_unknown_ac_required$"), TestClient(app):
         pass
@@ -296,14 +325,14 @@ def test_required_ac_power_refuses_unknown_power_before_and_during_service(confi
     assert not hasattr(app.state.local_model, "started_fixture") and app.state.local_model.stopped_fixture
     # Observed mains power starts it; power that becomes unknown refuses the next Ask with no model call.
     app.state.health.shutdown()
-    observed["manifest"] = desktop.model_copy(update={"on_ac_power": True})
+    pretend_hardware(monkeypatch, desktop.model_copy(update={"on_ac_power": True}))
     app = local_server.build_local_app(strict, settings, token)
     mocked, calls = transport(valid_frames())
     app.state.ask_api.provider.transport = mocked
     with TestClient(app, base_url=strict.origin) as client:
         headers = {"Authorization": "Bearer " + token}
         assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "AC_REQUIRED"
-        observed["manifest"] = desktop
+        pretend_hardware(monkeypatch, desktop)
         payload = {"request_id": str(uuid4()), "project_id": str(strict.project_id), "question": "Say READY"}
         response = client.post("/v1/ask", json=payload, headers=headers)
         assert response.status_code == 503 and response.json()["code"] == "power_unknown_ac_required"

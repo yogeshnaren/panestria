@@ -9,7 +9,7 @@ import json
 import os
 import resource
 import socket
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,7 +45,7 @@ from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import admit, on_volumes
-from panestria.resources.hardware import HardwareProbe, ProbeUnavailable
+from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
 SCHEMA_HEAD = "0043_side_table_event_seq"
 
@@ -70,6 +70,8 @@ class AskRuntime:
     model: ModelRuntime
     provider: LocalProvider
     ask: AskApi
+    # What the server's start is admitted on: the pinned probe, in a process of its own.
+    observe_start: Callable[[], HardwareManifest]
 
     @classmethod
     def create(cls, config: LocalApplicationSettings) -> AskRuntime:
@@ -78,19 +80,17 @@ class AskRuntime:
         probe = HardwareProbe(skills_archive())
         volumes = (config.runtime_directory, config.model_cache)
 
-        def observe() -> HardwareManifest:
-            # Admit disk on the volumes Ask uses, not on the probe's temporary home.
-            return on_volumes(probe.collect_cpu(), volumes)
-
+        # Disk is admitted on the volumes that Ask uses. Each Ask reads the current state directly.
         ask = AskApi(
             provider,
-            observe,
+            lambda: on_volumes(read_host_capacity(), volumes),
             include_charter=config.assistant_charter,
             lossless_presentation=config.lossless_presentation,
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
         )
-        return cls(Actor(str(config.owner_id), str(config.project_id)), model, provider, ask)
+        actor = Actor(str(config.owner_id), str(config.project_id))
+        return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
 
     def lifecycle(
         self,
@@ -110,6 +110,7 @@ class AskRuntime:
             self.model,
             self.provider,
             self.ask,
+            self.observe_start,
             profiles_enabled=profiles_enabled,
             scope=scope,
             accept_successor_policy=accept_successor_policy,
@@ -175,6 +176,7 @@ class LocalAskRuntime:
     model: ModelRuntime
     provider: LocalProvider
     ask: AskApi
+    observe_start: Callable[[], HardwareManifest]
     profiles_enabled: bool = False
     scope: tuple[SessionScope, ...] = ()
     # The owner app: Ask also runs under an owner-applied successor policy (``local_setup.ask_policy``).
@@ -198,9 +200,9 @@ class LocalAskRuntime:
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
-                # The same observation every Ask is admitted on.
+                # Every Ask is admitted by the same rules again, on the state at that moment.
                 admission = admit(
-                    await asyncio.to_thread(ask.probe), gpu=False, require_ac_power=config.require_ac_power
+                    await asyncio.to_thread(self.observe_start), gpu=False, require_ac_power=config.require_ac_power
                 )
                 if admission.decision != "PERMIT":
                     raise InferenceUnavailable(admission.reasons[0])

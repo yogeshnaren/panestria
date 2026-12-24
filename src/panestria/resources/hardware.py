@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import signal
 import subprocess
 import sys
@@ -14,7 +15,7 @@ import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
 
-from panestria.contracts.hardware import Accelerator, HardwareManifest
+from panestria.contracts.hardware import Accelerator, HardwareManifest, HostCapacity
 
 PROBE_SHA256 = "21bf9a12aa2fa499bc09a47b30430a86284aaada5a5bf1c573b9435759500b99"
 ZIP_SHA256 = "bf9178cbd7800852e0167452900659f5a8238eb71754aa3b7944117ef35ceba6"
@@ -25,6 +26,35 @@ PROBE_DEADLINE_SECONDS = 15.0
 
 class ProbeUnavailable(Exception):
     pass
+
+
+def read_host_capacity(root: Path = Path("/")) -> HostCapacity:
+    """Memory, cores and mains power, by the same rules as the pinned probe but without a new process.
+
+    A value that cannot be read stays unknown. Free disk space also stays unknown here:
+    ``resources.admission.on_volumes`` measures it. No accelerator is looked for.
+    """
+
+    def read(path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return ""
+
+    available = re.search(r"^MemAvailable:\s+(\d+)", read(root / "proc/meminfo"), re.MULTILINE)
+    kib = int(available.group(1)) if available else 0
+    supplies = root / "sys/class/power_supply"
+    try:
+        # Not Path.is_dir: it raises if a folder above may not be opened. The power is then only unknown.
+        found = supplies.iterdir() if os.path.isdir(supplies) else iter(())
+        mains = next((supply for supply in found if read(supply / "type").strip() == "Mains"), None)
+    except OSError:
+        raise ProbeUnavailable("probe_failed") from None
+    return HostCapacity(
+        logical_cores=os.cpu_count(),
+        ram_available_gib=round(kib / 1024 / 1024, 1) if kib else None,
+        on_ac_power=None if mains is None else read(mains / "online").strip() == "1",
+    )
 
 
 class HardwareProbe:

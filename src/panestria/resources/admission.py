@@ -8,11 +8,14 @@ from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 from uuid import uuid4
 
-from panestria.contracts.hardware import HardwareManifest
+from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.resources.storage import GIB, capacity
+
+Observation = TypeVar("Observation", HardwareManifest, HostCapacity)
 
 
 @dataclass(frozen=True)
@@ -26,8 +29,8 @@ class Admission:
     gpu_foreground_reserve_gib: float = 1.0
 
 
-def on_volumes(manifest: HardwareManifest, volumes: Sequence[Path]) -> HardwareManifest:
-    """``manifest`` with ``disk_free_gib`` measured on ``volumes``: the least space free among them.
+def on_volumes(observed: Observation, volumes: Sequence[Path]) -> Observation:
+    """``observed`` with ``disk_free_gib`` measured on ``volumes``: the least space free among them.
 
     The pinned probe measures free space in its own temporary home, not on the
     filesystems Panestria uses. A volume that is missing or cannot be measured,
@@ -36,11 +39,15 @@ def on_volumes(manifest: HardwareManifest, volumes: Sequence[Path]) -> HardwareM
     free = [capacity(path).available_bytes for path in volumes]
     known = [value for value in free if value is not None]
     disk = min(known) / GIB if known and len(known) == len(free) else None
-    return manifest.model_copy(update={"disk_free_gib": disk})
+    return observed.model_copy(update={"disk_free_gib": disk})
 
 
 def admit(
-    manifest: HardwareManifest, *, gpu: bool, foreground_active: bool = True, require_ac_power: bool = False
+    manifest: HardwareManifest | HostCapacity,
+    *,
+    gpu: bool,
+    foreground_active: bool = True,
+    require_ac_power: bool = False,
 ) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
     # when absent; total RAM cannot substitute for currently available capacity.
