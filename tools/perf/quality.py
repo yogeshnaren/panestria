@@ -104,10 +104,10 @@ def half(cases: tuple[GoldenCase, ...], second: bool) -> set[str]:
     }
 
 
-def prompt(each: Round, case: GoldenCase) -> str:
+def prompt(each: Round, case: GoldenCase, charter: bool = False) -> str:
     """What the model reads in a normal Ask that has the memories of this question."""
     bodies = {fact.key: fact.body for fact in each.golden.facts}
-    return ContextCompiler().render(
+    return ContextCompiler(include_charter=charter).render(
         case.question,
         [
             reference_entry(
@@ -152,13 +152,13 @@ def ask(provider: LocalProvider, text: str) -> tuple[str, float | None, bool]:
     return result.text, result.first_token_seconds, True
 
 
-def record(provider: LocalProvider, each: Round, chosen: set[str]) -> list[AskAttempt]:
+def record(provider: LocalProvider, each: Round, chosen: set[str], charter: bool = False) -> list[AskAttempt]:
     """Every answer. A question without one is asked once more at the end; both attempts are kept."""
     cases = [case for case in each.golden.cases if case.id in chosen]
     attempts: list[AskAttempt] = []
 
     def attempt(case: GoldenCase, number: int) -> None:
-        text, first, completed = ask(provider, prompt(each, case))
+        text, first, completed = ask(provider, prompt(each, case, charter))
         attempts.append(
             AskAttempt(
                 case_id=case.id,
@@ -237,6 +237,7 @@ def main(arguments: list[str] | None = None) -> int:
     parser.add_argument("--set", dest="files", type=Path, action="append", default=[], help="a file of your own")
     parser.add_argument("--half", choices=("first", "second"), help="only every other question of each kind")
     parser.add_argument("--variant", type=int, default=0, metavar="N", help="other identifiers, and another order")
+    parser.add_argument("--charter", action="store_true", help="with the assistant charter, which is off by default")
     parser.add_argument("--output", type=Path, help="the folder to write (default: a new one in .panestria-metrics)")
     parser.add_argument("--compare", type=Path, help="the folder of an earlier run")
     parser.add_argument("--grade", type=Path, help="grade the answers in this folder again, without the model")
@@ -274,11 +275,12 @@ def main(arguments: list[str] | None = None) -> int:
             "machine": machine(),
             "variant": chosen.variant,
             "half": chosen.half,
+            "charter": chosen.charter,
             "questions": {name: len(names) for name, names in asked.items()},
             # The product would have left memories out of these prompts.
             "in_a_larger_context": {
                 each.name: sum(
-                    context_tokens(prompt(each, case)) > CONTEXT_TOKENS
+                    context_tokens(prompt(each, case, chosen.charter)) > CONTEXT_TOKENS
                     for case in each.golden.cases
                     if case.id in asked[each.name]
                 )
@@ -294,7 +296,7 @@ def main(arguments: list[str] | None = None) -> int:
                 run["model_cpus"] = runtime.effective["HostConfig"]["NanoCpus"] / 1e9
                 save(folder / "run.json", run)
                 for each in all_rounds:
-                    attempts = record(provider, each, asked[each.name])
+                    attempts = record(provider, each, asked[each.name], chosen.charter)
                     (folder / f"{each.name}.jsonl").write_text(
                         "".join(attempt.model_dump_json() + "\n" for attempt in attempts)
                     )

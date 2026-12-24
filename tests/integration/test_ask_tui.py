@@ -32,7 +32,11 @@ from panestria.cli import tui_client
 from panestria.cli.main import app as cli
 from panestria.cli.tui import AskTerminal, TerminalView, literal, wrapped
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
+from panestria.contracts.memory import MemorySubmission
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
+from panestria.kernel.goals import Actor
+from panestria.kernel.uow import UnitOfWork
+from panestria.memory.service import MemoryService
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -196,6 +200,29 @@ def test_actual_terminal_question_answer_resize_quit_and_terminal_restoration(te
         assert c.execute(
             "SELECT state FROM panestria.ask_request WHERE project_id=%s", (f.settings.project_id,)
         ).fetchall() == [("COMPLETED",)]
+
+
+def test_every_source_that_an_answer_can_cite_is_found_below_it(terminal_server):
+    f = terminal_server
+    actor = Actor(str(f.settings.owner_id), str(f.settings.project_id))
+    with psycopg.connect(f.dsn) as c:
+        for number in range(5):
+            memory = MemorySubmission(body=f"PostgreSQL fact {number}.", label="INTERNAL")
+            MemoryService().add(UnitOfWork(c), actor, memory)
+    f.state.text = "SYNTHETIC, see ref 5."
+    with terminal(f.config) as t:
+        t.until(b"CONNECTED")
+        os.write(t.master, b"nWhat about PostgreSQL?\r")
+        t.until(b"COMPLETED")
+        t.until(b"5, below", after=0)  # The screen writes only what changes.
+        with psycopg.connect(f.dsn) as c:
+            (metadata,) = c.execute(
+                "SELECT metadata FROM panestria.context_pack WHERE project_id=%s", (f.settings.project_id,)
+            ).fetchone()
+        assert len(metadata["sources"]) == 5
+        for number, source in enumerate(metadata["sources"], 1):
+            t.until(f"{number}: {source['source_id']}".encode(), after=0)
+        os.write(t.master, b"q")
 
 
 def test_actual_terminal_cancellation_is_canonical_and_reuse_is_explicit(terminal_server):

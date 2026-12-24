@@ -75,6 +75,7 @@ Before you decide anything:
 
 Other options:
 
+- `--charter` adds the assistant charter to the prompt, as the setting `include_assistant_charter` does.
 - `--set FILE` asks your own questions instead, in the format of the two sets above. Keep private ones out of the repository: the output contains the questions and the answers.
 - `--grade FOLDER` grades recorded answers again without the model, for example after a change to the grader.
 - `--output FOLDER` chooses where the answers go. The folder must not exist yet.

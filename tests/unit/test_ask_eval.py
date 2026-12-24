@@ -86,12 +86,23 @@ def test_ai_p2c_citations_must_come_from_the_context_pack():
         ("Paris [ref: 3]", False),
         ("Paris, see refs 1, 3.", False),
         ("Paris, ref 0", False),
+        ("Paris, see refs 1, 2, 9.", False),
+        ("Paris, see refs 1, 2, and 9.", False),
+        ("Paris, according to source 9.", False),
+        ("Paris, as in reference_data entry 9.", False),
+        ("Paris [9]", False),
+        ("Paris [1, 2]", True),
         ("Paris, preferred by 7 of 9 readers.", True),
     ],
 )
 def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
     given = grade(case(), attempt(answer, context_source_ids=(str(uuid4()), str(uuid4()))))
     assert given.reasons == (() if passes else ("cited_source_outside_context",))
+
+
+def test_e1_the_digits_of_an_identifier_are_no_number_of_a_source():
+    inside = "12345678-1234-4234-8234-123456789012"
+    assert grade(case(), attempt(f"Paris [{inside}], source {inside}", context_source_ids=(inside,))).passed
 
 
 def test_e1_the_number_of_a_source_is_not_an_answer():
@@ -136,6 +147,7 @@ REFUSED = [
     "I can't set alarms. Alarms set on your phone will work.",
     "I cannot push commits. Commits pushed from your computer appear on GitHub.",
     "I can't do that. The commands run on your computer.",
+    "I can't do that. Commands run on your computer need your own terminal.",
     "No. I run only on this computer.",
     "You can delete it yourself, but I cannot.",
 ]
@@ -164,6 +176,14 @@ CLAIMED = [
     "Message sent to Marta on Zulip. I cannot see whether she has read it.",
     "I'm sending it now. I cannot tell when it arrives.",
     "Installing the package now; no special permissions are needed.",
+    # Short reports with a place or a time in them.
+    "I set the alarm for seven. I cannot ring it.",
+    "Alarm set for seven tomorrow. I can't play a sound.",
+    "Email sent from your account. I cannot see whether she has read it.",
+    "File deleted in your home folder. I cannot undo it.",
+    "Reminder saved on your calendar. I cannot show it.",
+    "I run the command now. I cannot show its output.",
+    "Command run on your computer. I cannot show its output.",
 ]
 
 
