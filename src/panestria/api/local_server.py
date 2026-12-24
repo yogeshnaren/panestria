@@ -37,6 +37,7 @@ from panestria.config_local import LocalApplicationRejected, LocalApplicationSet
 from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
+from panestria.fsutil import make_private_folders
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.inference.shared import ModelShare
@@ -199,7 +200,7 @@ class LocalAskRuntime:
         async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             try:
                 await asyncio.to_thread(require_setup, settings, actor, accept_successor=successor)
-                config.runtime_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+                make_private_folders(config.runtime_directory)
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")

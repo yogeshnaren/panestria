@@ -17,6 +17,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validato
 
 from panestria.config_local import read_private
 from panestria.contracts.storage_status import StorageCapacity
+from panestria.fsutil import make_private_folders
 from panestria.resources import storage
 from panestria.resources.storage import StorageReport, StorageSettings, StorageWarning
 
@@ -88,7 +89,7 @@ class StorageHistory:
         try:
             if self.path.resolve() != self.path:
                 raise ValueError
-            self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            make_private_folders(self.path)
             info = self.path.lstat()
             if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
                 raise ValueError
