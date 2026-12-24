@@ -16,6 +16,7 @@ from test_local_provider import transport, valid_frames
 from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
 from panestria.contracts.memory import MemorySubmission
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -106,7 +107,7 @@ def test_ai_p2b_v2_http_unsuppress(r1_task, tmp_path):
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )

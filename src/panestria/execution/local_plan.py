@@ -27,7 +27,7 @@ from panestria.contracts.plan import PlanNode, PlanProposal, ProjectInventory, V
 from panestria.contracts.plan_draft import ModelPlanDraft, RepairDraftContext
 from panestria.fsutil import atomic_write_json, private_dir
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime
+from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.plans import PlanValidator
@@ -52,10 +52,11 @@ class LocalPlanModel:
         if decision.decision != "PERMIT":
             raise InferenceUnavailable(decision.reasons[0])
         runtime = private_dir(self.settings.runtime_directory)
-        model = ModelRuntime(self.settings.model_cache, runtime / "model", preserve_existing=True)
+        threads = threads_for(self.manifest)
+        model = ModelRuntime(self.settings.model_cache, runtime / "model", preserve_existing=True, threads=threads)
         try:
             model.start()
-            provider = LocalProvider(model.socket_path, json_output=True)
+            provider = LocalProvider(model.socket_path, json_output=True, threads=threads)
             if self.manifest is not None:
                 provider.bind_manifest(model.describe_manifest(json_output=True))
             return provider.generate(request)

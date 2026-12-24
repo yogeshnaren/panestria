@@ -10,7 +10,7 @@ from panestria.inference.artifacts import artifact_hash
 from panestria.inference.runtime import IMAGE, MODEL, MODEL_DIGEST
 
 
-def describe_cpu_model(models: Path) -> ModelManifest:
+def describe_cpu_model(models: Path, threads: int) -> ModelManifest:
     """Called only after ModelRuntime verifies every model blob and isolation.
 
     Bundle digests identify template/license/weights and the containing tokenizer
@@ -50,6 +50,6 @@ def describe_cpu_model(models: Path) -> ModelManifest:
             libraries_sha256=libraries.hexdigest(),
             bridge_sha256=artifact_hash(Path(__file__).with_name("runtime_bridge.py")),
             license_refs=(layers["license"],),
-        )
+        ).with_threads(threads)
     except (OSError, ValueError, KeyError, TypeError):
         raise InferenceUnavailable("model_manifest_unavailable") from None

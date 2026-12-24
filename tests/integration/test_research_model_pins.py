@@ -16,6 +16,7 @@ from test_research_synthesis import synthesis_context as synthesis_context  # no
 
 from model_manifest_support import model_manifest
 from panestria.contracts.inference import InferenceResult, Usage
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.contracts.research_plan import plan_bytes
 from panestria.contracts.research_synthesis import synthesis_json
 from panestria.execution.research_query_plan import OwnerQueryPlan
@@ -151,7 +152,7 @@ def test_actual_cpu_pinned_synthesis_retains_a_draft_without_claiming_support(
     decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
     assert decision.decision == "PERMIT", decision.reasons
     runtime_root = tmp_path_factory.mktemp("synthpin")
-    observer = ModelRuntime(Path(cache), runtime_root / "observe", preserve_existing=True)
+    observer = ModelRuntime(Path(cache), runtime_root / "observe", preserve_existing=True, threads=MIN_MODEL_THREADS)
     assert not observer._docker(["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]).strip()
     try:
         observer.start()

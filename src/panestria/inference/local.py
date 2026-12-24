@@ -35,8 +35,10 @@ class LocalProvider:
         gpu: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
         json_output: bool = False,
+        threads: int,
     ) -> None:
-        self.socket_path, self.gpu, self.transport = socket_path, gpu, transport
+        # ``threads`` belongs to the running model. Its bridge refuses any other number.
+        self.socket_path, self.gpu, self.transport, self.threads = socket_path, gpu, transport, threads
         self.capacity = BoundedSemaphore(1)
         if type(json_output) is not bool:
             raise ValueError("invalid_local_output_format")
@@ -56,6 +58,7 @@ class LocalProvider:
             if (
                 self._manifest is not None
                 or self.gpu
+                or manifest.threads != self.threads
                 or manifest.model_ref != MODEL
                 or manifest.tools
                 or manifest.runtime_profile != ("CPU_JSON_V1" if self.json_output else "CPU_RAW_TEXT_V1")
@@ -157,7 +160,7 @@ class LocalProvider:
                             "num_predict": request.max_output_tokens,
                             "temperature": 0,
                             "seed": 7,
-                            "num_thread": 2,
+                            "num_thread": self.threads,
                             "num_gpu": -1 if self.gpu else 0,
                         },
                     },
