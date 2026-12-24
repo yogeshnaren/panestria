@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from pydantic import AwareDatetime, Field
 
 from panestria.config_local import read_private
+from panestria.fsutil import make_private_folders
 from panestria.telemetry.performance import LIMIT, Closed, Measurement, PerformanceSnapshot
 
 BUDGET = 16 * 1024 * 1024
@@ -164,7 +165,7 @@ def save_overview(directory: Path, overview: PerformanceOverview) -> Path:
     """Append a private small derived report. Caller selects a separate output directory."""
     if not directory.is_absolute() or directory.resolve() != directory:
         raise ValueError("metrics_path_invalid")
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_folders(directory)
     _directory(directory)
     raw = overview.model_dump_json(indent=2).encode() + b"\n"
     if len(raw) > LIMIT:

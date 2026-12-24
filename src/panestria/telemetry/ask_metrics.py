@@ -15,6 +15,7 @@ from uuid import UUID
 
 from panestria.config_local import read_private
 from panestria.contracts.model_manifest import ModelManifest
+from panestria.fsutil import make_private_folders
 from panestria.telemetry.performance import CATALOG, LIMIT, Measurement, PerformanceSnapshot, save_snapshot
 
 _FIELDS = {
@@ -98,7 +99,7 @@ def ask_observation(owner: str, project: str, request_id: str, receipt: dict[str
 def _private(directory: Path) -> None:
     if not directory.is_absolute() or directory.resolve() != directory:
         raise ValueError("metrics_path_invalid")
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    make_private_folders(directory)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
         raise ValueError("metrics_directory_must_be_private")
