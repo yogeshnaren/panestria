@@ -39,6 +39,7 @@ from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime, threads_for
+from panestria.inference.shared import ModelShare
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
@@ -212,7 +213,8 @@ class LocalAskRuntime:
                 if config.pin_model_manifest:
                     descriptor = await asyncio.to_thread(model.describe_manifest)
                     provider.bind_manifest(descriptor)
-                async with base_lifespan(application):
+                share = ModelShare(model, ask.governor, ask.require_capacity)
+                async with base_lifespan(application), share.open():
                     yield
             except (KernelDenied, InferenceUnavailable, LocalApplicationRejected) as exc:
                 app.state.local_failure = exc.code

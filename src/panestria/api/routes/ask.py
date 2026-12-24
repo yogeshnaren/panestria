@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
@@ -57,6 +57,22 @@ class AskApi:
             raise TypeError("invalid_model_manifest_setting")
         if type(self.require_ac_power) is not bool:
             raise TypeError("invalid_power_setting")
+
+    async def require_capacity(
+        self, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
+    ) -> None:
+        """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
+        deadline = time.monotonic() + wait_seconds
+        while True:
+            snapshot = await asyncio.to_thread(self.probe)
+            admission = admit(snapshot, gpu=self.provider.gpu, require_ac_power=self.require_ac_power)
+            if admission.decision == "PERMIT":
+                return
+            if admission.decision == "UNAVAILABLE" or time.monotonic() >= deadline:
+                raise InferenceUnavailable(admission.reasons[0])
+            if still_wanted is not None:
+                await still_wanted()
+            await asyncio.sleep(0.2)
 
 
 def _configured(request: Request) -> tuple[GoalApi, AskApi, Actor]:
@@ -154,6 +170,13 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
     prepared: PreparedAsk | None = None
     ticket, model_task = None, None
     client_disconnected = False
+
+    async def still_connected() -> None:
+        nonlocal client_disconnected
+        if await request.is_disconnected():
+            client_disconnected = True
+            raise asyncio.CancelledError()
+
     try:
         api, ask, actor = _configured(request)
         if ask.pin_model_manifest:
@@ -173,18 +196,7 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             return JSONResponse(status_code=422, content=error_body("invalid_ask"))
         prepared = await asyncio.to_thread(_transaction, request, api, lambda u: service.prepare(u, actor, submission))
         ticket = await ask.governor.acquire(wait_seconds=min(5.0, submission.deadline_seconds))
-        resource_deadline = time.monotonic() + min(5.0, submission.deadline_seconds)
-        while True:
-            snapshot = await asyncio.to_thread(ask.probe)
-            admission = admit(snapshot, gpu=ask.provider.gpu, require_ac_power=ask.require_ac_power)
-            if admission.decision == "PERMIT":
-                break
-            if admission.decision == "UNAVAILABLE" or time.monotonic() >= resource_deadline:
-                raise InferenceUnavailable(admission.reasons[0])
-            if await request.is_disconnected():
-                client_disconnected = True
-                raise asyncio.CancelledError()
-            await asyncio.sleep(0.2)
+        await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
         model_task = asyncio.create_task(ask.provider.agenerate(inference))
         ask.active[submission.request_id] = model_task

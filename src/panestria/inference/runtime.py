@@ -17,7 +17,7 @@ from uuid import uuid4
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
 from panestria.inference import process_memory
-from panestria.resources.primary import PrimaryLease
+from panestria.resources.primary import PrimaryLease, state_directory
 
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
 MODEL = "qwen2.5:1.5b-instruct"
@@ -82,7 +82,7 @@ class ModelRuntime:
             raise ValueError("invalid_model_threads")
         self.threads = threads
         self.models, self.socket_directory, self.gpu = models.resolve(), socket_directory.resolve(), gpu
-        self.primary = PrimaryLease(Path.home() / ".local/state/panestria")
+        self.primary = PrimaryLease(state_directory())
         self.id: str | None = None
         self.preserve_existing = preserve_existing
         self.identity = uuid4().hex

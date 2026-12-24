@@ -33,6 +33,7 @@ from panestria.execution.research_brief import RetainedBrief
 from panestria.execution.research_sources import SourceStore
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
+from panestria.inference.shared import generate_shared
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import current_policy, lock_project
@@ -157,6 +158,9 @@ class LocalDraftModel:
             self.manifest.sha256() if self.manifest is not None else None
         ):
             raise InferenceUnavailable("model_manifest_mismatch")
+        shared = generate_shared(request, self.before_dispatch)
+        if shared is not None:
+            return shared
         archive = skills_archive()
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":

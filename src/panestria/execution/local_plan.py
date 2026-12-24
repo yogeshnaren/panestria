@@ -28,6 +28,7 @@ from panestria.contracts.plan_draft import ModelPlanDraft, RepairDraftContext
 from panestria.fsutil import atomic_write_json, private_dir
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
+from panestria.inference.shared import generate_shared
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.plans import PlanValidator
@@ -47,6 +48,9 @@ class LocalPlanModel:
     def generate(self, request: InferenceRequest) -> InferenceResult:
         if request.model_manifest_sha256 != (self.manifest.sha256() if self.manifest is not None else None):
             raise InferenceUnavailable("model_manifest_mismatch")
+        shared = generate_shared(request, lambda: None)
+        if shared is not None:
+            return shared
         archive = skills_archive()
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":
