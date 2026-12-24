@@ -65,7 +65,8 @@ def test_partial_selector_setup_failure_closes_actual_attach_pipes_and_process(t
 def test_closed_stdin_hash_matches_actual_main_before_input_field(name, expected):
     # Recorded from a65400c5c5d4164f9994e02cd28c58583ea3723f, not recalculated
     # from today's serializer. Existing certificates must keep their identities.
-    profile = SandboxProfile(name=name)
+    # The default was half a CPU then.
+    profile = SandboxProfile(name=name, cpu_nanos=500_000_000)
     assert profile.sha256() == expected
     framed = replace(profile, stdin_mode="native-frame-v1")
     framed.validate()

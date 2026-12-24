@@ -139,7 +139,7 @@ def relay_container(endpoint):
         assert host["NetworkMode"] == "none" and host["ReadonlyRootfs"] and not host["Privileged"]
         assert not host["PortBindings"] and host["LogConfig"]["Type"] == "none"
         assert host["Memory"] == host["MemorySwap"] == 128 * 1024 * 1024
-        assert host["NanoCpus"] == 500_000_000 and host["PidsLimit"] == 32
+        assert host["NanoCpus"] == 1_000_000_000 and host["PidsLimit"] == 32
         assert host["CapDrop"] == ["ALL"] and "no-new-privileges=true" in host["SecurityOpt"]
         assert {(m["Destination"], m["Source"], m["RW"]) for m in actual["Mounts"]} == {
             ("/gateway", str(endpoint.parent), False),
