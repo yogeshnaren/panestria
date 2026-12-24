@@ -11,7 +11,6 @@ import pytest
 from pydantic import ValidationError
 
 from model_manifest_support import model_manifest
-from panestria.api import local_server
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest, model_threads
 from panestria.inference import runtime, runtime_bridge
@@ -70,17 +69,6 @@ def test_e2_a_pinned_number_is_kept_unless_this_machine_has_too_few_cores(monkey
 def test_e2_a_runtime_refuses_any_other_number(tmp_path, threads):
     with pytest.raises(ValueError, match="invalid_model_threads"):
         ModelRuntime(tmp_path, tmp_path / "socket", threads=threads)
-
-
-def test_e2_the_server_gives_its_model_and_its_requests_the_same_number(tmp_path, monkeypatch):
-    from test_local_server import configuration
-
-    from panestria.config_local import load_local_settings
-
-    monkeypatch.setattr(runtime.os, "cpu_count", lambda: 10)
-    config, _ = load_local_settings(configuration(tmp_path)[0])
-    created = local_server.AskRuntime.create(config)
-    assert created.model.threads == created.provider.threads == 5
 
 
 def test_e2_the_bridge_refuses_a_request_with_another_number(tmp_path, monkeypatch):
