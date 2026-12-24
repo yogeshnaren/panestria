@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import select
 import signal
 import socket
@@ -76,6 +77,13 @@ def test_dashboard_namespace_read_only_routes_and_envelope(r1_task, tmp_path):
             assert client.get("/").status_code == 200
             assert "default-src" in client.get("/").headers["content-security-policy"]
             assert client.get("/ui/mission.js").headers["cache-control"] == "no-store"
+            # The page names the content of its two files, and only under these addresses may a browser keep them.
+            files = re.findall(r'"(/ui/mission\.(?:js|css)\?v=[0-9a-f]{16})"', client.get("/").text)
+            assert len(files) == 2 and client.get("/").headers["cache-control"] == "no-store"
+            for path in files:
+                kept = client.get(path)
+                assert kept.headers["cache-control"] == "private, max-age=31536000, immutable"
+                assert kept.content == (ASSETS / path[4:].split("?")[0]).read_bytes()
             assert client.get("/v1/activity").status_code == 401
             bearer = {"Authorization": "Bearer " + token}
             origin = {"Origin": config.origin}
