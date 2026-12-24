@@ -44,9 +44,15 @@ See the [test audit and lane commands](testing/CI_TEST_AUDIT.md). New pushes can
 obsolete runs for the same PR. Required live/GPU/provider cases remain separate
 and must be reported explicitly; default CI is not a release gate substitute.
 
+Preserve the original commits when organizing existing work into task PRs. A
+merge from the original development history into a task branch can retain the
+source hashes cited by historical evidence while producing a focused diff
+against its prerequisite. Do not open another aggregate PR for the reference
+development branch. Keep a task-to-PR index for the complete review sequence.
+
 ## Evidence in Git
 
-Every checkout and every clone carries `evidence/`, more than 30 MB of it raw test reports. What is there stays there,
+Every checkout and every clone carries `evidence/`, almost 30 MB of it raw test reports. What is there stays there,
 unchanged. New evidence is small:
 
 - **Commit** a short `README.md` with the source commit, the commands, the environment, the counts and what was not
@@ -54,12 +60,9 @@ unchanged. New evidence is small:
 - **Do not commit** raw reports: JUnit XML, logs, coverage and mutation output. CI keeps its own for seven days as
   artifacts of the run. Give the run's address and the SHA-256 of the report in the `README.md`, so that a kept copy can
   be recognized. For a run on your own computer, give the command and the SHA-256.
+- **Keep** the raw report of a live run or of a run for a release gate outside Git until the gate is decided. The
+  [gate evaluator](testing/TEST_EXECUTION.md) reads the actual reports.
 - One file may have at most 256 KiB.
 
-`tests/contract/test_evidence_size.py` checks this.
-
-Preserve the original commits when organizing existing work into task PRs. A
-merge from the original development history into a task branch can retain the
-source hashes cited by historical evidence while producing a focused diff
-against its prerequisite. Do not open another aggregate PR for the reference
-development branch. Keep a task-to-PR index for the complete review sequence.
+`tests/contract/test_evidence_size.py` checks the size and the endings `.xml` and `.log` of what is committed there, and
+that the old reports are the same.
