@@ -20,7 +20,7 @@ MANY_OBJECTS = 500
 # One Build packs at most this much, so that it neither waits long nor fills the disk. Larger objects stay files of
 # their own: there are few of them, and packing them saves nothing.
 LARGEST_OBJECT = 256 * 1024
-AT_ONCE = 8 * 1024 * 1024
+AT_ONCE = 4 * 1024 * 1024
 FREE_DISK = 1024**3
 PAUSE_SECONDS = 24 * 60 * 60
 
@@ -42,18 +42,25 @@ def tidy(repository: Path) -> int:
     if (
         many < MANY_OBJECTS
         or shutil.disk_usage(repository).free < FREE_DISK
-        or (unfinished.exists() and time.time() - unfinished.stat().st_mtime < PAUSE_SECONDS)
+        # A time in the future comes from a wrong clock. It does not count.
+        or (unfinished.exists() and 0 <= time.time() - unfinished.stat().st_mtime < PAUSE_SECONDS)
     ):
         return 0
     # A foreground and a background Build can end at the same time. One of them is enough.
     with exclusive_lock(repository / "panestria-tidy.lock"):
         unfinished.touch()  # It stays after a failure, so that not every Build waits for the next one.
         # Fails if an object is missing. Then nothing is changed.
-        found = git(("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")).decode("ascii")
+        look = ("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")
+        try:
+            found = git(look).decode("ascii")
+        except SnapshotRejected as reason:
+            if str(reason) == "git_timeout":
+                raise
+            found = git(look).decode("ascii")  # It can stumble over a candidate that another Build is just adding.
         # It says "dangling" in a repository without any branch.
         commits = re.findall(r"^(?:unreachable|dangling) commit ([0-9a-f]{40})$", found, re.MULTILINE)
         try:
-            _name(git, commits)
+            _name(git, _complete(git, commits))
             git(("pack-refs", "--all"))
         finally:
             _pack(repository, git)
@@ -61,6 +68,21 @@ def tidy(repository: Path) -> int:
         if fewer > 0:
             unfinished.unlink()
     return fewer
+
+
+def _complete(git: Callable[..., bytes], commits: list[str]) -> list[str]:
+    """Without the commits that miss an object. With a name, one of them would make every "git gc" fail."""
+
+    def complete(*some: str) -> bool:
+        try:
+            git(("fsck", "--connectivity-only", "--no-progress", *some))
+        except SnapshotRejected as reason:
+            if str(reason) == "git_timeout":
+                raise
+            return False
+        return True
+
+    return commits if not commits or complete(*commits) else [commit for commit in commits if complete(commit)]
 
 
 def _name(git: Callable[..., bytes], commits: list[str]) -> None:
