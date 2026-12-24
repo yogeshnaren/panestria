@@ -26,6 +26,7 @@ from panestria.config_build import load_build_settings
 from panestria.contracts.goal import contract_sha256, load_contract
 from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.plan import PlanNode, PlanProposal
+from panestria.execution.native_build import AdmittedNativeBuild
 from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.kernel.errors import KernelDenied
@@ -333,9 +334,17 @@ def test_stopped_native_worker_retains_safe_cause_and_unknown_claim(native_plan,
         before_launch()
         raise error
 
+    stop_attempt = AdmittedNativeBuild._stop_attempt
+
+    def slow_stop(self):
+        time.sleep(0.5)  # The watchdog looks every 0.2 seconds, so it could see the end of the invocation now.
+        stop_attempt(self)
+
     monkeypatch.setattr(ClaudeScopedBashAdapter, "build_public", unavailable)
+    monkeypatch.setattr(AdmittedNativeBuild, "_stop_attempt", slow_stop)
     result = runner.run(plan.plan_id, public_subscription_run=True)
     assert result["status"] == "STOPPED" and state["launches"] == 0
+    assert {r["status"] for r in result["worker_observations"]} == {"UNAVAILABLE"}
     assert result["worker_observations"] and all(r["reason"] == code for r in result["worker_observations"])
     assert "PRIVATE_" not in json.dumps(result)
     with owner.connect() as c:
