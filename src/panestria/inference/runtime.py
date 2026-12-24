@@ -17,11 +17,14 @@ from uuid import uuid4
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
 from panestria.inference import process_memory
-from panestria.resources.primary import PrimaryLease
+from panestria.inference.artifacts import file_identity
+from panestria.resources.primary import PrimaryLease, state_directory
 
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
 MODEL = "qwen2.5:1.5b-instruct"
 MODEL_DIGEST = "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b"
+# The same for every request, whatever its own limit is: for another size, Ollama loads the model again.
+MODEL_CONTEXT_TOKENS = 4096
 
 # NVML inventory (including nvidia-smi) can succeed while the compute driver is
 # unusable after a host suspend/driver failure. A separate trusted process keeps
@@ -39,6 +42,12 @@ except (OSError,AttributeError):sys.exit(1)
 
 
 OLLAMA_BINARY, OLLAMA_LIBRARIES = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+BRIDGE = Path(__file__).with_name("runtime_bridge.py").resolve()
+
+
+def _engine_files() -> list[tuple[str, tuple[int, ...]]]:
+    files = [OLLAMA_BINARY, BRIDGE, *OLLAMA_LIBRARIES.rglob("*")]
+    return sorted((str(path), file_identity(path)) for path in files if path.is_file())
 
 
 def threads_for(manifest: ModelManifest | None = None) -> int:
@@ -85,11 +94,12 @@ class ModelRuntime:
             raise ValueError("invalid_model_threads")
         self.threads = threads
         self.models, self.socket_directory, self.gpu = models.resolve(), socket_directory.resolve(), gpu
-        self.primary = PrimaryLease(Path.home() / ".local/state/panestria")
+        self.primary = PrimaryLease(state_directory())
         self.id: str | None = None
         self.preserve_existing = preserve_existing
         self.identity = uuid4().hex
         self.effective: dict[str, Any] = {}
+        self._started_with: list[tuple[str, tuple[int, ...]]] = []
         self.socket_path = self.socket_directory / "model.sock"
         self.uid, self.gid = os.getuid(), os.getgid()
         if self.uid == 0:
@@ -194,8 +204,9 @@ class ModelRuntime:
             "/usr/local/lib/ollama": (libraries, False),
             "/models": (self.models, False),
             "/bridge": (self.socket_directory, True),
-            "/runtime/bridge.py": (Path(__file__).with_name("runtime_bridge.py").resolve(), False),
+            "/runtime/bridge.py": (BRIDGE, False),
         }
+        self._started_with = _engine_files()
         devices = []
         if self.gpu:
             for device in ("/dev/nvidia0", "/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools"):
@@ -312,7 +323,21 @@ class ModelRuntime:
         if self.id is None or not self.effective or self.gpu:
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
         descriptor = describe_cpu_model(self.models, self.threads)
+        self.require_first_engine()
         return descriptor.for_json_output() if json_output else descriptor
+
+    def require_first_engine(self) -> None:
+        """Refuse if a file of Ollama or the bridge has changed since the start of the container.
+
+        A manifest describes the files at the time when it was made. The container still runs the old program and
+        bridge then, but takes the new libraries when it loads the model again.
+        """
+        try:
+            unchanged = _engine_files() == self._started_with
+        except OSError:  # One disappeared between two looks.
+            unchanged = False
+        if not unchanged:
+            raise InferenceUnavailable("model_manifest_mismatch")
 
     def process_memory(self) -> dict[str, Any]:
         """Observe RSS/PSS only inside this running, private model PID namespace.

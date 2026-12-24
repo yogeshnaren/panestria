@@ -49,8 +49,8 @@ def test_json_profile_requires_explicit_format_and_returns_exact_identity():
         Path("/synthetic"), transport=httpx.MockTransport(handle), json_output=True, threads=MIN_MODEL_THREADS
     )
     with pytest.raises(InferenceUnavailable, match="model_manifest_not_supported"):
-        provider.bind_manifest(raw)
-    provider.bind_manifest(selected)
+        provider.bind_manifest(raw, lambda: None)
+    provider.bind_manifest(selected, lambda: None)
     request = InferenceRequest(
         owner_id=str(uuid4()),
         project_id=str(uuid4()),

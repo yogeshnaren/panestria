@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -68,7 +69,7 @@ def test_local_only_stream_and_usage(record_property: pytest.RecordProperty) -> 
     assert events[-1].text == "READY" and events[-1].first_token_seconds is not None
     assert events[-1].usage.cash_actual_microusd == 0 and events[-1].usage.quota_remaining is None
     body = json.loads(calls[-1].content)
-    assert body["stream"] is True and body["options"]["num_ctx"] == 2048 and body["options"]["num_thread"] == 2
+    assert body["stream"] is True and body["options"]["num_ctx"] == 4096 and body["options"]["num_thread"] == 2
     assert {r.url.host for r in calls} == {"local-model"}
     with pytest.raises(InferenceUnavailable, match="embedding_model_not_configured"):
         asyncio.run(provider.embed("data"))
@@ -87,6 +88,33 @@ def test_local_rejects_before_http(change: dict[str, object], code: str) -> None
     with pytest.raises(InferenceUnavailable, match=code):
         LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request(**change))
     assert calls == []
+
+
+def test_a_request_waits_a_moment_for_the_end_of_a_cancelled_one() -> None:
+    """The program beside the model may notice only at the next word that nobody reads the last answer any more."""
+    mocked, calls = transport(valid_frames())
+    busy = 3
+
+    async def handle(r: httpx.Request) -> httpx.Response:
+        nonlocal busy
+        if r.url.path == "/api/tags" and busy:
+            busy -= 1
+            return httpx.Response(429)
+        return await mocked.handle_async_request(r)
+
+    provider = LocalProvider(
+        Path("/synthetic/model.sock"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS
+    )
+    assert provider.generate(request()).text == "READY" and len(calls) == 2
+    busy = 1_000_000
+    began = time.monotonic()
+    with pytest.raises(InferenceUnavailable, match="model_catalog_unavailable"):
+        provider.generate(request(deadline_seconds=5.0))
+    assert 0.9 < time.monotonic() - began < 2 and len(calls) == 2
+    began = time.monotonic()
+    with pytest.raises(InferenceUnavailable, match="model_catalog_unavailable"):
+        asyncio.run(provider.status())  # Only a question waits.
+    assert time.monotonic() - began < 0.5
 
 
 def test_marks_of_the_models_format_are_sent_as_text() -> None:

@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import socket
+import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,6 +17,7 @@ import psycopg
 import pytest
 import uvicorn
 from fastapi.testclient import TestClient
+from test_local_provider import request as provider_request
 from test_local_provider import transport, valid_frames
 from test_resource_admission import volumes_with_free_space
 
@@ -28,11 +32,13 @@ from panestria.config_local import (
 )
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
+from panestria.inference import shared
 from panestria.inference.runtime import ModelRuntime
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import HardwareProbe
+from panestria.resources.primary import PrimaryLease
 
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
 
@@ -340,7 +346,8 @@ def test_required_ac_power_refuses_unknown_power_before_and_during_service(confi
     assert not calls
 
 
-def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeypatch):
+@contextmanager
+def real_http(configured):
     config, token, settings, app, _ = configured
     listener = socket.socket()
     listener.bind(("127.0.0.1", 0))
@@ -349,7 +356,6 @@ def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeyp
     config = config.model_copy(update={"bind_port": port})
     app.state.health.shutdown()
     app = local_server.build_local_app(config, settings, token)
-    monkeypatch.setattr(LocalHttpProtocol, "header_deadline_seconds", 0.15)
     server = uvicorn.Server(local_server.server_config(app))
     worker = threading.Thread(target=server.run, kwargs={"sockets": [listener]})
     worker.start()
@@ -358,6 +364,17 @@ def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeyp
         while not server.started:
             assert worker.is_alive() and time.monotonic() < deadline, "fixture_server_not_started"
             time.sleep(0.02)
+        yield app, config, port
+    finally:
+        server.should_exit = True
+        worker.join(timeout=8)
+        listener.close()
+        assert not worker.is_alive() and app.state.local_model.stopped_fixture
+
+
+def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeypatch):
+    monkeypatch.setattr(LocalHttpProtocol, "header_deadline_seconds", 0.15)
+    with real_http(configured) as (_, config, port):
         with httpx.Client(base_url=config.origin, trust_env=False, timeout=2) as client:
             assert client.get("/healthz").status_code == 200
             assert client.get("/healthz", headers={"Host": "attacker.invalid"}).status_code == 403
@@ -377,11 +394,38 @@ def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeyp
             # Drain first response body if TCP split it, then observe closed headers.
             while keepalive.recv(8192):
                 pass
-    finally:
-        server.should_exit = True
-        worker.join(timeout=8)
-        listener.close()
-        assert not worker.is_alive() and app.state.local_model.stopped_fixture
+
+
+def test_a_question_that_nobody_waits_for_does_not_wait_for_room(configured):
+    _, token, settings, _, _ = configured
+    with real_http(configured) as (app, config, port), psycopg.connect(settings.database_url.get_secret_value()) as c:
+        ask, looks = app.state.ask_api, []
+        enough = ask.probe()
+
+        def too_little():
+            looks.append(True)
+            return enough.model_copy(update={"ram_available_gib": 1.0})
+
+        ask.probe = too_little
+        body = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + token}
+        connection.request("POST", "/v1/ask", json.dumps(body), headers)
+        deadline = time.monotonic() + 3
+        while not looks:
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
+        connection.close()
+        state = "QUEUED"
+        while state not in {"CANCELLED", "UNAVAILABLE"}:
+            assert time.monotonic() < deadline, state  # Without the look, it ends as UNAVAILABLE after five seconds.
+            time.sleep(0.05)
+            ((state,),) = c.execute("SELECT state FROM panestria.ask_request WHERE id=%s", (body["request_id"],))
+            c.rollback()
+        assert state == "CANCELLED"
+        while ask.governor.status()["active"]:  # The app gives the place back a moment after it says so.
+            assert time.monotonic() < deadline
+            time.sleep(0.02)
 
 
 def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, monkeypatch):
@@ -389,3 +433,27 @@ def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, 
     config, _ = load_local_settings(configuration(tmp_path)[0])
     created = local_server.AskRuntime.create(config)
     assert created.model.threads == created.provider.threads == 5
+
+
+def test_e7_the_running_app_shares_its_model(configured, monkeypatch):
+    """Up to the last word before the model: a program gets its turn, after the app's own look at the computer."""
+    config, _, _, app, calls = configured
+
+    class Withdrawn(Exception):
+        pass
+
+    def withdrawn():
+        raise Withdrawn
+
+    with tempfile.TemporaryDirectory(prefix="pns-", dir="/tmp") as short:  # The name of a socket has to be short.
+        directory = Path(short)
+        monkeypatch.setattr(shared, "state_directory", lambda: directory)
+        model = app.state.local_model
+        model.primary = PrimaryLease(directory)
+        start, stop = model.start, model.stop
+        monkeypatch.setattr(model, "start", lambda: (model.primary.acquire(), start()))
+        monkeypatch.setattr(model, "stop", lambda: (stop(), model.primary.release()))
+        with TestClient(app, base_url=config.origin):
+            with pytest.raises(Withdrawn):
+                shared.generate_shared(provider_request(), withdrawn)
+        assert not calls and shared.generate_shared(provider_request(), withdrawn) is None
