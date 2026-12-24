@@ -21,7 +21,8 @@ export function event(value: unknown): value is Event {
 }
 export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
   try {return await request<T>(path, signal, body, csrf, timeoutMs);}
-  finally {if (body && !path.startsWith('/v1/session/')) noticeChange();}  // Also after a failure: it may have been recorded.
+  // Also after a failure: it may have been recorded. Nothing on this page shows a session or a loaded model.
+  finally {if (body && !path.startsWith('/v1/session/') && path !== '/v1/ask/load') noticeChange();}
 }
 async function request<T>(path: string, signal: AbortSignal, body: object | undefined, csrf: string | undefined, timeoutMs: number): Promise<T> {
   const response = await fetch(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin',

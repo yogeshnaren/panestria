@@ -171,14 +171,7 @@ class LocalProvider:
                         "stream": True,
                         "keep_alive": "5m",
                         **({"format": "json"} if self.json_output else {}),
-                        "options": {
-                            "num_ctx": MODEL_CONTEXT_TOKENS,
-                            "num_predict": request.max_output_tokens,
-                            "temperature": 0,
-                            "seed": 7,
-                            "num_thread": self.threads,
-                            "num_gpu": -1 if self.gpu else 0,
-                        },
+                        "options": self._options(request.max_output_tokens),
                     },
                 ) as response:
                     if response.status_code == 429:
@@ -250,6 +243,39 @@ class LocalProvider:
             raise InferenceUnavailable("model_timeout_or_response_unknown") from None
         except (ValueError, TypeError, KeyError):
             raise InferenceUnavailable("model_stream_invalid") from None
+        finally:
+            self.capacity.release()
+
+    def _options(self, output_tokens: int) -> dict[str, int]:
+        return {
+            "num_ctx": MODEL_CONTEXT_TOKENS,
+            "num_predict": output_tokens,
+            "temperature": 0,
+            "seed": 7,
+            "num_thread": self.threads,
+            "num_gpu": -1 if self.gpu else 0,
+        }
+
+    async def is_loaded(self) -> bool:
+        return any(model.get("name") == MODEL for model in (await self.status()).get("models") or ())
+
+    async def load(self, prompt: str | None, seconds: float) -> None:
+        """Load the model and let it read ``prompt``. A question that begins with the same text needs neither again.
+
+        Without a prompt, a loaded model only stays longer, and still knows the last question.
+        """
+        if not self.capacity.acquire(blocking=False):
+            raise InferenceUnavailable("model_busy")
+        try:
+            async with self._client(seconds) as client, asyncio.timeout(seconds):
+                await self._pinned(client)
+                text = {} if prompt is None else {"prompt": only_text(prompt)}
+                body = {"model": MODEL, **text, "stream": False, "keep_alive": "5m", "options": self._options(1)}
+                result = await client.post("/api/generate", json=body)
+                if result.status_code != 200:
+                    raise InferenceUnavailable("model_request_rejected")
+        except (TimeoutError, httpx.HTTPError):
+            raise InferenceUnavailable("model_timeout_or_response_unknown") from None
         finally:
             self.capacity.release()
 

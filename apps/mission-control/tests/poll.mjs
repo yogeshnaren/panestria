@@ -41,9 +41,10 @@ for (const busy of [noticeChange,() => {show('hidden'); show('visible'); noticeC
 assert.deepEqual(await reads(async () => {await wait(3000); show('hidden'); await wait(3600000,noticeChange);
   show('visible'); await wait(1000);}),[0,3603000]);
 // The page's own actions are changes, also when their result is unknown. Sessions are not: the page handles these itself.
+// Nor is a head start for the model.
 const answers = {ok:() => new Response('{}'),refused:() => new Response('{}',{status:409}),lost:() => {throw new TypeError('lost');}};
 for (const [path,body,answer,expected] of [['/v1/ask',{},'ok',1],['/v1/ask',{},'refused',1],['/v1/ask',{},'lost',1],
-  ['/v1/activity',undefined,'ok',0],['/v1/session/ask/logout',{},'ok',0]]) {
+  ['/v1/activity',undefined,'ok',0],['/v1/session/ask/logout',{},'ok',0],['/v1/ask/load',{},'ok',0]]) {
   globalThis.fetch = async () => answers[answer]();
   const at = await reads(async at => {
     await wait(3000); assert.equal(at.length,1);

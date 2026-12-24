@@ -44,6 +44,7 @@ To run only some parts, name them: `make perf PERF="git sandbox"`. The parts are
 | `health_check` | CPU that the database's health check uses all day |
 | `answer`, `answer_cpu` | An answer of 60 tokens to a new question with three memories, and its CPU time. Answers have other lengths, so the time and CPU of the missing or extra tokens are added or taken off, at the speed of that answer |
 | `answer_after_break`, `answer_after_break_cpu` | The same after the model was unloaded |
+| `answer_after_writing`, `answer_after_writing_cpu` | The same after the model was unloaded, if the owner writes the question for four seconds in the dashboard, which loads the model meanwhile. The CPU time is that of the answer alone |
 
 While `make perf` measures, it keeps one processor thread in six busy, and at least one. An idle laptop slows its processor down to save power, and then short work takes up to twice as long. Without this, results would depend on what else is running. The `load_after` in the JSON file includes these processes. They may also slow some work down: two runs without them measured 12 to 18% less for starting commands and the server, and for the final check's sandbox. So only compare results from the same version of the benchmark.
 

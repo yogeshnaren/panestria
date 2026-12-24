@@ -24,7 +24,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
   const [phase,setPhase] = useState<Phase>('IDLE');
   const [reading,setReading] = useState(false);
   const [notice,setNotice] = useState('Ready for an offline question.');
-  const active = useRef(false), commands = useRef(false), epoch = useRef(0);
+  const active = useRef(false), commands = useRef(false), epoch = useRef(0), headStart = useRef(-Infinity);
   const post = useRef<AbortController|null>(null);
   const denyRef = useRef(deny); denyRef.current = deny;
   useEffect(()=>{
@@ -37,6 +37,13 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
   },[]);
   const bytes = new TextEncoder().encode(question).length;
   const unresolved = phase === 'POSTING' || phase === 'UNKNOWN' || phase === 'ACTIVE';
+  // Only a head start for the question. If it fails, the question itself says what is wrong.
+  // Once is enough for a while: the model stays loaded for five minutes.
+  const loadModel = () => {
+    if(!csrf || active.current || performance.now()-headStart.current < 120000) return;
+    headStart.current = performance.now();
+    void json<components['schemas']['ModelLoading']>('/v1/ask/load',AbortSignal.timeout(8000),{},csrf).catch(()=>{});
+  };
   async function submit(event:FormEvent) {
     event.preventDefault(); if(!csrf || active.current || commands.current || !question.trim() || bytes>4096) return;
     active.current = true;
@@ -109,7 +116,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
     <p role="status" data-testid="ask-notice">{notice}</p>
     {!csrf && <p>Pair again to submit or cancel. Existing receipts remain readable in this session.</p>}
     <form onSubmit={submit}><label htmlFor="ask-question">Question</label>
-      <textarea id="ask-question" value={question} onChange={e=>setQuestion(e.target.value)} rows={5} maxLength={4096}
+      <textarea id="ask-question" value={question} onChange={e=>{setQuestion(e.target.value);loadModel();}} rows={5} maxLength={4096}
         autoComplete="off" spellCheck={false} disabled={unresolved || phase==='TERMINAL'} required/>
       <p className="muted">{bytes} / 4096 UTF-8 bytes. Output is limited to 128 tokens; deadline 60 seconds.</p>
       <div className="actions"><button disabled={!csrf || unresolved || phase==='TERMINAL' || !question.trim() || bytes>4096}>Ask offline</button>
