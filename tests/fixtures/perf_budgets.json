@@ -35,7 +35,7 @@
     "POST /v1/ask with the token: connections used": {"limit": 4, "counts": "Connections used, new or not, for one answer: prepare, claim, finish and receipt."},
     "POST /v1/ask with the token: queries": {"limit": 58, "counts": "SQL statements, for one answer that uses two memories."},
     "Snapshot of 12 files: git processes": {"limit": 6, "counts": "git processes that `materialize` starts for 12 files in three folders."},
-    "Capture of 12 files: git processes": {"limit": 6, "counts": "git processes that `capture_candidate` starts for the same files, one of them changed."},
+    "Capture of 12 files: git processes": {"limit": 7, "counts": "git processes that `capture_candidate` starts for the same files, one of them changed.", "reason": "One `git update-ref` names the candidate, so that Git never deletes it. It takes about 2 ms."},
     "One sandbox command: docker processes": {"limit": 10, "counts": "docker processes that `DockerSandbox.run` starts for one command that succeeds, without repeated questions whether it still runs."},
     "panestria version: third-party packages": {"limit": 3, "counts": "Packages that the command has loaded when it ends."},
     "panestria ask --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},

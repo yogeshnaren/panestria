@@ -4,7 +4,9 @@ import hashlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+from types import SimpleNamespace
 
 import psycopg
 import pytest
@@ -23,8 +25,13 @@ from test_search_admission import query
 
 from panestria.brokers.research.fetch import FetchDenied, PublicHttpsFetcher
 from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
-from panestria.execution.registered_checks import RegisteredCheckController
+from panestria.connection_pool import Answering
+from panestria.execution import search
+from panestria.execution.owner_build import OwnerBuild
+from panestria.execution.registered_checks import RegisteredCheckController, _ReadAuthority
+from panestria.execution.research_fetch import AdmittedFetch
 from panestria.execution.scoped_bash import ScopedBashController
+from panestria.execution.search import AdmittedSearch
 from panestria.execution.tool_authority import tool_binding
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.invocations import InvocationService
@@ -152,28 +159,34 @@ def test_a_running_fetch(admitted_search, monkeypatch):
             stopped_by(end_lease, f.controller, job, attempt=f.lease.attempt_id, epoch=f.lease.epoch)
 
 
-def stops_when_silent(relay, cancel):
-    """Nothing arrives from the database any more, but nothing is closed. The job must stop as soon as it did when
-    every check connected anew: after the two seconds that the driver waits for a connection."""
+# Nothing arrives from the database any more, but nothing is closed. The job must stop as soon as it did when every
+# check connected anew, after the two seconds that the driver waits for a connection. In the middle of a check it waits
+# for three.
+MOMENTS = {"freeze_when_idle": 2.7, "freeze_at_commit": 3.7}
+
+
+def stops_when_silent(relay, moment, cancel):
     time.sleep(0.5)  # Now the watchdog has its connection.
-    relay.freeze_when_idle = True
+    setattr(relay, moment, True)
     while not relay.frozen:
         time.sleep(0.01)
     started = time.monotonic()
     try:
-        return cancel.wait(20) and time.monotonic() - started < 2.7
+        return cancel.wait(20) and time.monotonic() - started < MOMENTS[moment]
     finally:
-        relay.frozen = relay.freeze_when_idle = False
+        setattr(relay, moment, False)
+        relay.frozen = False
 
 
-def test_a_build_stops_when_the_database_is_silent(admitted):
+@pytest.mark.parametrize("moment", MOMENTS)
+def test_a_build_stops_when_the_database_is_silent(admitted, moment):
     task, controller = admitted
     in_time = []  # Judged outside the job, because it turns every exception into an outcome.
 
     class Waiting(NativeTransportFixture):
         def build_public(self, session, *, public_context, cancel=None, startup_only=False, before_launch=None):
             before_launch()
-            in_time.append(stops_when_silent(relay, cancel))
+            in_time.append(stops_when_silent(relay, moment, cancel))
             raise KernelDenied("stopped_as_told")
 
     with Relay(controller.dsn) as relay:
@@ -183,11 +196,12 @@ def test_a_build_stops_when_the_database_is_silent(admitted):
     assert outcome.status in {"UNAVAILABLE", "CANCELLED"} and rows(task) == [("UNKNOWN", None)]
 
 
-def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+@pytest.mark.parametrize("moment", MOMENTS)
+def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch, moment):
     in_time = []
 
     def slow(_self, _query, _before_send, cancel):
-        in_time.append(stops_when_silent(relay, cancel))
+        in_time.append(stops_when_silent(relay, moment, cancel))
         raise SearchUnavailable("cancelled")
 
     monkeypatch.setattr(LocalSearxngProvider, "search", slow)
@@ -199,12 +213,13 @@ def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch
     assert in_time == [True]
 
 
+@pytest.mark.parametrize("moment", MOMENTS)
 @pytest.mark.parametrize("admitted_search", [FETCH], indirect=True)
-def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch, moment):
     in_time = []
 
     def slow(_self, _target, _url, _cap, _deadline, cancel):
-        in_time.append(stops_when_silent(relay, cancel))
+        in_time.append(stops_when_silent(relay, moment, cancel))
         raise FetchDenied("cancelled")
 
     monkeypatch.setattr(PublicHttpsFetcher, "_one", slow)
@@ -214,6 +229,57 @@ def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch)
         with pytest.raises(KernelDenied):
             f.controller.collect(SecretStr("https://example.org/one"))
     assert in_time == [True]
+
+
+def test_the_job_itself_does_not_wait_for_a_silent_database_either(admitted_search, monkeypatch):
+    f = admitted_search
+    direct = f.controller.dsn
+    monkeypatch.setattr(Answering, "patience", 1.0)
+    with Relay(direct) as relay:
+        f.controller.dsn = relay.url
+        relay.freeze_at_commit = True
+        started = time.monotonic()
+        with pytest.raises(psycopg.OperationalError):
+            f.controller.search(query(f))
+        assert relay.frozen and time.monotonic() - started < 4
+        relay.freeze_at_commit = relay.frozen = False
+
+
+@pytest.mark.parametrize(
+    "owner", [AdmittedSearch, AdmittedFetch, ScopedBashController, RegisteredCheckController, OwnerBuild]
+)
+def test_every_connection_of_a_job_has_its_limits(r1_database, owner):
+    """The tests above show what the limits do, but not with every kind of job."""
+    with owner.connect(SimpleNamespace(dsn=r1_database)) as connection:
+        assert isinstance(connection, Answering) and connection.patience == 10
+        if owner is not OwnerBuild:  # Its transactions are the owner's own.
+            assert connection.execute("SHOW idle_in_transaction_session_timeout").fetchone() == ("10s",)
+
+
+def test_every_check_gives_up_after_three_seconds(r1_database):
+    job = SimpleNamespace(dsn=r1_database, connect=None, actor=None)
+    for pool in (ScopedBashController.observations(job), _ReadAuthority(job, "check").checks):
+        with closing(pool), pool.open() as connection:
+            assert connection.patience == 3
+
+
+def test_a_silent_job_does_not_hold_up_the_owner(admitted_search, monkeypatch):
+    """Its check holds locks, and the database hears neither from it nor that it is gone."""
+    f = admitted_search
+    direct, options = f.controller.dsn, search._CONNECTION["options"]
+    assert "idle_in_transaction_session_timeout=10000" in options
+    monkeypatch.setitem(search._CONNECTION, "options", options.replace("=10000", "=1500"))
+    with Relay(direct) as relay:
+        f.controller.dsn = relay.url
+        connection = f.controller.connect()
+        f.controller._current(connection)
+        relay.frozen = True
+        started = time.monotonic()
+        with psycopg.connect(direct) as owner:
+            LeaseService().release(UnitOfWork(owner), f.controller.actor, f.lease.attempt_id, f.lease.epoch)
+        assert 0.5 < time.monotonic() - started < 5
+        relay.frozen = False
+        connection.close()
 
 
 def test_a_lost_connection_is_replaced_and_the_state_still_counts(build):

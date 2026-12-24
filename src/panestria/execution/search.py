@@ -12,7 +12,7 @@ from typing import Any
 import psycopg
 
 from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
-from panestria.connection_pool import ConnectionPool
+from panestria.connection_pool import Answering, ConnectionPool
 from panestria.contracts.search import LocalSearchSettings, SearchDisclosure, SearchQuery, SearchResults
 from panestria.contracts.search_admission import SearchPlan
 from panestria.execution.research_runtime import research_runtime_versions
@@ -24,7 +24,11 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.policy.research import RESEARCH_PROFILE
 from panestria.policy.search import PublicSearchCertificateStore
 
-_CONNECTION: dict[str, Any] = {"connect_timeout": 2, "options": "-c statement_timeout=2000 -c lock_timeout=1000"}
+_CONNECTION: dict[str, Any] = {
+    "connect_timeout": 2,
+    # The checks lock rows. If this process or the network falls silent, the database lets go of them.
+    "options": "-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+}
 
 
 class AdmittedSearch:
@@ -56,7 +60,7 @@ class AdmittedSearch:
         return research_runtime_versions(self.settings) if self.combined else search_runtime_versions(self.settings)
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, **_CONNECTION)
+        return Answering.connect(self.dsn, **_CONNECTION)
 
     def _current(self, connection: psycopg.Connection[Any]) -> float:
         if self._runtime_versions() != self.versions or self.service.certificates.runtime_versions != self.versions:
@@ -86,7 +90,7 @@ class AdmittedSearch:
 
         def monitor() -> None:
             # Each check is a new transaction, only the session stays.
-            with closing(ConnectionPool(self.dsn, **_CONNECTION)) as sessions:
+            with closing(ConnectionPool(self.dsn, **_CONNECTION, patience=3)) as sessions:
                 while not done.wait(0.1):
                     try:
                         check(sessions.open)
