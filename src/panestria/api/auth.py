@@ -88,7 +88,10 @@ def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any
 
 
 async def authorized(request: Request, api: GoalApi) -> Actor:
-    """``authorize`` for an ``async`` handler: off the request listener, which every other request needs too."""
+    """``authorize`` for an ``async`` handler. A check in the database runs off the request listener, which every
+    other request needs too. All others are done at once, so a stranger is refused before the body arrives."""
+    if _admit(request, api) is None:
+        return Actor(api.owner_id, api.project_id)
     return await run_database(authorize, request, api)
 
 
