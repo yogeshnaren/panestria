@@ -18,9 +18,10 @@ from uuid import UUID
 import psycopg
 
 from panestria.config_build import BuildSettings
-from panestria.fsutil import private_dir
+from panestria.fsutil import private_dir, waiting_lock
 from panestria.verification.git_snapshot import protected_git
 
+_ID = r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
 Connect = Callable[[], psycopg.Connection[Any]]
 
 
@@ -38,8 +39,7 @@ def build_files(settings: BuildSettings, connect: Connect) -> Iterator[None]:
 
     A Build that is done does not fail because its files stay. A later Build deletes them.
     """
-    with (settings.root / "files.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_SH)
+    with waiting_lock(settings.root / "files.lock", shared=True) as lock:
         try:
             yield
         finally:
@@ -53,14 +53,14 @@ def build_files(settings: BuildSettings, connect: Connect) -> Iterator[None]:
 def _delete_unused(settings: BuildSettings, connect: Connect) -> None:
     main = protected_git(settings.repository, ("rev-parse", "refs/heads/main")).decode().strip()
     for copy in base_copies(settings.root).iterdir():
-        if copy.name not in {main, "lock"}:
+        if copy.name != main and re.fullmatch(f"[0-9a-f]{{40}}|{_ID}", copy.name):
             _delete(copy)
     folders = {folder.name: folder for folder in private_dir(settings.root / "workspaces").iterdir()}
-    attempts = [name for name in folders if re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", name)]
+    attempts = [name for name in folders if re.fullmatch(_ID, name)]
     with connect() as c:
         # An attempt that is not finished, or a worker whose end nobody confirmed, may still use its folder.
         finished = c.execute(
-            "SELECT a.id::text,EXISTS(SELECT 1 FROM panestria.build_evidence e WHERE e.attempt_id=a.id) "
+            "SELECT a.id::text,g.id,EXISTS(SELECT 1 FROM panestria.build_evidence e WHERE e.attempt_id=a.id) "
             "FROM panestria.task_attempt a JOIN panestria.task t ON t.id=a.task_id "
             "JOIN panestria.goal g ON g.id=t.goal_id "
             "WHERE a.id=ANY(%s::uuid[]) AND g.owner_id=%s AND g.project_id=%s "
@@ -69,13 +69,21 @@ def _delete_unused(settings: BuildSettings, connect: Connect) -> None:
             "ORDER BY a.finished_at DESC,a.id",
             (attempts, str(settings.owner_id), str(settings.project_id)),
         ).fetchall()
-    for position, (attempt, has_evidence) in enumerate(finished):
-        # Work that never became a candidate exists only here. The owner can look at it until the next Build is done.
-        if position or has_evidence:
+    for attempt, goal, has_evidence in finished:
+        # Work that never became a candidate exists only here. The owner can look at it until another Build is done.
+        if has_evidence or goal != finished[0][1]:
             _delete(folders[attempt])
 
 
 def _delete(folder: Path) -> None:
+    """Delete a folder, or a link but not what it points to. If that fails, a later Build tries again."""
+    try:
+        _delete_all(folder)
+    except OSError:
+        pass
+
+
+def _delete_all(folder: Path) -> None:
     if folder.is_symlink() or not folder.is_dir():
         folder.unlink()
         return

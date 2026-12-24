@@ -12,6 +12,7 @@ from test_registered_check_authority import git
 from typer.testing import CliRunner
 
 from panestria.cli.main import app
+from panestria.execution import native_plan as native_plan_module
 from panestria.execution.build_storage import build_storage_admission
 from panestria.kernel.errors import KernelDenied
 
@@ -44,7 +45,7 @@ def event_count(owner):
         return c.execute("SELECT count(*) FROM panestria.task_event").fetchone()
 
 
-def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(native_plan, prepared_plan):
+def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(native_plan, prepared_plan, monkeypatch):
     f, owner, _, plan = prepared_plan
     _, runner, _, state = native_plan
     path, policy = configure(f, owner, reserve=2**63 - 1)
@@ -56,6 +57,7 @@ def test_actual_reserve_pressure_defers_inventory_and_claims_without_mutation(na
     assert preview["decision"] == "DEFER" and preview["reason"] == "storage_reserve_at_risk"
     assert preview["report"]["capacity"]["status"] == "OBSERVED"
     assert preview["report"]["components"] == [] and preview["report"]["timeshift"] == {"status": "NOT_REQUESTED"}
+    monkeypatch.setattr(native_plan_module, "shared_base", lambda *_, **__: pytest.fail("used the disk"))
     with pytest.raises(KernelDenied, match="storage_reserve_at_risk"):
         runner.inventory(f.base)
     stopped = runner.run(plan.plan_id, public_subscription_run=True)

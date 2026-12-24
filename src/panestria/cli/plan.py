@@ -308,6 +308,7 @@ def integrate_plan(
     epoch: int,
 ) -> None:
     """Combine verified completed nodes and run full final-tree checks; stop at owner review."""
+    from contextlib import suppress
     from uuid import uuid4
 
     from panestria.cli.build import _finish, _service
@@ -319,16 +320,21 @@ def integrate_plan(
         owner = _service(config)
         result = BuildIntegrator(owner.connect, owner.actor, BuildEvidenceService(owner.reports), owner.certificates)
         with build_files(owner.settings, owner.connect):
-            outcome = result.verify_for_review(
-                plan_id,
-                attempt_id,
-                epoch,
-                owner.settings.protected,
-                owner.settings.repository,
-                attempt_folder(owner.settings.root, attempt_id) / str(uuid4()),
-                owner.registry,
-                bases=base_copies(owner.settings.root),
-            )
+            folder = attempt_folder(owner.settings.root, attempt_id)
+            try:
+                outcome = result.verify_for_review(
+                    plan_id,
+                    attempt_id,
+                    epoch,
+                    owner.settings.protected,
+                    owner.settings.repository,
+                    folder / str(uuid4()),
+                    owner.registry,
+                    bases=base_copies(owner.settings.root),
+                )
+            finally:
+                with suppress(OSError):
+                    folder.rmdir()  # Only if it is empty: this attempt was refused, and perhaps does not even exist.
         payload: dict[str, Any] = {"status": outcome.status, "report_sha256": outcome.report_sha256}
         if outcome.review is not None:
             review = outcome.review

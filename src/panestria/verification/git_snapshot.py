@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import os
@@ -19,6 +18,7 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from panestria.contracts.private_paths import folded_name
+from panestria.fsutil import waiting_lock
 
 # The largest file in a snapshot, and the most content that one `git cat-file` returns.
 MAX_FILE_BYTES = 8 * 1024 * 1024
@@ -195,8 +195,7 @@ def shared_base(repository: Path, base: str, copies: Path, *, deadline: float | 
     git = partial(protected_git, repository, deadline=deadline)
     tree, changed, records = _commit(git, repository, base, base)
     directory = copies / base
-    with (copies / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)  # Two workers of one plan ask at the same time.
+    with waiting_lock(copies / "lock"):  # Two workers of one plan ask at the same time.
         try:
             if not directory.is_dir() or directory.is_symlink() or _names(directory) != [each[0] for each in records]:
                 raise SnapshotRejected("snapshot_changed")
