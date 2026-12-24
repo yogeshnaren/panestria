@@ -35,7 +35,7 @@ T = TypeVar("T")
 router = APIRouter()
 _SERVICE = AskService()
 _LOAD_SECONDS = 30.0
-_LOADED_GIB = 1.5  # What the loaded model takes from the free memory. Measured: 1.15.
+_LOADED_GIB = 1.5  # What the loaded model takes from the free memory. Measured: 0.9 to 1.3.
 
 
 @dataclass
