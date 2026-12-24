@@ -35,6 +35,7 @@ T = TypeVar("T")
 router = APIRouter()
 _SERVICE = AskService()
 _LOAD_SECONDS = 30.0
+_LOADED_GIB = 1.5  # What the loaded model takes from the free memory. Measured: 1.15.
 
 
 @dataclass
@@ -71,23 +72,31 @@ class AskApi:
 
     async def _load(self, ticket: str) -> None:
         try:
-            await self.require_capacity(0)
-            # Every question begins with the same rules, and with the charter if that is on.
-            rules = ContextCompiler(include_charter=self.include_charter).render("", [])
-            await self.provider.load(rules, _LOAD_SECONDS)
-        except (InferenceUnavailable, ProbeUnavailable):
+            async with asyncio.timeout(_LOAD_SECONDS):
+                # The question has to find room beside the loaded model, or it would fail because of the head start.
+                await self.require_capacity(0, spare_gib=_LOADED_GIB)
+                # An ordinary question begins with the same rules, and with the charter if that is on.
+                rules = ContextCompiler(include_charter=self.include_charter).render("", [])
+                await self.provider.load(rules, _LOAD_SECONDS)
+        except Exception:
             pass  # Nobody waits for this. A question tries again and says what is wrong.
         finally:
             self.governor.release(ticket)
 
     async def require_capacity(
-        self, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
+        self,
+        wait_seconds: float = 5.0,
+        still_wanted: Callable[[], Awaitable[None]] | None = None,
+        *,
+        spare_gib: float = 0.0,
     ) -> None:
         """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
         deadline = time.monotonic() + wait_seconds
         while True:
             snapshot = await asyncio.to_thread(self.probe)
-            admission = admit(snapshot, gpu=self.provider.gpu, require_ac_power=self.require_ac_power)
+            admission = admit(
+                snapshot, gpu=self.provider.gpu, require_ac_power=self.require_ac_power, spare_gib=spare_gib
+            )
             if admission.decision == "PERMIT":
                 return
             if admission.decision == "UNAVAILABLE" or time.monotonic() >= deadline:
@@ -217,7 +226,13 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         except ValidationError:
             return JSONResponse(status_code=422, content=error_body("invalid_ask"))
         prepared = await asyncio.to_thread(_transaction, request, api, lambda u: service.prepare(u, actor, submission))
-        ticket = await ask.governor.acquire(wait_seconds=min(5.0, submission.deadline_seconds))
+        try:
+            async with asyncio.timeout(submission.deadline_seconds):  # Also while the model is loading.
+                ticket = await ask.governor.acquire(
+                    wait_seconds=min(5.0, submission.deadline_seconds), still_wanted=still_connected
+                )
+        except TimeoutError:
+            raise InferenceUnavailable("queued_deadline_exceeded") from None
         await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
         model_task = asyncio.create_task(ask.provider.agenerate(inference))

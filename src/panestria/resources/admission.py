@@ -47,13 +47,14 @@ def admit(
     gpu: bool,
     foreground_active: bool = True,
     require_ac_power: bool = False,
+    spare_gib: float = 0.0,
 ) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
     # when absent; total RAM cannot substitute for currently available capacity.
     headroom = 2.0 if foreground_active else 1.0
     if manifest.ram_available_gib is None or manifest.disk_free_gib is None:
         return Admission("UNAVAILABLE", ("capacity_unknown",))
-    if manifest.ram_available_gib < 2.5 + headroom:
+    if manifest.ram_available_gib < 2.5 + headroom + spare_gib:
         return Admission("WAIT", ("foreground_ram_pressure",))
     if manifest.disk_free_gib < 2.0:
         return Admission("WAIT", ("disk_pressure",))
@@ -107,7 +108,9 @@ class RuntimeGovernor:
                     self.queue.popleft()
                     self.active = ticket
                     return ticket
-                if time.monotonic() >= deadline and self.loading is None:
+                if self.loading is not None:
+                    deadline = time.monotonic() + wait_seconds
+                elif time.monotonic() >= deadline:
                     raise InferenceUnavailable("queued_deadline_exceeded")
                 if still_wanted is not None:
                     await still_wanted()

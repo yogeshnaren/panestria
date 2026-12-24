@@ -20,7 +20,7 @@ def test_packaged_ask_session_lifecycle(record_property):
         check=False,
     )
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "7 session scenarios passed\n"
+    assert result.stdout == "8 session scenarios passed\n"
     record_property(
         "scope", "actual Node execution with deterministic DOM/HTTP seams; not real browser or release proof"
     )

@@ -77,9 +77,9 @@ Ordinary CLI invocations generate a new request ID.
 
 The server loads the model as soon as it starts, and again when you begin to
 write a question in Mission Control, on the Ask page or in the terminal app. It
-does not wait for this, and a question never fails because of it. The model
-leaves the memory (up to 2.5 GB) after five minutes without a question. The
-next `panestria ask` then has to load it first, which takes a few seconds more;
+does not wait for this. It loads the model early only if the question then still
+finds the 4.5 GB of free memory that it needs. The model leaves the memory after
+five minutes in which nobody asks or writes a question. The next `panestria ask` then has to load it first, which takes a few seconds more;
 the configured model/request deadline remains enforced. Missing model or resource
 pressure produces an unavailable/wait reason, never a cloud answer.
 
