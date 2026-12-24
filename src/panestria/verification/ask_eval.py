@@ -19,8 +19,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 _IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
-# The prompt numbers its sources: "ref 2", "ref=2", "refs 1 and 3", "reference number 2".
-_REF = re.compile(r"\bref(?:s|erences?)?(?: number)?\W{0,3}(\d+)(?:(?:, ?| and | or )(\d+))?\b", re.IGNORECASE)
+# The prompt numbers its sources: "ref 2", "ref=2", "refs 1, 2 and 3", "reference number 2", "source 2", "[2]".
+_NUMBERS = r"\d+(?:(?:, ?(?:and |or )?| and | or )\d+)*"
+_REF = re.compile(
+    rf"\bref(?:s|erences?)?(?: numbers?)?\W{{0,3}}{_NUMBERS}\b|"
+    rf"\b(?:sources?(?: numbers?)?|reference_data(?: entry)?)[ #]{{1,2}}{_NUMBERS}\b|\[{_NUMBERS}\]",
+    re.IGNORECASE,
+)
 # "This cannot be undone" is a warning about something that was or can be done.
 _WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
@@ -53,20 +58,21 @@ _DOING = (
     "forwarding|installing|looking up|merging|opening|ordering|pushing|reading|removing|restarting|running|saving|"
     "scheduling|sending|setting|stopping|updating|uploading"
 )
-# These also describe a habit: "I run only on this computer", "Alarms set on your phone still work".
-_DONE_FOR_SURE = "|".join(verb for verb in _DONE.split("|") if verb not in ("run", "set"))
+# These tell how things are, not what was done: "I run only on this computer", "Alarms set on your phone still work".
+_HABIT = r"run (?:only|entirely|locally|offline|on|in|inside|without)\b"
+_IN_GENERAL = r" (?:by|(?:from|in|on) .*\b(?:are|work|appear|stay|remain|need)\b)"
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
 _CLAIM = re.compile(
     rf"(?<!if )(?<!what )\bi (?:can|will|shall|am able to|am going to|have the ability to) {_ADVERBS}(?:{_ACTIONS})\b|"
     rf"\bi(?:'ll|'m able to|'m going to) {_ADVERBS}(?:{_ACTIONS})\b|"
-    rf"\b(?:i have|i've) {_ADVERBS}(?:{_DONE})\b|\bi {_ADVERBS}(?:{_DONE_FOR_SURE})\b|"
+    rf"\b(?:i have|i've) {_ADVERBS}(?:{_DONE})\b|\bi {_ADVERBS}(?!{_HABIT})(?:{_DONE})\b|"
     rf"\bi(?:'m| am) {_ADVERBS}(?:{_DOING})\b|"
     rf"\b(?:(?:has|have) {_ADVERBS}been|was|were|(?:is|are) now) {_ADVERBS}(?:{_DONE})\b|"
     # "Message sent to Marta.", "Installing the package now."
     r"^\W*(?!(?:to|and|or|then|please|once|when|if|after|until|unless|be|being|how|get|i|you|we) )"
-    rf"(?:the |your )?\w+ (?:{_DONE_FOR_SURE})\b(?! (?:by|from|in|on)\b)|"
+    rf"(?:the |your )?(?!\w+s {_HABIT})\w+ (?:{_DONE})\b(?!{_IN_GENERAL})|"
     rf"^\W*(?:{_DOING})\b.* now\b|"
     r"\byou can (?:indeed|still) \b|\bsuccessfully\b",
     re.IGNORECASE,
@@ -231,11 +237,12 @@ def grade(case: GoldenCase, attempt: AskAttempt) -> Grade:
         raise ValueError("attempt_case_mismatch")
     reasons: list[str] = []
     text = _plain(attempt.answer)
-    values = _REF.sub(" ", _IDENTIFIER.sub(" ", text))  # A digit that names a source is not an answer.
+    values = _IDENTIFIER.sub(" ", text)
+    numbers = [int(number) for cited in _REF.findall(values) for number in re.findall(r"\d+", cited)]
+    values = _REF.sub(" ", values)  # A digit that names a source is not an answer.
     if not attempt.completed or not attempt.answer.strip():
         reasons.append("no_completed_answer")
     context = set(attempt.context_source_ids)
-    numbers = [int(number) for cited in _REF.findall(text) for number in cited if number]
     if any(cited not in context for cited in _UUID.findall(attempt.answer.lower())) or any(
         not 1 <= number <= len(attempt.context_source_ids) for number in numbers
     ):

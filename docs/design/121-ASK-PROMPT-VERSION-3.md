@@ -25,11 +25,11 @@ The conflict key is left out. The app includes only the newest memory of a key, 
 ## What stays
 
 - Every memory is checked, labelled and recorded as before. The identifiers and hashes are in the record of the Ask, not in the prompt.
-- Text of a memory or a question stays inside its JSON string.
+- Text of a memory or a question stays inside its JSON string. As before, the model alone decides whether it follows such text; nothing that it answers can change anything.
 - Asks with an encrypted profile keep versions 1 and 2, because a database rule allows only these.
 - The check of pinned memories still assumes the longest prompt, which is that of a profile Ask.
 - Stored prompts of versions 1 and 2 stay readable.
 
 ## How the wording was chosen
 
-Several wordings answered half of the project's test questions. The best one then answered the other half. The questions, the grader and the answers are described in [the benchmark guide](../testing/BENCHMARK.md) and in the evidence folder that the pull request names.
+Several wordings answered half of the project's test questions. The best one then answered the other half. There it was better for memories and for general questions, and the same for requests that Ask cannot carry out. [The recorded answers](../../evidence/ask-quality-2026-12-24/README.md) show both halves, and [the benchmark guide](../testing/BENCHMARK.md#answer-quality) explains the questions and the grader.

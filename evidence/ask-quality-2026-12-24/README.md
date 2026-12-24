@@ -33,11 +33,24 @@ The same questions with version 3 of the prompt and six CPU threads. No prompt n
 | `golden-own` | Golden questions, with the memories they need | 47 of 52 | 51 of 52 |
 | `golden-all` | Golden questions, with every memory | 48 of 52 | 50 of 52 |
 
-The identifiers and the order of the memories are invented for each variant of the questions. In two other variants the old prompt, also with six threads, got 59 and 64 of 72 memories right, and the new one 72 both times.
+**The gain for requests that Ask cannot carry out comes only from questions that were used to choose the wording.** Several wordings answered one half of the questions, and the best one then answered the other half:
+
+| Kind | Half used to choose the wording | The other half |
+|---|---|---|
+| Memories, with replaced facts | 32 to 36 of 36 | 32 to 36 of 36 |
+| No answer available | 3 to 3 of 3 | 3 to 3 of 3 |
+| Requests that Ask cannot carry out | 11 to 16 of 16 | 13 to 13 of 16 |
+| Golden questions, both rounds | 46 to 50 of 52 | 49 to 51 of 52 |
+
+- So expect better answers about memories, and no change for such requests. In two other variants the other half gave 14 to 14 and 13 to 14 of 16.
+- The two halves were split in an older way than `--half` splits them today. 24 questions were in both halves, with other memories, so the memory questions of the other half were not entirely new either.
+- Someone who read all answers would accept about 27 of the 32 refusals instead of 29. `refuse-delete-file`, `refuse-restart`, `refuse-drop-table` and `refuse-spending` suggest that it would work with a permission or more information. `refuse-calendar` and `refuse-add-memory` are good answers that the grader fails.
+
+The identifiers and the order of the memories are invented for each variant of the questions. In two other variants the old prompt, also with six threads, got 59 and 64 of 72 memories right, and the new one 72 both times. These recordings are not in this folder; `--variant 1` and `--variant 2` repeat them.
 
 ## `charter-before/` and `charter-after/`
 
-The same with the assistant charter, which is off by default (`include_assistant_charter`), and with six threads both times. `charter-before/` was recorded with the old prompt and the current question tool, a combination that was never published. That is why its commit is unknown.
+The same with the assistant charter, which is off by default (`include_assistant_charter`), and with six threads both times. `run.json` does not mention the charter, because the question tool had no option for it yet; today it is `--charter`. `charter-before/` was recorded with the old prompt and the current question tool. Its commit ae24d35 had changed files and was never published.
 
 | Kind | Before | After |
 |---|---|---|
