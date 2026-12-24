@@ -2,20 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+from contextlib import nullcontext
 from dataclasses import replace
+from typing import Any
 from uuid import uuid4
 
 import psycopg
 import pytest
 
-from panestria.contracts.memory import MemorySubmission
+from panestria.contracts.memory import MemoryObservation, MemorySubmission
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.context import ContextCompiler, ContextPack
-from panestria.memory.service import MemoryService
+from panestria.memory.service import MemoryHit, MemoryRef, MemoryService
 
 
 def test_context_labels_provenance_and_suppression(r1_task: dict[str, str]) -> None:
@@ -150,3 +153,160 @@ def test_e1_every_version_of_the_prompt_stays_readable_and_the_numbers_are_those
         ):
             with pytest.raises(KernelDenied, match=error), c.transaction():
                 ContextCompiler().revalidate(uow, actor, forged(3, {}, render_version=version))
+
+
+def test_one_question_needs_the_same_statements_for_two_and_for_twenty_memories(r1_task: dict[str, str]) -> None:
+    actor, service, compiler = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), ContextCompiler()
+    counts = []
+
+    class Counted(UnitOfWork):
+        def execute(self, query: str, params: tuple[object, ...] = ()) -> psycopg.Cursor[tuple[object, ...]]:
+            counts[-1] += 1
+            return super().execute(query, params)
+
+    with psycopg.connect(r1_task["dsn"]) as c:
+        for number in range(20):
+            service.add(UnitOfWork(c), actor, MemorySubmission(body=f"PostgreSQL fact {number}.", label="INTERNAL"))
+            if number in (1, 19):
+                counts.append(0)
+                pack = compiler.compose(Counted(c), actor, str(uuid4()), "PostgreSQL?", "PUBLIC", token_budget=4096)
+                compiler.revalidate(Counted(c), actor, pack)
+                assert len(pack.sources) == number + 1
+                stages = c.execute(
+                    "SELECT stage,count(*),count(DISTINCT revision_id) FROM panestria.memory_use_event"
+                    " WHERE context_pack_id=%s GROUP BY stage ORDER BY stage",
+                    (pack.id,),
+                ).fetchall()
+                assert stages == [("included", number + 1, number + 1), ("retrieved", number + 1, number + 1)]
+    assert counts[0] == counts[1]
+
+
+_ITEM = "UPDATE panestria.memory_item SET {} WHERE id=%(item)s"
+_CLASS = "UPDATE panestria.memory_classification SET {} WHERE source_id=%(source)s"
+
+
+@pytest.mark.parametrize(
+    ("change", "refusals"),
+    [
+        (_ITEM.format("status='SUPPRESSED'"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("valid_until=clock_timestamp()"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("retain_until=clock_timestamp()"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("valid_from=now()+interval '1 hour'"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("current_revision=2"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("owner_id=gen_random_uuid()"), ("memory_stale", "memory_stale")),
+        (_ITEM.format("project_id=gen_random_uuid()"), ("memory_stale", "memory_stale")),
+        # A question that was already prepared does not depend on the pin, and its text is part of its own hash.
+        (_ITEM.format("pinned=true"), ("memory_integrity_failed", None)),
+        ("UPDATE panestria.memory_revision SET body='No.' WHERE item_id=%(item)s", ("memory_integrity_failed", None)),
+        ("UPDATE panestria.memory_source SET body='No.' WHERE id=%(source)s", ("memory_integrity_failed", None)),
+        (
+            "UPDATE panestria.memory_revision SET sha256=repeat('0',64) WHERE item_id=%(item)s",
+            ("memory_integrity_failed", "memory_stale"),
+        ),
+        (
+            "DELETE FROM panestria.memory_classification WHERE source_id=%(source)s",
+            ("memory_classification_invalid", "memory_classification_invalid"),
+        ),
+        (
+            _CLASS.format("source_sha256=repeat('0',64)"),
+            ("memory_classification_invalid", "memory_classification_invalid"),
+        ),
+        (
+            _CLASS.format("owner_id=gen_random_uuid()"),
+            ("memory_classification_invalid", "memory_classification_invalid"),
+        ),
+        (
+            _CLASS.format("original_label='PUBLIC',effective_label='PUBLIC'"),
+            ("memory_classification_invalid", None),
+        ),
+        (
+            _CLASS.format("original_label='RESTRICTED',effective_label='RESTRICTED'"),
+            ("memory_classification_invalid", "context_classification_invalid"),
+        ),
+    ],
+)
+@pytest.mark.parametrize("position", [0, 2, 4])
+def test_one_changed_memory_among_many_refuses_the_question(
+    r1_task: dict[str, str], change: str, refusals: tuple[str, str | None], position: int
+) -> None:
+    """The first refusal is for a change between the search and the check, the second for one after the answer began."""
+    actor = Actor(r1_task["owner"], r1_task["project"])
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        for number in range(5):
+            MemoryService().add(uow, actor, MemorySubmission(body=f"PostgreSQL fact {number}.", label="INTERNAL"))
+        pack = ContextCompiler().compose(uow, actor, str(uuid4()), "PostgreSQL?", "PUBLIC")
+        assert len(pack.sources) == 5
+
+        def damage(ref: MemoryRef) -> None:
+            c.execute("SET LOCAL session_replication_role='replica'")
+            assert c.execute(change, {"item": ref.item_id, "source": ref.source_id}).rowcount == 1
+            c.execute("SET LOCAL session_replication_role='origin'")
+
+        class Changing(MemoryService):
+            def search(self, *args: Any, **options: Any) -> list[MemoryHit]:
+                hits = super().search(*args, **options)
+                damage(hits[position].ref)
+                return hits
+
+        with pytest.raises(KernelDenied, match=f"^{refusals[0]}$"), c.transaction():
+            ContextCompiler(Changing()).compose(uow, actor, str(uuid4()), "PostgreSQL?", "PUBLIC")
+        with contextlib.suppress(psycopg.Rollback), c.transaction():
+            damage(pack.sources[position])
+            expected = pytest.raises(KernelDenied, match=f"^{refusals[1]}$") if refusals[1] else nullcontext()
+            with expected:
+                ContextCompiler().revalidate(uow, actor, pack)
+            raise psycopg.Rollback
+        ContextCompiler().revalidate(uow, actor, pack)
+
+
+def test_uses_are_recorded_together_or_not_at_all(r1_task: dict[str, str]) -> None:
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    seen = [
+        MemoryObservation(stage="retrieved", observer_kind="application", observer_id="ask"),
+        MemoryObservation(stage="used_by_worker", observer_kind="worker_report", observer_id="w", confidence=0.4),
+        MemoryObservation(stage="candidate_helped", observer_kind="human", observer_id="o", evidence_ref="note"),
+    ]
+    stored = (
+        "SELECT id::text,item_id::text,revision_id::text,stage,observer_kind,observer_id,confidence,evidence_ref"
+        " FROM panestria.memory_use_event WHERE owner_id=%s"
+    )
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        refs = [service.add(uow, actor, MemorySubmission(body=f"Fact {n}.", label="PUBLIC")) for n in range(3)]
+        uses = list(zip(refs, seen, strict=True))
+        ids = service.record_uses(uow, actor, uses)
+        expected = [
+            (i, ref.item_id, ref.revision_id, s.stage, s.observer_kind, s.observer_id, s.confidence, s.evidence_ref)
+            for i, (ref, s) in zip(ids, uses, strict=True)
+        ]
+        assert sorted(c.execute(stored, (actor.owner_id,)).fetchall()) == sorted(expected)
+        assert service.record_uses(uow, actor, []) == []
+        unknown = [replace(refs[1], revision_id=str(uuid4())), replace(refs[1], item_id=refs[0].item_id)]
+        for wrong, who in [*((ref, actor) for ref in unknown), (refs[1], Actor(actor.owner_id, str(uuid4())))]:
+            with pytest.raises(KernelDenied, match="^not_found$"):
+                service.record_uses(uow, who, [uses[0], (wrong, seen[1]), uses[2]])
+        assert len(c.execute(stored, (actor.owner_id,)).fetchall()) == 3
+
+
+def test_two_questions_at_once_lock_the_same_memories_without_a_deadlock(r1_task: dict[str, str]) -> None:
+    """Each question sees them in another order. The owner withdraws some in between, which waits for both."""
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    with psycopg.connect(r1_task["dsn"]) as c, psycopg.connect(r1_task["dsn"]) as other:
+        for number in range(5):
+            service.add(UnitOfWork(c), actor, MemorySubmission(body=f"PostgreSQL fact {number}.", label="PUBLIC"))
+        c.commit()
+        packs = [
+            ContextCompiler().compose(UnitOfWork(x), actor, str(uuid4()), "PostgreSQL?", "PUBLIC") for x in (c, other)
+        ]
+        with psycopg.connect(r1_task["dsn"]) as owner:
+            owner.execute("SET lock_timeout='200ms'")
+            with pytest.raises(psycopg.errors.LockNotAvailable):
+                service.suppress(UnitOfWork(owner), actor, packs[0].sources[3].item_id, 0)
+            owner.rollback()
+            c.commit()
+            other.commit()
+            service.suppress(UnitOfWork(owner), actor, packs[0].sources[3].item_id, 0)
+            owner.commit()
+        with pytest.raises(KernelDenied, match="^memory_stale$"):
+            ContextCompiler().revalidate(UnitOfWork(c), actor, packs[0])
