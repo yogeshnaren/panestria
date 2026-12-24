@@ -1,8 +1,8 @@
-.PHONY: help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
+.PHONY: help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask ask-quality db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
 
 SYNTHETIC_URL := postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:55432/panestria_synthetic
 COMPOSE := docker compose -f compose.yaml -p panestria-s3
-KNOWN := help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
+KNOWN := help bootstrap lint typecheck test test-critical ci-full compat perf perf-ask ask-quality db-up db-down db-migrate dev-api r0-demo r0-review reset-synthetic-data
 
 ifneq ($(filter-out $(KNOWN),$(MAKECMDGOALS)),)
 $(error unsupported_target)
@@ -45,6 +45,10 @@ perf:
 
 perf-ask:
 	uv run --frozen python tools/perf ask $(PERF)
+
+# What the local model answers to the project's questions, graded; see docs/testing/BENCHMARK.md. Options go in QUALITY.
+ask-quality:
+	uv run --frozen python tools/perf/quality.py $(QUALITY)
 
 db-up:
 	$(COMPOSE) up -d --wait
