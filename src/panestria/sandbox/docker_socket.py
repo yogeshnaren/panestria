@@ -27,7 +27,7 @@ from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 
 VERSION = "1.44"  # Of the interface. Docker 25 has it, the oldest that Panestria supports.
 LARGEST_ANSWER = 16 * 1024 * 1024
-_ANSWER_SECONDS, _START_SECONDS, _END_SECONDS = 30, 60, 5  # How long Docker may take for each of these.
+_ANSWER_SECONDS, _END_SECONDS = 30, 5  # How long Docker may take for each of these.
 _PROGRAM = "PANESTRIA_DOCKER_PROGRAM"
 _ONLY_THE_PROGRAM = ("DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY")
 _SOCKET = "/var/run/docker.sock"
@@ -89,15 +89,16 @@ class _Connection(socket.socket):
         return super().recv_into(*args)
 
 
-def _connected(path: Path, timeout: float) -> _Connection:
+def _connected(path: Path, timeout: float | None) -> _Connection:
+    """Without a ``timeout``, only the answer may take any time. Whoever asks has to be able to end that."""
     connection = _Connection(socket.AF_UNIX, socket.SOCK_STREAM)
     try:
-        connection.settimeout(timeout)
+        connection.settimeout(_ANSWER_SECONDS if timeout is None else timeout)
         connection.connect(str(path))
     except BaseException:
         connection.close()
         raise
-    connection.deadline = time.monotonic() + timeout
+    connection.deadline = None if timeout is None else time.monotonic() + timeout
     return connection
 
 
@@ -123,7 +124,7 @@ class DockerSocket:
         target: str,
         body: object = None,
         *,
-        timeout: float,
+        timeout: float | None,
         versioned: bool = True,
         opened: Callable[[_Connection], None] | None = None,
     ) -> Iterator[tuple[http.client.HTTPResponse, _Connection]]:
@@ -297,7 +298,8 @@ class SocketAttachment:
         self, docker: DockerSocket, container_id: str, *, with_input: bool, over: Callable[[], bool] = lambda: False
     ) -> None:
         """Nothing is started if the run is ``over`` before Docker has made the connection. The runner notices that."""
-        self._broken = self._confirmed = self._stopped = False
+        self._broken = self._stopped = False
+        self._code: int | None = None
         self._header, self._left = bytearray(), 0  # Of the current piece of output.
         self._draining: threading.Thread | None = None
         self._lock, self._requests = threading.Lock(), list[socket.socket]()
@@ -346,22 +348,23 @@ class SocketAttachment:
     def _start(self, docker: DockerSocket, container_id: str, over: Callable[[], bool]) -> None:
         """Start the worker, and wait for Docker's word that it has ended, as the program does.
 
-        The end of the output does not tell whether the worker closed it or the connections to Docker were lost.
+        The end of the output does not tell whether the worker closed it or the connections to Docker were lost. Both
+        requests may take as long as Docker needs. The runner knows how long the run may take, and then calls ``stop``.
         """
         container = f"/containers/{container_id}"
         with contextlib.suppress(OSError, *_NONSENSE):
             # Docker answers at once that it waits. Its word follows when the worker has ended.
             target = container + "/wait?condition=next-exit"
-            waiting = docker.asked("POST", target, timeout=_ANSWER_SECONDS, opened=self._hold)
-            with waiting as (word, connection):
+            waiting = docker.asked("POST", target, timeout=None, opened=self._hold)
+            with waiting as (word, _):
                 if word.status == 200 and not over():
                     target = container + "/start"
-                    status, _ = docker.exchange("POST", target, timeout=_START_SECONDS, opened=self._hold)
+                    status, _ = docker.exchange("POST", target, timeout=None, opened=self._hold)
                     if status == 204:
-                        connection.deadline = None  # The runner has its own, and ends this with ``stop``.
                         ended = json.loads(_content(word))
-                        self._confirmed = type(ended["StatusCode"]) is int and not ended.get("Error")
-        if not self._confirmed and not over():
+                        if type(ended["StatusCode"]) is int and not ended.get("Error"):
+                            self._code = ended["StatusCode"]
+        if self._code is None and not over():
             self._fail()
 
     def _hold(self, connection: socket.socket) -> None:
@@ -435,11 +438,11 @@ class SocketAttachment:
                 with contextlib.suppress(OSError):
                     connection.shutdown(socket.SHUT_RDWR)
 
-    def settled(self) -> bool:
-        """Wait for Docker's word. True if it says that the worker ended, and all output arrived."""
+    def exit_code(self) -> int | None:
+        """Wait for Docker's word: the worker's exit code. None without it, or if output is missing."""
         if self._starting.ident is not None:
             self._starting.join(timeout=_END_SECONDS)
-        return self._confirmed and not self._broken
+        return None if self._broken else self._code
 
     def close(self) -> None:
         self.close_input()

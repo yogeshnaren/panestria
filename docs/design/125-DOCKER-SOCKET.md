@@ -45,10 +45,11 @@ This is decided when a sandbox is made, not in the middle of a command. Docker i
 | Docker's word about the end does not come within five seconds of the end | `attachment_failed` |
 | Docker writes something that is not the worker's output | `attachment_failed`, and the text is not kept |
 | The worker has to stop, but still writes | Its output is read until it has stopped and thrown away, as with the program. Docker cannot stop a worker while nobody takes its output |
-| Docker does not answer, or byte by byte | Each step has a time limit for the whole answer |
+| Docker's word about the end names another exit code than its description of the container | `attachment_failed` |
+| Docker does not answer, or byte by byte | Each step has a time limit for the whole answer. The start, and the wait for the end, may take as long as the run itself may take |
 | Docker's answer to the creation of a container makes no sense | The container may exist, so it is looked for by its label and removed |
 | Cancelled, or out of time, before the worker has started | Nothing is started any more. If the request to start is on its way, the runner does not wait for its answer. The worker is stopped if it started after all |
 
 For each test that imitates a failure of the `docker` program, `tests/unit/test_docker_socket.py` has a counterpart, with
-an imitation of Docker behind a real socket. The tests with real containers run both ways. Some of them have a program
+an imitation of Docker behind a real socket. The tests with real containers that CI runs do so both ways. Some of them have a program
 between the runner and the real Docker, which refuses or delays a request, or drops all connections.

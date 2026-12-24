@@ -335,9 +335,9 @@ class _ProgramAttachment:
         if not self.ended():
             self._process.kill()
 
-    def settled(self) -> bool:
-        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
-        return self._process.wait(timeout=5) == 0
+    def exit_code(self) -> int | None:
+        """Wait for the end. The program passes the worker's exit code on, unless it fails itself."""
+        return self._process.wait(timeout=5)
 
     def close(self) -> None:
         self.close_input()
@@ -959,10 +959,7 @@ class DockerSandbox:
             selector.close()
 
     def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
-        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
-
-        The Docker program ends like the worker, so that is no success either if the worker failed.
-        """
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment confirms it."""
         if reason != "completed":
             attached.drain()
             self._kill(container_id)
@@ -971,7 +968,7 @@ class DockerSandbox:
             # Buffered attachment output can block docker after the container exits.
             # Stop only this attach client after proving the worker is stopped.
             attached.stop()
-        delivered = attached.settled()
+        code = attached.exit_code()
         state = self._inspect(container_id)["State"]
         if state["Running"] and reason != "completed":
             # Docker was still starting the worker when it was looked at above.
@@ -979,7 +976,7 @@ class DockerSandbox:
             state = self._inspect(container_id)["State"]
         if state["Running"]:
             raise SandboxRejected("termination_unconfirmed")
-        return state, delivered
+        return state, code == state["ExitCode"]
 
     def _kill(self, container_id: str) -> None:
         if self._inspect(container_id)["State"]["Running"]:

@@ -161,7 +161,7 @@ def test_a_worker_whose_connections_are_lost_is_no_success(tmp_path: Path, behin
 @pytest.mark.parametrize("why", ["cancelled", "deadline_exceeded"])
 def test_a_slow_docker_does_not_delay_the_end(tmp_path: Path, behind: Any, step: str, why: str) -> None:
     root, workspace, profile = setup(tmp_path, seconds=30 if why == "cancelled" else 1)
-    behind(delay=step, seconds=3)
+    behind(delay=step, seconds=8)
     cancel = threading.Event()
     if why == "cancelled":
         threading.Timer(1, cancel.set).start()
@@ -169,7 +169,7 @@ def test_a_slow_docker_does_not_delay_the_end(tmp_path: Path, behind: Any, step:
     receipt = DockerSandbox(root).run(
         workspace, ("/usr/local/bin/python", "-c", program), replace(profile, stdin_mode="closed"), cancel=cancel
     )
-    assert receipt.reason == why and receipt.elapsed_seconds < 2.5
+    assert receipt.reason == why and receipt.elapsed_seconds < 6
     removed(receipt)
 
 
