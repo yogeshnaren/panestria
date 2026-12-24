@@ -336,7 +336,8 @@ def test_actual_private_stdio_to_postgres_docker_protected_report(configured):
                 )
                 child.stdin.flush()
                 response = json.loads(child.stdout.readline())["result"]
-                assert response["isError"] is False and response["structuredContent"]["outcome"] == "COMPLETED"
+                assert response["isError"] is False, response
+                assert response["structuredContent"]["outcome"] == "COMPLETED", response
                 digest = response["structuredContent"]["report_sha256"]
                 assert rows(task) == [("RETURNED", digest)] and controller.reports.read_blob(digest)
                 child.stdin.close()

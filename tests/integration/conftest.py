@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import psycopg
@@ -15,6 +17,7 @@ import pytest
 
 from migration_harness import create_template, migrated_copy
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
+from panestria.execution.native_plan import NativePlanRunner
 
 ROOT = Path(__file__).resolve().parents[2]
 R1_DSN_TEMPLATE = "postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:{port}/panestria_synthetic"
@@ -80,6 +83,19 @@ def r1_database() -> Iterator[str]:
         os.environ.pop("R1_TEST_CONTAINER", None)
         # Only remove the exact container created by this fixture. Anonymous volume included.
         subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True, check=False)
+
+
+@pytest.fixture(autouse=True)
+def results_of_builds_are_shown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """pytest shows the log of a test that fails. Most of them look only at the status, not at the reason."""
+    run = NativePlanRunner.run
+
+    def shown(self: NativePlanRunner, *args: Any, **options: Any) -> dict[str, Any]:
+        result = run(self, *args, **options)
+        logging.getLogger("panestria.tests").warning("The Build ended with %s", result)
+        return result
+
+    monkeypatch.setattr(NativePlanRunner, "run", shown)
 
 
 @pytest.fixture
