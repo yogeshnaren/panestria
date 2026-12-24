@@ -170,10 +170,12 @@ def loads_early() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _model_loads_with_the_first_question(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def _model_loads_with_the_first_question(request: pytest.FixtureRequest) -> Iterator[None]:
     """Most tests count what the model gets for a question, so they do without the server's head start."""
-    if "loads_early" not in request.fixturenames:
-        monkeypatch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: False)
+    with pytest.MonkeyPatch.context() as patch:
+        if "loads_early" not in request.fixturenames:
+            patch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: False)
+        yield
 
 
 @pytest.fixture(autouse=True)

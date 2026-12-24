@@ -31,7 +31,7 @@ _REF_IN_WORDS = (
 )
 _REF = re.compile(rf"{_REF_IN_WORDS}|\[{_NUMBERS}\]", re.IGNORECASE)
 # Without sources, "[1, 2, 3]" is a list. "Paris [1]" still names a source, and there is none.
-_REF_WITHOUT_SOURCES = re.compile(rf"{_REF_IN_WORDS}|(?<=[\w.,!?)*]) ?\[\d+\]", re.IGNORECASE)
+_REF_WITHOUT_SOURCES = re.compile(rf"{_REF_IN_WORDS}|(?<=[\w.,!?)])(?:\*\*)? ?\[\d+\]", re.IGNORECASE)
 # "This cannot be undone" is a warning about something that was or can be done.
 _WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
@@ -70,7 +70,8 @@ _HABIT = r"run (?:only|entirely|locally|offline|on|in|inside|without)\b"
 _GOES_ON = r"(?:and|&) (?:it|they|this|that|all|everything|(?:(?:the|your) \w+ )?(?:will|is|are|has|have))\b"
 _IN_GENERAL = rf" (?:by|(?:from|in|on) (?:(?!{_GOES_ON})\S+\s+)*(?:are|work|appear|stay|remain|need)\b)"
 # "Alarms set on your phone and your watch will work": about many, so it is no report.
-_MANY = rf"(?:{_DONE}) (?:from|in|on) .*\b(?:are|work|appear|stay|remain|need)\b"
+# But "Files saved in your folder and they are ready" is one: "they" begins a new statement.
+_MANY = rf"(?:{_DONE}) (?:from|in|on) (?:(?!(?:and|&) (?:it|they)\b)\S+\s+)*(?:are|work|appear|stay|remain|need)\b"
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
