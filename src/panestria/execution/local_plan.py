@@ -62,7 +62,7 @@ class LocalPlanModel:
             model.start()
             provider = LocalProvider(model.socket_path, json_output=True, threads=threads)
             if self.manifest is not None:
-                provider.bind_manifest(model.describe_manifest(json_output=True))
+                provider.bind_manifest(model.describe_manifest(json_output=True), model.require_first_engine)
             return provider.generate(request)
         finally:
             model.stop()  # Only this owned runtime; preserve existing owner controllers.

@@ -27,7 +27,7 @@ from panestria.cli.local_init import first_run_files
 from panestria.config import Settings
 from panestria.config_local import LocalApplicationRejected, load_local_settings
 from panestria.contracts.ask import AskSubmission
-from panestria.contracts.inference import InferenceResult, Usage
+from panestria.contracts.inference import InferenceResult, InferenceUnavailable, Usage
 from panestria.contracts.memory import MemorySubmission
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
@@ -113,7 +113,14 @@ def test_private_setting_reaches_startup_provider_and_canonical_http_receipt(
     with pytest.raises(LocalApplicationRejected):
         load_local_settings(path)
     selected = model_manifest().with_threads(threads_for())
+    changed = []
+
+    def require_first_engine(self):
+        if changed:
+            raise InferenceUnavailable("model_manifest_mismatch")
+
     monkeypatch.setattr(ModelFixture, "describe_manifest", lambda self: selected, raising=False)
+    monkeypatch.setattr(ModelFixture, "require_first_engine", require_first_engine, raising=False)
     path.write_text(
         json.dumps(
             {
@@ -141,6 +148,10 @@ def test_private_setting_reaches_startup_provider_and_canonical_http_receipt(
         receipt = client.get("/v1/ask/" + payload["request_id"], headers=headers).json()
         assert receipt["model_manifest"] == selected.model_dump(mode="json") and "text" not in receipt
         assert sum(r.method == "POST" for r in calls) == 1
+        changed.append("Ollama was updated")
+        payload["request_id"] = str(uuid4())
+        assert client.post("/v1/ask", json=payload, headers=headers).json()["code"] == "model_manifest_mismatch"
+        assert sum(r.method == "POST" for r in calls) == 1
 
 
 def test_restricted_profile_stays_encrypted_while_public_manifest_is_pinned(styled, r1_task):
@@ -151,7 +162,7 @@ def test_restricted_profile_stays_encrypted_while_public_manifest_is_pinned(styl
     selected = model_manifest()
     mock, calls = transport(valid_frames())
     provider = LocalProvider(Path("/synthetic"), transport=mock, threads=MIN_MODEL_THREADS)
-    provider.bind_manifest(selected)
+    provider.bind_manifest(selected, lambda: None)
     root = Path(__file__).resolve().parents[2]
     mount_ask_api(
         client.app,

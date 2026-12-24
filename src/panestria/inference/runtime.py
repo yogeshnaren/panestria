@@ -323,10 +323,21 @@ class ModelRuntime:
         if self.id is None or not self.effective or self.gpu:
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
         descriptor = describe_cpu_model(self.models, self.threads)
-        # It describes the files of now. After an update of Ollama or Panestria, the container still runs the old ones.
-        if _engine_files() != self._started_with:
-            raise InferenceUnavailable("model_manifest_mismatch")
+        self.require_first_engine()
         return descriptor.for_json_output() if json_output else descriptor
+
+    def require_first_engine(self) -> None:
+        """Refuse if a file of Ollama or the bridge has changed since the start of the container.
+
+        A manifest describes the files at the time when it was made. The container still runs the old program and
+        bridge then, but takes the new libraries when it loads the model again.
+        """
+        try:
+            unchanged = _engine_files() == self._started_with
+        except OSError:  # One disappeared between two looks.
+            unchanged = False
+        if not unchanged:
+            raise InferenceUnavailable("model_manifest_mismatch")
 
     def process_memory(self) -> dict[str, Any]:
         """Observe RSS/PSS only inside this running, private model PID namespace.
