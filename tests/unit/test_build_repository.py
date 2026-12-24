@@ -117,10 +117,37 @@ def test_a_pack_that_git_could_not_finish_does_not_stay(
         tidy(repository)
     assert [path.name for path in packs.glob("tmp_*")] == ["tmp_pack_other"] and single(repository) == many
     monkeypatch.setattr(build_repository, "protected_git", protected_git)
-    assert tidy(repository) == 0  # Not every Build waits for the next failure.
-    a_day_later(repository)
+    unfinished = repository / "panestria-tidy.unfinished"
+    for hours in (0, 23.9):  # Not every Build waits for the next failure.
+        os.utime(unfinished, (time.time() - hours * 3600,) * 2)
+        assert tidy(repository) == 0
+    os.utime(unfinished, (time.time() + 3600,) * 2)  # The computer's clock was wrong.
     assert tidy(repository) == many and single(repository) == 0
-    assert not (repository / "panestria-tidy.unfinished").exists()
+    assert not unfinished.exists()
+
+
+@pytest.mark.parametrize("problem", ["protected_git_failed", "git_timeout"])
+def test_a_second_look_when_another_build_adds_its_candidate_meanwhile(
+    built: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, problem: str
+) -> None:
+    repository, _, _ = built
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    looks = []
+
+    def stumbles(repository: Path, args: tuple[str, ...], **options: object) -> bytes:
+        if args[0] == "fsck":
+            looks.append(args)
+            if len(looks) == 1:
+                raise SnapshotRejected(problem)
+        return protected_git(repository, args, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(build_repository, "protected_git", stumbles)
+    if problem == "git_timeout":  # Another ten seconds would not help.
+        with pytest.raises(SnapshotRejected, match="git_timeout"):
+            tidy(repository)
+        assert len(looks) == 1
+    else:
+        assert tidy(repository) > 0 and len(looks) == 2
 
 
 def a_day_later(repository: Path) -> None:
@@ -191,6 +218,24 @@ def test_the_repository_of_somebody_else_is_never_changed(tmp_path: Path, monkey
         with pytest.raises(SnapshotRejected, match="invalid_candidate_scope"):
             tidy(home / repository)
     assert {path for path in home.rglob("*") if path.is_file()} == files
+
+
+def test_an_older_candidate_that_misses_an_object_gets_no_name(
+    built: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one, "git gc" would fail from then on."""
+    repository, base, candidate = built
+    broken = capture_candidate(repository, base, fill(tmp_path / "broken", {"b.txt": b"b"}))
+    for name in (candidate, broken):  # As before candidates had names.
+        git(repository, "update-ref", "-d", f"refs/panestria/candidates/{name}")
+    lost = git(repository, "rev-parse", broken + ":b.txt").decode().strip()
+    (repository / "objects" / lost[:2] / lost[2:]).unlink()
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    assert tidy(repository) > 0 and single(repository) == 0
+    named = git(repository, "for-each-ref", "--format=%(refname:lstrip=-1)", "refs/panestria").decode().split()
+    assert named == [candidate]
+    git(repository, "gc", "--quiet")
+    assert git(repository, "cat-file", "-t", broken).strip() == b"commit"
 
 
 def test_a_damaged_repository_is_left_alone_and_does_not_fail_the_build(
