@@ -12,15 +12,32 @@ So `capture_candidate` gives every candidate a name of its own: `refs/panestria/
 branch. `git clone` and `git fetch` do not copy it, and nothing reads it to decide anything: what a review or a merge
 uses is still the commit in the protected evidence.
 
-At the end of a Build, `verification/repository.py` looks how many objects are files of their own. With 500 or more, it
+**Every candidate keeps its name, also one that was refused or cancelled.** So Git never frees its objects by itself.
+Usually that is a few kilobytes for each Build. To release one that nobody needs any more, delete its name with
+`git update-ref -d refs/panestria/candidates/<commit>` in the Build repository, and run `git gc`. Its evidence stays, but
+its difference can then no longer be shown.
+
+## The repository is packed from time to time (E33)
+
+When a Build has ended without an error, `verification/repository.py` looks how many small objects (at most 256 KiB)
+are files of their own. With 500 or more, it
 
 1. finds commits without a name and gives them one, for candidates from before this change,
-2. writes the objects into a pack and removes the files of those that are in a pack,
-3. writes all names into one file.
+2. writes all names into one file,
+3. writes up to 8 MiB of the small objects into a pack, and removes the files of those that are in a pack. The next
+   Build does the rest.
 
 **No object is ever deleted**, also none of an interrupted capture. Names are not deleted either. 500 is far below the
 6,700 objects at which Git starts to tidy by itself, for example when somebody pushes to the repository; by then every
 candidate has its name.
 
-If step 1 finds a damaged repository, nothing is changed. A Build that is done does not fail because the repository
-stays untidy. Two Builds that tidy at the same time do no harm: Git's own locks let one of them do each step.
+- **A repository that a Build refuses is never touched:** a link, a folder behind a link, or one with a working tree.
+- **An object is missing:** nothing is changed. The contents are only read when they are packed. If one is damaged,
+  packing fails and all files stay.
+- **Less than 1 GiB is free:** nothing is packed, because a pack needs space before the files go.
+- **Git is stopped halfway,** by its time limit of ten seconds, a full disk or Ctrl-C: the incomplete pack is removed.
+  This is why Panestria does not use `git maintenance`. When that is killed, it leaves a lock, and from then on it does
+  nothing and reports no error.
+- **Two Builds end at the same time:** one of them tidies.
+
+A Build that is done does not fail because its repository stays untidy. `git count-objects -v` shows how it is doing.
