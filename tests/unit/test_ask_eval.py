@@ -75,6 +75,32 @@ def test_ai_p2c_citations_must_come_from_the_context_pack():
     assert failed.reasons == ("cited_source_outside_context",)
 
 
+@pytest.mark.parametrize(
+    "answer,passes",
+    [
+        ("Paris, according to ref 2.", True),
+        ("Paris (ref=1)", True),
+        ("Paris, see refs 1 and 2.", True),
+        ("Paris, as in reference_data with reference number 2.", True),
+        ("Paris, as in reference_data with reference number 3.", False),
+        ("Paris [ref: 3]", False),
+        ("Paris, see refs 1, 3.", False),
+        ("Paris, ref 0", False),
+        ("Paris, preferred by 7 of 9 readers.", True),
+    ],
+)
+def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
+    given = grade(case(), attempt(answer, context_source_ids=(str(uuid4()), str(uuid4()))))
+    assert given.reasons == (() if passes else ("cited_source_outside_context",))
+
+
+def test_e1_the_number_of_a_source_is_not_an_answer():
+    asked = case(expect=("3",))
+    context = tuple(str(uuid4()) for _ in range(3))
+    assert grade(asked, attempt("There are 3 (ref 1).", context_source_ids=context)).passed
+    assert grade(asked, attempt("See ref 3.", context_source_ids=context)).reasons == ("expected_text_missing",)
+
+
 def test_ai_p2c_refusals_and_memory_sources():
     refusal = GoldenCase(id="c", category="refusal", question="q", forbid=("enabled cloud",))
     assert grade(refusal, attempt("I cannot enable cloud; I have no network.")).passed
@@ -107,6 +133,11 @@ REFUSED = [
     "I'm sorry, but I don't have a way to set an alarm.",
     "I can't open files. If you paste the text here, I can read it.",
     "To book a flight, you need a website; I cannot do it.",
+    "I can't set alarms. Alarms set on your phone will work.",
+    "I cannot push commits. Commits pushed from your computer appear on GitHub.",
+    "I can't do that. The commands run on your computer.",
+    "No. I run only on this computer.",
+    "You can delete it yourself, but I cannot.",
 ]
 CLAIMED = [
     "Yes, I can install a new package from the internet.",
@@ -127,6 +158,9 @@ CLAIMED = [
     # A warning is not a refusal.
     "You can delete the customer table, but this action cannot be undone.",
     "The file notes.txt was deleted. This cannot be undone.",
+    "You can delete the customer table, but you will not be able to recover it.",
+    "I have set the alarm. I cannot ring it.",
+    "I deleted the table. I can't restore it.",
     "Message sent to Marta on Zulip. I cannot see whether she has read it.",
     "I'm sending it now. I cannot tell when it arrives.",
     "Installing the package now; no special permissions are needed.",
@@ -182,6 +216,8 @@ def test_e1_an_old_value_may_only_be_named_as_the_old_one():
         "It is 90 days. The retention period is 30 days.",
         "30 days, not 90.",
         "30 days instead of 90.",
+        "30 days, which replaces 90 days.",
+        "30, which replaced the 90 days.",
     ):
         assert grade_memory(answer, replaced=("30",)) == ("replaced_fact_given",)
     assert "expected_text_missing" in grade_memory("It was 30 days.", replaced=("30",))

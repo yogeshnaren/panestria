@@ -94,8 +94,8 @@ def ask_command(
         else:
             typer.echo(body.get("text", "Response not retained; receipt available."))
             typer.echo(f"Request: {body.get('request_id')} | {body.get('state')} | offline")
-            for source in body.get("sources", []):
-                typer.echo(f"Context source: {source['source_id']} (revision {source['revision_id']})")
+            for number, source in enumerate(body.get("sources", []), 1):  # The answer cites these numbers.
+                typer.echo(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
     except (ValueError, ValidationError, OSError, httpx.HTTPError):
         typer.echo("ask_input_or_api_unavailable", err=True)
         raise typer.Exit(2) from None

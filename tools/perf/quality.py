@@ -245,8 +245,11 @@ def main(arguments: list[str] | None = None) -> int:
     if chosen.grade:
         show(all_rounds, chosen.grade, chosen.compare)
         return 0
+    if chosen.compare:
+        load(chosen.compare, all_rounds)  # A wrong folder ends this now, not after the last answer.
     for number in (signal.SIGTERM, signal.SIGHUP):  # Ends normally, so that the model is stopped.
-        signal.signal(number, lambda code, _: sys.exit(128 + code))
+        if signal.getsignal(number) is not signal.SIG_IGN:  # "nohup" ignores the second one.
+            signal.signal(number, lambda code, _: sys.exit(128 + code))
     started = datetime.now(UTC)
     folder = chosen.output or ROOT / f".panestria-metrics/quality-{started:%Y%m%d-%H%M%S}"
     models = Path(os.environ.get("PERF_MODELS") or ROOT / ".panestria-runtime/models").resolve()
@@ -297,6 +300,8 @@ def main(arguments: list[str] | None = None) -> int:
                     )
             finally:
                 runtime.stop()
+                if not any(folder.iterdir()):
+                    folder.rmdir()  # The model did not start.
     except (CannotMeasure, InferenceUnavailable) as reason:
         print(f"Cannot measure: {reason}", file=sys.stderr)
         return 1
