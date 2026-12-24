@@ -8,9 +8,9 @@ Steps, each of which must pass:
 1. Create a fresh virtual environment outside the checkout.
 2. Install every runtime dependency from ``constraints/runtime.txt`` with
    ``--require-hashes --no-deps``, then the wheel with ``--no-deps``, then
-   ``uv pip check``. A dependency missing from the constraints fails here. The
-   last install compiles every Python file, so that the first command is as
-   fast as the next one.
+   ``uv pip check``. A dependency missing from the constraints fails here. Both
+   installs compile their Python files, so that the first command is as fast as
+   the next one.
 3. From a neutral directory and ``python -I``, the packaged skills archive,
    migrations and (with ``--require-dashboard``) Mission Control resolve inside
    the venv's site-packages, never in a checkout.
@@ -97,9 +97,9 @@ def smoke(wheel: Path, constraints: Path, dsn: str, *, require_dashboard: bool) 
         venv = root / "venv"
         python = venv / "bin" / "python"
         _run([uv, "venv", "--quiet", "--python", "3.12", str(venv)], env=uv_env, cwd=root)
-        install = [uv, "pip", "install", "--quiet", "--python", str(python), "--no-deps"]
+        install = [uv, "pip", "install", "--quiet", "--python", str(python), "--no-deps", "--compile-bytecode"]
         _run([*install, "--require-hashes", "-r", str(constraints)], env=uv_env, cwd=root)
-        _run([*install, "--compile-bytecode", str(wheel)], env=uv_env, cwd=root)
+        _run([*install, str(wheel)], env=uv_env, cwd=root)
         _run([uv, "pip", "check", "--python", str(python)], env=uv_env, cwd=root)
         # Before the first run, which would compile what it imports.
         sources = list(venv.glob("lib/python3.*/site-packages/**/*.py"))

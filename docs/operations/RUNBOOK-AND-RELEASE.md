@@ -45,11 +45,11 @@ with their pinned hashes, then the wheel without resolving anything else:
 
 ```bash
 uv venv ~/.local/share/panestria/venv --python 3.12
-uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --require-hashes -r constraints/runtime.txt
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode --require-hashes -r constraints/runtime.txt
 uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode panestria-*.whl
 ```
 
-`--compile-bytecode` compiles every installed Python file now. Without it, the first
+`--compile-bytecode` compiles the Python files that the command installs. Without it, the first
 start of each command and of the server does that and takes about twice as long.
 
 Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
