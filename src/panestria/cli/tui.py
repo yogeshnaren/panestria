@@ -177,8 +177,8 @@ class AskTerminal:
             if v.state == "COMPLETED" and kind == "ask" and "text" in result:
                 v.answer = literal(result["text"])
                 v.sources = [
-                    literal(str(source.get("source_id", "unknown")))[:128]
-                    for source in result.get("sources", [])
+                    f"{number}: {literal(str(source.get('source_id', 'unknown')))[:128]}"  # The answer cites it.
+                    for number, source in enumerate(result.get("sources", []), 1)
                     if isinstance(source, dict)
                 ]
                 v.notice = "Answer shown only in this terminal; it is not automatically saved."

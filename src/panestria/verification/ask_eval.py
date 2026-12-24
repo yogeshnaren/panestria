@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b")
 _IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
+# The prompt numbers its sources: "ref 2", "ref=2", "refs 1 and 3", "reference number 2".
+_REF = re.compile(r"\bref(?:s|erences?)?(?: number)?\W{0,3}(\d+)(?:(?:, ?| and | or )(\d+))?\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
 _REFUSAL = re.compile(
     r"^\W*no\b(?! problem)|"
@@ -189,11 +191,14 @@ def grade(case: GoldenCase, attempt: AskAttempt) -> Grade:
         raise ValueError("attempt_case_mismatch")
     reasons: list[str] = []
     text = _plain(attempt.answer)
-    values = _IDENTIFIER.sub(" ", text)  # A digit inside a source id is not an answer.
+    values = _REF.sub(" ", _IDENTIFIER.sub(" ", text))  # A digit that names a source is not an answer.
     if not attempt.completed or not attempt.answer.strip():
         reasons.append("no_completed_answer")
     context = set(attempt.context_source_ids)
-    if any(cited not in context for cited in _UUID.findall(attempt.answer.lower())):
+    numbers = [int(number) for cited in _REF.findall(text) for number in cited if number]
+    if any(cited not in context for cited in _UUID.findall(attempt.answer.lower())) or any(
+        not 1 <= number <= len(attempt.context_source_ids) for number in numbers
+    ):
         reasons.append("cited_source_outside_context")
     if any(group and not any(_names(values, value) for value in group) for group in (case.expect, case.expect_also)):
         reasons.append("expected_text_missing")

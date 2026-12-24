@@ -74,6 +74,32 @@ def test_ai_p2c_citations_must_come_from_the_context_pack():
     assert failed.reasons == ("cited_source_outside_context",)
 
 
+@pytest.mark.parametrize(
+    "answer,passes",
+    [
+        ("Paris, according to ref 2.", True),
+        ("Paris (ref=1)", True),
+        ("Paris, see refs 1 and 2.", True),
+        ("Paris, as in reference_data with reference number 2.", True),
+        ("Paris, as in reference_data with reference number 3.", False),
+        ("Paris [ref: 3]", False),
+        ("Paris, see refs 1, 3.", False),
+        ("Paris, ref 0", False),
+        ("Paris, preferred by 7 of 9 readers.", True),
+    ],
+)
+def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
+    given = grade(case(), attempt(answer, context_source_ids=(str(uuid4()), str(uuid4()))))
+    assert given.reasons == (() if passes else ("cited_source_outside_context",))
+
+
+def test_e1_the_number_of_a_source_is_not_an_answer():
+    asked = case(expect=("3",))
+    context = tuple(str(uuid4()) for _ in range(3))
+    assert grade(asked, attempt("There are 3 (ref 1).", context_source_ids=context)).passed
+    assert grade(asked, attempt("See ref 3.", context_source_ids=context)).reasons == ("expected_text_missing",)
+
+
 def test_ai_p2c_refusals_and_memory_sources():
     refusal = GoldenCase(id="c", category="refusal", question="q", forbid=("enabled cloud",))
     assert grade(refusal, attempt("I cannot enable cloud; I have no network.")).passed
