@@ -11,7 +11,7 @@ from fastapi import FastAPI
 
 from panestria.api.app import Activity, AppProfile, ConnectionReviews, Feature, Storage, build_app
 from panestria.api.auth import GoalApi
-from panestria.api.serving import server_config
+from panestria.api.serving import server_config, tcp_socket
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_activity import ActivitySettings, load_activity_settings
 from panestria.config_local import LocalApplicationRejected
@@ -72,7 +72,7 @@ def serve_activity(
         database_url=os.environ.get("PANESTRIA_DATABASE_URL", ""), bind_host="127.0.0.1", bind_port=config.bind_port
     ).validate_profile()
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener = tcp_socket(socket.AF_INET)
     app = None
     try:
         # Exclusive port reservation; never kill or reuse an existing owner's listener.
