@@ -41,13 +41,16 @@ def packaged_revisions(script: Path) -> PackagedRevisions:
     """
     parents: dict[str, str | None] = {}
     for path in sorted((script / "versions").glob("*.py")):
+        if path.name.startswith((".#", "__init__")):  # Alembic skips these too.
+            continue
         text = path.read_text(encoding="utf-8")
         revisions, down = _REVISION.findall(text), _PARENT.findall(text)
-        if len(revisions) != 1 or len(down) != 1:
+        if len(revisions) != 1 or len(down) != 1 or revisions[0] in parents:
             raise AssetUnavailable("packaged_asset_missing")
         parents[revisions[0]] = down[0] or None
     heads = parents.keys() - parents.values()
-    if len(heads) != 1:
+    absent = set(parents.values()) - {None, *parents}
+    if len(heads) != 1 or absent:
         raise AssetUnavailable("packaged_asset_missing")
     return PackagedRevisions(heads.pop(), frozenset(parents))
 
