@@ -245,8 +245,8 @@
     },
     {
       "match": "added import_graph[kernel -> (top-level)]",
-      "reason": "The primary lock makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
-      "finding": "EFFICIENCY-PLAN E15"
+      "reason": "The evidence store of a Build makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
+      "finding": "Review of pull request 330"
     },
     {
       "match": "added import_graph[sandbox -> (top-level)]",
