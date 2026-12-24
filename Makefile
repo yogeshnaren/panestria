@@ -13,7 +13,7 @@ help:
 
 bootstrap:
 	uv lock --check
-	uv sync --frozen --group dev
+	uv sync --frozen --group dev --compile-bytecode
 
 lint:
 	uv run --frozen ruff check .

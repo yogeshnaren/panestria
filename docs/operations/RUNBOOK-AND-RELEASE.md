@@ -23,7 +23,7 @@ Record commands/exit/reports/hashes/candidate/environment and mock-vs-live modes
 
 This section starts the local PostgreSQL service and applies all migrations. It is not a backup drill. AOS-001-TC04 (fresh host) passed in a fresh Ubuntu 22.04 VM; see [R0 technical completion](../reviews/R0-TECHNICAL-COMPLETION.md).
 
-Requires Docker and the Compose v2 plugin. This machine used Docker 29.1.3 and Compose v5.6.0. The image digest is pinned in `compose.yaml`. The published port is `127.0.0.1:55432` only.
+Requires Docker Engine 25 or newer and the Compose v2 plugin (2.20.2 or newer), because the database's health check uses `start_interval`. This machine used Docker 29.1.3 and Compose v5.6.0. The image digest is pinned in `compose.yaml`. The published port is `127.0.0.1:55432` only.
 
 ```bash
 docker compose -f compose.yaml -p panestria-s3 up -d --wait
@@ -45,9 +45,12 @@ with their pinned hashes, then the wheel without resolving anything else:
 
 ```bash
 uv venv ~/.local/share/panestria/venv --python 3.12
-uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --require-hashes -r constraints/runtime.txt
-uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps panestria-*.whl
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode --require-hashes -r constraints/runtime.txt
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode panestria-*.whl
 ```
+
+`--compile-bytecode` compiles the Python files that the command installs. Without it, the first
+start of each command and of the server does that and takes about twice as long.
 
 Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
 `panestria db upgrade` and the owner setup in [local Ask setup](../testing/LOCAL_ASK_SETUP.md).

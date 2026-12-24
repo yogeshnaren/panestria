@@ -1,4 +1,4 @@
-import { Component, useEffect, useState, type ReactNode, type FormEvent } from 'react';
+import { Component, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Denied, json, mergeEvents, validateTimeline, waitForChange, type Activity, type Timeline, type Event, type Scope } from './client';
 import './style.css';
@@ -67,6 +67,7 @@ function Dashboard() {
   const [now,setNow] = useState(Date.now());
   const [monotonicNow,setMonotonicNow] = useState(performance.now());
   const [readEpoch,setReadEpoch] = useState(0);
+  const reads = useRef<AbortController|null>(null);
   const [listAt,setListAt] = useState(0);
   const [lastObserved,setLastObserved] = useState<string|null>(null);
   useEffect(() => {const timer = setInterval(()=>{setNow(Date.now());setMonotonicNow(performance.now());},1000);return ()=>clearInterval(timer);},[]);
@@ -145,7 +146,7 @@ function Dashboard() {
     setMayRead(true); setActivity(data); setLastObserved(data.observed_at); setListAt(performance.now()); setListFresh(true); setAuthenticated(true); setNotice('Project snapshot confirmed.');
   }
   useEffect(() => {
-    const controller = new AbortController();
+    const controller = new AbortController(); reads.current = controller;
     if (!mayRead || (phoneMode && (document.visibilityState==='hidden' || !navigator.onLine))) return () => controller.abort();
     // Cookie can survive a reload; CSRF stays memory-only, so logout requires
     // re-pairing after reload. Read-only metadata still authenticates normally.
@@ -195,7 +196,11 @@ function Dashboard() {
   }
   async function logout() {
     if (!csrf || busy) return; setBusy(true);
-    try { await json('/v1/session/logout',AbortSignal.timeout(5000),{},csrf); denied(); setNotice('Session revoked.'); }
+    try {
+      await json('/v1/session/logout',AbortSignal.timeout(5000),{},csrf);
+      reads.current?.abort();  // At once: the refusal of a read that is still open must not replace this notice.
+      denied(); setNotice('Session revoked.');
+    }
     catch {setNotice('Logout unconfirmed. Server session may still be active; retry.');}
     finally {setBusy(false);}
   }
