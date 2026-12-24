@@ -1,7 +1,7 @@
 """Hashes of the local model's and its engine's files, which outlast this program. Never of private content.
 
 These files have up to 4 GB together and hardly ever change, but every start of the model has to check them. So the
-hash of a file is remembered, together with everything that shows a change: device, inode, size and both times. The
+hash of a file is remembered, together with everything that shows a change (see panestria.file_reading). The
 record is in the private folder of the model's lock, and only the holder of that lock uses it.
 See docs/design/123-REMEMBERED-MODEL-FILES.md for what this trusts.
 """
@@ -18,13 +18,12 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from panestria.file_reading import FileState, Reading, file_state
+
 RECORD = "model-files.json"
 # Read everything again once a week: a damaged disk changes bytes, but no times.
 _SECONDS = 7 * 24 * 3600
-# A second change within one tick of the clock can keep the ctime, so a file that has just changed is not remembered.
-_SETTLED_SECONDS = 2.0
 _MAXIMUM_BYTES = 4 * 1024 * 1024
-_State = tuple[int, int, int, int, int]
 
 
 class _Strict(BaseModel):
@@ -32,7 +31,7 @@ class _Strict(BaseModel):
 
 
 class _File(_Strict):
-    state: _State
+    state: FileState
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     read_at: float
 
@@ -43,11 +42,8 @@ class _Record(_Strict):
     files: dict[str, _File] = {}
 
 
-def _state(descriptor: int) -> _State:
-    info = os.fstat(descriptor)
-    if not stat.S_ISREG(info.st_mode):
-        raise ValueError("model_file_not_regular")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+def _is_recent(file: _File) -> bool:
+    return 0 <= time.time() - file.read_at < _SECONDS
 
 
 class FileHashes:
@@ -63,13 +59,15 @@ class FileHashes:
             self._files = self._load()
         descriptor = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
         with os.fdopen(descriptor, "rb") as stream:
-            state, now = _state(descriptor), time.time()
+            if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+                raise ValueError("model_file_not_regular")
             known = self._files.get(str(path))
-            if known is not None and known.state == state and 0 <= now - known.read_at < _SECONDS:
+            if known is not None and known.state == file_state(descriptor) and _is_recent(known):
                 return known.sha256
+            reading = Reading(descriptor)
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            if _state(descriptor) == state and state[-1] / 1e9 + _SETTLED_SECONDS < now:
-                self._files[str(path)] = _File(state=state, sha256=digest, read_at=now)
+            if reading.can_be_remembered():
+                self._files[str(path)] = _File(state=reading.state, sha256=digest, read_at=reading.began)
             else:
                 self._files.pop(str(path), None)
         return digest
@@ -88,8 +86,7 @@ class FileHashes:
 
     def save(self) -> None:
         """Replace the record as a whole. Without it, the next start only takes longer, so errors do not matter."""
-        now = time.time()
-        files = {path: file for path, file in (self._files or {}).items() if 0 <= now - file.read_at < _SECONDS}
+        files = {path: file for path, file in (self._files or {}).items() if _is_recent(file)}
         body = _Record(files=files).model_dump_json()
         with contextlib.suppress(OSError):
             descriptor, name = tempfile.mkstemp(prefix=f".{RECORD}-", dir=self._path.parent)  # Mode 0600.

@@ -24,7 +24,9 @@ Everything else stays:
 |---|---|
 | A file was changed, replaced or linked elsewhere | The kernel sets a new change time or the inode differs, so the file is read again. A program can set back the modification time, but not the change time |
 | Two changes within one tick of the clock | A file is only remembered if it has not changed for two seconds before it was read |
+| A program already has the file open for writing. It could change a page that it has mapped without a new change time | The file is not remembered, and is read at the next start again. Panestria cannot ask this for files that belong to root, such as an installed Ollama. It then relies on their permissions: only root can write to them |
 | A file changes while it is read | Its state differs at the end, so nothing is remembered |
+| The files are on a file system without a real change time, such as sshfs or vfat | Not covered. Keep the model on a local Linux file system |
 | The disk damages the file without a trace | After a week every file is read again. Before, this was noticed at the next start |
 | The clock was wrong | An entry from the future, or older than a week, does not count |
 | Somebody edits the record | Only this user can: the folder and the file are private, otherwise the record is ignored. Whoever can write as this user can also change Panestria, so the record is no easier way in |

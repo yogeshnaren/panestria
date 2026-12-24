@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+from panestria import file_reading
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.inference import file_hashes, runtime
 from panestria.inference.file_hashes import RECORD, FileHashes
@@ -35,7 +36,7 @@ def model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "blob"
     path.write_bytes(b"weights")
     (tmp_path / "state").mkdir(mode=0o700)
-    monkeypatch.setattr(file_hashes, "_SETTLED_SECONDS", -1.0)
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", -60.0)
     return path
 
 
@@ -99,9 +100,15 @@ def test_every_change_is_noticed(model: Path, reads: list[str], change) -> None:
 def test_a_file_that_has_just_changed_is_not_remembered(
     model: Path, reads: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(file_hashes, "_SETTLED_SECONDS", 2.0)
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", 3600.0)
     model.write_bytes(b"new")
     assert start(model) == start(model) == sha(b"new")
+    assert len(reads) == 2
+
+
+def test_a_file_that_somebody_can_still_write_is_not_remembered(model: Path, reads: list[str]) -> None:
+    with model.open("r+b"):
+        assert start(model) == start(model) == sha(b"weights")
     assert len(reads) == 2
 
 

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mmap
 import os
 import shutil
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from panestria import file_reading
+from panestria.brokers.harness import cli_profile
 from panestria.brokers.harness.cli_profile import (
     ARCHIVE_SHA256,
     PROBE_PREFIX,
@@ -368,3 +372,94 @@ def test_config_symlink_loop_is_not_an_auth_handle(pin: BinaryPin, tmp_path: Pat
 
 def test_unrecognized_diagnostic_text_cannot_escape_error_codes() -> None:
     assert str(NativeProbeUnavailable(SENTINEL)) == "metadata_unavailable"
+
+
+@pytest.fixture
+def readings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The size of the program at every full reading."""
+    read, sizes = cli_profile._read_digest, []
+
+    def counted(fd: int, deadline: float) -> str:
+        sizes.append(os.fstat(fd).st_size)
+        return read(fd, deadline)
+
+    monkeypatch.setattr(cli_profile, "_read_digest", counted)
+    return sizes
+
+
+@pytest.fixture
+def settled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As if the file had been written long ago."""
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", -60.0)
+
+
+def test_e15_an_unchanged_program_is_read_once(
+    pin: BinaryPin, config: Path, readings: list[int], settled: None
+) -> None:
+    for _ in range(2):
+        assert CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config).status == "INSPECTED"
+    assert len(readings) == 1
+
+
+def test_e15_a_program_that_has_just_changed_is_read_at_every_check(
+    pin: BinaryPin, config: Path, readings: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", 3600.0)
+    CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
+    assert len(readings) == 4
+
+
+@pytest.mark.parametrize("how", ["written", "replaced", "swapped"])
+def test_e15_a_change_that_hides_its_size_and_time_is_still_noticed(
+    pin: BinaryPin, config: Path, tmp_path: Path, how: str, readings: list[int], settled: None
+) -> None:
+    class Changing(FakeMetadata):
+        def __call__(self, binary_fd: int, args: tuple[str, ...], *rest: Any) -> MetadataOutput:
+            if args[-1] == "--help":
+                info, body = pin.path.stat(), bytearray(pin.path.read_bytes())
+                body[-1] ^= 1
+                target = pin.path if how == "written" else tmp_path / "other"
+                if how == "written":
+                    with target.open("r+b") as stream:
+                        stream.write(body)
+                else:
+                    target.write_bytes(body)
+                    target.chmod(0o700)
+                os.utime(target, ns=(info.st_atime_ns, info.st_mtime_ns))
+                if how == "replaced":
+                    target.replace(pin.path)
+                elif how == "swapped":
+                    pin.path.unlink()
+                    target.rename(pin.path)
+                assert pin.path.stat().st_size == info.st_size and pin.path.stat().st_mtime_ns == info.st_mtime_ns
+            return super().__call__(binary_fd, args, *rest)
+
+    CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
+    changing = Changing()
+    with pytest.raises(NativeProbeUnavailable, match="binary_pin_changed"):
+        CliProfileProbe(ARCHIVE, runner=changing).inspect(pin, config)
+    assert len(changing.calls) == 2  # The login was not read with the other program.
+    with pytest.raises(NativeProbeUnavailable, match="binary_pin_changed"):  # Nor is it accepted by the next check.
+        CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
+
+
+def test_e15_a_program_that_somebody_can_still_write_is_read_at_every_check(
+    pin: BinaryPin, readings: list[int], settled: None
+) -> None:
+    """A page that is already mapped for writing changes without a new ctime. So a hash is not remembered then."""
+    with pin.path.open("r+b") as writer, pin.path.open("rb") as stream:
+        with mmap.mmap(writer.fileno(), 0) as pages:
+            writer.close()
+            pages[-1] = pages[-1]  # The ctime changes now, and usually not at the next store to the same page.
+            before = file_reading.file_state(stream.fileno())
+            assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) == pin.sha256
+            pages[-1] ^= 1
+            assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) != pin.sha256
+    assert len(readings) == 2 and before not in cli_profile._digests
+
+
+def test_e15_a_remembered_hash_does_not_outlive_the_deadline(pin: BinaryPin, settled: None) -> None:
+    with pin.path.open("rb") as stream:
+        assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) == pin.sha256
+        with pytest.raises(NativeProbeUnavailable, match="binary_size_or_deadline"):
+            cli_profile._digest(stream.fileno(), time.monotonic() - 1)
