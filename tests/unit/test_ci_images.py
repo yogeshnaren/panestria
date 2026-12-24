@@ -79,9 +79,9 @@ def _fixtures(tmp_path: Path, conftest_pin: str, compose_pin: str) -> tuple[Path
 
 
 def _alive(pid: int) -> bool:
-    """False once the process is gone or only a zombie awaiting its reaper."""
+    """False once the process is gone, a zombie awaiting its reaper (Z) or just being removed after that (X)."""
     try:
-        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] != "Z"
+        return Path(f"/proc/{pid}/stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()[0] not in {"Z", "X"}
     except (FileNotFoundError, ProcessLookupError):
         return False
 
