@@ -5,12 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from uuid import uuid4
 
+import psycopg
 import pytest
 from test_git_snapshot import FILES, commit
 
-from panestria.execution.build_files import _delete, attempt_folder, base_copies
+from panestria.execution.build_files import _delete, attempt_folder, base_copies, build_files
 from panestria.verification import git_snapshot
 from panestria.verification.git_snapshot import GitSnapshot, SnapshotRejected, materialize, shared_base, verify_snapshot
 
@@ -108,6 +111,22 @@ def test_workers_that_ask_at_the_same_time_get_the_same_copy(
     with ThreadPoolExecutor(8) as pool:
         list(pool.map(use, range(24)))
     assert made == [1]
+
+
+def test_a_database_that_does_not_answer_is_the_builds_to_report(tmp_path: Path) -> None:
+    """Asking for the time is only for the cleaning up. Afterwards nothing is deleted without the database."""
+
+    def gone() -> psycopg.Connection[Any]:
+        raise psycopg.OperationalError("the database is not here")
+
+    settings: Any = SimpleNamespace(root=tmp_path, repository=tmp_path / "missing.git")
+    folder = attempt_folder(tmp_path, str(uuid4()))
+    with pytest.raises(ZeroDivisionError), build_files(settings, gone):
+        raise ZeroDivisionError  # The Build's own error is the one that is seen.
+    done = []
+    with build_files(settings, gone):
+        done.append(True)
+    assert done and folder.is_dir()
 
 
 def test_a_commit_that_git_does_not_have_leaves_nothing(base: tuple[Path, str, Path]) -> None:
