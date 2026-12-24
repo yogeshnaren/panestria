@@ -74,7 +74,7 @@ def test_every_missing_folder_is_private_and_the_others_stay_as_they_are(tmp_pat
 @pytest.mark.requires_nonroot
 @pytest.mark.usefixtures("usual_umask")
 @pytest.mark.parametrize("kind", ["performance", "overview", "ask"])
-def test_saved_measurements_do_not_stop_the_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+def test_saved_measurements_do_not_stop_the_model(tmp_path: Path, kind: str) -> None:
     """Both are in ~/.local/state/panestria. The model refuses that folder if others may open it."""
     state = tmp_path.resolve() / ".local/state/panestria"
     report = SimpleNamespace(model_dump_json=lambda **_: "{}")
@@ -83,8 +83,8 @@ def test_saved_measurements_do_not_stop_the_model(tmp_path: Path, monkeypatch: p
     elif kind == "overview":
         overview.save_overview(state / "metrics", report)  # type: ignore[arg-type]
     else:
-        monkeypatch.setattr(ask_metrics, "ask_observation", lambda *_: {"measurements": {}})
-        ask_metrics.capture_ask_metrics(state / "metrics", "owner", "project", "request", {})
+        ask_metrics._private(state / "metrics")  # Every receipt goes through it first.
+        (state / "metrics/one.json").touch()
     assert list((state / "metrics").glob("*.json"))
     lease = PrimaryLease(state)
     lease.acquire()
