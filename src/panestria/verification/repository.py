@@ -34,7 +34,7 @@ def tidy(repository: Path) -> int:
         repository.resolve() != repository  # A link, or behind one.
         or git(("rev-parse", "--is-bare-repository")).strip() != b"true"
     ):
-        raise SnapshotRejected("build_repository_scope_mismatch")
+        raise SnapshotRejected("invalid_candidate_scope")
     if len(_small_objects(repository)) < MANY_OBJECTS or shutil.disk_usage(repository).free < FREE_DISK:
         return 0
     # A foreground and a background Build can end at the same time. One of them is enough.

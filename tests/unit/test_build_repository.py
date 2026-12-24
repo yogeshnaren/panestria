@@ -141,7 +141,7 @@ def test_the_repository_of_somebody_else_is_never_changed(tmp_path: Path, monkey
     (home / "folder").symlink_to(home)
     files = {path for path in home.rglob("*") if path.is_file()}
     for repository in ("link.git", "folder/bare.git", "project.git"):
-        with pytest.raises(SnapshotRejected, match="build_repository_scope_mismatch"):
+        with pytest.raises(SnapshotRejected, match="invalid_candidate_scope"):
             tidy(home / repository)
     assert {path for path in home.rglob("*") if path.is_file()} == files
 
