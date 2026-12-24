@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from model_manifest_support import model_manifest
 from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
-from panestria.contracts.model_manifest import ModelManifest
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS, ModelManifest
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
 
@@ -71,7 +71,7 @@ def test_bound_provider_requires_exact_identity_and_cannot_rebind_in_place():
             ),
         )
 
-    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle))
+    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
     provider.bind_manifest(selected)
     request = InferenceRequest(
         owner_id=str(uuid4()),
@@ -94,7 +94,7 @@ def test_bound_provider_requires_exact_identity_and_cannot_rebind_in_place():
         provider.bind_manifest(model_manifest(engine_sha256="9" * 64))
     assert provider.model_manifest == selected
     # Losing the pin is not a legacy fallback, even with the same friendly name.
-    legacy = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle))
+    legacy = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
     with pytest.raises(InferenceUnavailable, match="model_manifest_mismatch"):
         legacy.generate(request)
     assert len(calls) == 2
@@ -121,7 +121,7 @@ def test_provider_configuration_change_after_return_refuses_completed_result():
             ),
         )
 
-    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle))
+    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
     selected = model_manifest()
     provider.bind_manifest(selected)
     request = InferenceRequest(

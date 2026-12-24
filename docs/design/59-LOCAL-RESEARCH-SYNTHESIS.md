@@ -20,7 +20,8 @@ streams, unknown usage and invalid JSON are rejected; there is no repair retry.
 Citation membership proves provenance access, **not semantic support**.
 
 The existing pinned local model runs CPU-only, network-none, nonroot, with a
-read-only root, no host tools or credentials, 2 CPUs and 2.5 GiB RAM. Existing
+read-only root, no host tools or credentials, two to six CPUs (half of the logical
+cores, or the number in a pinned manifest) and 2.5 GiB RAM. Existing
 primary-lease and foreground-resource admission apply. `preserve_existing=True`
 refuses displacement of an existing owner controller. The bridge now permits
 only literal `format: "json"` on generation; arbitrary schemas/tools remain

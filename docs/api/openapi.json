@@ -1746,8 +1746,14 @@
             "type": "string"
           },
           "capacity_ref": {
-            "const": "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1",
             "default": "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1",
+            "enum": [
+              "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1",
+              "LOCAL_PRIMARY_3CPU_2560MIB_FOREGROUND_RECHECK_V1",
+              "LOCAL_PRIMARY_4CPU_2560MIB_FOREGROUND_RECHECK_V1",
+              "LOCAL_PRIMARY_5CPU_2560MIB_FOREGROUND_RECHECK_V1",
+              "LOCAL_PRIMARY_6CPU_2560MIB_FOREGROUND_RECHECK_V1"
+            ],
             "title": "Capacity Ref",
             "type": "string"
           },
@@ -1763,8 +1769,14 @@
             "type": "string"
           },
           "generation": {
-            "const": "TEMPERATURE_0_SEED_7_THREADS_2_V1",
             "default": "TEMPERATURE_0_SEED_7_THREADS_2_V1",
+            "enum": [
+              "TEMPERATURE_0_SEED_7_THREADS_2_V1",
+              "TEMPERATURE_0_SEED_7_THREADS_3_V1",
+              "TEMPERATURE_0_SEED_7_THREADS_4_V1",
+              "TEMPERATURE_0_SEED_7_THREADS_5_V1",
+              "TEMPERATURE_0_SEED_7_THREADS_6_V1"
+            ],
             "title": "Generation",
             "type": "string"
           },

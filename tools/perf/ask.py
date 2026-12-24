@@ -13,6 +13,7 @@ from instant_model import instant_model
 from owner_app import Client, new_owner, owner_app, save_memories
 
 from panestria.inference.local import LocalProvider
+from panestria.inference.runtime import threads_for
 from panestria.kernel.goals import Actor
 
 # Each question shares words with its own three memories only, so every answer reads a new question and new memories.
@@ -123,7 +124,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
             add("answer", f"Answer of {TOKENS} tokens, new question with three memories", warm)
             after_break = []
             for question, _ in subjects:
-                asyncio.run(LocalProvider(app.model_socket).unload())
+                asyncio.run(LocalProvider(app.model_socket, threads=threads_for()).unload())
                 time.sleep(2)
                 after_break.append(answer(question))
             add("answer_after_break", f"Answer of {TOKENS} tokens after a break (model unloaded)", after_break)

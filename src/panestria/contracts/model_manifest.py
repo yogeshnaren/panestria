@@ -2,11 +2,21 @@
 
 import hashlib
 import json
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+MIN_MODEL_THREADS, MAX_MODEL_THREADS = 2, 6
+
+
+def model_threads(logical_cores: int | None) -> int:
+    """CPU threads for the local model: up to six, and at most half of the machine's logical cores.
+
+    The model's container gets the same number of CPUs, and the Build scheduler keeps as many
+    cores free. Admission refuses a machine with fewer than four cores.
+    """
+    return max(MIN_MODEL_THREADS, min(MAX_MODEL_THREADS, (logical_cores or 0) // 2))
 
 
 class ModelManifest(BaseModel):
@@ -31,10 +41,21 @@ class ModelManifest(BaseModel):
     tools: tuple[str, ...] = Field(default=(), max_length=16)
     max_context_tokens: int = Field(default=4096, ge=512, le=4096)
     token_bound: Literal["UTF8_BYTES_WITH_OUTPUT_RESERVE_V1"] = "UTF8_BYTES_WITH_OUTPUT_RESERVE_V1"
-    generation: Literal["TEMPERATURE_0_SEED_7_THREADS_2_V1"] = "TEMPERATURE_0_SEED_7_THREADS_2_V1"
-    capacity_ref: Literal["LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1"] = (
-        "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1"
-    )
+    # Both name the number of threads that the model really has. Older records say two.
+    generation: Literal[
+        "TEMPERATURE_0_SEED_7_THREADS_2_V1",
+        "TEMPERATURE_0_SEED_7_THREADS_3_V1",
+        "TEMPERATURE_0_SEED_7_THREADS_4_V1",
+        "TEMPERATURE_0_SEED_7_THREADS_5_V1",
+        "TEMPERATURE_0_SEED_7_THREADS_6_V1",
+    ] = "TEMPERATURE_0_SEED_7_THREADS_2_V1"
+    capacity_ref: Literal[
+        "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1",
+        "LOCAL_PRIMARY_3CPU_2560MIB_FOREGROUND_RECHECK_V1",
+        "LOCAL_PRIMARY_4CPU_2560MIB_FOREGROUND_RECHECK_V1",
+        "LOCAL_PRIMARY_5CPU_2560MIB_FOREGROUND_RECHECK_V1",
+        "LOCAL_PRIMARY_6CPU_2560MIB_FOREGROUND_RECHECK_V1",
+    ] = "LOCAL_PRIMARY_2CPU_2560MIB_FOREGROUND_RECHECK_V1"
     license_refs: tuple[Digest, ...] = Field(min_length=1, max_length=8)
     evaluation: Literal["NOT_EVALUATED"] = "NOT_EVALUATED"
 
@@ -44,6 +65,24 @@ class ModelManifest(BaseModel):
         if type(value) is not int or value != 1:
             raise ValueError("invalid_model_manifest_version")
         return value
+
+    @model_validator(mode="after")
+    def one_thread_count(self) -> Self:
+        if f"_{self.threads}CPU_" not in self.capacity_ref:
+            raise ValueError("model_manifest_threads_inconsistent")
+        return self
+
+    @property
+    def threads(self) -> int:
+        return int(self.generation.removesuffix("_V1").rsplit("_", 1)[1])
+
+    def with_threads(self, threads: int) -> "ModelManifest":
+        """The same model, run with ``threads`` CPU threads and as many CPUs."""
+        names = {
+            "generation": f"TEMPERATURE_0_SEED_7_THREADS_{threads}_V1",
+            "capacity_ref": f"LOCAL_PRIMARY_{threads}CPU_2560MIB_FOREGROUND_RECHECK_V1",
+        }
+        return ModelManifest.model_validate({**self.model_dump(), **names})
 
     def sha256(self) -> str:
         return hashlib.sha256(

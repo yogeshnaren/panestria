@@ -73,7 +73,7 @@ def test_dead_owner_model_is_reclaimed(offline_model: ModelRuntime, tmp_path: Pa
 import json,os,sys
 from pathlib import Path
 from panestria.inference.runtime import ModelRuntime
-runtime=ModelRuntime(Path(sys.argv[1]),Path(sys.argv[2]),gpu=True)
+runtime=ModelRuntime(Path(sys.argv[1]),Path(sys.argv[2]),gpu=True,threads=2)
 runtime.start()
 print(json.dumps({'id':runtime.id}),flush=True)
 os._exit(0)

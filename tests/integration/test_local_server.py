@@ -27,6 +27,7 @@ from panestria.config_local import (
     load_local_settings,
 )
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.runtime import ModelRuntime
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
@@ -140,7 +141,7 @@ def test_owned_listener_reserves_port_before_model_start(tmp_path):
 
 
 def test_preserve_existing_runtime_never_inspects_or_reaps_a_container(tmp_path, monkeypatch):
-    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", preserve_existing=True)
+    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", preserve_existing=True, threads=MIN_MODEL_THREADS)
     calls = []
 
     def docker(args):
@@ -381,3 +382,10 @@ def test_real_http_enforces_headers_and_slow_header_deadline(configured, monkeyp
         worker.join(timeout=8)
         listener.close()
         assert not worker.is_alive() and app.state.local_model.stopped_fixture
+
+
+def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, monkeypatch):
+    monkeypatch.setattr("panestria.inference.runtime.os.cpu_count", lambda: 10)
+    config, _ = load_local_settings(configuration(tmp_path)[0])
+    created = local_server.AskRuntime.create(config)
+    assert created.model.threads == created.provider.threads == 5

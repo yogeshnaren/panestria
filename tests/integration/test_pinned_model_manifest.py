@@ -29,7 +29,9 @@ from panestria.config_local import LocalApplicationRejected, load_local_settings
 from panestria.contracts.ask import AskSubmission
 from panestria.contracts.inference import InferenceResult, Usage
 from panestria.contracts.memory import MemorySubmission
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
+from panestria.inference.runtime import threads_for
 from panestria.kernel.ask import AskService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
@@ -110,7 +112,7 @@ def test_private_setting_reaches_startup_provider_and_canonical_http_receipt(
     path.write_text(json.dumps({**body, "pin_model_manifest": "true"}))
     with pytest.raises(LocalApplicationRejected):
         load_local_settings(path)
-    selected = model_manifest()
+    selected = model_manifest().with_threads(threads_for())
     monkeypatch.setattr(ModelFixture, "describe_manifest", lambda self: selected, raising=False)
     path.write_text(
         json.dumps(
@@ -148,7 +150,7 @@ def test_restricted_profile_stays_encrypted_while_public_manifest_is_pinned(styl
     client = _client(r1_task)
     selected = model_manifest()
     mock, calls = transport(valid_frames())
-    provider = LocalProvider(Path("/synthetic"), transport=mock)
+    provider = LocalProvider(Path("/synthetic"), transport=mock, threads=MIN_MODEL_THREADS)
     provider.bind_manifest(selected)
     root = Path(__file__).resolve().parents[2]
     mount_ask_api(

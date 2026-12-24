@@ -22,7 +22,6 @@ Observation = TypeVar("Observation", HardwareManifest, HostCapacity)
 class Admission:
     decision: str
     reasons: tuple[str, ...]
-    cpu_limit: int = 2
     ram_limit_bytes: int = 2560 * 1024 * 1024
     gpu_partition_guaranteed: bool = False
     gpu_model_budget_gib: float = 2.5

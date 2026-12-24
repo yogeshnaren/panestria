@@ -10,6 +10,7 @@ from test_local_provider import transport, valid_frames
 
 from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.resources.hardware import HardwareProbe
 
@@ -24,7 +25,7 @@ def test_explicit_memory_http_lifecycle(r1_task: dict[str, str], tmp_path: Path)
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
@@ -66,7 +67,7 @@ def test_http_privacy_review_is_separate_from_application(r1_task: dict[str, str
     mount_ask_api(
         client.app,
         AskApi(
-            LocalProvider(Path("/synthetic"), transport=mocked),
+            LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS),
             lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
         ),
     )
