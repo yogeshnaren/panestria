@@ -36,6 +36,9 @@ for (const busy of [noticeChange,() => {show('hidden'); show('visible'); noticeC
   const at = await reads(() => wait(60000,busy),undefined,pollEvidence);
   assert.ok(at.length >= 5 && gaps(at).every(gap => gap >= 10000),`${at}`);
 }
+for (const view of ['BuildEvidence','BuildReview']) {
+  assert.doesNotMatch(readFileSync(new URL(`../src/${view}.tsx`,import.meta.url),'utf8'),/\bpoll\(/,`${view} has to use pollEvidence`);
+}
 // A hidden tab reads nothing, and reads at once when it is shown again.
 assert.deepEqual(await reads(async () => {await wait(3000); show('hidden'); await wait(3600000,noticeChange);
   show('visible'); await wait(1000);}),[0,3603000]);
