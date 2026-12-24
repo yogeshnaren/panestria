@@ -66,7 +66,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 if not 512 <= options.get("num_ctx", 2048) <= 4096:
                     raise ValueError()
-                if not 0 <= options.get("num_predict", 128) <= 1024 or options.get("num_thread", _THREADS) != _THREADS:
+                if not 0 <= options.get("num_predict", 128) <= 1024:
+                    raise ValueError()
+                # Without a number, Ollama would choose one itself. A request without a question does not need it.
+                asks = "prompt" in payload or "messages" in payload
+                if options.get("num_thread", None if asks else _THREADS) != _THREADS:
                     raise ValueError()
                 prompt = payload.get("prompt", "")
                 if not isinstance(prompt, str) or len(prompt.encode()) > 8192:

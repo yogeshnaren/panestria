@@ -15,6 +15,7 @@ from panestria.cli.main import app
 from panestria.cli.tui_client import LocalAskClient
 from panestria.config_local import create_local_token
 from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.execution.local_plan import LocalBuildPlanner
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
@@ -44,7 +45,9 @@ def test_json_profile_requires_explicit_format_and_returns_exact_identity():
             ),
         )
 
-    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), json_output=True)
+    provider = LocalProvider(
+        Path("/synthetic"), transport=httpx.MockTransport(handle), json_output=True, threads=MIN_MODEL_THREADS
+    )
     with pytest.raises(InferenceUnavailable, match="model_manifest_not_supported"):
         provider.bind_manifest(raw)
     provider.bind_manifest(selected)

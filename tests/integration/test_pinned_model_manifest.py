@@ -29,6 +29,7 @@ from panestria.config_local import LocalApplicationRejected, load_local_settings
 from panestria.contracts.ask import AskSubmission
 from panestria.contracts.inference import InferenceResult, Usage
 from panestria.contracts.memory import MemorySubmission
+from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import threads_for
 from panestria.kernel.ask import AskService
@@ -149,7 +150,7 @@ def test_restricted_profile_stays_encrypted_while_public_manifest_is_pinned(styl
     client = _client(r1_task)
     selected = model_manifest()
     mock, calls = transport(valid_frames())
-    provider = LocalProvider(Path("/synthetic"), transport=mock)
+    provider = LocalProvider(Path("/synthetic"), transport=mock, threads=MIN_MODEL_THREADS)
     provider.bind_manifest(selected)
     root = Path(__file__).resolve().parents[2]
     mount_ask_api(

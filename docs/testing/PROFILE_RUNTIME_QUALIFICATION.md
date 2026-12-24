@@ -19,7 +19,7 @@ PANESTRIA_PROFILE_TEST_MODEL_CACHE=/home/yogesh/Personal/panestria/.panestria-ru
 ```
 
 The cache is mounted read-only and never downloaded/modified. The newly owned
-model uses two CPUs, a 2.5 GiB memory limit, a private Unix socket, nonroot/read-only
+model uses two to six CPUs (half of the logical cores), a 2.5 GiB memory limit, a private Unix socket, nonroot/read-only
 root, no network/ports, no capabilities, no persistent container logs and disabled
 core dumps. Effective mounts exclude the keyring, desktop bus, owner home and
 database credentials. These are observed configuration limits, not peak-resource
