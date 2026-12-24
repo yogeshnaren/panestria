@@ -84,21 +84,22 @@ class _KeptFile:
 
     def response(self, request: Request) -> Response:
         headers = {"vary": "accept-encoding"}
-        if request.query_params.get("v") == self.version:  # Otherwise a browser would keep it under a wrong name.
+        if request.url.query == f"v={self.version}":  # Otherwise a browser would keep it under a wrong name.
             headers["cache-control"] = KEEP_FILE
-        if accepts_gzip(request.headers.get("accept-encoding", "")):
+        if accepts_gzip(",".join(request.headers.getlist("accept-encoding"))):
             headers["content-encoding"] = "gzip"
         body = self.compressed if "content-encoding" in headers else self.content
         return Response(body, media_type=self.media_type, headers=headers)
 
 
 def accepts_gzip(header: str) -> bool:
-    """Whether an Accept-Encoding header names gzip and does not refuse it."""
-    for part in header.lower().split(","):
-        name, _, weight = part.partition(";")
-        if name.strip() == "gzip":
-            return re.fullmatch(r"q=0(\.0*)?", weight.replace(" ", "")) is None
-    return False
+    """Whether an Accept-Encoding header names gzip and does not refuse it. If in doubt, the answer is no."""
+    named = [part.split(";") for part in re.sub(r"[ \t]", "", header.lower()).split(",")]
+    weights = [weight for name, *weight in named if name == "gzip"]
+    return bool(weights) and all(
+        not weight or (len(weight) == 1 and re.fullmatch(r"q=(1(\.0*)?|0\.\d*[1-9]\d*)", weight[0]))
+        for weight in weights
+    )
 
 
 @dataclass(frozen=True)

@@ -24,10 +24,15 @@ def client(script: bytes = SCRIPT) -> TestClient:
     MissionAssets({"index.html": PAGE, "mission.js": script, "mission.css": b"body{}"}).mount(app)
 
     @app.get("/v1/careless")
+    @app.get("/ui/other.js")
     def careless() -> Response:
         """A route that wrongly allows a browser to keep its reply."""
         return Response("private", headers={"cache-control": KEEP_FILE})
 
+    return protected(app)
+
+
+def protected(app: FastAPI) -> TestClient:
     access = BrowserAccess(ORIGIN, SessionService(b"synthetic-session-key-32-bytes!!!"), "postgresql://unused")
     app.add_middleware(BrowserSecurity, access=access)
     return TestClient(app, base_url=ORIGIN)
@@ -55,19 +60,40 @@ def test_the_files_are_kept_under_an_address_that_names_their_content() -> None:
 def test_another_address_works_but_is_never_kept() -> None:
     """For example, a page that was loaded before an update asks for the older version."""
     browser = client()
-    older = address(client(SCRIPT + b"//"), "mission.js")
-    for path in ("/ui/mission.js", "/ui/mission.js?v=", older, older + "&v=0", "/ui/mission.css?v=1"):
+    older, current = address(client(SCRIPT + b"//"), "mission.js"), address(browser, "mission.js")
+    others = (older, older + "&v=0", current + "&x=1", current.replace("?", "?v=0&"), current + "0")
+    for path in ("/ui/mission.js", "/ui/mission.js?v=", *others, "/ui/mission.css?v=1"):
         reply = browser.get(path)
         assert reply.status_code == 200 and reply.headers["cache-control"] == "no-store", path
 
 
 def test_no_other_reply_can_be_kept() -> None:
     browser = client()
-    for path in ("/", "/v1/careless", "/v1/careless?v=1", "/missing", "/ui/missing.js"):
+    for path in ("/", "/v1/careless", "/v1/careless?v=1", "/missing", "/ui/missing.js", "/ui/other.js"):
         assert browser.get(path).headers["cache-control"] == "no-store", path
     assert browser.post(address(browser, "mission.js"), json={}).headers["cache-control"] == "no-store"
     denied = browser.get(address(browser, "mission.js"), headers={"Origin": "https://elsewhere.invalid"})
     assert denied.status_code == 403 and denied.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("status", "asked", "sent"),
+    [
+        (200, KEEP_FILE, "private, max-age=31536000, immutable"),
+        (404, KEEP_FILE, "no-store"),
+        (500, KEEP_FILE, "no-store"),
+        (200, "public, max-age=31536000", "no-store"),
+        (200, None, "no-store"),
+    ],
+)
+def test_only_the_file_itself_can_be_kept(status: int, asked: str | None, sent: str) -> None:
+    app = FastAPI()
+
+    @app.get("/ui/mission.js")
+    def script() -> Response:
+        return Response("text", status, headers={} if asked is None else {"cache-control": asked})
+
+    assert protected(app).get("/ui/mission.js").headers["cache-control"] == sent
 
 
 def test_the_files_are_compressed_for_browsers_that_ask_for_it() -> None:
@@ -86,6 +112,7 @@ def test_the_files_are_compressed_for_browsers_that_ask_for_it() -> None:
     [
         *((header, True) for header in ("gzip", "GZip", "deflate, gzip;q=0.5", "br;q=1.0, gzip; q=1")),
         *((header, False) for header in ("", "*", "br", "x-gzip", "gzip;q=0", "gzip; q=0.000")),
+        *((header, False) for header in ("gzip;\tq=0", "gzip;foo=1;q=0", "gzip, gzip;q=0", "gzip;q=")),
     ],
 )
 def test_what_a_browser_accepts(header: str, expected: bool) -> None:
