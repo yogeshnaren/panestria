@@ -37,6 +37,7 @@ def model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path.write_bytes(b"weights")
     (tmp_path / "state").mkdir(mode=0o700)
     monkeypatch.setattr(file_reading, "SETTLED_SECONDS", -60.0)
+    monkeypatch.setattr(file_reading, "_on_a_disk", lambda _: True)  # The folder for tests may be in memory.
     return path
 
 
@@ -112,6 +113,29 @@ def test_a_file_that_somebody_can_still_write_is_not_remembered(model: Path, rea
     assert len(reads) == 2
 
 
+def test_a_file_that_is_not_yet_on_the_disk_is_not_remembered(
+    model: Path, reads: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a power loss it could have the same size and times, and zeros inside."""
+    written = []
+
+    def fails(descriptor: int) -> None:
+        written.append(Path(os.readlink(f"/proc/self/fd/{descriptor}")).name)
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(file_hashes.os, "fsync", fails)
+    assert start(model) == start(model) == sha(b"weights")
+    assert reads == written == ["blob", "blob"]
+
+
+def test_a_program_that_asked_for_no_hash_leaves_the_record_as_it_is(model: Path) -> None:
+    start(model)
+    record = model.parent / "state" / RECORD
+    before = record.read_bytes()
+    FileHashes(model.parent / "state").save()
+    assert record.read_bytes() == before and sha(b"weights").encode() in before
+
+
 def test_a_change_while_it_is_read_is_not_remembered(model: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     shipped = hashlib.file_digest
 
@@ -161,9 +185,22 @@ def _with_something_that_is_no_hash(record: Path) -> None:
     record.write_text(json.dumps(body))
 
 
+def _a_pipe(record: Path) -> None:
+    record.unlink()
+    os.mkfifo(record, 0o600)
+
+
 @pytest.mark.parametrize(
     "change",
-    [_open_to_others, _a_link_elsewhere, _damaged, _of_another_version, _with_something_that_is_no_hash, Path.unlink],
+    [
+        _open_to_others,
+        _a_link_elsewhere,
+        _a_pipe,
+        _damaged,
+        _of_another_version,
+        _with_something_that_is_no_hash,
+        Path.unlink,
+    ],
 )
 def test_a_record_that_is_not_as_expected_is_ignored_and_replaced(model: Path, reads: list[str], change) -> None:
     start(model)
@@ -171,6 +208,14 @@ def test_a_record_that_is_not_as_expected_is_ignored_and_replaced(model: Path, r
     assert start(model) == sha(b"weights") and len(reads) == 2
     assert start(model) == sha(b"weights") and len(reads) == 2
     assert not (model.parent / "state" / RECORD).is_symlink()
+
+
+def test_a_record_that_cannot_be_replaced_leaves_nothing_behind(model: Path, reads: list[str]) -> None:
+    (model.parent / "state" / RECORD).mkdir()
+    opened = len(os.listdir("/proc/self/fd"))
+    assert start(model) == start(model) == sha(b"weights") and len(reads) == 2
+    assert [path.name for path in (model.parent / "state").iterdir()] == [RECORD]
+    assert len(os.listdir("/proc/self/fd")) == opened
 
 
 def test_a_folder_that_cannot_be_written_only_costs_time(model: Path, reads: list[str]) -> None:
@@ -226,3 +271,46 @@ def test_the_model_is_still_refused_when_one_of_its_files_differs(
     assert reads == [blob.name]
     _same_size_and_time(blob)
     assert refusal() == refusal() == "model_blob_invalid"
+
+
+def test_a_pinned_model_is_described_from_all_its_files_and_the_next_program_reads_none_again(
+    model: Path, reads: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The model's files and those of Ollama, also behind the links with which it is installed."""
+    base = model.parent
+    config = json.dumps({"file_type": "Q4_K_M"}).encode()
+    parts = {name: sha(name.encode()) for name in ("model", "template", "system", "license")}
+    blob = base / "blobs" / f"sha256-{sha(config)}"
+    manifest = base / "manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct"
+    for path in (blob, manifest, base / "real/a.so", base / "lib/ollama/b.so"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(path.name)
+    blob.write_bytes(config)
+    (base / "lib/ollama/a.so").symlink_to(base / "real/a.so")
+    (base / "real/ollama").write_text("program")
+    (base / "ollama").symlink_to(base / "real/ollama")
+    layers = [{"mediaType": f"application/vnd.ollama.image.{n}", "digest": f"sha256:{h}"} for n, h in parts.items()]
+    manifest.write_text(json.dumps({"config": {"digest": f"sha256:{sha(config)}"}, "layers": layers}))
+    monkeypatch.setattr("panestria.inference.manifest.MODEL_DIGEST", sha(manifest.read_bytes()))
+    monkeypatch.setattr(runtime, "OLLAMA_BINARY", base / "ollama")
+    monkeypatch.setattr(runtime, "OLLAMA_LIBRARIES", base / "lib/ollama")
+    monkeypatch.setattr(runtime, "BRIDGE", model)
+    monkeypatch.setattr(runtime, "state_directory", lambda: base / "state")
+
+    def describe():
+        started = runtime.ModelRuntime(base, base / "socket", threads=2)
+        started.id, started.effective, started._started_with = "synthetic", {"synthetic": True}, runtime._engine_files()
+        return started.describe_manifest()
+
+    first = describe()
+    libraries = b"".join(name + b"\0" + sha(name).encode() for name in (b"a.so", b"b.so"))
+    assert first.engine_sha256 == sha(b"program") and first.bridge_sha256 == sha(b"weights")
+    assert first.libraries_sha256 == sha(libraries) and first.weights_sha256 == parts["model"]
+    assert sorted(reads) == sorted([blob.name, "a.so", "b.so", "ollama", "blob"])
+    reads.clear()
+    assert describe() == first and reads == []
+    (base / "real/a.so").write_text("another")
+    assert describe().libraries_sha256 != first.libraries_sha256 and reads == ["a.so"]
+    blob.write_bytes(b"{}")
+    with pytest.raises(InferenceUnavailable, match="^model_manifest_unavailable$"):
+        describe()

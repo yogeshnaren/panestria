@@ -128,6 +128,7 @@ def test_e2_the_bridge_takes_the_number_that_it_was_started_with(monkeypatch):
 
 
 def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "state_directory", lambda: tmp_path)
     monkeypatch.setattr(
         "panestria.inference.manifest.describe_cpu_model",
         lambda _, threads, _hashes: model_manifest().with_threads(threads),
@@ -139,6 +140,7 @@ def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypat
 
 def test_e7_an_update_during_the_run_is_not_the_engine_that_runs(tmp_path, monkeypatch):
     """The container keeps the program it was started with. A manifest is made from the files of the computer."""
+    monkeypatch.setattr(runtime, "state_directory", lambda: tmp_path)
     binary, libraries, bridge = tmp_path / "ollama", tmp_path / "lib", tmp_path / "bridge.py"
     (libraries / "runners").mkdir(parents=True)
     files = binary, libraries / "a.so", libraries / "runners/b.so", bridge
