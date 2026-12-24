@@ -35,8 +35,8 @@ candidate has its name. Only a lock that a killed Git left (`refs/panestria/cand
 and only for its own candidate.
 
 - **A repository that a Build refuses is never touched:** a link, a folder behind a link, or one with a working tree.
-- **An object of something that has a name is missing:** nothing is changed. The contents are only read when they are packed. If one is damaged,
-  packing fails and all files stay.
+- **An object of something that has a name is missing:** nothing is changed. The contents are only read when they are
+  packed. If one is damaged, packing fails and all files stay.
 - **Less than 1 GiB is free:** nothing is packed, because a pack needs space before the files go.
 - **Git is stopped halfway,** by its time limit of ten seconds, a full disk or Ctrl-C: the incomplete pack is removed.
   This is why Panestria does not use `git maintenance`. When that is killed, it leaves a lock, and from then on it does
