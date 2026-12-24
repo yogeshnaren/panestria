@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from panestria.fsutil import make_private_folders
 from panestria.sandbox.profiles import DEFAULT_IMAGE
 
 LIBRARY = "/usr/local/lib/python3.12"
@@ -210,10 +211,7 @@ def prepare_compiled_library() -> CompiledStatus:
     """Make the copy if there is none that can be used. The image has to be here already; nothing is downloaded."""
     try:
         root = library_directory()
-        # Each with its own mode: "parents=True" would open the first one, which also holds the model's lock, to others.
-        root.parent.parent.parent.mkdir(parents=True, exist_ok=True)
-        root.parent.parent.mkdir(mode=0o700, exist_ok=True)
-        root.parent.mkdir(mode=0o700, exist_ok=True)
+        make_private_folders(root.parent)
         if not _usable_place(root.parent):
             raise CompiledLibraryUnavailable("compiled_library_folder_unsafe")
         with _only_one_process(root.parent):

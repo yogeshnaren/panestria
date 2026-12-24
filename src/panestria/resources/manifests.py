@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 
 from panestria.contracts.hardware import HardwareManifest
+from panestria.fsutil import make_private_folders
 
 
 def _canonical(manifest: HardwareManifest) -> bytes:
@@ -19,7 +20,7 @@ class ManifestStore:
     def __init__(self, directory: Path, signing_key: bytes) -> None:
         if len(signing_key) < 32:
             raise ValueError("signing_key_too_short")
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_folders(directory)
         if directory.is_symlink() or directory.stat().st_mode & 0o077:
             raise ValueError("manifest_store_permissions")
         self.directory, self.key = directory, signing_key

@@ -71,6 +71,27 @@ def test_every_missing_folder_is_private_and_the_others_stay_as_they_are(tmp_pat
     assert modes[:4] == [0o700] * 4 and modes[4] & 0o055
 
 
+@pytest.mark.usefixtures("usual_umask")
+def test_private_dir_opens_no_folder_above_it(tmp_path: Path) -> None:
+    private_dir(tmp_path.resolve() / "state/builds")
+    assert (tmp_path / "state").stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("name", ["file", "link"])
+def test_a_file_in_the_place_of_a_folder_is_an_error(tmp_path: Path, name: str) -> None:
+    (tmp_path / "file").touch()
+    (tmp_path / "link").symlink_to(tmp_path / "file")
+    with pytest.raises(FileExistsError):
+        make_private_folders(tmp_path / name)
+
+
+def test_another_process_may_make_the_same_folders_first(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "a/b").mkdir(parents=True)
+    monkeypatch.setattr(Path, "exists", lambda path: path not in (tmp_path / "a", tmp_path / "a/b"))  # Just before.
+    make_private_folders(tmp_path / "a/b/c")
+    assert (tmp_path / "a/b/c").is_dir()
+
+
 @pytest.mark.requires_nonroot
 @pytest.mark.usefixtures("usual_umask")
 @pytest.mark.parametrize("kind", ["performance", "overview", "ask"])
