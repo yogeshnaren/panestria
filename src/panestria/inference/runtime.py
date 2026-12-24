@@ -22,6 +22,8 @@ from panestria.resources.primary import PrimaryLease, state_directory
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
 MODEL = "qwen2.5:1.5b-instruct"
 MODEL_DIGEST = "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b"
+# The same for every request, whatever its own limit is: for another size, Ollama loads the model again.
+MODEL_CONTEXT_TOKENS = 4096
 
 # NVML inventory (including nvidia-smi) can succeed while the compute driver is
 # unusable after a host suspend/driver failure. A separate trusted process keeps

@@ -8,6 +8,7 @@ import shutil
 import socket
 import tempfile
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -16,7 +17,7 @@ import pytest
 
 from model_manifest_support import model_manifest
 from panestria.contracts.inference import InferenceRequest, InferenceUnavailable
-from panestria.inference import shared
+from panestria.inference import runtime_bridge, shared
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
 from panestria.inference.shared import SOCKET, ModelShare, generate_shared
 from panestria.resources.admission import RuntimeGovernor
@@ -316,3 +317,43 @@ def test_e7_a_program_never_takes_a_broken_reply_for_an_answer(directory, reply)
                 await ask()
 
     asyncio.run(run())
+
+
+def test_e7_the_model_stops_reading_as_soon_as_its_client_leaves(directory, monkeypatch):
+    """Without this, the next request would find the model busy until the first word of the lost answer."""
+    connect = runtime_bridge.http.client.HTTPConnection
+    body = json.dumps({"model": MODEL, "prompt": "x"}).encode()
+    head = b"POST /api/generate HTTP/1.1\r\nHost: model\r\nContent-Length: %d\r\n\r\n" % len(body)
+    path = str(directory / "bridge.sock")
+    with socket.create_server(("127.0.0.1", 0)) as model, runtime_bridge.Server(path, runtime_bridge.Handler) as server:
+        model.settimeout(5)
+        port = model.getsockname()[1]
+        monkeypatch.setattr(
+            runtime_bridge.http.client, "HTTPConnection", lambda *_, **k: connect("127.0.0.1", port, **k)
+        )
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
+        thread.start()
+        try:
+            for leaves in (True, False):
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(5)
+                    client.connect(path)
+                    client.sendall(head + body)
+                    upstream, _ = model.accept()
+                    with upstream:
+                        upstream.settimeout(5)
+                        sent = b""
+                        while not sent.endswith(body):
+                            sent += upstream.recv(65536)
+                        if leaves:
+                            client.close()
+                            assert upstream.recv(1) == b""  # The bridge hung up.
+                        else:
+                            upstream.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}")
+                            reply = b""
+                            while part := client.recv(65536):
+                                reply += part
+                            assert reply.startswith(b"HTTP/1.1 200") and reply.endswith(b"{}")
+        finally:
+            server.shutdown()
+            thread.join()

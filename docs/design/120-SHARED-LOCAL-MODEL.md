@@ -32,11 +32,15 @@ Research checks right before the model gets its text that nothing was withdrawn.
 
 Planning and research need the model's JSON mode, which has its own pinned profile. The app uses a second provider with this mode for them. If a command pins the exact model, the app reads the engine's files once and compares. If they differ, the command stops with `model_manifest_mismatch`.
 
+## One context size
+
+Planning and research allow 4,096 tokens for a request, a question by default 2,048. Ollama loads the model again when this number changes. So every request now asks Ollama for 4,096, and the smaller limit of a question is still checked before and after it. This needs about 60 MB more memory while the model is loaded.
+
 ## When something stops
 
 | What happens | Result |
 |---|---|
-| The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one |
+| The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model now notices this at once, also for a cancelled question. Before, it noticed it only at the next word of the answer |
 | The app stops | The command stops with `model_timeout_or_response_unknown`. It does not try again by itself, because the model may have got its text |
 | The app was killed | Its socket is left, but nobody answers, so the command starts its own model. The next app replaces the socket |
 

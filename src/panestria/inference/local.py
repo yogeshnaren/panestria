@@ -16,7 +16,7 @@ import httpx2 as httpx
 
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable, Usage
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS, ModelManifest
-from panestria.inference.runtime import MODEL, MODEL_DIGEST
+from panestria.inference.runtime import MODEL, MODEL_CONTEXT_TOKENS, MODEL_DIGEST
 from panestria.telemetry.tracing import metadata_span
 
 
@@ -156,7 +156,7 @@ class LocalProvider:
                         "keep_alive": "5m",
                         **({"format": "json"} if self.json_output else {}),
                         "options": {
-                            "num_ctx": request.context_tokens,
+                            "num_ctx": MODEL_CONTEXT_TOKENS,
                             "num_predict": request.max_output_tokens,
                             "temperature": 0,
                             "seed": 7,

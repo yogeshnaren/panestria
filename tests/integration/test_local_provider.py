@@ -67,7 +67,7 @@ def test_local_only_stream_and_usage(record_property: pytest.RecordProperty) -> 
     assert events[-1].text == "READY" and events[-1].first_token_seconds is not None
     assert events[-1].usage.cash_actual_microusd == 0 and events[-1].usage.quota_remaining is None
     body = json.loads(calls[-1].content)
-    assert body["stream"] is True and body["options"]["num_ctx"] == 2048 and body["options"]["num_thread"] == 2
+    assert body["stream"] is True and body["options"]["num_ctx"] == 4096 and body["options"]["num_thread"] == 2
     assert {r.url.host for r in calls} == {"local-model"}
     with pytest.raises(InferenceUnavailable, match="embedding_model_not_configured"):
         asyncio.run(provider.embed("data"))

@@ -5,7 +5,9 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import select
 import signal
+import socket
 import socketserver
 import subprocess
 import sys
@@ -87,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
         upstream = http.client.HTTPConnection("127.0.0.1", 11434, timeout=60)
         try:
             upstream.request(self.command, self.path, body=body, headers={"Content-Type": "application/json"})
+            if not self.answered(upstream.sock):
+                return
             response = upstream.getresponse()
             self.send_response(response.status)
             self.send_header("Content-Type", response.getheader("Content-Type", "application/json"))
@@ -106,6 +110,11 @@ class Handler(BaseHTTPRequestHandler):
             upstream.close()
             _CAPACITY.release()
 
+    def answered(self, model: socket.socket) -> bool:
+        """Wait for the model's first word. False if the client leaves before it: then the model may stop."""
+        ready, _, _ = select.select([model, self.connection], [], [], 60)
+        return model in ready or (bool(ready) and self.connection.recv(1, socket.MSG_PEEK) != b"")
+
 
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
@@ -123,7 +132,7 @@ def main() -> None:
         "OLLAMA_NUM_PARALLEL": "1",
         "OLLAMA_MAX_QUEUE": "1",
         "OLLAMA_NOHISTORY": "1",
-        "OLLAMA_CONTEXT_LENGTH": "2048",
+        "OLLAMA_CONTEXT_LENGTH": "4096",
         "LD_LIBRARY_PATH": "/driver:/usr/local/lib/ollama/cuda_v12:/usr/local/lib/ollama",
     }
     child = subprocess.Popen(
