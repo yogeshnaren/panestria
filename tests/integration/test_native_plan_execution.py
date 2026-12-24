@@ -33,8 +33,7 @@ from panestria.kernel.invocations import InvocationService
 from panestria.kernel.plan_lifecycle import PlanLifecycle
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.plan_submission import PlanSubmissionService
-from panestria.kernel.repositories.events import EVENT_LOCK
-from panestria.kernel.repositories.tasks import append_event
+from panestria.kernel.repositories.tasks import EVENT_LOCK, append_event
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import PROBE_SHA256, HardwareProbe
 

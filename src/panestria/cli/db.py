@@ -10,20 +10,19 @@ from __future__ import annotations
 import json
 import os
 import re
-from typing import Annotated
+from argparse import Namespace
+from typing import TYPE_CHECKING, Annotated
 
 import psycopg
-import sqlalchemy.exc
 import typer
-from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
-from alembic.util import CommandError
 
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.assets import AssetUnavailable, migrations
 from panestria.config import ProfileRejected, Settings
-from panestria.schema_revision import migrations_config, packaged_head, schema_position
+from panestria.schema_revision import packaged_revisions, schema_position
+
+if TYPE_CHECKING:  # Alembic brings SQLAlchemy. Only an upgrade needs them.
+    from alembic.config import Config
 
 db_app = typer.Typer(
     no_args_is_help=True,
@@ -47,7 +46,19 @@ def _database_url() -> str:
 
 
 def _alembic(*, lock_timeout: str | None = None, statement_timeout: str | None = None) -> Config:
-    return migrations_config(migrations(), lock_timeout=lock_timeout, statement_timeout=statement_timeout)
+    """An alembic configuration for the packaged script directory (``env.py`` and ``versions/``)."""
+    from alembic.config import Config
+
+    script = str(migrations())
+    given = (("lock_timeout", lock_timeout), ("statement_timeout", statement_timeout))
+    config = Config(cmd_opts=Namespace(x=[f"{name}={value}" for name, value in given if value is not None]))
+    config.set_main_option("script_location", script)
+    # Revisions import the shared guard from the script directory itself.
+    config.set_main_option("path_separator", "os")
+    config.set_main_option("prepend_sys_path", script)
+    # migrations/env.py reads PANESTRIA_DATABASE_URL; this placeholder is never used.
+    config.set_main_option("sqlalchemy.url", "postgresql+psycopg://invalid:invalid@127.0.0.1:1/invalid")
+    return config
 
 
 def _current(url: str) -> str | None:
@@ -59,14 +70,24 @@ def _current(url: str) -> str | None:
     return None if row is None else str(row[0])
 
 
-def _state(config: Config, url: str) -> tuple[str | None, str]:
-    script = ScriptDirectory.from_config(config)
-    head = packaged_head(script)
+def _state(url: str) -> tuple[str | None, str]:
+    packaged = packaged_revisions(migrations())
     current = _current(url)
-    if schema_position(script, current) == "newer":
+    if schema_position(packaged, current) == "newer":
         # A newer release migrated this database; this package cannot read it.
         raise _Refused("database_schema_newer_than_package")
-    return current, head
+    return current, packaged.head
+
+
+def _upgrade(config: Config) -> None:
+    import sqlalchemy.exc
+    from alembic import command
+    from alembic.util import CommandError
+
+    try:
+        command.upgrade(config, "head")
+    except (sqlalchemy.exc.SQLAlchemyError, CommandError) as error:
+        raise _Refused(_code(error)) from error
 
 
 def _fail(code: str) -> None:
@@ -79,6 +100,10 @@ def _code(error: Exception) -> str:
         return error.code
     if isinstance(error, AssetUnavailable):
         return str(error)
+    if isinstance(error, (DatabaseUnavailable, psycopg.OperationalError)):
+        return "database_unavailable"
+    import sqlalchemy.exc
+
     if isinstance(error, sqlalchemy.exc.DBAPIError):
         if isinstance(error.orig, psycopg.errors.LockNotAvailable):
             return "migration_lock_timeout"
@@ -86,9 +111,6 @@ def _code(error: Exception) -> str:
             return "migration_statement_timeout"
         if isinstance(error, sqlalchemy.exc.OperationalError):
             return "database_unavailable"
-        return "migration_failed"
-    if isinstance(error, (DatabaseUnavailable, psycopg.OperationalError)):
-        return "database_unavailable"
     return "migration_failed"
 
 
@@ -97,7 +119,7 @@ def status_command() -> None:
     """Print the database's schema revision and the head this package ships."""
     try:
         url = _database_url()
-        current, head = _state(_alembic(), url)
+        current, head = _state(url)
     except (_Refused, ProfileRejected, AssetUnavailable, DatabaseUnavailable, psycopg.Error) as error:
         _fail(_code(error))
         return
@@ -117,12 +139,11 @@ def upgrade_command(
         return
     try:
         url = _database_url()
-        config = _alembic(lock_timeout=lock_timeout, statement_timeout=statement_timeout)
-        before, head = _state(config, url)
+        before, head = _state(url)
         if before == head:
             typer.echo(json.dumps({"status": "CURRENT", "revision": head}))
             return
-        command.upgrade(config, "head")
+        _upgrade(_alembic(lock_timeout=lock_timeout, statement_timeout=statement_timeout))
         after = _current(url)
     except (
         _Refused,
@@ -130,8 +151,6 @@ def upgrade_command(
         AssetUnavailable,
         DatabaseUnavailable,
         psycopg.Error,
-        sqlalchemy.exc.SQLAlchemyError,
-        CommandError,
         RuntimeError,
     ) as error:
         _fail(_code(error))

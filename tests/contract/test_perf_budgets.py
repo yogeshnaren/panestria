@@ -103,15 +103,15 @@ atexit.register(lambda: print("\\n" + json.dumps(sorted({n.partition(".")[0] for
 """
 # The same start as the installed `panestria` program.
 COMMAND = REPORT + "sys.argv[0] = 'panestria'\nfrom panestria.cli.main import app\napp()"
-# Every server also prepares its readiness check at its start, which loads Alembic and the migrations.
-# E26 in the efficiency plan ends that. It then removes the line with `assert`.
+# Every server also prepares its readiness check at its start.
 SERVER = (
     REPORT
     + """
 import panestria.api.owner
 from panestria.api.health import default_readiness_probe
 default_readiness_probe.prepare()
-assert "downgrade_guard" in sys.modules, "prepare() hides its errors: the migrations did not load"
+from panestria.schema_revision import packaged_revisions
+assert packaged_revisions.cache_info().currsize, "prepare() hides its errors: the revisions were not read"
 """
 )
 PROGRAMS = {
@@ -137,8 +137,8 @@ def test_packages_loaded_per_command(tmp_path: Path, name: str) -> None:
         timeout=120,
     )
     assert ran.returncode == 0, ran.stderr
-    # migrations/downgrade_guard.py is Panestria's own; cython_runtime is part of another package, like "_x" below.
-    own = {"panestria", "downgrade_guard", "cython_runtime"}
+    # cython_runtime is part of another package, like "_x" below.
+    own = {"panestria", "cython_runtime"}
     loaded = set(json.loads(ran.stdout.splitlines()[-1])) - sys.stdlib_module_names - own
     packages = sorted(package for package in loaded if not package.startswith("_"))
     check({f"{name}: third-party packages": len(packages)}, "Loaded: " + ", ".join(packages))

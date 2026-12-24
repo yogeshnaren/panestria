@@ -16,7 +16,7 @@ from typing import Any
 
 import psycopg
 
-from panestria.kernel.repositories.events import EVENT_LOCK
+from panestria.kernel.repositories.tasks import EVENT_LOCK
 
 # A two-key advisory lock shows in pg_locks as classid and objid, with objsubid 2.
 _HOLDS_EVENT_LOCK = (

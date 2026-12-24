@@ -4,70 +4,59 @@
 database is ``current`` at the packaged head and ``behind`` below it, or when it
 has no revision yet. It is ``newer`` when its revision is not one this package
 ships: a newer release migrated it, and this package cannot read it.
+
+The revisions are read from the text of the migration files. Loading the files
+with Alembic would add about 0.2 s to the start of every server, and only
+``panestria db upgrade`` runs them.
 """
 
 from __future__ import annotations
 
-import sys
-from argparse import Namespace
+import re
+from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 from typing import Literal
 
-from alembic.config import Config
-from alembic.script import ScriptDirectory
-from alembic.util import CommandError
-
-from panestria.assets import AssetUnavailable, migrations
+from panestria.assets import AssetUnavailable
 
 SchemaPosition = Literal["current", "behind", "newer"]
+# As every file in migrations/versions declares them, also with the type that Alembic's template adds.
+_REVISION = re.compile(r"""^revision(?:: [^=]+)? = ["']([^"']+)["']$""", re.MULTILINE)
+_PARENT = re.compile(r"""^down_revision(?:: [^=]+)? = (?:["']([^"']+)["']|None)$""", re.MULTILINE)
 
 
-def migrations_config(script: Path, *, lock_timeout: str | None = None, statement_timeout: str | None = None) -> Config:
-    """An alembic configuration for the script directory ``script`` (``env.py`` and ``versions/``)."""
-    given = (("lock_timeout", lock_timeout), ("statement_timeout", statement_timeout))
-    config = Config(cmd_opts=Namespace(x=[f"{name}={value}" for name, value in given if value is not None]))
-    config.set_main_option("script_location", str(script))
-    # Revisions import the shared guard from the script directory itself.
-    config.set_main_option("path_separator", "os")
-    config.set_main_option("prepend_sys_path", str(script))
-    # migrations/env.py reads PANESTRIA_DATABASE_URL; this placeholder is never used.
-    config.set_main_option("sqlalchemy.url", "postgresql+psycopg://invalid:invalid@127.0.0.1:1/invalid")
-    return config
-
-
-def packaged_head(script: ScriptDirectory) -> str:
-    head = script.get_current_head()
-    if head is None:
-        raise AssetUnavailable("packaged_asset_missing")
-    return head
-
-
-def schema_position(script: ScriptDirectory, current: str | None) -> SchemaPosition:
-    """Compare a database's revision (``None`` when it has none) with the packaged head."""
-    if current == packaged_head(script):
-        return "current"
-    if current is not None:
-        try:
-            script.get_revision(current)
-        except CommandError:
-            return "newer"
-    return "behind"
+@dataclass(frozen=True)
+class PackagedRevisions:
+    head: str
+    known: frozenset[str]
 
 
 @cache
-def packaged_script() -> ScriptDirectory:
-    """The packaged script directory with every revision loaded, once per process.
+def packaged_revisions(script: Path) -> PackagedRevisions:
+    """Every revision in the script directory ``script``, read once per process.
 
-    Readiness loads it before it forks its probe child, so the child never
-    imports alembic or the revision files against a readiness deadline.
-    Loading the revisions puts the script directory on ``sys.path``; it is
-    taken off again, so a long-running server's imports are unchanged.
+    Readiness reads them before it forks its probe child, so the child need not
+    do it against a readiness deadline.
     """
-    saved = list(sys.path)
-    try:
-        script = ScriptDirectory.from_config(migrations_config(migrations()))
-        packaged_head(script)
-    finally:
-        sys.path[:] = saved
-    return script
+    parents: dict[str, str | None] = {}
+    for path in sorted((script / "versions").glob("*.py")):
+        if path.name.startswith((".#", "__init__")):  # Alembic skips these too.
+            continue
+        text = path.read_text(encoding="utf-8")
+        revisions, down = _REVISION.findall(text), _PARENT.findall(text)
+        if len(revisions) != 1 or len(down) != 1 or revisions[0] in parents:
+            raise AssetUnavailable("packaged_asset_missing")
+        parents[revisions[0]] = down[0] or None
+    heads = parents.keys() - parents.values()
+    absent = set(parents.values()) - {None, *parents}
+    if len(heads) != 1 or absent:
+        raise AssetUnavailable("packaged_asset_missing")
+    return PackagedRevisions(heads.pop(), frozenset(parents))
+
+
+def schema_position(packaged: PackagedRevisions, current: str | None) -> SchemaPosition:
+    """Compare a database's revision (``None`` when it has none) with the packaged head."""
+    if current == packaged.head:
+        return "current"
+    return "behind" if current is None or current in packaged.known else "newer"
