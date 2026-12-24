@@ -15,7 +15,7 @@ from typing import Any
 from uuid import uuid4
 
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.contracts.model_manifest import ModelManifest
+from panestria.contracts.model_manifest import MAX_MODEL_THREADS, MIN_MODEL_THREADS, ModelManifest, model_threads
 from panestria.inference import process_memory
 from panestria.resources.primary import PrimaryLease
 
@@ -36,6 +36,14 @@ try:
  print('CUDA_READY')
 except (OSError,AttributeError):sys.exit(1)
 """
+
+
+def threads_for(manifest: ModelManifest | None = None) -> int:
+    """Threads for a model that is about to start: this machine's number, or the smaller one that ``manifest`` pins."""
+    most = model_threads(os.cpu_count())
+    if manifest is not None and manifest.threads > most:
+        raise InferenceUnavailable("model_manifest_not_supported")
+    return most if manifest is None else manifest.threads
 
 
 def require_gpu_driver() -> None:
@@ -62,8 +70,17 @@ def require_gpu_driver() -> None:
 
 class ModelRuntime:
     def __init__(
-        self, models: Path, socket_directory: Path, *, gpu: bool = False, preserve_existing: bool = False
+        self,
+        models: Path,
+        socket_directory: Path,
+        *,
+        gpu: bool = False,
+        preserve_existing: bool = False,
+        threads: int = MIN_MODEL_THREADS,
     ) -> None:
+        if type(threads) is not int or not MIN_MODEL_THREADS <= threads <= MAX_MODEL_THREADS:
+            raise ValueError("invalid_model_threads")
+        self.threads = threads
         self.models, self.socket_directory, self.gpu = models.resolve(), socket_directory.resolve(), gpu
         self.primary = PrimaryLease(Path.home() / ".local/state/panestria")
         self.id: str | None = None
@@ -217,7 +234,7 @@ class ModelRuntime:
             "--memory-swap",
             str(2560 * 1024 * 1024),
             "--cpus",
-            "2",
+            str(self.threads),
             "--pids-limit",
             "128",
             "--log-driver",
@@ -237,7 +254,8 @@ class ModelRuntime:
             if "," in str(source):
                 raise InferenceUnavailable("runtime_path_invalid")
             args += ["--mount", f"type=bind,src={source},dst={target}" + ("" if writable else ",readonly")]
-        args += [IMAGE, "-I", "/runtime/bridge.py"]
+        command = ["-I", "/runtime/bridge.py", str(self.threads)]
+        args += [IMAGE, *command]
         self.id = self._docker(args).strip()
         try:
             actual = json.loads(self._docker(["inspect", self.id]))[0]
@@ -254,7 +272,8 @@ class ModelRuntime:
                 or set(host["CapDrop"] or []) != {"ALL"}
                 or host["Memory"] != 2560 * 1024 * 1024
                 or host["MemorySwap"] != host["Memory"]
-                or host["NanoCpus"] != 2_000_000_000
+                or host["NanoCpus"] != self.threads * 1_000_000_000
+                or config["Cmd"] != command
                 or host["PidsLimit"] != 128
                 or "no-new-privileges=true" not in host["SecurityOpt"]
                 or observed != expected
@@ -289,7 +308,7 @@ class ModelRuntime:
 
         if self.id is None or not self.effective or self.gpu:
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
-        descriptor = describe_cpu_model(self.models)
+        descriptor = describe_cpu_model(self.models, self.threads)
         return descriptor.for_json_output() if json_output else descriptor
 
     def process_memory(self) -> dict[str, Any]:

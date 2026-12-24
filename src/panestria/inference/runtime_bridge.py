@@ -8,6 +8,7 @@ import os
 import signal
 import socketserver
 import subprocess
+import sys
 import time
 from http.server import BaseHTTPRequestHandler
 from threading import BoundedSemaphore
@@ -15,6 +16,7 @@ from threading import BoundedSemaphore
 MODEL = "qwen2.5:1.5b-instruct"
 _ALLOWED = {"/api/tags": "GET", "/api/ps": "GET", "/api/generate": "POST", "/api/chat": "POST", "/api/show": "POST"}
 _CAPACITY = BoundedSemaphore(1)
+_THREADS = 2  # The controller names the real number when it starts this program. A request cannot change it.
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,7 +66,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError()
                 if not 512 <= options.get("num_ctx", 2048) <= 4096:
                     raise ValueError()
-                if not 0 <= options.get("num_predict", 128) <= 1024 or options.get("num_thread", 2) != 2:
+                if not 0 <= options.get("num_predict", 128) <= 1024 or options.get("num_thread", _THREADS) != _THREADS:
                     raise ValueError()
                 prompt = payload.get("prompt", "")
                 if not isinstance(prompt, str) or len(prompt.encode()) > 8192:
@@ -110,6 +112,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def main() -> None:
+    global _THREADS
+    _THREADS = int(sys.argv[1])
     environment = {
         "PATH": "/usr/local/bin:/usr/bin:/bin",
         "HOME": "/tmp",

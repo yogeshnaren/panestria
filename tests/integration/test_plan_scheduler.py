@@ -96,9 +96,17 @@ def test_claim_rolls_back_with_lease_and_event_and_preserves_scope_and_resource_
     ):
         with pytest.raises(KernelDenied, match="fresh_actual_capacity_required"):
             claim(build, plan, cap)
-    for cap in (capacity(ram_available_gib=4.0), capacity(disk_free_gib=2.0), capacity(on_ac_power=False)):
+    for cap in (
+        capacity(ram_available_gib=4.0),
+        capacity(disk_free_gib=2.0),
+        capacity(on_ac_power=False),
+        capacity(logical_cores=3),
+    ):
         assert any(s.reason == "foreground_capacity_wait" for s in claim(build, plan, cap))
-    assert isinstance(claim(build, plan), Scheduled)
+    assert isinstance(claim(build, plan, capacity(logical_cores=6)), Scheduled)
+    # Ask keeps the three cores of its model, so a second worker needs seven.
+    assert any(s.reason == "foreground_capacity_wait" for s in claim(build, plan, capacity(logical_cores=6)))
+    assert isinstance(claim(build, plan, capacity(logical_cores=7)), Scheduled)
 
 
 @pytest.mark.parametrize("build", [PATHS], indirect=True)

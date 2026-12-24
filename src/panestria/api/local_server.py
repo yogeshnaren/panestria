@@ -38,7 +38,7 @@ from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.inference.local import LocalProvider
-from panestria.inference.runtime import ModelRuntime
+from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
@@ -75,8 +75,10 @@ class AskRuntime:
 
     @classmethod
     def create(cls, config: LocalApplicationSettings) -> AskRuntime:
-        model = ModelRuntime(config.model_cache, config.runtime_directory / "model", preserve_existing=True)
-        provider = LocalProvider(model.socket_path)
+        model = ModelRuntime(
+            config.model_cache, config.runtime_directory / "model", preserve_existing=True, threads=threads_for()
+        )
+        provider = LocalProvider(model.socket_path, threads=model.threads)
         probe = HardwareProbe(skills_archive())
         volumes = (config.runtime_directory, config.model_cache)
 
