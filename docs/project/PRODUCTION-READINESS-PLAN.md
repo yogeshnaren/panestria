@@ -292,7 +292,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 Also merged since 2026-11-27, outside the numbered items:
 
 - #279 (Vite) and #280 (pypdf) fix two published advisories. The one in Vite had failed the nightly run since 2026-12-17 (issue #278).
-- #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md). Its phase 0 is finished: tests that copy one migrated database (#283, #288), a [CI check on counts](../testing/PERF_BUDGETS.md) (#285) and a [benchmark](../testing/BENCHMARK.md) (#286, #287).
+- #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md). Its phase 0 is finished: tests that copy one migrated database (#283, #288), a [CI check on counts](../testing/PERF_BUDGETS.md) (#285) and a [benchmark](../testing/BENCHMARK.md) (#286, #287). Its phase 1 is finished too: nine quick fixes (#290 to #298). Three of them matter for operation: the installation compiles Python files (#298), the database's health check needs Docker Engine 25 and Compose 2.20.2 (#297), and the server starts without SQLAlchemy and Alembic (#294).
 - #275 retries the pinned image pulls in CI. #271 keeps the caller's own `PANESTRIA_*` settings out of some tests.
 - #272 documents the options of `panestria ask` for the owner app. #274 records Infinitary as Firstmate's successor.
 
@@ -304,5 +304,7 @@ CI flakes:
   - Workers now wait up to 1 s for a lock and 2 s for a statement, instead of 0.3 s. Registered checks still use 0.3 s.
   - The three failures seen in CI are not proven fixed: `test_build_storage_admission.py::test_actual_pressure_after_workers…`, `test_build_progress.py::test_failed_final_check…` and `test_offline_build_reference.py` (`assignment`). Each took 30 to 32 s, which matches one command that used its whole time limit. Their reports had expired, and the failures could not be reproduced.
   - The next failure records its stop reason in the run's JUnit file, which CI keeps for 7 days.
+- **Fixed (#299):** `test_mission_owner_app.py::test_browser_pairs_uses_and_logs_out_each_scope_alone`, seen once on #295. It was a real fault in the dashboard.
+- **Fixed (#300):** `test_ci_images.py::test_a_timed_out_attempt_takes_its_child_processes_with_it`, seen once on `main`. While Linux removes an ended process, it shows the state `X` for a moment, and the test took that for a running process.
 
 Every other item is NOT_STARTED.

@@ -1,0 +1,266 @@
+{
+  "schema_version": 1,
+  "commit": "04401c0a2409eb104fb4cc4b2a6d1715ab0123fb",
+  "changed_files": false,
+  "started_at": "2026-12-24T01:21:47+00:00",
+  "quick": false,
+  "machine": {
+    "processor": "Intel(R) Core(TM) i7-14650HX",
+    "threads": 24,
+    "memory_gib": 29.1,
+    "kernel": "6.8.0-149-generic",
+    "python": "3.12.4",
+    "docker": "29.1.3"
+  },
+  "load_before": [
+    4.61,
+    3.4,
+    2.36
+  ],
+  "load_after": [
+    4.69,
+    4.22,
+    2.97
+  ],
+  "results": [
+    {
+      "name": "version",
+      "title": "panestria version",
+      "unit": "ms",
+      "value": 73.265,
+      "lowest": 61.735,
+      "highest": 80.748,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "ask_help",
+      "title": "panestria ask --help",
+      "unit": "ms",
+      "value": 236.759,
+      "lowest": 200.361,
+      "highest": 248.702,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "server_code",
+      "title": "Loading the server's code",
+      "unit": "ms",
+      "value": 543.204,
+      "lowest": 515.567,
+      "highest": 591.158,
+      "samples": 15,
+      "detail": {}
+    },
+    {
+      "name": "server_ready",
+      "title": "Start of the server until its first reply",
+      "unit": "ms",
+      "value": 735.955,
+      "lowest": 696.189,
+      "highest": 739.601,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "idle_memory",
+      "title": "Memory of the idle server and its helper",
+      "unit": "MB",
+      "value": 90.809,
+      "lowest": 90.797,
+      "highest": 90.953,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "second_reply",
+      "title": "Second reply on one connection",
+      "unit": "ms",
+      "value": 0.865,
+      "lowest": 0.588,
+      "highest": 1.868,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 0.833
+      }
+    },
+    {
+      "name": "activity",
+      "title": "Activity view with one year of history",
+      "unit": "ms",
+      "value": 37.544,
+      "lowest": 25.122,
+      "highest": 57.94,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 14.167
+      }
+    },
+    {
+      "name": "review_list",
+      "title": "List of open reviews",
+      "unit": "ms",
+      "value": 34.02,
+      "lowest": 25.571,
+      "highest": 37.396,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 14.167
+      }
+    },
+    {
+      "name": "build_events",
+      "title": "Events of one Build",
+      "unit": "ms",
+      "value": 43.822,
+      "lowest": 32.426,
+      "highest": 48.655,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 18.667
+      }
+    },
+    {
+      "name": "capabilities",
+      "title": "What the dashboard may show",
+      "unit": "ms",
+      "value": 10.816,
+      "lowest": 8.668,
+      "highest": 12.773,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 5.333
+      }
+    },
+    {
+      "name": "local_status",
+      "title": "Status for the command line",
+      "unit": "ms",
+      "value": 11.447,
+      "lowest": 8.146,
+      "highest": 14.878,
+      "samples": 60,
+      "detail": {
+        "server_CPU_ms": 5.5
+      }
+    },
+    {
+      "name": "ask_work",
+      "title": "Work the server adds to each Ask",
+      "unit": "ms",
+      "value": 103.784,
+      "lowest": 80.119,
+      "highest": 132.465,
+      "samples": 20,
+      "detail": {
+        "server_CPU_ms": 36.0
+      }
+    },
+    {
+      "name": "stream_cpu",
+      "title": "CPU for one idle event stream",
+      "unit": "% of a core",
+      "value": 19.617,
+      "lowest": 19.617,
+      "highest": 19.617,
+      "samples": 1,
+      "detail": {
+        "server": 7.2,
+        "database": 12.417
+      }
+    },
+    {
+      "name": "stream_connections",
+      "title": "New database connections for it",
+      "unit": "per second",
+      "value": 15.733,
+      "lowest": 15.733,
+      "highest": 15.733,
+      "samples": 1,
+      "detail": {}
+    },
+    {
+      "name": "snapshot_few",
+      "title": "Snapshot of 1900 files, few folders",
+      "unit": "ms",
+      "value": 175.429,
+      "lowest": 168.063,
+      "highest": 192.529,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "capture_few",
+      "title": "Capture of 1900 files with three changes, few folders",
+      "unit": "ms",
+      "value": 200.6,
+      "lowest": 181.516,
+      "highest": 226.862,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "snapshot_many",
+      "title": "Snapshot of 1900 files, many folders",
+      "unit": "ms",
+      "value": 203.348,
+      "lowest": 194.694,
+      "highest": 216.596,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "capture_many",
+      "title": "Capture of 1900 files with three changes, many folders",
+      "unit": "ms",
+      "value": 229.353,
+      "lowest": 197.061,
+      "highest": 234.459,
+      "samples": 3,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_worker",
+      "title": "One trivial check in a worker's sandbox",
+      "unit": "ms",
+      "value": 1260.125,
+      "lowest": 1147.023,
+      "highest": 1302.592,
+      "samples": 10,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_final",
+      "title": "The same check with the limits of the final check",
+      "unit": "ms",
+      "value": 759.784,
+      "lowest": 729.457,
+      "highest": 814.018,
+      "samples": 10,
+      "detail": {}
+    },
+    {
+      "name": "sandbox_launcher",
+      "title": "The sandbox launcher alone, with a worker's limits",
+      "unit": "ms",
+      "value": 100.67,
+      "lowest": 90.564,
+      "highest": 109.383,
+      "samples": 20,
+      "detail": {}
+    },
+    {
+      "name": "health_check",
+      "title": "The database's health check",
+      "unit": "% of a core",
+      "value": 0.257,
+      "lowest": 0.257,
+      "highest": 0.257,
+      "samples": 1,
+      "detail": {
+        "idle_without_it": 0.15
+      }
+    }
+  ]
+}

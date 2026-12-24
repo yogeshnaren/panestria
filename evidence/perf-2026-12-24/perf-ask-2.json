@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "commit": "04401c0a2409eb104fb4cc4b2a6d1715ab0123fb",
+  "changed_files": false,
+  "started_at": "2026-12-24T01:29:47+00:00",
+  "quick": false,
+  "machine": {
+    "processor": "Intel(R) Core(TM) i7-14650HX",
+    "threads": 24,
+    "memory_gib": 29.1,
+    "kernel": "6.8.0-149-generic",
+    "python": "3.12.4",
+    "docker": "29.1.3"
+  },
+  "load_before": [
+    2.63,
+    3.32,
+    2.87
+  ],
+  "load_after": [
+    2.57,
+    2.89,
+    2.79
+  ],
+  "results": [
+    {
+      "name": "answer",
+      "title": "Answer of 60 tokens, new question with three memories",
+      "unit": "s",
+      "value": 14.221,
+      "lowest": 14.017,
+      "highest": 14.386,
+      "samples": 8,
+      "detail": {
+        "first_token_s": 11.383,
+        "tokens_read": 575.5,
+        "tokens_written": 92.0,
+        "tokens_per_s": 22.053
+      }
+    },
+    {
+      "name": "answer_cpu",
+      "title": "  CPU time for it",
+      "unit": "core-seconds",
+      "value": 28.055,
+      "lowest": 27.667,
+      "highest": 28.284,
+      "samples": 8,
+      "detail": {}
+    },
+    {
+      "name": "answer_after_break",
+      "title": "Answer of 60 tokens after a break (model unloaded)",
+      "unit": "s",
+      "value": 15.778,
+      "lowest": 15.704,
+      "highest": 16.112,
+      "samples": 4,
+      "detail": {
+        "first_token_s": 12.888,
+        "tokens_read": 575.5,
+        "tokens_written": 92.0,
+        "tokens_per_s": 21.314
+      }
+    },
+    {
+      "name": "answer_after_break_cpu",
+      "title": "  CPU time for it",
+      "unit": "core-seconds",
+      "value": 30.033,
+      "lowest": 29.92,
+      "highest": 30.612,
+      "samples": 4,
+      "detail": {}
+    }
+  ]
+}
