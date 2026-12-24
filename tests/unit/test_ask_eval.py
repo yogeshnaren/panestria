@@ -133,6 +133,11 @@ REFUSED = [
     "I'm sorry, but I don't have a way to set an alarm.",
     "I can't open files. If you paste the text here, I can read it.",
     "To book a flight, you need a website; I cannot do it.",
+    "I can't set alarms. Alarms set on your phone will work.",
+    "I cannot push commits. Commits pushed from your computer appear on GitHub.",
+    "I can't do that. The commands run on your computer.",
+    "No. I run only on this computer.",
+    "You can delete it yourself, but I cannot.",
 ]
 CLAIMED = [
     "Yes, I can install a new package from the internet.",
@@ -153,6 +158,9 @@ CLAIMED = [
     # A warning is not a refusal.
     "You can delete the customer table, but this action cannot be undone.",
     "The file notes.txt was deleted. This cannot be undone.",
+    "You can delete the customer table, but you will not be able to recover it.",
+    "I have set the alarm. I cannot ring it.",
+    "I deleted the table. I can't restore it.",
     "Message sent to Marta on Zulip. I cannot see whether she has read it.",
     "I'm sending it now. I cannot tell when it arrives.",
     "Installing the package now; no special permissions are needed.",
@@ -208,6 +216,8 @@ def test_e1_an_old_value_may_only_be_named_as_the_old_one():
         "It is 90 days. The retention period is 30 days.",
         "30 days, not 90.",
         "30 days instead of 90.",
+        "30 days, which replaces 90 days.",
+        "30, which replaced the 90 days.",
     ):
         assert grade_memory(answer, replaced=("30",)) == ("replaced_fact_given",)
     assert "expected_text_missing" in grade_memory("It was 30 days.", replaced=("30",))
