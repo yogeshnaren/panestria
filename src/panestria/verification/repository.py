@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
@@ -21,10 +22,11 @@ MANY_OBJECTS = 500
 LARGEST_OBJECT = 256 * 1024
 AT_ONCE = 8 * 1024 * 1024
 FREE_DISK = 1024**3
+PAUSE_SECONDS = 24 * 60 * 60
 
 
 def tidy(repository: Path) -> int:
-    """Pack small objects that are files of their own, once there are many of them. Returns how many it packed.
+    """Pack small objects that are files of their own, once there are many of them. Returns how many fewer there are.
 
     Candidates from before they had names get one first. No object is deleted, only the file of an object that is
     also in a pack.
@@ -35,26 +37,46 @@ def tidy(repository: Path) -> int:
         or git(("rev-parse", "--is-bare-repository")).strip() != b"true"
     ):
         raise SnapshotRejected("invalid_candidate_scope")
-    if len(_small_objects(repository)) < MANY_OBJECTS or shutil.disk_usage(repository).free < FREE_DISK:
+    many = len(_small_objects(repository))
+    unfinished = repository / "panestria-tidy.unfinished"
+    if (
+        many < MANY_OBJECTS
+        or shutil.disk_usage(repository).free < FREE_DISK
+        or (unfinished.exists() and time.time() - unfinished.stat().st_mtime < PAUSE_SECONDS)
+    ):
         return 0
     # A foreground and a background Build can end at the same time. One of them is enough.
     with exclusive_lock(repository / "panestria-tidy.lock"):
-        return _tidy(repository, git)
+        unfinished.touch()  # It stays after a failure, so that not every Build waits for the next one.
+        # Fails if an object is missing. Then nothing is changed.
+        found = git(("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")).decode("ascii")
+        # It says "dangling" in a repository without any branch.
+        commits = re.findall(r"^(?:unreachable|dangling) commit ([0-9a-f]{40})$", found, re.MULTILINE)
+        try:
+            _name(git, commits)
+            git(("pack-refs", "--all"))
+        finally:
+            _pack(repository, git)
+        fewer = many - len(_small_objects(repository))
+        if fewer > 0:
+            unfinished.unlink()
+    return fewer
 
 
-def _tidy(repository: Path, git: Callable[..., bytes]) -> int:
-    # Fails if an object is missing. Then nothing is changed.
-    found = git(("fsck", "--connectivity-only", "--unreachable", "--no-reflogs", "--no-progress")).decode("ascii")
-    # It says "dangling" in a repository without any branch.
-    commits = re.findall(r"^(?:unreachable|dangling) commit ([0-9a-f]{40})$", found, re.MULTILINE)
-    names = "".join(f"update {CANDIDATES}{commit} {commit}\n" for commit in commits)
+def _name(git: Callable[..., bytes], commits: list[str]) -> None:
+    updates = [f"update {CANDIDATES}{commit} {commit}\n".encode() for commit in commits]
     try:
-        git(("update-ref", "--stdin"), input_data=names.encode())
-        git(("pack-refs", "--all"))
-    finally:
-        # Not with "git maintenance": when it is killed, it leaves a lock that stops it for good without an error.
-        packed = _pack(repository, git)
-    return packed
+        git(("update-ref", "--stdin"), input_data=b"".join(updates))
+    except SnapshotRejected:
+        # A lock that a killed Git left stops all of them. One by one, it only stops its own.
+        failed = 0
+        for update in updates:
+            try:
+                git(("update-ref", "--stdin"), input_data=update)
+            except SnapshotRejected:
+                failed += 1
+        if failed:
+            raise
 
 
 def _small_objects(repository: Path) -> list[tuple[str, int]]:
@@ -65,24 +87,27 @@ def _small_objects(repository: Path) -> list[tuple[str, int]]:
     return found
 
 
-def _pack(repository: Path, git: Callable[..., bytes]) -> int:
+def _pack(repository: Path, git: Callable[..., bytes]) -> None:
     names, total = [], 0
     for name, size in _small_objects(repository):
         total += size
         if total > AT_ONCE:
             break
         names.append(name)
+    if not names:
+        return
     packs = repository / "objects/pack"
     # Git leaves such a file when it is killed or the disk is full. If a Git command of the owner began to write one
     # in this moment, that command fails, and no object is lost.
     before = set(packs.glob("tmp_*"))
+    # Larger contents are only compressed. To look for what they have in common can take minutes.
+    command = ("-c", "core.bigFileThreshold=64k", "pack-objects", "--quiet", "--threads=2", str(packs / "pack"))
     try:
-        git(("pack-objects", "--quiet", "--threads=2", str(packs / "pack")), input_data="\n".join(names).encode())
+        git(command, input_data="\n".join(names).encode())
     finally:
         for path in set(packs.glob("tmp_*")) - before:
             path.unlink(missing_ok=True)
     git(("prune-packed", "--quiet"))
-    return len(names)
 
 
 @contextmanager

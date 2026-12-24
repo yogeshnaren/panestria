@@ -25,11 +25,13 @@ are files of their own. With 500 or more, it
 1. finds commits without a name and gives them one, for candidates from before this change,
 2. writes all names into one file,
 3. writes up to 8 MiB of the small objects into a pack, and removes the files of those that are in a pack. The next
-   Build does the rest.
+   Build does the rest. Contents of more than 64 KiB are only compressed: to look for what they have in common can take
+   Git minutes, even if they need little space.
 
 **No object is ever deleted**, also none of an interrupted capture. Names are not deleted either. 500 is far below the
 6,700 objects at which Git starts to tidy by itself, for example when somebody pushes to the repository; by then every
-candidate has its name.
+candidate has its name. Only a lock that a killed Git left (`refs/panestria/candidates/<commit>.lock`) can prevent that,
+and only for its own candidate.
 
 - **A repository that a Build refuses is never touched:** a link, a folder behind a link, or one with a working tree.
 - **An object is missing:** nothing is changed. The contents are only read when they are packed. If one is damaged,
@@ -38,6 +40,8 @@ candidate has its name.
 - **Git is stopped halfway,** by its time limit of ten seconds, a full disk or Ctrl-C: the incomplete pack is removed.
   This is why Panestria does not use `git maintenance`. When that is killed, it leaves a lock, and from then on it does
   nothing and reports no error.
+- **It failed, or nothing became less:** the next attempt is a day later (`panestria-tidy.unfinished`), so that not
+  every Build waits for the same failure.
 - **Two Builds end at the same time:** one of them tidies.
 
 A Build that is done does not fail because its repository stays untidy. `git count-objects -v` shows how it is doing.

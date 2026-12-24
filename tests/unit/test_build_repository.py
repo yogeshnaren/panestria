@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -106,7 +107,7 @@ def test_a_pack_that_git_could_not_finish_does_not_stay(
     (repository / "objects/maintenance.lock").touch()
 
     def killed(repository: Path, args: tuple[str, ...], **options: object) -> bytes:
-        if args[0] == "pack-objects":
+        if "pack-objects" in args:
             (packs / "tmp_pack_mine").write_bytes(b"half")
             raise SnapshotRejected("git_timeout")
         return protected_git(repository, args, **options)  # type: ignore[arg-type]
@@ -116,19 +117,65 @@ def test_a_pack_that_git_could_not_finish_does_not_stay(
         tidy(repository)
     assert [path.name for path in packs.glob("tmp_*")] == ["tmp_pack_other"] and single(repository) == many
     monkeypatch.setattr(build_repository, "protected_git", protected_git)
+    assert tidy(repository) == 0  # Not every Build waits for the next failure.
+    a_day_later(repository)
     assert tidy(repository) == many and single(repository) == 0
+    assert not (repository / "panestria-tidy.unfinished").exists()
 
 
-def test_a_name_that_cannot_be_written_does_not_stop_the_packing(
+def a_day_later(repository: Path) -> None:
+    yesterday = time.time() - 24 * 60 * 60 - 1
+    os.utime(repository / "panestria-tidy.unfinished", (yesterday, yesterday))
+
+
+@pytest.mark.requires_nonroot
+def test_it_pauses_too_when_nothing_became_less(built: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch) -> None:
+    repository, _, _ = built
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    folders = list((repository / "objects").glob("[0-9a-f][0-9a-f]"))
+    for folder in folders:
+        folder.chmod(0o500)  # As if "sudo git" had made them.
+    assert tidy(repository) == 0
+    packs = set((repository / "objects/pack").iterdir())
+    assert packs and tidy(repository) == 0 and set((repository / "objects/pack").iterdir()) == packs
+    for folder in folders:
+        folder.chmod(0o700)
+    a_day_later(repository)
+    assert tidy(repository) > 0 and single(repository) == 0
+
+
+def test_large_contents_are_not_compared_with_each_other(
     built: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    repository, _, candidate = built
+    """They can be small on the disk. Sixty tables of 1 MB took more than the ten seconds that Git has."""
+    repository, _, _ = built
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    names = {}
+    for size in (1_000, 40_000):  # Lines of 5 bytes.
+        lines = [f"{line % 9973:04}" for line in range(size)]
+        for change in range(2):
+            lines[change] = "here"
+            content = "\n".join(lines).encode()
+            names[git(repository, "hash-object", "-w", "--stdin", data=content).decode().strip()] = size
+    assert tidy(repository) > 0
+    listing = git(repository, "verify-pack", "-v", *map(str, (repository / "objects/pack").glob("*.idx"))).decode()
+    deltas = [names[line.split()[0]] for line in listing.splitlines() if line[:40] in names and len(line.split()) == 7]
+    assert deltas == [1_000]
+
+
+def test_a_name_that_cannot_be_written_stops_neither_the_others_nor_the_packing(
+    built: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository, base, candidate = built
+    other = capture_candidate(repository, base, fill(tmp_path / "other", {"b.txt": b"b"}))
     monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
     name = repository / "refs/panestria/candidates" / candidate
     name.rename(name.with_suffix(".lock"))  # As left by a killed Git.
+    name.with_name(other).unlink()
     with pytest.raises(SnapshotRejected, match="protected_git_failed"):
         tidy(repository)
-    assert single(repository) == 0
+    named = git(repository, "for-each-ref", "--format=%(refname:lstrip=-1)", "refs/panestria").decode().split()
+    assert named == [other] and single(repository) == 0
 
 
 def test_the_repository_of_somebody_else_is_never_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -153,10 +200,13 @@ def test_a_damaged_repository_is_left_alone_and_does_not_fail_the_build(
     tree = git(repository, "rev-parse", candidate + "^{tree}").decode().strip()
     (repository / "objects" / tree[:2] / tree[2:]).unlink()
     monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
-    (repository / "panestria-tidy.lock").touch(0o600)
+    for name in ("lock", "unfinished"):
+        (repository / f"panestria-tidy.{name}").touch(0o600)
+    a_day_later(repository)
     files = {path for path in repository.rglob("*") if path.is_file()}
     with pytest.raises(SnapshotRejected, match="protected_git_failed"):
         tidy(repository)
+    a_day_later(repository)
     with tidy_afterwards(repository):
         pass
     assert {path for path in repository.rglob("*") if path.is_file()} == files
