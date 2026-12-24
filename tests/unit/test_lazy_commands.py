@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 import typer
 from typer.testing import CliRunner
 
-from panestria.cli.main import _COMMANDS, app
+from panestria.cli.main import _COMMANDS, _Commands, app
 
 LOADED = """
 import sys
@@ -35,12 +36,138 @@ def test_a_command_loads_without_the_modules_of_the_others(command: str, module:
     assert len(loaded & others) <= 3, loaded
 
 
-def test_every_name_is_listed_once_and_belongs_to_its_command() -> None:
-    names = [name for name, _, _ in _COMMANDS]
-    assert len(names) == len(set(names))
-    group = typer.main.get_command(app)
-    assert list(group.commands) == names  # type: ignore[attr-defined]
-    assert [command.name for command in group.commands.values()] == names  # type: ignore[attr-defined]
+# In the order of `panestria --help`. A command has the start of its help, a group its own commands.
+EXPECTED: dict[str, str | set[str]] = {
+    "approve": "Approve one exact digest",
+    "deny": "Deny one exact digest",
+    "approvals": "List pending approvals for this owner and project",
+    "ask": "Ask offline; provide a question argument, a file or bounded ",
+    "tui": "Open the keyboard offline Ask application; run the local ser",
+    "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
+    "pair-code": "Print a one-use browser code for one session scope; never pr",
+    "version": "Print the installed package version",
+    "health": "Print bounded readiness of the database and its schema revis",
+    "goal": {"cancel", "events", "status", "submit"},
+    "artifact": {"show"},
+    "native": {"inspect", "qualify-build"},
+    "build": {
+        "approve",
+        "cancel",
+        "capture-reference",
+        "confirm-policy",
+        "goals",
+        "metrics",
+        "prepare-policy",
+        "prepare-recall",
+        "progress",
+        "reference",
+        "remember-reference",
+        "status",
+        "storage-preview",
+        "submit",
+        "suppress-recall",
+        "tui",
+    },
+    "connections": {
+        "init",
+        "native-template",
+        "prepare-public-fetch",
+        "propose",
+        "review",
+        "revoke",
+        "scope",
+        "serve",
+        "show",
+    },
+    "db": {"status", "upgrade"},
+    "examples": {"export", "inspect", "prepare", "record", "validate-export", "withdraw"},
+    "background": {
+        "account",
+        "draft",
+        "enqueue",
+        "link-account",
+        "list",
+        "next",
+        "prepare",
+        "probe-account",
+        "reconcile-run",
+        "run",
+        "run-next",
+        "runs",
+        "show",
+        "withdraw",
+        "work",
+    },
+    "profile": {"ask-tui", "key-check", "key-create", "qualify", "serve", "style-tui"},
+    "plan": {
+        "accept",
+        "cancel",
+        "claim",
+        "claims",
+        "complete-node",
+        "handoff",
+        "inspect",
+        "inspect-handoff",
+        "integrate",
+        "inventory",
+        "prepare",
+        "progress",
+        "propose",
+        "propose-repair",
+        "queue",
+        "release-final",
+        "release-returned",
+        "repair-turns",
+        "revise",
+        "run",
+        "stage",
+        "validate",
+    },
+    "phone": {"devices", "pair-code", "revoke", "serve"},
+    "quota": {"current", "report", "show"},
+    "research": {
+        "check-draft-review",
+        "collect",
+        "confirm-policy",
+        "guide",
+        "inspect",
+        "inspect-draft",
+        "inspect-draft-review",
+        "plan-queries",
+        "prepare-draft-review",
+        "prepare-policy",
+        "query-plan",
+        "record-draft-review",
+        "review-draft",
+        "stage",
+        "synthesize",
+    },
+    "sandbox": {"prepare-image"},
+    "local": {"init", "model-manifest", "pair-code", "serve", "setup", "token-create"},
+    "activity": {"init", "serve", "tui"},
+    "mission-control": {"pair-code", "serve"},
+    "storage": {"inspect", "watch"},
+    "metrics": {"ask-eval", "capture", "capture-ask", "capture-research", "overview", "show"},
+}
+
+
+def test_every_name_runs_its_own_command_in_a_fixed_order() -> None:
+    group: Any = typer.main.get_command(app)
+    assert list(group.commands) == list(EXPECTED)
+    for name, command in group.commands.items():
+        assert command.name == name
+        expected = EXPECTED[name]
+        if isinstance(expected, str):
+            assert command.help.startswith(expected), name
+        else:
+            assert set(command.commands) == expected, name
+
+
+def test_a_command_registered_on_the_app_is_refused() -> None:
+    other = typer.Typer(cls=_Commands)
+    other.command("extra")(lambda: None)
+    with pytest.raises(TypeError, match="extra"):
+        typer.main.get_group(other)
 
 
 def test_an_unknown_command_is_refused_with_a_suggestion() -> None:

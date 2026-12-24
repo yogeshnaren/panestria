@@ -73,8 +73,10 @@ class _Commands(TyperGroup):
         return {name: self.get_command(None, name) for name in self.list_commands(None)}
 
     @commands.setter
-    def commands(self, _registered: MutableMapping[str, Any]) -> None:
-        """Typer passes what is registered on ``app``, which is nothing."""
+    def commands(self, registered: MutableMapping[str, Any]) -> None:
+        """Typer passes what is registered on ``app``. A command there would never be found."""
+        if registered:
+            raise TypeError(f"Add {', '.join(registered)} to _COMMANDS instead of registering it on app")
 
 
 app = typer.Typer(cls=_Commands, add_completion=False, no_args_is_help=True)
