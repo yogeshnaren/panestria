@@ -24,9 +24,12 @@ from panestria.api.mission_web import mount_mission_control
 from panestria.config import Settings
 from panestria.config_activity import ActivitySettings
 from panestria.config_local import LocalApplicationRejected, load_local_settings
+from panestria.contracts.memory import MemorySubmission
 from panestria.inference.runtime import MODEL, MODEL_DIGEST
+from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.service import MemoryService
 from panestria.resources.hardware import HardwareProbe
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -147,6 +150,10 @@ def test_mission_ask_scope_and_session_purpose(ask_application):
 def test_browser_offline_ask_answer_cancel_recovery_and_refusal(ask_application, tmp_path, record_property):
     path, config, token, settings, app, calls = ask_application
     record_property("mode", "ACTUAL_CHROMIUM_HTTP_PG__TEST_FIXTURE_NOT_LIVE_MODEL_PROCESS_HARDWARE")
+    with psycopg.connect(settings.database_url.get_secret_value()) as db:
+        for body in ("Literal markup is shown as text.", "Markup is never run."):
+            actor = Actor(str(config.owner_id), str(config.project_id))
+            MemoryService().add(UnitOfWork(db), actor, MemorySubmission(body=body, label="INTERNAL"))
     listener = local_server.owned_listener(config)
     server = uvicorn.Server(uvicorn.Config(app, log_config=None, access_log=False, http=LocalHttpProtocol))
     thread = threading.Thread(target=lambda: server.run(sockets=[listener]), daemon=True)

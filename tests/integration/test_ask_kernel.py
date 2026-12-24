@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
@@ -65,6 +66,27 @@ def test_ask_identity_receipt_no_retention(r1_task: dict[str, str], tmp_path: Pa
         with pytest.raises(KernelDenied, match="not_found"), c.transaction():
             service.receipt(uow, Actor(actor.owner_id, str(uuid4())), submission.request_id)
         assert service.stop(uow, actor, submission.request_id, cancelled=True, code="cancelled") == "COMPLETED"
+
+
+def test_e1_the_receipt_lists_the_sources_in_the_order_of_their_numbers(
+    r1_task: dict[str, str], tmp_path: Path
+) -> None:
+    """The answer cites "ref 2". Every client shows the second source of the receipt for it."""
+    actor, service = initialize(r1_task, tmp_path)
+    bodies = ("Postgres one.", "Postgres two. " + "x" * 700, "Postgres three.", "Postgres four. " + "y" * 700)
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        for body in bodies:
+            MemoryService().add(uow, actor, MemorySubmission(body=body, label="INTERNAL"))
+        submission = AskSubmission(request_id=str(uuid4()), project_id=actor.project_id, question="Postgres")
+        prepared = service.prepare(uow, actor, submission)
+        given = json.loads(prepared.context.prompt)["reference_data"]
+        sources = service.receipt(uow, actor, submission.request_id)["sources"]
+        stored = dict(c.execute("SELECT id::text,body FROM panestria.memory_source").fetchall())
+        pack = c.execute("SELECT metadata FROM panestria.context_pack WHERE id=%s", (prepared.context.id,)).fetchone()
+    assert sorted(source["included"] for source in pack[0]["sources"]) == [False, True, True, True]  # One did not fit.
+    assert [entry["ref"] for entry in given] == list(range(1, len(given) + 1))
+    assert [entry["body"] for entry in given] == [stored[source["source_id"]] for source in sources]
 
 
 def test_context_suppression_and_cancellation_fence(r1_task: dict[str, str], tmp_path: Path) -> None:

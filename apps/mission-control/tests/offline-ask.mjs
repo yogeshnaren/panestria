@@ -33,6 +33,10 @@ try {
   await expect(ask.getByTestId('ask-answer')).toContainText('<img src=x');
   assert.equal(await page.evaluate(()=>window.askInjected),undefined);
   await expect(ask.locator('img,script')).toHaveCount(0);
+  // The answer cites a source by its place in this list.
+  const {sources} = await (await context.request.get(`${fixture.origin}/v1/ask/${completed}`)).json();
+  assert.equal(sources.length,2);
+  await expect(ask).toContainText(sources.map((source,i)=>`${i+1}: ${source.source_id} `).join(''));
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
   await page.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT,fullPage:true});
   outcomes[completed]='COMPLETED';
