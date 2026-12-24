@@ -289,11 +289,13 @@ class Relay:
         self.listener = socket.create_server(("127.0.0.1", 0))
         self.url = url.replace(f":{parts.port}/", f":{self.listener.getsockname()[1]}/")
         self.frozen = self.stopped = False
+        self.freeze_when_idle = False  # Not in the middle of a transaction.
         self.thread = Thread(target=self.run)
         self.thread.start()
 
     def run(self) -> None:
         other: dict[socket.socket, socket.socket] = {}
+        given_back: socket.socket | None = None
         while not self.stopped:
             ready, _, _ = select.select([self.listener, *other], [], [], 0.02)
             for each in [] if self.frozen else ready:
@@ -304,6 +306,11 @@ class Relay:
                     other.update({client: server, server: client})
                 elif data := each.recv(65536):
                     other[each].sendall(data)
+                    if b"DISCARD ALL" in data:
+                        given_back = other[each]
+                    elif each is given_back and self.freeze_when_idle:
+                        self.frozen = True
+                        break
                 else:
                     for end in (each, other.pop(each)):
                         other.pop(end, None)
@@ -329,8 +336,8 @@ def test_a_frozen_database_is_reported_as_quickly_as_without_reuse(url: str) -> 
         began = time.monotonic()
         with pytest.raises(DatabaseUnavailable):
             open_database(relay.url)
-        # One wait for the first idle session and one for a new connection, not one for each idle session.
-        assert time.monotonic() - began < 2 * db._OPTIONS["connect_timeout"] + 1.5
+        # One wait, and not another one for the next idle session or for a new connection.
+        assert time.monotonic() - began < db._OPTIONS["connect_timeout"] + 1.5
         assert db._POOLS[relay.url]._idle == []
         relay.frozen = False
         assert server_process(relay.url)

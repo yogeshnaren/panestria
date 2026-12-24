@@ -13,6 +13,7 @@ from test_admitted_native_build import NativeTransportFixture
 from test_admitted_native_build import admitted as admitted
 from test_admitted_native_build import run as run_build
 from test_configured_search import search_server as search_server
+from test_connection_pool import Relay
 from test_fetch_admission import FETCH
 from test_scoped_bash import build as build
 from test_scoped_bash import configured as configured
@@ -21,7 +22,7 @@ from test_search_admission import admitted_search as admitted_search
 from test_search_admission import query
 
 from panestria.brokers.research.fetch import FetchDenied, PublicHttpsFetcher
-from panestria.brokers.research.search import SearchUnavailable
+from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
 from panestria.execution.registered_checks import RegisteredCheckController
 from panestria.execution.scoped_bash import ScopedBashController
 from panestria.execution.tool_authority import tool_binding
@@ -59,8 +60,8 @@ def checked_over_one_connection(dsn, job):
 def stopped_by(revoke, controller, job, *, attempt, epoch):
     """Withdraw the permission and return how the job ended, which it must do soon."""
     checked_over_one_connection(controller.dsn, job)
-    revoke(controller.dsn, controller.actor, attempt, epoch)
     started = time.monotonic()
+    revoke(controller.dsn, controller.actor, attempt, epoch)
     try:
         return job.result(timeout=20)
     finally:
@@ -149,6 +150,63 @@ def test_a_running_fetch(admitted_search, monkeypatch):
         job = pool.submit(f.controller.collect, SecretStr("https://example.org/one"))
         with pytest.raises(KernelDenied):
             stopped_by(end_lease, f.controller, job, attempt=f.lease.attempt_id, epoch=f.lease.epoch)
+
+
+def stops_when_silent(relay, cancel):
+    """Nothing arrives from the database any more, but nothing is closed. The job must stop as soon as it did when
+    every check connected anew: after the two seconds that the driver waits for a connection."""
+    time.sleep(0.5)  # Now the watchdog has its connection.
+    relay.freeze_when_idle = True
+    while not relay.frozen:
+        time.sleep(0.01)
+    started = time.monotonic()
+    try:
+        assert cancel.wait(20)
+        assert time.monotonic() - started < 2.7
+    finally:
+        relay.frozen = relay.freeze_when_idle = False
+
+
+def test_a_build_stops_when_the_database_is_silent(admitted):
+    task, controller = admitted
+
+    class Waiting(NativeTransportFixture):
+        def build_public(self, session, *, public_context, cancel=None, startup_only=False, before_launch=None):
+            before_launch()
+            stops_when_silent(relay, cancel)
+            raise KernelDenied("stopped_as_told")
+
+    with Relay(controller.dsn) as relay:
+        controller.dsn = relay.url
+        outcome = run_build(task, controller, Waiting(controller.workspace.parent.parent, controller))
+    assert outcome.status in {"UNAVAILABLE", "CANCELLED"} and rows(task) == [("UNKNOWN", None)]
+
+
+def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+    def slow(_self, _query, _before_send, cancel):
+        stops_when_silent(relay, cancel)
+        raise SearchUnavailable("cancelled")
+
+    monkeypatch.setattr(LocalSearxngProvider, "search", slow)
+    f = admitted_search
+    with Relay(f.controller.dsn) as relay:
+        f.controller.dsn = relay.url
+        with pytest.raises(SearchUnavailable, match="cancelled"):
+            f.controller.search(query(f))
+
+
+@pytest.mark.parametrize("admitted_search", [FETCH], indirect=True)
+def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+    def slow(_self, _target, _url, _cap, _deadline, cancel):
+        stops_when_silent(relay, cancel)
+        raise FetchDenied("cancelled")
+
+    monkeypatch.setattr(PublicHttpsFetcher, "_one", slow)
+    f = admitted_search
+    with Relay(f.controller.dsn) as relay:
+        f.controller.dsn = relay.url
+        with pytest.raises(KernelDenied):
+            f.controller.collect(SecretStr("https://example.org/one"))
 
 
 def test_a_lost_connection_is_replaced_and_the_state_still_counts(build):
