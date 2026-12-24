@@ -14,7 +14,7 @@ The pinned worker image holds Python's standard library only as source. A sandbo
 2. Panestria computes one hash over every name, kind, permission and content of the result. It has to match `LIBRARY_SHA256`, which is part of the source code.
 3. The copy moves to `~/.local/state/panestria/worker-python/` (38 MB).
 
-`panestria sandbox prepare-image` does this after it has pulled the image. If nobody ran it, the first Build of a process does it in the background and does not wait.
+`panestria sandbox prepare-image` does this after it has pulled the image. If nobody ran it, the first Build of a process does it in the background and does not wait. A lock file lets only one process at a time do it.
 
 Without a usable copy a sandbox runs exactly as before, only slower. That is also the case for any image other than `DEFAULT_IMAGE`.
 
@@ -23,9 +23,15 @@ Without a usable copy a sandbox runs exactly as before, only slower. That is als
 - **The content is pinned.** The expected hash is in the source code, not next to the copy. A changed, added or missing file, another permission, or a link gives another hash, and the copy is not used. The compiled files are covered as well as the sources, so nobody can place compiled code that differs from its source.
 - **The compile is reproducible.** The image's own Python does it in one process with a fixed hash seed. Two computers get the same bytes. A test compiles the library again and compares it with the pinned hash.
 - **A process reads the whole copy once** (0.07 s). After that it compares every file's identity, size and times, including the change time, which a program cannot set back. This takes 7 ms. A copy that changed in the last two seconds is always read again, because two changes in one tick of the clock can have the same time.
-- **Only the user can write to the folder.** A folder that belongs to someone else, that others can change, that is a link, or that is on a disk without permission to run programs is refused. Anyone who can write as this user can also change Panestria itself.
+- **Only the user can write to the folder.** The copy, `worker-python` and the folder above it are checked at every use. A folder that belongs to someone else, that others can change, that is a link, or that is on a disk without permission to run programs is refused. Anyone who can write as this user can also change Panestria itself.
 - **A worker cannot change it.** The mount is read-only. The runner compares the container's actual mounts with the expected ones before the container starts. A missing or writable mount stops the launch.
 - **The seccomp profile, capabilities, limits and network of the sandbox are unchanged.**
+
+**One limit:** after the first read, a process that runs for a long time relies on the files' times. It does not notice a disk that returns other bytes for an unchanged file. The files of the Docker image have the same limit.
+
+## A copy that a sandbox still uses
+
+A running sandbox reads the copy through its mount. If the files disappeared, its imports would fail, and a check could report something else than it should. Panestria therefore never deletes a damaged copy when it makes a new one. It moves the old one into a folder `.old-…` beside it and deletes that after an hour, at a later preparation. A sandbox runs for at most 15 minutes.
 
 `UNCHECKED_HASH` means that Python does not compare a compiled file with its source at import. The hash above already did, for both.
 
@@ -46,4 +52,4 @@ Without a usable copy a sandbox runs exactly as before, only slower. That is als
 2. Compile the library twice, on two computers if possible, and compare the results of `library_sha256`.
 3. Write the new hash into the source code in the same pull request.
 
-Old copies are in folders with other names. They can be deleted at any time.
+Copies for older images are in folders with other names. You can delete them, and the whole `worker-python` folder, while no Build is running.

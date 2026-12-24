@@ -12,6 +12,7 @@ Without it a sandbox works as before, only slower.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import shutil
@@ -20,6 +21,8 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -48,6 +51,9 @@ for folder, _, names in os.walk("/out/library", topdown=False):
 
 # A second change within one tick of the clock can keep the ctime, so a copy that has just changed is read each time.
 _SETTLED_SECONDS = 2.0
+# Folders beside the copy, for one that is being made and one that was replaced. A sandbox may still use the second, so
+# it stays for longer than any sandbox may run.
+_NEW, _OLD, _KEEP_ASIDE_SECONDS = ".new-", ".old-", 3600
 
 CompiledStatus = Literal["present", "compiled"]
 _Fingerprint = tuple[tuple[str, int, int, int, int, int, int], ...]
@@ -61,7 +67,8 @@ class CompiledLibraryUnavailable(Exception):
 
 
 def library_directory() -> Path:
-    return Path.home() / ".local/state/panestria/worker-python" / LIBRARY_SHA256[:16]
+    """Its address has no links or doubled slashes, because Docker reports a mount that way."""
+    return (Path.home() / ".local/state/panestria/worker-python").resolve() / LIBRARY_SHA256[:16]
 
 
 def _entries(root: Path) -> list[tuple[str, os.stat_result]]:
@@ -96,19 +103,23 @@ def library_sha256(root: Path) -> str:
             content = os.readlink(root / name)
         else:
             content = ""
-        whole.update(f"{name}\0{info.st_mode:o}\0{content}\0".encode())
+        whole.update(os.fsencode(f"{name}\0{info.st_mode:o}\0{content}\0"))
     return whole.hexdigest()
 
 
-def _private(root: Path) -> bool:
-    """A real folder of this user that no other user can change, on a disk that may hold programs."""
-    info = root.lstat()
+def _private(folder: Path) -> bool:
+    """A real folder of this user that no other user can change."""
+    info = folder.lstat()
+    return stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o022
+
+
+def _usable_place(folder: Path) -> bool:
+    """Nobody else can put something in its place, the disk may hold programs, and Docker accepts the address."""
     return (
-        stat.S_ISDIR(info.st_mode)
-        and info.st_uid == os.getuid()
-        and not info.st_mode & 0o022
-        and "," not in str(root)
-        and not os.statvfs(root).f_flag & os.ST_NOEXEC
+        _private(folder)
+        and _private(folder.parent)
+        and "," not in str(folder)
+        and not os.statvfs(folder).f_flag & os.ST_NOEXEC
     )
 
 
@@ -128,7 +139,8 @@ def _compile(folder: Path) -> None:
     except OSError:
         raise CompiledLibraryUnavailable("docker_unavailable") from None
     except subprocess.TimeoutExpired:
-        subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True, timeout=30, check=False)
+        with suppress(OSError, subprocess.TimeoutExpired):
+            subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True, timeout=30, check=False)
         raise CompiledLibraryUnavailable("compiled_library_timeout") from None
     if done.returncode != 0:
         raise CompiledLibraryUnavailable("compiled_library_failed")
@@ -148,10 +160,11 @@ def compiled_library(image: str) -> Path | None:
     """
     if image != DEFAULT_IMAGE:
         return None
-    root, began = library_directory(), time.time()
+    began = time.time()
     try:
+        root = library_directory()
         with _lock:
-            if not _private(root):
+            if not _private(root) or not _usable_place(root.parent):
                 return None
             found = _fingerprint(root)
             if _verified.get(root) != found:
@@ -161,35 +174,63 @@ def compiled_library(image: str) -> Path | None:
                 if max(entry[-1] for entry in found) / 1e9 + _SETTLED_SECONDS < began:
                     _verified[root] = found
             return root
-    except OSError:
+    except (OSError, RuntimeError):  # RuntimeError: this user has no home folder.
         return None
+
+
+@contextmanager
+def _only_one_process(folder: Path) -> Iterator[None]:
+    """Two processes must not replace each other's copy. The second one waits, and then finds the first one's."""
+    descriptor = os.open(folder / ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + COMPILE_TIMEOUT_SECONDS + 60
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() > deadline:
+                    raise CompiledLibraryUnavailable("compiled_library_timeout") from None
+                time.sleep(0.1)
+        yield
+    finally:
+        os.close(descriptor)
+
+
+def _tidy(folder: Path) -> None:
+    """Delete replaced copies that no sandbox can still use, and what a stopped process left."""
+    for prefix in (_NEW, _OLD):
+        for left in folder.glob(prefix + "*"):
+            with suppress(OSError):
+                if left.lstat().st_mtime < time.time() - _KEEP_ASIDE_SECONDS:
+                    remove_copy(left)
 
 
 def prepare_compiled_library() -> CompiledStatus:
     """Make the copy if there is none that can be used. The image has to be here already; nothing is downloaded."""
-    if compiled_library(DEFAULT_IMAGE) is not None:
-        return "present"
-    root = library_directory()
     try:
-        root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if not _private(root.parent):
+        root = library_directory()
+        # Each with its own mode: "parents=True" would open the first one, which also holds the model's lock, to others.
+        root.parent.parent.parent.mkdir(parents=True, exist_ok=True)
+        root.parent.parent.mkdir(mode=0o700, exist_ok=True)
+        root.parent.mkdir(mode=0o700, exist_ok=True)
+        if not _usable_place(root.parent):
             raise CompiledLibraryUnavailable("compiled_library_folder_unsafe")
-        for left in root.parent.glob(".new-*"):  # From a process that was stopped in the middle.
-            if left.lstat().st_mtime < time.time() - 3600:
-                remove_copy(left)
-        folder = Path(tempfile.mkdtemp(prefix=".new-", dir=root.parent))
-        try:
-            _compile(folder)
-            if library_sha256(folder / "library") != LIBRARY_SHA256:
-                raise CompiledLibraryUnavailable("compiled_library_unexpected")
+        with _only_one_process(root.parent):
+            _tidy(root.parent)
             if compiled_library(DEFAULT_IMAGE) is not None:
-                return "present"  # Another process was faster.
-            if root.exists():  # Damaged. A sandbox that runs now keeps its folder.
-                root.rename(folder / "old")
-            (folder / "library").rename(root)
-        finally:
-            remove_copy(folder)
-    except OSError:
+                return "present"
+            folder = Path(tempfile.mkdtemp(prefix=_NEW, dir=root.parent))
+            try:
+                _compile(folder)
+                if library_sha256(folder / "library") != LIBRARY_SHA256:
+                    raise CompiledLibraryUnavailable("compiled_library_unexpected")
+                if os.path.lexists(root):  # Damaged, but perhaps in use.
+                    root.rename(Path(tempfile.mkdtemp(prefix=_OLD, dir=root.parent)) / "library")
+                (folder / "library").rename(root)
+            finally:
+                remove_copy(folder)
+    except (OSError, RuntimeError):
         raise CompiledLibraryUnavailable("compiled_library_not_written") from None
     if compiled_library(DEFAULT_IMAGE) is None:
         raise CompiledLibraryUnavailable("compiled_library_not_usable")
@@ -208,5 +249,9 @@ def prepare_in_background() -> None:
     with _lock:
         if _background:
             return
-        _background.append(threading.Thread(target=prepare, daemon=True, name="panestria-compiled-library"))
-    _background[0].start()
+        thread = threading.Thread(target=prepare, daemon=True, name="panestria-compiled-library")
+        try:
+            thread.start()
+        except RuntimeError:  # The computer has no thread to spare. The next Build tries again.
+            return
+        _background.append(thread)

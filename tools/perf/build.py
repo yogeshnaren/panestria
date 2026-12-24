@@ -106,7 +106,8 @@ def measure_sandbox(report: Report, folder: Path, quick: bool) -> None:
     except compiled.CompiledLibraryUnavailable as reason:
         raise CannotMeasure(f"the sandbox's Python library could not be compiled: {reason}") from None
     finally:
-        compiled.remove_copy(folder / "worker-python")
+        if (folder / "worker-python").exists():
+            compiled.remove_copy(folder / "worker-python")
 
 
 def time_sandbox(report: Report, workspace: Path, rounds: int) -> None:
