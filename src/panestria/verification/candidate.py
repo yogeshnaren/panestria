@@ -1,7 +1,8 @@
 """Freeze stopped worker bytes into protected Git objects without using its Git.
 
-No ref is changed here. Independent verification and exact protected-ref
-approval are separate. Call only after the worker container has been reaped.
+No branch is changed here. The candidate only gets a name of its own, so that
+Git keeps it. Independent verification and exact protected-ref approval are
+separate. Call only after the worker container has been reaped.
 """
 
 from __future__ import annotations
@@ -14,6 +15,10 @@ from functools import partial
 from pathlib import Path
 
 from panestria.verification.git_snapshot import SnapshotRejected, _safe_path, protected_git
+
+# Git deletes a commit without a name, two weeks after it was made or at once, whenever somebody tidies or prunes the
+# repository. The evidence, an open review and the merge need the candidate for longer.
+CANDIDATES = "refs/panestria/candidates/"
 
 
 def _walk_error(_error: OSError) -> None:
@@ -145,4 +150,5 @@ def capture_candidate(repository: Path, base: str, workspace: Path, *, deadline:
     )
     if not re.fullmatch(r"[0-9a-f]{40}", candidate):
         raise SnapshotRejected("invalid_candidate_commit")
+    git(("update-ref", CANDIDATES + candidate, candidate))
     return candidate

@@ -43,6 +43,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.policy.engine import PolicyEngine
 from panestria.resources.hardware import HardwareProbe
 from panestria.verification.git_snapshot import materialize, protected_git
+from panestria.verification.repository import tidy_afterwards
 
 
 @lru_cache(maxsize=1)
@@ -343,7 +344,7 @@ class NativePlanRunner:
             raise KernelDenied("explicit_public_build_intent_required")
         owner = self.owner
         results: list[dict[str, str]] = []
-        with self._operation_lock():
+        with self._operation_lock(), tidy_afterwards(owner.settings.repository):
             plan = self._preflight(plan_id)
             probe = HardwareProbe(owner.settings.skills_archive)
             active: dict[Future[NativeBuildOutcome], Scheduled] = {}

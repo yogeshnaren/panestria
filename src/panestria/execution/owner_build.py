@@ -41,6 +41,7 @@ from panestria.kernel.retries import RetryService
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from panestria.verification.git_snapshot import materialize, protected_git
+from panestria.verification.repository import tidy_afterwards
 
 
 class OwnerBuild:
@@ -200,7 +201,7 @@ class OwnerBuild:
             raise KernelDenied("owner_build_required_checks_incomplete")
         task = str(UUID(bytes=uuid5(UUID(contract.goal_id), "owner-native-build").bytes, version=4))
         s = self.settings
-        with exclusive_lock(s.root / "operation.lock"):
+        with exclusive_lock(s.root / "operation.lock"), tidy_afterwards(s.repository):
             preflight_connection(self)
             if s.repository.is_symlink() or s.repository.resolve() != s.repository:
                 raise KernelDenied("build_repository_scope_mismatch")
