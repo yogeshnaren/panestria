@@ -21,7 +21,7 @@ from uuid import UUID, uuid5
 import psycopg
 
 from panestria.brokers.harness.bash_protocol import ScopedBashSession
-from panestria.connection_pool import ConnectionPool
+from panestria.connection_pool import Answering, ConnectionPool
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_build import bash_script
 from panestria.contracts.native_command import RegisteredCheckReceipt
@@ -190,12 +190,19 @@ class ScopedBashController:
         # commits, so these wait behind other commits, the owner's included.
         # They share the owner Build bounds: 300 ms stopped workers on ordinary
         # contention, as if their authority had been lost.
-        return psycopg.connect(self.dsn, connect_timeout=1, options="-c statement_timeout=2000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=1,
+            # The database lets go of the locks if this process or the network falls silent.
+            options="-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def observations(self) -> ConnectionPool:
         # For one monitor, which looks many times a second. Each look is a new transaction with a new
         # snapshot, only the session stays. Its snapshots are read-only and take no locks; keep them quick to bound.
-        return ConnectionPool(self.dsn, connect_timeout=1, options="-c statement_timeout=300 -c lock_timeout=300")
+        return ConnectionPool(
+            self.dsn, connect_timeout=1, options="-c statement_timeout=300 -c lock_timeout=300", patience=3
+        )
 
     def authorize(self, connection: psycopg.Connection[Any], *, observation: bool = False) -> None:
         # Match scheduler/cancellation order before taking an attempt/task lock.

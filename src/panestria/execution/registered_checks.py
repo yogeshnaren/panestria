@@ -14,7 +14,7 @@ from uuid import UUID, uuid5
 import psycopg
 
 from panestria.brokers.harness.command_protocol import RegisteredCheckSession
-from panestria.connection_pool import ConnectionPool
+from panestria.connection_pool import Answering, ConnectionPool
 from panestria.contracts.acceptance import TrustedCommandRef
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_command import RegisteredCheckReceipt
@@ -38,7 +38,11 @@ from panestria.sandbox.native_tool_gateway import (
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.verification.git_snapshot import GitSnapshot, verify_snapshot
 
-_CONNECTION: dict[str, Any] = {"connect_timeout": 1, "options": "-c statement_timeout=300 -c lock_timeout=300"}
+_CONNECTION: dict[str, Any] = {
+    "connect_timeout": 1,
+    # The checks lock rows. If this process or the network falls silent, the database lets go of them.
+    "options": "-c statement_timeout=300 -c lock_timeout=300 -c idle_in_transaction_session_timeout=10000",
+}
 
 
 class RegisteredCheckUnavailable(ValueError):
@@ -51,7 +55,7 @@ class _ReadAuthority(DurableToolAuthority):
         self.controller = controller
         self.claimed = False
         # The gateway checks many times a second. Each check is a new transaction, only the session stays.
-        self.checks = ConnectionPool(controller.dsn, **_CONNECTION)
+        self.checks = ConnectionPool(controller.dsn, **_CONNECTION, patience=3)
 
     def claim(self, permit: ToolPermit) -> None:
         with self.connect() as connection:
@@ -133,7 +137,7 @@ class RegisteredCheckController:
             raise RegisteredCheckUnavailable("invalid_registered_check_binding") from None
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, **_CONNECTION)
+        return Answering.connect(self.dsn, **_CONNECTION)
 
     def authorize(self, connection: psycopg.Connection[Any]) -> None:
         policy = PolicyService(self.certificates).get(UnitOfWork(connection), self.actor)

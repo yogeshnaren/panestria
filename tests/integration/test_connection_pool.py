@@ -25,6 +25,7 @@ from panestria.api.db import DatabaseUnavailable, open_database, reuse_connectio
 from panestria.api.health import default_readiness_probe
 from panestria.api.main import create_app
 from panestria.config import Settings
+from panestria.connection_pool import Answering, ConnectionPool
 
 
 @pytest.fixture
@@ -290,6 +291,7 @@ class Relay:
         self.url = url.replace(f":{parts.port}/", f":{self.listener.getsockname()[1]}/")
         self.frozen = self.stopped = False
         self.freeze_when_idle = False  # Not in the middle of a transaction.
+        self.freeze_at_commit = False  # The database has done everything, holds its locks, and hears no more.
         self.thread = Thread(target=self.run)
         self.thread.start()
 
@@ -305,6 +307,9 @@ class Relay:
                     client, server = self.listener.accept()[0], socket.create_connection(self.target)
                     other.update({client: server, server: client})
                 elif data := each.recv(65536):
+                    if self.freeze_at_commit and b"COMMIT" in data:
+                        self.frozen = True
+                        break
                     other[each].sendall(data)
                     if b"DISCARD ALL" in data:
                         given_back = other[each]
@@ -343,6 +348,30 @@ def test_a_frozen_database_is_reported_as_quickly_as_without_reuse(url: str) -> 
         assert db._POOLS[relay.url]._idle == []
         relay.frozen = False
         assert server_process(relay.url)
+
+
+@pytest.mark.parametrize("reused", [True, False])
+def test_nobody_waits_forever_for_a_reply(url: str, monkeypatch: pytest.MonkeyPatch, reused: bool) -> None:
+    monkeypatch.setattr(Answering, "patience", 1.0)
+    with Relay(url) as relay:
+        pool = ConnectionPool(relay.url, connect_timeout=2, options="", patience=1.0)
+        connection = pool.open() if reused else Answering.connect(relay.url)
+        connection.execute("SELECT 1")
+        relay.frozen = True
+        began = time.monotonic()
+        with pytest.raises(psycopg.OperationalError):
+            connection.execute("SELECT 2")
+        assert 0.9 < time.monotonic() - began < 2
+        assert connection.closed and pool._idle == []
+        relay.frozen = False
+
+
+def test_an_error_from_the_database_does_not_end_the_connection(url: str) -> None:
+    with Answering.connect(url, options="-c statement_timeout=100") as connection:
+        with pytest.raises(psycopg.errors.QueryCanceled):  # An OperationalError too, but it is a reply.
+            connection.execute("SELECT pg_sleep(1)")
+        connection.rollback()
+        assert connection.execute("SELECT 1").fetchone() == (1,)
 
 
 def test_closing_a_connection_does_not_wait_for_a_frozen_database(url: str) -> None:
