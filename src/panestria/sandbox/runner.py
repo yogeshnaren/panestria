@@ -321,7 +321,7 @@ class _Attachment:
             self._process.kill()
 
     def settled(self) -> bool:
-        """Wait for the end. True if the program did not report a failure."""
+        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
         return self._process.wait(timeout=5) == 0
 
     def close(self) -> None:
@@ -371,8 +371,8 @@ class DockerSandbox:
         input_frame: bytes | None = None,
     ) -> SandboxReceipt:
         workspace = self._admit(workspace, argv, profile, cancel, input_frame)
-        image_id = str(self._image(profile.image)["Id"])
         attempt = UUID(attempt_id) if attempt_id else uuid4()
+        image_id = str(self._image(profile.image)["Id"])
         launch = SandboxLaunchReference(str(attempt), str(uuid4()), profile.sha256(), image_id)
         launch.validate()
         if cancel is not None and cancel.is_set():
@@ -921,7 +921,10 @@ class DockerSandbox:
             selector.close()
 
     def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
-        """Stop the worker unless it is done. Returns its final state, and whether all its output arrived."""
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
+
+        The Docker program ends like the worker, so that is no success either if the worker failed.
+        """
         if reason != "completed":
             if self._inspect(container_id)["State"]["Running"]:
                 try:
