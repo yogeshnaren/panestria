@@ -60,7 +60,11 @@ def test_deadline_kills_only_owned_probe_group_and_does_not_wait_for_inherited_p
     assert time.monotonic() - started < 2
     assert marker.exists()
     pid = int(marker.read_text())
-    # A killed orphan may briefly be a zombie until init reaps it; it must not
-    # remain an executing descendant. No other process identity is signaled.
-    state = Path(f"/proc/{pid}/stat")
-    assert not state.exists() or state.read_text().split(")", 1)[1].split()[0] == "Z"
+    # A killed orphan may briefly be a zombie (Z) until init reaps it, and then
+    # dead (X) until it is removed; it must not remain an executing descendant.
+    # No other process identity is signaled.
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().split(")", 1)[1].split()[0]
+    except (FileNotFoundError, ProcessLookupError):
+        return
+    assert state in {"Z", "X"}
