@@ -15,7 +15,14 @@ from test_git_snapshot import FILES, commit
 
 from panestria.execution.build_files import _delete, attempt_folder, base_copies, build_files
 from panestria.verification import git_snapshot
-from panestria.verification.git_snapshot import GitSnapshot, SnapshotRejected, materialize, shared_base, verify_snapshot
+from panestria.verification.git_snapshot import (
+    GitSnapshot,
+    SnapshotRejected,
+    materialize,
+    protected_git,
+    shared_base,
+    verify_snapshot,
+)
 
 
 @pytest.fixture
@@ -119,7 +126,9 @@ def test_a_database_that_does_not_answer_is_the_builds_to_report(tmp_path: Path)
     def gone() -> psycopg.Connection[Any]:
         raise psycopg.OperationalError("the database is not here")
 
-    settings: Any = SimpleNamespace(root=tmp_path, repository=tmp_path / "missing.git")
+    repository = tmp_path.resolve() / "protected.git"
+    protected_git(repository, ("update-ref", "refs/heads/main", commit(repository, FILES)))
+    settings: Any = SimpleNamespace(root=tmp_path, repository=repository)
     folder = attempt_folder(tmp_path, str(uuid4()))
     with pytest.raises(ZeroDivisionError), build_files(settings, gone):
         raise ZeroDivisionError  # The Build's own error is the one that is seen.
