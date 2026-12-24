@@ -44,6 +44,20 @@ See the [test audit and lane commands](testing/CI_TEST_AUDIT.md). New pushes can
 obsolete runs for the same PR. Required live/GPU/provider cases remain separate
 and must be reported explicitly; default CI is not a release gate substitute.
 
+## Evidence in Git
+
+Every checkout and every clone carries `evidence/`, more than 30 MB of it raw test reports. What is there stays there,
+unchanged. New evidence is small:
+
+- **Commit** a short `README.md` with the source commit, the commands, the environment, the counts and what was not
+  checked, and results that somebody compares later, such as measurements in JSON.
+- **Do not commit** raw reports: JUnit XML, logs, coverage and mutation output. CI keeps its own for seven days as
+  artifacts of the run. Give the run's address and the SHA-256 of the report in the `README.md`, so that a kept copy can
+  be recognized. For a run on your own computer, give the command and the SHA-256.
+- One file may have at most 256 KiB.
+
+`tests/contract/test_evidence_size.py` checks this.
+
 Preserve the original commits when organizing existing work into task PRs. A
 merge from the original development history into a task branch can retain the
 source hashes cited by historical evidence while producing a focused diff

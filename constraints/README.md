@@ -15,5 +15,9 @@ Regenerate it in the same pull request as any `uv.lock` change.
 
 It leaves out the extra `openai` (the OpenAI SDK and two packages that only the SDK
 needs). No command or server uses it, only `src/panestria/inference/sdk_provider.py`.
-To use that module from an installation, install the output of the command above with
-`--extra openai` instead of `runtime.txt`, in the same way.
+To use that module from an installation, export its packages into another file and
+install that one instead of `runtime.txt`, in the same way:
+
+```bash
+uv export --frozen --no-dev --extra openai --no-emit-project --no-emit-workspace --format requirements-txt -o /tmp/runtime-openai.txt
+```
