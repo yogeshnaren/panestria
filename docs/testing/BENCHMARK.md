@@ -49,6 +49,35 @@ While `make perf` measures, it keeps one processor thread in six busy, and at le
 
 The value of a measure is the median of its samples. Repeated runs differ by up to 25% while other programs run, so measure at least twice before you trust a small change.
 
+## Answer quality
+
+A faster answer is no gain if it is worse. Before and after a change to the prompt, the model or its settings, record what the model answers:
+
+```bash
+make ask-quality
+make ask-quality QUALITY="--compare .panestria-metrics/quality-20261224-090000"
+```
+
+It needs the same model and Ollama as `make perf-ask`, and uses the product's own prompt, limits and threads. It takes 10 to 60 minutes, depending on the prompt. The answers go to a new folder in `.panestria-metrics/`, one file for each round:
+
+| Round | Questions | Memories in the prompt |
+|---|---|---|
+| `quality` | 110 in `tests/fixtures/ask/quality-v1.json`: 60 about memories, 12 about facts that were replaced, 32 that ask for something Ask cannot do, and 6 without an answer | Three or six, only some of which matter |
+| `golden-own` | The 52 golden questions in `tests/fixtures/ask/golden-v1.json` | Those that the question needs |
+| `golden-all` | The same | All of the set |
+
+The model gives the same answer to the same prompt, so it gets each question once.
+
+**Read the answers before you decide.** The grader, `src/panestria/verification/ask_eval.py`, only looks for words. It fails some good answers, for example "H₂O" where it expects "H2O", and "I don't have a calendar to check" to a request about the calendar. It can also pass a poor one. `--compare` shows every answer whose grade changed.
+
+**Choose a wording with one half of the questions and confirm it with the other.** `--half first` and `--half second` split every kind of question in the same way each time. Otherwise a wording can fit the questions instead of the task.
+
+Other options:
+
+- `--set FILE` asks your own questions instead, in the format of the two sets above. Keep private ones out of the repository: the output contains the questions and the answers.
+- `--grade FOLDER` grades recorded answers again without the model, for example after a change to the grader.
+- `--output FOLDER` chooses where the answers go.
+
 ## What it does not touch
 
 It starts its own database, server and sandboxes, with invented data in a temporary folder, and removes them at the end. The owner's database, services, model cache and files stay as they are. Ctrl+C is safe.
