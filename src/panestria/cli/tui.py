@@ -240,6 +240,10 @@ class AskTerminal:
         if self.view.request_id:
             self.start("receipt", partial(self.client.receipt, self.view.request_id))
 
+    def may_still_run(self) -> bool:
+        """The server confirms the end of a request before the connection that waits for its answer has ended."""
+        return "ask" in self.busy and self.view.state not in {"CANCELLED", "FAILED", "UNAVAILABLE"}
+
     def cancel(self) -> None:
         if self.view.activity_active:
             return  # The metadata pane offers no mutation, even for a current Ask.
@@ -551,7 +555,7 @@ class AskTerminal:
                         self.refresh()
                     continue
                 if key in {curses.KEY_F10, "q"}:
-                    if "ask" in self.busy and not leaving:
+                    if self.may_still_run() and not leaving:
                         v.notice = "Request may still run. F6/c cancels; press quit again to leave it unconfirmed."
                         leaving = True
                     else:

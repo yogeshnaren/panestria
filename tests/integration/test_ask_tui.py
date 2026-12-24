@@ -312,6 +312,30 @@ def test_late_generation_and_auth_callbacks_cannot_restore_or_regress_terminal_v
     assert not view.view.answer
 
 
+@pytest.mark.parametrize("ended", ["CANCELLED", "FAILED", "UNAVAILABLE"])
+def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, ended):
+    from test_local_server import configuration
+
+    config, _ = configuration(tmp_path)
+    client = LocalAskClient(config)
+    answered = threading.Event()
+    client.ask = lambda identity, question: {"state": ended} if answered.wait(5) else {}
+    view = AskTerminal(client)
+    view.view.connected, view.view.question = True, "PUBLIC slow question"
+    try:
+        assert not view.may_still_run()
+        view.submit()
+        for state in ("RUNNING", "COMPLETED", ended):
+            view.view.state = "RUNNING"
+            view.events.put((view.generation, "cancel", {"state": state}))
+            view.drain()
+            assert "ask" in view.busy and view.view.state == state
+            assert view.may_still_run() == (state != ended)  # A completed one still has its answer on the way.
+    finally:
+        answered.set()
+        view.close()
+
+
 def test_terminal_text_is_inert_and_headless_cli_does_not_start_or_disclose():
     text = "中文\x1b]52;c;clipboard\x07\r\u202e literal\nnext"
     assert "\x1b" not in literal(text) and "\u202e" not in literal(text) and "中文" in literal(text)
