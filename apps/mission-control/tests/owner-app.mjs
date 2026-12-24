@@ -28,7 +28,7 @@ try {
   // read that the page issues after an action's response (not an earlier poll).
   const events = [];
   page.on('request',request => events.push({type:'request', path:new URL(request.url()).pathname, request}));
-  page.on('response',response => events.push({type:'response', path:new URL(response.url()).pathname, request:response.request()}));
+  page.on('response',response => events.push({type:'response', path:new URL(response.url()).pathname, status:response.status(), request:response.request()}));
   async function readAfter(action, path) {
     const mark = events.length;
     await action();
@@ -38,7 +38,12 @@ try {
       read = at < 0 ? undefined : tail.slice(at+1).find(e => e.type==='request' && e.path==='/v1/activity');
       return Boolean(read);
     }).toBe(true);
-    return String((await read.request.response()).status());
+    const answer = await read.request.response();
+    if (answer) return String(answer.status());
+    // The page also reads the open goal. If that one is refused first, the page gives the activity read up.
+    assert.equal(read.request.failure()?.errorText,'net::ERR_ABORTED');
+    const refusal = events.slice(mark).find(e => e.type==='response' && e.status===401);
+    return `given up after ${refusal?.status}`;
   }
   const row = scope => page.getByRole('region',{name:`${name[scope]} session`,exact:true});
   const state = scope => row(scope).getByTestId(`session-${scope}`);
@@ -174,7 +179,7 @@ try {
 
   // With the last session logged out, the dashboard shows nothing until paired again.
   assert.ok((await pair('ask',code('ask'))).ok());
-  assert.equal(await readAfter(()=>row('ask').getByRole('button',{name:'Log out of Ask',exact:true}).click(),'/v1/session/ask/logout'),'401');
+  assert.match(await readAfter(()=>row('ask').getByRole('button',{name:'Log out of Ask',exact:true}).click(),'/v1/session/ask/logout'),/^(given up after )?401$/);
   await expect(activity).toHaveCount(0);
   await expect(ask).toHaveCount(0);
   await expect(page.getByText('Project unconfirmed. Pair or retry when the server is available.',{exact:true})).toBeVisible();
