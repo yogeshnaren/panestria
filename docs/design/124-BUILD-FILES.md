@@ -73,11 +73,11 @@ while files are deleted waits for that, at most a minute. Otherwise it deletes
 
 It keeps anything whose name it did not make, and any folder that is not an attempt of this project in this database.
 **Work that never became a candidate exists only in its folder.** So the attempts of the last Build that have no evidence
-keep their folders until another Build has ended.
+keep their folders until a Build that began later has ended.
 
 **Some folders stay for good,** because nobody confirmed that their worker has stopped: after a Build that you cancelled,
-or one that lost the connection to its worker. The attempt then stays unfinished, or its worker `UNKNOWN`. Each has at
-most three copies of the project. To free the space, look into `workspaces` for work that you still need, make sure that
+that reached its time limit, or that lost the connection to its worker. The attempt then stays unfinished, or its worker
+`UNKNOWN`. A worker's folder has up to two copies of the project, that of an integration a few more. To free the space, look into `workspaces` for work that you still need, make sure that
 no Build and no `panestria-worker-*` container is running, and delete the folder by hand.
 
 A Build that is done does not fail because something could not be deleted. The next one tries again. A worker may have

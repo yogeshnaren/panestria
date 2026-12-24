@@ -151,6 +151,23 @@ def test_nothing_is_deleted_while_another_build_runs(owner_cli):  # noqa: F811
     assert seen == [True] and left(f.root) == ({f.base}, 0)
 
 
+def test_work_that_ended_while_this_build_ran_is_not_its_to_delete(owner_cli):  # noqa: F811
+    """A plan and a Build in the background overlap. Work stays until a Build that began later has ended."""
+    f = owner_cli
+    ref = prepare(f)
+    owner = OwnerBuild(load_build_settings(f.config), f.dsn)
+    f.transport.unavailable = True
+    with files.build_files(owner.settings, owner.connect):  # As the plan.
+        lost = contract(f, ref)
+        submit(f, lost, expected=1)
+        f.transport.unavailable = False
+        submit(f, contract(f, ref))  # The other Build ends after it.
+    names = {path.name for path in (f.root / "workspaces").iterdir()}
+    assert names == {attempt(f, lost["goal_id"])}
+    submit(f, contract(f, ref))
+    assert left(f.root) == ({f.base}, 0)
+
+
 def test_the_locks_are_free_after_a_build_although_a_child_has_their_files_open(owner_cli):  # noqa: F811
     """As the server's readiness check, which is forked while a Build runs and goes on for as long as the server."""
     f = owner_cli
