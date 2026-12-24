@@ -42,7 +42,7 @@ Planning and research allow 4,096 tokens for a request, a question by default 2,
 |---|---|
 | The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model now notices this at once, also for a cancelled question. Before, it noticed it only at the next word of the answer |
 | The app stops | The command stops with `model_timeout_or_response_unknown`. It does not try again by itself, because the model may have got its text |
-| The app was killed | Its socket is left, but nobody answers, so the command starts its own model. The next app replaces the socket |
+| The app was killed | Its socket and its model container are left, but nobody answers. The command starts no second model beside that container and stops with `existing_model_service_preserved`, as before. The next start of the app removes the container and replaces the socket |
 
 ## What the command trusts
 
