@@ -159,11 +159,17 @@ try {
   await page.route('**/v1/session/activity/logout',revoke);
   assert.ok((await pair('activity',code('activity'))).ok());
   await expect.poll(()=>held.length).toBeGreaterThan(0);
+  // An open goal's event stream also used the Activity cookie. The server ends it by itself soon after the logout.
+  const timeline = page.getByRole('region',{name:'Goal timeline'});
+  await activity.getByRole('button',{name:/^Open goal /}).first().click();
+  await expect(timeline).toContainText('Canonical snapshot confirmed.');
   assert.equal(await readAfter(()=>row('activity').getByRole('button',{name:'Log out of Activity',exact:true}).click(),'/v1/session/activity/logout'),'200');
   assert.ok(refused.length>0 && refused.every(status=>status===401),String(refused));
   await page.unroute('**/v1/activity?*',openRead);
   await page.unroute('**/v1/session/activity/logout',revoke);
   await expect(notice('activity')).toHaveText('Activity session revoked.');
+  await page.waitForTimeout(1500);  // The server checks an open stream's session about every 0.1 seconds.
+  await expect(timeline).toContainText('Canonical snapshot confirmed.');
   await expect(activity).toBeVisible();
 
   // With the last session logged out, the dashboard shows nothing until paired again.
