@@ -25,6 +25,7 @@ from typing import Any, Protocol
 from panestria.brokers.harness.event_parser import CLAUDE_VERSION
 from panestria.brokers.harness.process_runner import _terminate
 from panestria.contracts.native import NativeCompatibilityManifest, SkillMember
+from panestria.file_reading import FileState, Reading, file_state
 
 ARCHIVE_SHA256 = "bf9178cbd7800852e0167452900659f5a8238eb71754aa3b7944117ef35ceba6"
 SKILL_ROOT = "agentos-skills/skills/claude-code-worker/"
@@ -182,31 +183,22 @@ def inventory_skill(archive: Path) -> tuple[SkillMember, ...]:
     return tuple(members)
 
 
-# What a file was when it was read, and its hash. Every change to a file sets its ctime, which no program can choose.
-_FileState = tuple[int, int, int, int, int]
-_digests: dict[_FileState, str] = {}
-# A second change within one tick of the clock can keep the ctime, so a file that has just changed is read each time.
-_SETTLED_SECONDS = 2.0
-
-
-def _state(fd: int) -> _FileState:
-    info = os.fstat(fd)
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+_digests: dict[FileState, str] = {}
 
 
 def _digest(fd: int, deadline: float) -> str:
     """The hash of an open file. This process reads the file again only if it has changed since."""
-    before, began = _state(fd), time.time()
-    known = _digests.get(before)
+    known = _digests.get(file_state(fd))
     if known is not None:
         if time.monotonic() >= deadline:
             raise NativeProbeUnavailable("binary_size_or_deadline")
         return known
+    reading = Reading(fd)
     digest = _read_digest(fd, deadline)
-    if _state(fd) == before and before[-1] / 1e9 + _SETTLED_SECONDS < began:
+    if reading.can_be_remembered():
         if len(_digests) >= 8:  # One program, and perhaps a few versions of it.
             _digests.clear()
-        _digests[before] = digest
+        _digests[reading.state] = digest
     return digest
 
 

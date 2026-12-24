@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import mmap
 import os
 import shutil
 import sys
@@ -15,6 +16,7 @@ import pytest
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
+from panestria import file_reading
 from panestria.brokers.harness import cli_profile
 from panestria.brokers.harness.cli_profile import (
     ARCHIVE_SHA256,
@@ -388,7 +390,7 @@ def readings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.fixture
 def settled(monkeypatch: pytest.MonkeyPatch) -> None:
     """As if the file had been written long ago."""
-    monkeypatch.setattr(cli_profile, "_SETTLED_SECONDS", -60.0)
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", -60.0)
 
 
 def test_e15_an_unchanged_program_is_read_once(
@@ -400,8 +402,9 @@ def test_e15_an_unchanged_program_is_read_once(
 
 
 def test_e15_a_program_that_has_just_changed_is_read_at_every_check(
-    pin: BinaryPin, config: Path, readings: list[int]
+    pin: BinaryPin, config: Path, readings: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(file_reading, "SETTLED_SECONDS", 3600.0)
     CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
     assert len(readings) == 4
 
@@ -436,24 +439,23 @@ def test_e15_a_change_that_hides_its_size_and_time_is_still_noticed(
     with pytest.raises(NativeProbeUnavailable, match="binary_pin_changed"):
         CliProfileProbe(ARCHIVE, runner=changing).inspect(pin, config)
     assert len(changing.calls) == 2  # The login was not read with the other program.
+    with pytest.raises(NativeProbeUnavailable, match="binary_pin_changed"):  # Nor is it accepted by the next check.
+        CliProfileProbe(ARCHIVE, runner=FakeMetadata()).inspect(pin, config)
 
 
-def test_e15_a_change_during_the_reading_is_not_remembered(
-    pin: BinaryPin, monkeypatch: pytest.MonkeyPatch, settled: None
+def test_e15_a_program_that_somebody_can_still_write_is_read_at_every_check(
+    pin: BinaryPin, readings: list[int], settled: None
 ) -> None:
-    read = cli_profile._read_digest
-
-    def changed_meanwhile(fd: int, deadline: float) -> str:
-        found = read(fd, deadline)
-        pin.path.chmod(0o500)
-        pin.path.chmod(0o700)
-        return found
-
-    with pin.path.open("rb") as stream:
-        monkeypatch.setattr(cli_profile, "_read_digest", changed_meanwhile)
-        assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) == pin.sha256
-        monkeypatch.setattr(cli_profile, "_read_digest", lambda *_: "read again")
-        assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) == "read again"
+    """A page that is already mapped for writing changes without a new ctime. So a hash is not remembered then."""
+    with pin.path.open("r+b") as writer, pin.path.open("rb") as stream:
+        with mmap.mmap(writer.fileno(), 0) as pages:
+            writer.close()
+            pages[-1] = pages[-1]  # The ctime changes now, and usually not at the next store to the same page.
+            before = file_reading.file_state(stream.fileno())
+            assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) == pin.sha256
+            pages[-1] ^= 1
+            assert cli_profile._digest(stream.fileno(), time.monotonic() + 9) != pin.sha256
+    assert len(readings) == 2 and before not in cli_profile._digests
 
 
 def test_e15_a_remembered_hash_does_not_outlive_the_deadline(pin: BinaryPin, settled: None) -> None:
