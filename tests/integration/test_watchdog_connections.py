@@ -161,30 +161,33 @@ def stops_when_silent(relay, cancel):
         time.sleep(0.01)
     started = time.monotonic()
     try:
-        assert cancel.wait(20)
-        assert time.monotonic() - started < 2.7
+        return cancel.wait(20) and time.monotonic() - started < 2.7
     finally:
         relay.frozen = relay.freeze_when_idle = False
 
 
 def test_a_build_stops_when_the_database_is_silent(admitted):
     task, controller = admitted
+    in_time = []  # Judged outside the job, because it turns every exception into an outcome.
 
     class Waiting(NativeTransportFixture):
         def build_public(self, session, *, public_context, cancel=None, startup_only=False, before_launch=None):
             before_launch()
-            stops_when_silent(relay, cancel)
+            in_time.append(stops_when_silent(relay, cancel))
             raise KernelDenied("stopped_as_told")
 
     with Relay(controller.dsn) as relay:
         controller.dsn = relay.url
         outcome = run_build(task, controller, Waiting(controller.workspace.parent.parent, controller))
+    assert in_time == [True]
     assert outcome.status in {"UNAVAILABLE", "CANCELLED"} and rows(task) == [("UNKNOWN", None)]
 
 
 def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+    in_time = []
+
     def slow(_self, _query, _before_send, cancel):
-        stops_when_silent(relay, cancel)
+        in_time.append(stops_when_silent(relay, cancel))
         raise SearchUnavailable("cancelled")
 
     monkeypatch.setattr(LocalSearxngProvider, "search", slow)
@@ -193,12 +196,15 @@ def test_a_search_stops_when_the_database_is_silent(admitted_search, monkeypatch
         f.controller.dsn = relay.url
         with pytest.raises(SearchUnavailable, match="cancelled"):
             f.controller.search(query(f))
+    assert in_time == [True]
 
 
 @pytest.mark.parametrize("admitted_search", [FETCH], indirect=True)
 def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch):
+    in_time = []
+
     def slow(_self, _target, _url, _cap, _deadline, cancel):
-        stops_when_silent(relay, cancel)
+        in_time.append(stops_when_silent(relay, cancel))
         raise FetchDenied("cancelled")
 
     monkeypatch.setattr(PublicHttpsFetcher, "_one", slow)
@@ -207,6 +213,7 @@ def test_a_fetch_stops_when_the_database_is_silent(admitted_search, monkeypatch)
         f.controller.dsn = relay.url
         with pytest.raises(KernelDenied):
             f.controller.collect(SecretStr("https://example.org/one"))
+    assert in_time == [True]
 
 
 def test_a_lost_connection_is_replaced_and_the_state_still_counts(build):

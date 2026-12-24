@@ -308,9 +308,11 @@ class Relay:
                     other[each].sendall(data)
                     if b"DISCARD ALL" in data:
                         given_back = other[each]
-                    elif each is given_back and self.freeze_when_idle:
-                        self.frozen = True
-                        break
+                    elif each is given_back:
+                        given_back = None  # In use again, so from here on it is too late.
+                        if self.freeze_when_idle:
+                            self.frozen = True
+                            break
                 else:
                     for end in (each, other.pop(each)):
                         other.pop(end, None)
