@@ -1,6 +1,8 @@
 """Index requests and goals in the order of the activity view, which shows the newest of a project first.
 
 Without them, each view reads and sorts all requests and goals that the project ever had.
+
+PostgreSQL reads an index in both directions. Ascending, it stays smaller, because new rows arrive at its end.
 """
 
 from alembic import op
@@ -13,9 +15,7 @@ depends_on = None
 
 def upgrade() -> None:
     for table in ("ask_request", "goal"):
-        op.execute(
-            f"CREATE INDEX ix_{table}_project_newest ON panestria.{table}(owner_id,project_id,created_at DESC,id DESC)"
-        )
+        op.execute(f"CREATE INDEX ix_{table}_project_newest ON panestria.{table}(owner_id,project_id,created_at,id)")
 
 
 def downgrade() -> None:
