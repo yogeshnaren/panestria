@@ -34,26 +34,36 @@ def database_file() -> Path:
     return folder() / "database.url"
 
 
+def stored_database() -> str | None:
+    """The stored address, or None if nothing is stored. ValueError: the file is not safe to use, or has no address."""
+    try:
+        descriptor = os.open(database_file(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise ValueError("stored_database_address_unsafe") from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("stored_database_address_unsafe")
+        address = os.read(descriptor, 4096).decode("ascii").strip()
+    except (OSError, UnicodeDecodeError):
+        raise ValueError("stored_database_address_unsafe") from None
+    finally:
+        os.close(descriptor)
+    if not address or "\0" in address:
+        raise ValueError("stored_database_address_unsafe")
+    return address
+
+
 def use_stored_database() -> bool:
     """Give this process the stored address, as if the owner had exported it. False if the file is not safe to use."""
     if os.environ.get(DATABASE_URL):
         return True
     try:
-        descriptor = os.open(database_file(), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return True  # Nothing is stored, so whoever needs a database says so.
-    except OSError:
+        address = stored_database()
+    except ValueError:
         return False
-    try:
-        info = os.fstat(descriptor)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            return False
-        address = os.read(descriptor, 4096).decode("ascii").strip()
-    except (OSError, UnicodeDecodeError):
-        return False
-    finally:
-        os.close(descriptor)
-    if not address or "\0" in address:
-        return False
-    os.environ[DATABASE_URL] = address
+    if address is not None:  # Without one, whoever needs a database says so.
+        os.environ[DATABASE_URL] = address
     return True
