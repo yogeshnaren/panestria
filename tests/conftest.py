@@ -11,6 +11,7 @@ from hypothesis import HealthCheck, settings
 
 import stack_support
 from browser_support import browser_node
+from panestria.inference import shared
 from panestria.sandbox import compiled
 from panestria.sandbox.docker_socket import docker_socket
 from stack_support import COMPOSE, DATABASE_URL, TEST_DATABASE_PORT
@@ -56,6 +57,15 @@ def pytest_runtest_setup(item: pytest.Item) -> None:
 def _no_library_in_the_home_folder() -> None:
     """A Build prepares the sandbox's Python library in the background. A test must not do that for the developer."""
     compiled._background.append(threading.Thread())
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _no_model_of_the_running_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Planning and research ask the app that is open on this computer. A test must not use the developer's."""
+    nowhere = tmp_path_factory.mktemp("no-app")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shared, "state_directory", lambda: nowhere)
+        yield
 
 
 @pytest.fixture(scope="session", autouse=True)

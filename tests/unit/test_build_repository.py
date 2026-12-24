@@ -238,6 +238,52 @@ def test_an_older_candidate_that_misses_an_object_gets_no_name(
     assert git(repository, "cat-file", "-t", broken).strip() == b"commit"
 
 
+def test_few_broken_candidates_among_many_cost_few_looks(
+    built: tuple[Path, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository, base, _ = built
+    made = [
+        capture_candidate(repository, base, fill(tmp_path / str(number), {"b.txt": b"%d" % number}))
+        for number in range(32)
+    ]
+    for name in git(repository, "for-each-ref", "--format=%(refname)", "refs/panestria").decode().split():
+        git(repository, "update-ref", "-d", name)
+    broken = {made[5], made[20]}
+    for commit_id in broken:
+        lost = git(repository, "rev-parse", commit_id + ":b.txt").decode().strip()
+        (repository / "objects" / lost[:2] / lost[2:]).unlink()
+    looks = []
+
+    def counted(repository: Path, args: tuple[str, ...], **options: object) -> bytes:
+        looks.append(args[0])
+        return protected_git(repository, args, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    monkeypatch.setattr(build_repository, "protected_git", counted)
+    assert tidy(repository) > 0
+    named = git(repository, "for-each-ref", "--format=%(refname:lstrip=-1)", "refs/panestria").decode().split()
+    assert set(made) - set(named) == broken and base not in named
+    assert looks.count("fsck") < 25  # Not one for each of them.
+
+
+def test_a_git_that_is_too_slow_says_nothing_about_a_candidate(
+    built: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repository, _, candidate = built
+    git(repository, "update-ref", "-d", f"refs/panestria/candidates/{candidate}")
+
+    def slow(repository: Path, args: tuple[str, ...], **options: object) -> bytes:
+        if args[0] == "fsck" and candidate in args:
+            raise SnapshotRejected("git_timeout")
+        return protected_git(repository, args, **options)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(build_repository, "MANY_OBJECTS", 1)
+    monkeypatch.setattr(build_repository, "protected_git", slow)
+    with pytest.raises(SnapshotRejected, match="git_timeout"):
+        tidy(repository)
+    assert (repository / "panestria-tidy.unfinished").exists()  # The next attempt is a day later.
+
+
 def test_a_damaged_repository_is_left_alone_and_does_not_fail_the_build(
     built: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

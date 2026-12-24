@@ -9,6 +9,11 @@ from pathlib import Path
 from panestria.contracts.inference import InferenceUnavailable
 
 
+def state_directory() -> Path:
+    """The lock says who owns the model of this user. The owner's socket for other programs is beside it."""
+    return Path.home() / ".local/state/panestria"
+
+
 class PrimaryLease:
     def __init__(self, directory: Path) -> None:
         self.directory = directory

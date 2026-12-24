@@ -8,9 +8,9 @@ from html import escape
 from pathlib import Path
 from uuid import UUID
 
-import psycopg
 from pydantic import SecretStr
 
+from panestria.connection_pool import Answering
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.classification import derive_classification
 from panestria.contracts.research import ResearchArtifactRef, ResearchLimits, ResearchRequestRecord, ResearchScope
@@ -41,8 +41,10 @@ class RetainedBrief:
             for identifier in (request_id, task_id, self.actor.owner_id, self.actor.project_id):
                 if type(identifier) is not str or str(UUID(identifier)) != identifier:
                     raise KernelDenied("not_found")
-            with psycopg.connect(
-                dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000"
+            with Answering.connect(
+                dsn,
+                connect_timeout=2,
+                options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
             ) as connection:
                 # A stable canonical DB view; this reader does not claim execution authority.
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")

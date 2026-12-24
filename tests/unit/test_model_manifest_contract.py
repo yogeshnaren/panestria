@@ -72,7 +72,7 @@ def test_bound_provider_requires_exact_identity_and_cannot_rebind_in_place():
         )
 
     provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
-    provider.bind_manifest(selected)
+    provider.bind_manifest(selected, lambda: None)
     request = InferenceRequest(
         owner_id=str(uuid4()),
         project_id=str(uuid4()),
@@ -91,7 +91,7 @@ def test_bound_provider_requires_exact_identity_and_cannot_rebind_in_place():
     assert result.text == "READY" and result.model_manifest_sha256 == selected.sha256()
     assert len(calls) == 2
     with pytest.raises(InferenceUnavailable, match="model_manifest_not_supported"):
-        provider.bind_manifest(model_manifest(engine_sha256="9" * 64))
+        provider.bind_manifest(model_manifest(engine_sha256="9" * 64), lambda: None)
     assert provider.model_manifest == selected
     # Losing the pin is not a legacy fallback, even with the same friendly name.
     legacy = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
@@ -123,7 +123,7 @@ def test_provider_configuration_change_after_return_refuses_completed_result():
 
     provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS)
     selected = model_manifest()
-    provider.bind_manifest(selected)
+    provider.bind_manifest(selected, lambda: None)
     request = InferenceRequest(
         owner_id=str(uuid4()),
         project_id=str(uuid4()),

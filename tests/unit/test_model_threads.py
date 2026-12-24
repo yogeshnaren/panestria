@@ -63,8 +63,8 @@ def test_e2_a_pinned_number_is_kept_unless_this_machine_has_too_few_cores(monkey
         threads_for(model_manifest().with_threads(5))
     provider = LocalProvider(Path("/synthetic"), threads=4)
     with pytest.raises(InferenceUnavailable, match="model_manifest_not_supported"):
-        provider.bind_manifest(model_manifest())
-    provider.bind_manifest(model_manifest().with_threads(4))
+        provider.bind_manifest(model_manifest(), lambda: None)
+    provider.bind_manifest(model_manifest().with_threads(4), lambda: None)
 
 
 @pytest.mark.parametrize("threads", [0, 1, 7, 2.0, True, "2"])
@@ -128,12 +128,40 @@ def test_e2_the_bridge_takes_the_number_that_it_was_started_with(monkeypatch):
 
 
 def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypatch):
+    monkeypatch.setattr(runtime, "state_directory", lambda: tmp_path)
     monkeypatch.setattr(
-        "panestria.inference.manifest.describe_cpu_model", lambda _, threads: model_manifest().with_threads(threads)
+        "panestria.inference.manifest.describe_cpu_model",
+        lambda _, threads, _hashes: model_manifest().with_threads(threads),
+    )
+    model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
+    model.id, model.effective, model._started_with = "synthetic", {"synthetic": True}, runtime._engine_files()
+    assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
+
+
+def test_e7_an_update_during_the_run_is_not_the_engine_that_runs(tmp_path, monkeypatch):
+    """The container keeps the program it was started with. A manifest is made from the files of the computer."""
+    monkeypatch.setattr(runtime, "state_directory", lambda: tmp_path)
+    binary, libraries, bridge = tmp_path / "ollama", tmp_path / "lib", tmp_path / "bridge.py"
+    (libraries / "runners").mkdir(parents=True)
+    files = binary, libraries / "a.so", libraries / "runners/b.so", bridge
+    for path in files:
+        path.write_text("old")
+    for name, path in (("OLLAMA_BINARY", binary), ("OLLAMA_LIBRARIES", libraries), ("BRIDGE", bridge)):
+        monkeypatch.setattr(runtime, name, path)
+    monkeypatch.setattr(
+        "panestria.inference.manifest.describe_cpu_model",
+        lambda _, threads, _hashes: model_manifest().with_threads(threads),
     )
     model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
     model.id, model.effective = "synthetic", {"synthetic": True}
-    assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
+    for path in (*files, libraries / "new.so"):
+        model._started_with = runtime._engine_files()
+        assert model.describe_manifest().threads == 5
+        (tmp_path / "update").write_text("new")
+        (tmp_path / "update").replace(path)
+        for refused in (model.describe_manifest, model.require_first_engine):
+            with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+                refused()
 
 
 def test_e2_a_request_names_the_number_of_the_running_model():
@@ -220,7 +248,8 @@ def startable(tmp_path, monkeypatch):
     (tmp_path / "ollama").touch()
     monkeypatch.setattr(runtime, "MODEL_DIGEST", hashlib.sha256(pinned.read_bytes()).hexdigest())
     monkeypatch.setattr(runtime, "OLLAMA_BINARY", tmp_path / "ollama")
-    monkeypatch.setattr(runtime, "OLLAMA_LIBRARIES", tmp_path)
+    (tmp_path / "libraries").mkdir()
+    monkeypatch.setattr(runtime, "OLLAMA_LIBRARIES", tmp_path / "libraries")
     model = ModelRuntime(models, tmp_path / "socket", threads=5)
     model.primary = PrimaryLease(tmp_path / "primary")
     return model
@@ -230,7 +259,7 @@ def startable(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "change", [{}, {"NanoCpus": 6_000_000_000}, {"NanoCpus": 0}, {"Cmd": ["-I", "/runtime/bridge.py", "6"]}]
 )
-def test_e2_the_container_gets_the_number_and_the_start_checks_it(startable, monkeypatch, change):
+def test_e2_the_container_gets_the_number_and_the_start_checks_it(startable, tmp_path, monkeypatch, change):
     docker = Docker(startable, change)
     monkeypatch.setattr(startable, "_docker", docker)
     if change:
@@ -238,6 +267,10 @@ def test_e2_the_container_gets_the_number_and_the_start_checks_it(startable, mon
             startable.start()
     else:
         startable.start()
+        startable.require_first_engine()  # It has noted the files that it starts with.
+        (tmp_path / "libraries/libggml.so").touch()
+        with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+            startable.require_first_engine()
     assert (docker.cpus, docker.command, docker.started) == ("5", ["-I", "/runtime/bridge.py", "5"], not change)
 
 
@@ -263,13 +296,16 @@ def test_e2_planning_and_research_use_the_pinned_number(tmp_path, monkeypatch, m
             assert json_output
             return manifest
 
+        def require_first_engine(self) -> None:
+            used.append("engine")
+
     class Provider(LocalProvider):
         def __init__(self, socket_path: Path, *, threads: int, **options: object) -> None:
             super().__init__(socket_path, threads=threads, **options)  # Binding refuses a manifest with another number.
             used.append(threads)
 
-        def generate(self, _request: InferenceRequest) -> None:
-            pass
+        def generate(self, request: InferenceRequest) -> None:
+            self._require_manifest(request)
 
     monkeypatch.setattr(runtime.os, "cpu_count", lambda: 24)
     monkeypatch.setattr(module, "ModelRuntime", Model)
@@ -283,4 +319,4 @@ def test_e2_planning_and_research_use_the_pinned_number(tmp_path, monkeypatch, m
         local_plan.LocalPlanModel(settings, manifest=manifest).generate(request)
     else:
         research_synthesis.LocalDraftModel(settings, lambda: None, manifest=manifest).generate(request)
-    assert used == [expected, expected]
+    assert used == [expected, expected, *(["engine"] if pinned else [])]

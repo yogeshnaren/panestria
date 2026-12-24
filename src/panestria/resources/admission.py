@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -84,7 +84,10 @@ class RuntimeGovernor:
         self.queue: deque[str] = deque()
         self.stopped = False
 
-    async def acquire(self, *, wait_seconds: float = 5.0) -> str:
+    async def acquire(
+        self, *, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
+    ) -> str:
+        """Wait for the turn. ``still_wanted`` may raise between two looks and so gives the place back."""
         if self.stopped:
             raise InferenceUnavailable("admissions_stopped")
         if not 0 < wait_seconds <= 60:
@@ -103,6 +106,8 @@ class RuntimeGovernor:
                     return ticket
                 if time.monotonic() >= deadline:
                     raise InferenceUnavailable("queued_deadline_exceeded")
+                if still_wanted is not None:
+                    await still_wanted()
                 await asyncio.sleep(0.02)
         except BaseException:
             self.queue.remove(ticket)

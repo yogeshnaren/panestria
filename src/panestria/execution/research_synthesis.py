@@ -16,6 +16,7 @@ from pydantic import SecretStr
 from panestria.assets import skills_archive
 from panestria.config_model import expected_json_manifest
 from panestria.config_synthesis import SynthesisSettings
+from panestria.connection_pool import Answering
 from panestria.contracts.inference import InferenceRequest, InferenceResult, InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
 from panestria.contracts.policy import PolicyRequest
@@ -33,6 +34,7 @@ from panestria.execution.research_brief import RetainedBrief
 from panestria.execution.research_sources import SourceStore
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
+from panestria.inference.shared import generate_shared
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import current_policy, lock_project
@@ -157,6 +159,9 @@ class LocalDraftModel:
             self.manifest.sha256() if self.manifest is not None else None
         ):
             raise InferenceUnavailable("model_manifest_mismatch")
+        shared = generate_shared(request, self.before_dispatch)
+        if shared is not None:
+            return shared
         archive = skills_archive()
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":
@@ -173,7 +178,7 @@ class LocalDraftModel:
             model.start()
             provider = LocalProvider(model.socket_path, json_output=True, threads=threads)
             if self.manifest is not None:
-                provider.bind_manifest(model.describe_manifest(json_output=True))
+                provider.bind_manifest(model.describe_manifest(json_output=True), model.require_first_engine)
             self.before_dispatch()
             return provider.generate(request)
         finally:
@@ -186,7 +191,11 @@ class OwnerSynthesis:
         self.actor = Actor(str(settings.owner_id), str(settings.project_id))
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=5000 -c lock_timeout=1000")
+        return Answering.connect(
+            self.dsn,
+            connect_timeout=2,
+            options="-c statement_timeout=5000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
+        )
 
     def _current(self, c: psycopg.Connection[Any], request_id: str) -> SynthesisPacket:
         uow = UnitOfWork(c)

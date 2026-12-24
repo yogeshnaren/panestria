@@ -72,17 +72,18 @@ def tidy(repository: Path) -> int:
 
 def _complete(git: Callable[..., bytes], commits: list[str]) -> list[str]:
     """Without the commits that miss an object. With a name, one of them would make every "git gc" fail."""
-
-    def complete(*some: str) -> bool:
-        try:
-            git(("fsck", "--connectivity-only", "--no-progress", *some))
-        except SnapshotRejected as reason:
-            if str(reason) == "git_timeout":
-                raise
-            return False
-        return True
-
-    return commits if not commits or complete(*commits) else [commit for commit in commits if complete(commit)]
+    if not commits:
+        return []
+    try:
+        git(("fsck", "--connectivity-only", "--no-dangling", "--no-progress", *commits))
+    except SnapshotRejected as reason:
+        if str(reason) == "git_timeout":
+            raise  # That says nothing about the commits.
+        if len(commits) == 1:
+            return []
+        half = len(commits) // 2  # Few of many are broken, so most groups need only one look.
+        return _complete(git, commits[:half]) + _complete(git, commits[half:])
+    return commits
 
 
 def _name(git: Callable[..., bytes], commits: list[str]) -> None:
