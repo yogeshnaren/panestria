@@ -26,6 +26,8 @@ const scopeReach: Record<Scope,string> = {
 type Paired = {csrf:string, expires:number};
 // The page and the authenticated capabilities name different scopes or features.
 class OwnerModeMismatch extends Error {}
+const confirmed = 'Project snapshot confirmed.';
+const unconfirmed = 'Project unconfirmed. Pair or retry when the server is available.';
 
 function useGoal(goal: string | null, scope: Activity | null, denied: () => void) {
   const [view, setView] = useState<{page: Timeline | null, events: Event[], notice: string, fresh: boolean, observedAt: number}>(
@@ -79,6 +81,9 @@ function Dashboard() {
   const [mayRead,setMayRead] = useState(true);
   const [authenticated,setAuthenticated] = useState(false);
   const [busy,setBusy] = useState(false);
+  // While one scope logs out, this page reads no activity. A read may use the session that ends, and its
+  // refusal would end the other sessions of this tab as well.
+  const [leaving,setLeaving] = useState(false);
   const [before,setBefore] = useState<string|null>(null);
   const [listFresh,setListFresh] = useState(false);
   const [reviewMode,setReviewMode] = useState(false);
@@ -93,7 +98,8 @@ function Dashboard() {
   const [sessions,setSessions] = useState<Partial<Record<Scope,Paired>>>({});
   const [codes,setCodes] = useState<Partial<Record<Scope,string>>>({});
   const [scopeNotice,setScopeNotice] = useState<Partial<Record<Scope,string>>>({});
-  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setLastObserved(null);};
+  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setLastObserved(null);
+    setNotice(prior => prior === confirmed ? unconfirmed : prior);};  // Whichever read is refused first.
   const live = (scope: Scope) => {const session = sessions[scope]; return session && session.expires > now ? session : undefined;};
   const csrfFor = (scope: Scope) => owner ? live(scope)?.csrf ?? null : csrf;
   // A refusal on an Ask or Build route ends only that scope here; the other
@@ -107,7 +113,7 @@ function Dashboard() {
     setReadEpoch(value => value + 1);  // Confirm at once whether another session still reads activity.
   };
   const denyFor = (scope: Scope) => owner ? lost(scope) : denied;
-  const timeline = useGoal(goal, activity, denied);
+  const timeline = useGoal(leaving ? null : goal, activity, denied);
   useEffect(()=>{
     if(!phoneMode)return;
     const reset=()=>{setActivity(null);setListFresh(false);setReadEpoch(value=>value+1);
@@ -143,11 +149,11 @@ function Dashboard() {
     setBuildIntakeMode(capabilities.build_intake_enabled);
     setPlanAcceptanceMode(capabilities.plan_acceptance_enabled);
     setBuildRunMode(capabilities.build_run_enabled);
-    setMayRead(true); setActivity(data); setLastObserved(data.observed_at); setListAt(performance.now()); setListFresh(true); setAuthenticated(true); setNotice('Project snapshot confirmed.');
+    setMayRead(true); setActivity(data); setLastObserved(data.observed_at); setListAt(performance.now()); setListFresh(true); setAuthenticated(true); setNotice(confirmed);
   }
   useEffect(() => {
     const controller = new AbortController(); reads.current = controller;
-    if (!mayRead || (phoneMode && (document.visibilityState==='hidden' || !navigator.onLine))) return () => controller.abort();
+    if (!mayRead || leaving || (phoneMode && (document.visibilityState==='hidden' || !navigator.onLine))) return () => controller.abort();
     // Cookie can survive a reload; CSRF stays memory-only, so logout requires
     // re-pairing after reload. Read-only metadata still authenticates normally.
     const read = async () => {try {await load(before,controller.signal);} catch (error) {
@@ -155,11 +161,11 @@ function Dashboard() {
       if (error instanceof Denied) denied();
       setListFresh(false); setNotice(error instanceof OwnerModeMismatch
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
-        : 'Project unconfirmed. Pair or retry when the server is available.');
+        : unconfirmed);
     }};
     void read(); const timer = setInterval(() => void read(),10000);
     return () => {controller.abort();clearInterval(timer);};
-  },[before,mayRead,readEpoch]);
+  },[before,mayRead,leaving,readEpoch]);
   async function pair(event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true);
     try {
@@ -185,14 +191,13 @@ function Dashboard() {
     setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
   }
   async function logoutScope(scope: Scope) {
-    const session = sessions[scope]; if (!session || busy) return; setBusy(true);
+    const session = sessions[scope]; if (!session || busy) return; setBusy(true); setLeaving(true);
     try {
       await json(`/v1/session/${scope}/logout`,AbortSignal.timeout(5000),{},session.csrf);
       setSessions(prior => {const next = {...prior}; delete next[scope]; return next;});
       setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} session revoked.`}));
-      setReadEpoch(value => value + 1);  // Confirm what the remaining sessions can still read.
     } catch {setScopeNotice(prior => ({...prior, [scope]: 'Logout unconfirmed. The server session may still be active; retry.'}));}
-    finally {setBusy(false);}
+    finally {setBusy(false); setLeaving(false);}  // Then confirm what the remaining sessions can still read.
   }
   async function logout() {
     if (!csrf || busy) return; setBusy(true);
