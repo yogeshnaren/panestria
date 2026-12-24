@@ -18,7 +18,7 @@ platform), two wheel-install lanes (umask 0022, 0002), coverage and the aggregat
 
 Quality runs first; failures stop expensive behavioral work. Quality includes
 a check that `constraints/runtime.txt` is exactly `uv export` of the lock, the
-locked-runtime `pip-audit` over that file (audit group, as in the nightly supply-chain run)
+locked-runtime `pip-audit` over that file (audit group; the nightly supply-chain run also covers the extras)
 and `npm audit --audit-level=high` for the dashboard, so a known advisory fails
 the pull request. The five isolated behavioral runners then run concurrently,
 alongside two hermeticity runners that repeat the kernel and platform lanes on a

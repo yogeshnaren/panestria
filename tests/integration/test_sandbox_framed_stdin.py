@@ -263,6 +263,19 @@ def test_actual_docker_input_flags_must_match_approved_profile(tmp_path, mode, t
     assert subprocess.run(["docker", "inspect", created[0]], capture_output=True, timeout=10).returncode != 0
 
 
+def test_actual_worker_that_writes_without_end_is_stopped_at_once(tmp_path):
+    root, workspace, profile = setup(tmp_path, seconds=15)
+    started = time.monotonic()
+    receipt = DockerSandbox(root).run(
+        workspace,
+        ("/usr/local/bin/python", "-c", "import os\nwhile True: os.write(1, b'x' * 65536)"),
+        replace(profile, stdin_mode="closed"),
+    )
+    assert receipt.reason == "output_limit" and receipt.exit_code == 137
+    assert receipt.output == b"x" * profile.output_bytes and time.monotonic() - started < 10
+    removed(receipt)
+
+
 def test_actual_blocked_input_cancels_after_observed_running_state(tmp_path):
     root, workspace, profile = setup(tmp_path, seconds=15)
     cancel = threading.Event()
