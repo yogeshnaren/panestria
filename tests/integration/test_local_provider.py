@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -87,6 +88,33 @@ def test_local_rejects_before_http(change: dict[str, object], code: str) -> None
     with pytest.raises(InferenceUnavailable, match=code):
         LocalProvider(Path("/synthetic"), transport=mocked, threads=MIN_MODEL_THREADS).generate(request(**change))
     assert calls == []
+
+
+def test_a_request_waits_a_moment_for_the_end_of_a_cancelled_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The program beside the model may notice only at the next word that nobody reads the last answer any more."""
+    mocked, calls = transport(valid_frames())
+    busy = 3
+
+    async def handle(r: httpx.Request) -> httpx.Response:
+        nonlocal busy
+        if r.url.path == "/api/tags" and busy:
+            busy -= 1
+            return httpx.Response(429)
+        return await mocked.handle_async_request(r)
+
+    provider = LocalProvider(
+        Path("/synthetic/model.sock"), transport=httpx.MockTransport(handle), threads=MIN_MODEL_THREADS
+    )
+    assert provider.generate(request()).text == "READY" and len(calls) == 2
+    busy = 1_000_000
+    began = time.monotonic()
+    with pytest.raises(InferenceUnavailable, match="model_catalog_unavailable"):
+        provider.generate(request(deadline_seconds=5.0))
+    assert 0.9 < time.monotonic() - began < 2 and len(calls) == 2
+    began = time.monotonic()
+    with pytest.raises(InferenceUnavailable, match="model_catalog_unavailable"):
+        asyncio.run(provider.status())  # Only a question waits.
+    assert time.monotonic() - began < 0.5
 
 
 def test_local_no_missing_model_fallback(record_property: pytest.RecordProperty) -> None:

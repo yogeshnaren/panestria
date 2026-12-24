@@ -132,8 +132,31 @@ def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypat
         "panestria.inference.manifest.describe_cpu_model", lambda _, threads: model_manifest().with_threads(threads)
     )
     model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
-    model.id, model.effective = "synthetic", {"synthetic": True}
+    model.id, model.effective, model._started_with = "synthetic", {"synthetic": True}, runtime._engine_files()
     assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
+
+
+def test_e7_an_update_during_the_run_is_not_the_engine_that_runs(tmp_path, monkeypatch):
+    """The container keeps the program it was started with. A manifest is made from the files of the computer."""
+    binary, libraries, bridge = tmp_path / "ollama", tmp_path / "lib", tmp_path / "bridge.py"
+    (libraries / "runners").mkdir(parents=True)
+    files = binary, libraries / "a.so", libraries / "runners/b.so", bridge
+    for path in files:
+        path.write_text("old")
+    for name, path in (("OLLAMA_BINARY", binary), ("OLLAMA_LIBRARIES", libraries), ("BRIDGE", bridge)):
+        monkeypatch.setattr(runtime, name, path)
+    monkeypatch.setattr(
+        "panestria.inference.manifest.describe_cpu_model", lambda _, threads: model_manifest().with_threads(threads)
+    )
+    model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
+    model.id, model.effective = "synthetic", {"synthetic": True}
+    for path in (*files, libraries / "new.so"):
+        model._started_with = runtime._engine_files()
+        assert model.describe_manifest().threads == 5
+        (tmp_path / "update").write_text("new")
+        (tmp_path / "update").replace(path)
+        with pytest.raises(InferenceUnavailable, match="^model_manifest_mismatch$"):
+            model.describe_manifest()
 
 
 def test_e2_a_request_names_the_number_of_the_running_model():

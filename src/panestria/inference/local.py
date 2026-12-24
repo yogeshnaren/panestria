@@ -107,8 +107,10 @@ class LocalProvider:
             raise InferenceUnavailable("model_output_incomplete")
         return terminal
 
-    async def _pinned(self, client: httpx.AsyncClient) -> None:
-        tags = await client.get("/api/tags")
+    async def _pinned(self, client: httpx.AsyncClient, wait_seconds: float = 0) -> None:
+        deadline = time.monotonic() + wait_seconds
+        while (tags := await client.get("/api/tags")).status_code == 429 and time.monotonic() < deadline:
+            await asyncio.sleep(0.02)
         if tags.status_code != 200 or len(tags.content) > 65536:
             raise InferenceUnavailable("model_catalog_unavailable")
         body = tags.json()
@@ -145,7 +147,8 @@ class LocalProvider:
         text, terminal = "", None
         try:
             async with self._client(request.deadline_seconds) as client, asyncio.timeout(request.deadline_seconds):
-                await self._pinned(client)
+                # The model may still be at the next word of an answer that was just cancelled.
+                await self._pinned(client, wait_seconds=1)
                 async with client.stream(
                     "POST",
                     "/api/generate",
