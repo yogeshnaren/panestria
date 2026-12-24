@@ -185,7 +185,8 @@ def test_the_output_is_closed_after_its_reader_has_ended_and_even_if_the_program
         join(self, timeout)
 
     monkeypatch.setattr(threading.Thread, "join", joined)
-    execute(Scripted(tmp_path, RUNNING, RUNNING, KILLED), wall_seconds=0.1)
+    with pytest.raises(SandboxRejected, match="container_operation_failed"):  # So the program still runs at the end.
+        execute(Scripted(tmp_path, RUNNING, kill_fails=True), wall_seconds=0.1)
     assert steps == [(True, False)] and children[0].stdout.closed
 
     def never(_self: object, timeout: float | None = None) -> int:
@@ -194,7 +195,7 @@ def test_the_output_is_closed_after_its_reader_has_ended_and_even_if_the_program
     with monkeypatch.context() as patch, pytest.raises(subprocess.TimeoutExpired):
         patch.setattr(type(children[0]), "wait", never)
         execute(Scripted(tmp_path, RUNNING, RUNNING, KILLED), wall_seconds=0.1)
-    assert children[1].stdout.closed
+    assert children[1].wait(timeout=5) == -9 and children[1].stdout.closed
 
 
 def test_a_worker_may_use_its_whole_time(tmp_path: Path, attach: Any, monkeypatch: pytest.MonkeyPatch) -> None:
