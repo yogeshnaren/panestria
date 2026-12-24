@@ -107,7 +107,9 @@ lane does not prepare a Docker image. No additional Python dependency is needed.
 
 Every other lane, and both hermeticity lanes, prepare their images with
 `tools/ci_images.py` before the tests: the pinned worker image through
-`panestria sandbox prepare-image`, then the pinned test database image. Each
+`panestria sandbox prepare-image`, then the pinned test database image. The
+first command also compiles the worker image's Python library, which takes a
+few seconds. Each
 pull gets up to four attempts with 10, 20 and 40 second waits, because a
 registry timeout is transient. On 2026-12-11 one such timeout failed the
 worker-image step in three nightly lanes and all 506 database-backed tests in

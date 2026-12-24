@@ -13,6 +13,7 @@ from typing import Any
 
 from common import CannotMeasure, Report, timed
 
+from panestria.sandbox import compiled
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox
 from panestria.verification.candidate import capture_candidate
@@ -97,6 +98,18 @@ def measure_sandbox(report: Report, folder: Path, quick: bool) -> None:
         "class T(unittest.TestCase):\n"
         "    def test_a(self): self.assertEqual(1, 1)\n"
     )
+    # The compiled library of a prepared installation, but in this benchmark's own folder instead of the home folder.
+    compiled.library_directory = lambda: folder / "worker-python" / "library"
+    try:
+        compiled.prepare_compiled_library()
+        time_sandbox(report, workspace, rounds)
+    except compiled.CompiledLibraryUnavailable as reason:
+        raise CannotMeasure(f"the sandbox's Python library could not be compiled: {reason}") from None
+    finally:
+        compiled.remove_copy(folder / "worker-python")
+
+
+def time_sandbox(report: Report, workspace: Path, rounds: int) -> None:
     sandbox = Watched(workspace.parent)
 
     def run(profile: SandboxProfile, *argv: str) -> bytes:

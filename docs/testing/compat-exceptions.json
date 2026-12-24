@@ -172,6 +172,41 @@
       "match": "changed openapi_sha256",
       "reason": "Readiness can report ready. DependencyCheck.name adds schema, model and docker; DependencyCheck.reason adds database_schema_behind_package, database_schema_newer_than_package, model_unavailable, docker_unavailable and not_enabled. /readyz now lists database, schema, model, docker and executor; a dependency the server does not use is not_configured/not_enabled. Every existing name, reason and status is unchanged; /readyz is 200 only when ready, 503 otherwise, as before.",
       "finding": "PRODUCTION-READINESS-PLAN 1.14"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_failed]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the container that compiles ended with an error. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_folder_unsafe]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the state folder belongs to someone else, is writable by others or may not hold programs. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_usable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the new copy failed its own check. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_not_written]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the copy could not be saved. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_timeout]",
+      "reason": "New reason why the sandbox works without the compiled Python library: compiling took longer than three minutes. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:compiled_library_unexpected]",
+      "reason": "New reason why the sandbox works without the compiled Python library: the result does not have the pinned hash. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[CompiledLibraryUnavailable:docker_unavailable]",
+      "reason": "New reason why the sandbox works without the compiled Python library: Docker could not be started. `panestria sandbox prepare-image` reports it; existing codes unchanged.",
+      "finding": "EFFICIENCY-PLAN E11"
     }
   ]
 }
