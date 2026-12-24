@@ -124,6 +124,7 @@ def test_without_a_database_the_reason_depends_on_who_asks(
         ("Origin", "https://elsewhere.invalid"),
         ("Sec-Fetch-Site", "cross-site"),
         ("Referer", "https://elsewhere.invalid/page"),
+        ("Referer", "http://[unreadable"),
     ):  # Refused before a connection is opened.
         assert code({**session, name: value}) == (403, "origin_denied")
     assert code(session) == (503, "database_unavailable")

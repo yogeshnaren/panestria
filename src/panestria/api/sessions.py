@@ -102,7 +102,10 @@ class BrowserAccess:
             raise KernelDenied("origin_denied")
         referrer = request.headers.get("referer")
         if referrer:
-            parts = urlsplit(referrer)
+            try:
+                parts = urlsplit(referrer)
+            except ValueError:  # For example "http://[bad".
+                raise KernelDenied("origin_denied") from None
             if f"{parts.scheme}://{parts.netloc}" != self.origin:
                 raise KernelDenied("origin_denied")
 
