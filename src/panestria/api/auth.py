@@ -73,7 +73,7 @@ def _admit(request: Request, api: GoalApi) -> BrowserAccess | None:
         raise LoopbackDenied("origin_denied", 403)
     header = request.headers.get("authorization", "")
     supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-    if len(supplied) != len(api.token) or not hmac.compare_digest(supplied, api.token):
+    if len(supplied) != len(api.token) or not hmac.compare_digest(supplied.encode(), api.token.encode()):
         raise LoopbackDenied("unauthorized", 401)
     return None
 
