@@ -59,6 +59,14 @@ def _no_library_in_the_home_folder() -> None:
 
 
 @pytest.fixture(scope="session", autouse=True)
+def _no_installation_of_the_developer(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Commands find the database and settings of this computer's installation. A test must never touch those."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setenv("PANESTRIA_HOME", str(tmp_path_factory.mktemp("no-installation")))
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
 def _no_model_of_the_running_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Planning and research ask the app that is open on this computer. A test must not use the developer's."""
     nowhere = tmp_path_factory.mktemp("no-app")

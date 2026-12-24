@@ -39,6 +39,31 @@ panestria ask "Name three prime numbers below 10." \
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
 the `STARTING` line. Add `--json` for the receipt and usage.
 
+## One installation, no paths
+
+An installation can keep everything in one folder, `~/.local/share/panestria`. `XDG_DATA_HOME` counts, and
+`PANESTRIA_HOME` names another folder, for example for a second installation.
+
+| File | What it is |
+|---|---|
+| `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
+| `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
+| `models/` | The files of the local model |
+
+With these files, the commands need no options and no exported address:
+
+```sh
+panestria serve
+panestria ask "Name three prime numbers below 10."
+panestria tui
+panestria pair-code --scope ask
+```
+
+What you give explicitly comes first: `--config`, or `PANESTRIA_DATABASE_URL` in the environment. `panestria ask`
+uses the installation only without `--project`, `--base-url` and `--token-file`, so a question never goes to
+a mixture of two servers. Without an installation these commands answer `setup_required`. An address file that
+others can read is not used, and a notice says so.
+
 ## Browser sessions
 
 Browser authority is split into three session scopes, each paired separately:

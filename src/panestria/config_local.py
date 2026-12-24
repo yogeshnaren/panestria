@@ -12,6 +12,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError
 
+from panestria.installation import settings_file
+
 
 class LocalApplicationRejected(Exception):
     def __init__(self, code: str) -> None:
@@ -40,6 +42,16 @@ class LocalApplicationSettings(BaseModel):
     def origin(self) -> str:
         host = "[::1]" if self.bind_host == "::1" else self.bind_host
         return f"http://{host}:{self.bind_port}"
+
+
+def chosen_settings(given: Path | None) -> Path:
+    """The settings file that the owner names, or the one of this computer's installation."""
+    if given is not None:
+        return given
+    path = settings_file()
+    if not path.exists():
+        raise LocalApplicationRejected("setup_required")
+    return path
 
 
 def read_private(path: Path, limit: int) -> bytes:
