@@ -76,12 +76,19 @@ class ConnectionPool:
             idle = self._idle.pop() if self._idle else None
         if idle is None:
             return None
-        # A sign of life, for which it waits no longer than for a new connection.
-        if not idle.expired(time.monotonic()) and _succeeds(idle.session, b"", self._connect_timeout):
-            return idle
+        lost: Exception | None = None
+        try:
+            # A sign of life, for which it waits as long as the driver does for a new connection: at least two seconds.
+            if not idle.expired(time.monotonic()) and _succeeds(idle.session, b"", max(self._connect_timeout, 2)):
+                return idle
+        except TimeoutError as error:
+            lost = error
         idle.session.finish()
         # The others have waited longer. If the database was restarted, none of them works.
         self._finish_idle()
+        if lost is not None:
+            # A new connection would have to wait as long again, only to end like this.
+            raise psycopg.errors.ConnectionTimeout("the database does not answer") from lost
         return None
 
     def _keep(self, session: AnyPGconn, opened: float) -> None:
@@ -107,7 +114,7 @@ class ConnectionPool:
 
 
 def _succeeds(session: AnyPGconn, command: bytes, seconds: float) -> bool:
-    """Whether the database does this in time. ``exec_`` would wait forever for one that is frozen."""
+    """Whether the database does this. TimeoutError if it says nothing: ``exec_`` would wait forever."""
     deadline = time.monotonic() + seconds
     reply, succeeded = select.poll(), True
     try:
@@ -116,7 +123,7 @@ def _succeeds(session: AnyPGconn, command: bytes, seconds: float) -> bool:
         while True:
             while session.is_busy():
                 if not reply.poll(max(0.0, deadline - time.monotonic()) * 1000):
-                    return False
+                    raise TimeoutError
                 session.consume_input()
             result = session.get_result()
             if result is None:
@@ -129,10 +136,13 @@ def _succeeds(session: AnyPGconn, command: bytes, seconds: float) -> bool:
 def _reset(session: AnyPGconn, seconds: float) -> bool:
     """Forget everything that the last user may have left: an open transaction, role, settings, advisory locks,
     temporary tables, listeners, cursors and prepared statements. False if the session cannot be used again."""
-    if session.transaction_status == TransactionStatus.INTRANS and not _succeeds(session, b"ROLLBACK", seconds):
-        return False
-    # The database refuses it in a failed transaction, and the driver while a query runs. Both are rare.
-    if not _succeeds(session, b"DISCARD ALL", seconds):
+    try:
+        if session.transaction_status == TransactionStatus.INTRANS and not _succeeds(session, b"ROLLBACK", seconds):
+            return False
+        # The database refuses it in a failed transaction, and the driver while a query runs. Both are rare.
+        if not _succeeds(session, b"DISCARD ALL", seconds):
+            return False
+    except TimeoutError:
         return False
     while session.notifies() is not None:  # These arrived before, and wait in this process.
         pass

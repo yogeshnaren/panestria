@@ -85,7 +85,8 @@ Expected behavior:
   A retention resync drops unverifiable history. A 10-second reconciliation also
   refreshes quiet goals. No event grants completion, merge or acceptance authority.
 - A failed refresh or observation older than 15 seconds shows **STALE /
-  UNCONFIRMED**. Revocation/expiry clears the private project/goal view. **Log out**
+  UNCONFIRMED**. Revocation/expiry clears the private project/goal view. A hidden tab
+  reads nothing, so there this happens when the tab is shown again. **Log out**
   confirms actual session revocation; a failed request reports it as unconfirmed.
 - Keyboard focus, native labels/buttons, scrolling tables and React text escaping
   are used. No artifact/source HTML is rendered. This is desktop loopback only;

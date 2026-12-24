@@ -40,6 +40,7 @@ from panestria.kernel.repositories.tasks import append_event
 from panestria.kernel.retries import RetryService
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
+from panestria.sandbox.compiled import prepare_in_background
 from panestria.verification.git_snapshot import materialize, protected_git
 from panestria.verification.repository import tidy_afterwards
 
@@ -281,6 +282,7 @@ class OwnerBuild:
         parent: Path,
     ) -> dict[str, Any]:
         s = self.settings
+        prepare_in_background()
         snapshot = materialize(s.repository, base, base, parent / (lease.attempt_id + "-source"))
         controller = ScopedBashController(
             self.dsn,

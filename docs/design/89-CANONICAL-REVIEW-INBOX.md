@@ -19,7 +19,7 @@ are hidden. New pending items before the anchor require a first-page refresh.
 Show only the latest plan version, exclude accepted plans/resolved requests and
 closed goals. Immutable historical records are never deleted or relabeled.
 
-The React inbox polls every10seconds, hides entries on error/auth loss or after
+The React inbox polls every10seconds while its tab is visible, and sooner after a change, hides entries on error/auth loss or after
 15seconds without a confirmed snapshot, and paginates explicitly. Plan selection
 only fills the explicit intake/review inspection form: it never POSTs or grants
 consent. A pending/uncertain operation keeps its original ID and rejects inbox

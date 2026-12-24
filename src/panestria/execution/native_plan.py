@@ -42,6 +42,7 @@ from panestria.kernel.scheduler import Scheduled, Scheduler
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.engine import PolicyEngine
 from panestria.resources.hardware import HardwareProbe
+from panestria.sandbox.compiled import prepare_in_background
 from panestria.verification.git_snapshot import materialize, protected_git
 from panestria.verification.repository import tidy_afterwards
 
@@ -251,6 +252,7 @@ class NativePlanRunner:
             policy_ref=contract.autonomy_profile_ref,
         )
         parent = private_dir(s.root / "plan-attempts")
+        prepare_in_background()
         source = materialize(
             s.repository,
             plan.inventory.base_commit,

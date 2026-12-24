@@ -5,11 +5,14 @@ loopback service is operator configured; results remain untrusted and unfetched.
 """
 
 import threading
+from collections.abc import Callable
+from contextlib import closing
 from typing import Any
 
 import psycopg
 
 from panestria.brokers.research.search import LocalSearxngProvider, SearchUnavailable
+from panestria.connection_pool import ConnectionPool
 from panestria.contracts.search import LocalSearchSettings, SearchDisclosure, SearchQuery, SearchResults
 from panestria.contracts.search_admission import SearchPlan
 from panestria.execution.research_runtime import research_runtime_versions
@@ -20,6 +23,8 @@ from panestria.kernel.search import SearchAdmissionService, SearchDispatch
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.research import RESEARCH_PROFILE
 from panestria.policy.search import PublicSearchCertificateStore
+
+_CONNECTION: dict[str, Any] = {"connect_timeout": 2, "options": "-c statement_timeout=2000 -c lock_timeout=1000"}
 
 
 class AdmittedSearch:
@@ -51,7 +56,7 @@ class AdmittedSearch:
         return research_runtime_versions(self.settings) if self.combined else search_runtime_versions(self.settings)
 
     def connect(self) -> psycopg.Connection[Any]:
-        return psycopg.connect(self.dsn, connect_timeout=2, options="-c statement_timeout=2000 -c lock_timeout=1000")
+        return psycopg.connect(self.dsn, **_CONNECTION)
 
     def _current(self, connection: psycopg.Connection[Any]) -> float:
         if self._runtime_versions() != self.versions or self.service.certificates.runtime_versions != self.versions:
@@ -73,19 +78,21 @@ class AdmittedSearch:
         result: SearchResults | None = None
         unavailable = False
 
-        def check() -> None:
+        def check(connect: Callable[[], psycopg.Connection[Any]] = self.connect) -> None:
             if stopped.is_set() or (cancel is not None and cancel.is_set()):
                 raise KernelDenied("search_cancelled")
-            with self.connect() as connection:
+            with connect() as connection:
                 self._current(connection)
 
         def monitor() -> None:
-            while not done.wait(0.1):
-                try:
-                    check()
-                except Exception:
-                    stopped.set()
-                    return
+            # Each check is a new transaction, only the session stays.
+            with closing(ConnectionPool(self.dsn, **_CONNECTION)) as sessions:
+                while not done.wait(0.1):
+                    try:
+                        check(sessions.open)
+                    except Exception:
+                        stopped.set()
+                        return
 
         def before_send(disclosure: SearchDisclosure) -> None:
             nonlocal claimed
