@@ -6,7 +6,7 @@ Times vary too much on shared CI machines. These counts do not depend on how fas
 
 | Count | Test | CI lane |
 | --- | --- | --- |
-| New database connections and SQL statements per request | `tests/integration/test_perf_request_budgets.py` | platform |
+| New database connections, connections used and SQL statements per request | `tests/integration/test_perf_request_budgets.py` | platform |
 | Size of the built dashboard | the same file | platform |
 | `docker` processes per sandbox command | the same file | boundary |
 | `git` processes per snapshot and per capture | `tests/contract/test_perf_budgets.py` | fast |
@@ -33,7 +33,7 @@ A count has to be exactly its limit. The message of a failed test gives the new 
   in `reason`. The `reason` must be new: the one from an earlier raise does not count.
 
 ```json
-"GET /v1/activity with the token: connections": {"limit": 2, "counts": "...", "reason": "Why one more is needed."}
+"GET /v1/activity with the token: connections used": {"limit": 2, "counts": "...", "reason": "Why one more is needed."}
 ```
 
 The check for the reason compares the file with the commit in `CI_BASE`, or with the point where your branch
@@ -46,6 +46,8 @@ The reviewer has to do that.
   goals, two pending approvals and two memories, so a query for each row shows up. The first request is not
   counted, because only it may open connections that later ones reuse. Each test has its own database, and only
   connections to that database count, so nothing from another test is included.
+- **Connections:** a running server reuses them, so a request opens no new one after the first. "Connections used"
+  also counts the reused ones: each costs about half a millisecond, and a request rarely needs more than one.
 - **Queries** are the SQL statements that the code sends, without the BEGIN, COMMIT and ROLLBACK that psycopg adds.
 - **Readiness** is counted by calling the check directly. The server runs it in a helper process.
 - **Sandbox command:** the test uses a real container. The runner asks again whether the container still runs

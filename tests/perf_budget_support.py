@@ -70,12 +70,13 @@ def unexplained_raises(before: Limits, now: Limits) -> list[str]:
 @dataclass
 class DatabaseWork:
     connections: int = 0
+    uses: int = 0
     queries: int = 0
 
 
 @contextmanager
 def database_work(dsn: str) -> Iterator[DatabaseWork]:
-    """Count the connections opened to this database, by any role, and the queries sent on them.
+    """Count the new connections to this database, by any role, how often one was used, new or not, and the queries.
 
     Every psycopg connection of this process passes here, however it was opened. The BEGIN,
     COMMIT and ROLLBACK that psycopg adds are not counted.
@@ -85,10 +86,18 @@ def database_work(dsn: str) -> Iterator[DatabaseWork]:
     def ours(connection: Any) -> bool:
         return bool(connection.info.dbname == database)
 
-    def opened(original: Callable[..., None]) -> Callable[..., None]:
+    def opened(original: Callable[..., Any]) -> Callable[..., Any]:
+        def connect(*args: Any, **kwargs: Any) -> Iterator[Any]:
+            session = yield from original(*args, **kwargs)
+            work.connections += session.db == database.encode()
+            return session
+
+        return connect
+
+    def used(original: Callable[..., None]) -> Callable[..., None]:
         def init(self: Any, *args: Any, **kwargs: Any) -> None:
             original(self, *args, **kwargs)
-            work.connections += ours(self)
+            work.uses += ours(self)
 
         return init
 
@@ -99,7 +108,8 @@ def database_work(dsn: str) -> Iterator[DatabaseWork]:
 
         return send
 
-    patches = [patch.object(c, "__init__", opened(c.__init__)) for c in (psycopg.Connection, psycopg.AsyncConnection)]
+    patches = [patch.object(psycopg.generators, "connect", opened(psycopg.generators.connect))]
+    patches += [patch.object(c, "__init__", used(c.__init__)) for c in (psycopg.Connection, psycopg.AsyncConnection)]
     patches += [
         patch.object(cursor, name, sent(getattr(cursor, name)))
         for cursor in (psycopg.Cursor, psycopg.AsyncCursor)
