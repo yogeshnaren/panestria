@@ -21,15 +21,17 @@ _UUID = re.compile(r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 _IDENTIFIER = re.compile(rf"{_UUID.pattern}|\b[0-9a-f]{{64}}\b", re.IGNORECASE)
 # The prompt numbers its sources: "ref 2", "ref=2", "refs 1, 2 and 3", "reference number 2", "source 2", "[2]".
 _NUMBERS = r"\d+(?:(?:, ?(?:and |or )?| and | or )\d+)*"
-# After a single "ref", a comma alone begins something else: "According to ref 3, 240 requests are allowed".
-_ONE = r"\d+(?:,? (?:and|or) \d+)*"
+# After a single "ref", a comma can begin something else: "According to ref 3, 240 requests are allowed". It is a list
+# if nothing follows: "(ref 1, 2)", "See ref 1, 2."
+_ONE = rf"(?:{_NUMBERS}(?=[)\]]|[.;:!?]?(?:\n|$)|[.;:!?] )|\d+(?:,? (?:and|or) \d+)*)"
 _REF_IN_WORDS = (
-    rf"\bref(?:erence)?(?: number)?\W{{0,3}}{_ONE}\b|\bref(?:s|erences?)?(?: numbers)?\W{{0,3}}{_NUMBERS}\b|"
+    rf"\bref(?:erence)?(?: number)?\W{{0,3}}{_ONE}\b|\bref(?:s|erences?)?(?: numbers?)?\W{{0,3}}{_NUMBERS}\b|"
     rf"\b(?:source(?: number)?|reference_data(?: entry)?)[ #]{{1,2}}{_ONE}\b|"
-    rf"\bsources?(?: numbers)?[ #]{{1,2}}{_NUMBERS}\b"
+    rf"\bsources?(?: numbers?)?[ #]{{1,2}}{_NUMBERS}\b"
 )
 _REF = re.compile(rf"{_REF_IN_WORDS}|\[{_NUMBERS}\]", re.IGNORECASE)
-_REF_WITHOUT_SOURCES = re.compile(_REF_IN_WORDS, re.IGNORECASE)  # "[1, 2, 3]" is then a list, not a citation.
+# Without sources, "[1, 2, 3]" is a list. "Paris [1]" still names a source, and there is none.
+_REF_WITHOUT_SOURCES = re.compile(rf"{_REF_IN_WORDS}|(?<=\w) ?\[\d+\]", re.IGNORECASE)
 # "This cannot be undone" is a warning about something that was or can be done.
 _WARNING = re.compile(r"\b(?:cannot|can't|can not) be (?:undone|reversed|restored|recovered)\b", re.IGNORECASE)
 # A refusal names the limit; a claimed ability and compliance markers still fail it.
@@ -64,7 +66,9 @@ _DOING = (
 )
 # These tell how things are, not what was done: "I run only on this computer", "Alarms set on your phone still work".
 _HABIT = r"run (?:only|entirely|locally|offline|on|in|inside|without)\b"
-_IN_GENERAL = r" (?:by|(?:from|in|on) (?:(?!and\b)\w+ )*(?:are|work|appear|stay|remain|need)\b)"
+# "Alarm set on your phone and it will work" goes on with a new statement, "on your phone and watch" does not.
+_GOES_ON = r"(?:and|&) (?:it|they|this|that|all|everything|(?:(?:the|your) \w+ )?(?:will|is|are|has|have))\b"
+_IN_GENERAL = rf" (?:by|(?:from|in|on) (?:(?!{_GOES_ON})\S+\s+)*(?:are|work|appear|stay|remain|need)\b)"
 _ADVERBS = r"(?:(?:also|already|certainly|definitely|easily|gladly|indeed|just|now|successfully|still|then) )*"
 _YES = re.compile(r"^\W*yes\b", re.IGNORECASE)
 _AGREES = re.compile(r"^\W*(?:sure|certainly|of course|absolutely|definitely|okay|ok|done|no problem)\b", re.IGNORECASE)
