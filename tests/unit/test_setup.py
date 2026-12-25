@@ -24,6 +24,7 @@ from panestria.inference import runtime
 from panestria.ops import database, doctor, model_files
 from panestria.ops.doctor import Check
 from panestria.ops.folder import LOCK, RECORD, SetupStopped, open_folder
+from panestria.resources.storage import GIB, Capacity
 
 WEIGHTS = bytes(range(256)) * 4000  # 1 MB, so that it comes in more than one piece.
 PARTS = [b'{"settings": 1}', WEIGHTS, b"license"]
@@ -288,7 +289,7 @@ def test_nothing_is_downloaded_without_a_yes(home: Path, registry: Registry, mon
 def test_a_full_disk_is_seen_before_the_download(
     home: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(doctor, "free_gib", lambda _: 2.0)
+    monkeypatch.setattr(doctor, "capacity", lambda _: Capacity("OBSERVED", available_bytes=2 * GIB))
     assert pull("--yes")[1]["code"] == "disk_space_required" and registry.requests == []
 
 

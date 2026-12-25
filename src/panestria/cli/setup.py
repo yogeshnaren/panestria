@@ -31,18 +31,16 @@ from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, as
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database, doctor, model_files
 from panestria.ops.folder import AGAIN, Folder, SetupStopped, chosen_folder, open_folder
-from panestria.resources.storage import GIB
 from panestria.sandbox.compiled import CompiledLibraryUnavailable, prepare_compiled_library
 from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
 from panestria.sandbox.profiles import DEFAULT_IMAGE
 
 MB = 1_000_000
-# What it is, the size of the download, and the size on the disk.
+# What it is, and the size of the download.
 _IMAGES = {
-    DEFAULT_IMAGE: ("Python image, in which the model and Builds are shut in", 45 * MB, 120 * MB),
-    database.IMAGE: ("PostgreSQL image, for the database", 160 * MB, 452 * MB),
+    DEFAULT_IMAGE: ("Python image, in which the model and Builds are shut in", 45 * MB),
+    database.IMAGE: ("PostgreSQL image, for the database", 160 * MB),
 }
-_DISK_FREE_GIB = 2.0  # What Ask needs to run.
 
 model_app = typer.Typer(no_args_is_help=True, help="The files of the local model.")
 _YES = Annotated[bool, typer.Option("--yes", help="Download without a question, for scripts.")]
@@ -114,11 +112,13 @@ def _agree(folder: Folder, images: list[str], parts: list[model_files.Part], yes
     downloads = [(_IMAGES[image][0], _IMAGES[image][1], "registry-1.docker.io (Docker Hub)") for image in images]
     if size := sum(part.size for part in parts if part.source is None):
         downloads.append((f"Local model {MODEL}", size, model_files.REGISTRY.removeprefix("https://")))
-    on_disk = sum(_IMAGES[image][2] for image in images) + sum(part.size for part in parts)
-    free = doctor.free_gib(folder.path)
-    if on_disk and free is not None and free - on_disk / GIB < _DISK_FREE_GIB:
-        found = f"{on_disk / GIB + _DISK_FREE_GIB:.1f} GiB of disk space are needed, and {free:.1f} GiB are free"
-        raise SetupStopped("disk_space_required", found, f"Delete files on the disk of `{folder.path}`; see `df -h`.")
+    needs = [(folder.path, sum(part.size for part in parts))]
+    try:
+        needs += [(doctor.image_folder(), doctor.IMAGE_BYTES[image]) for image in images]
+    except (OSError, ValueError, KeyError):
+        raise SetupStopped("docker_unavailable", "Docker does not answer", "Run `panestria doctor`.") from None
+    if (problem := doctor.disk_problem(needs)) is not None:
+        raise SetupStopped("disk_space_required", *problem)
     if not downloads:
         return
     _say("This has to be downloaded:")

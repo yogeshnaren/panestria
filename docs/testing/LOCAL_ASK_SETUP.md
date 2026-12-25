@@ -26,6 +26,9 @@ uv run --frozen panestria local init --offline-ask \
 ```
 
 The new directory must have an existing parent; use its absolute canonical path.
+Its name may have up to 82 bytes. Linux allows only 107 for the full name of the
+model's socket in it, so a longer one is refused with `local_runtime_path_too_long`
+before anything is written.
 The command creates it with mode700, stores private mode600 `local.json` and
 `local.token`, generates stable owner/project IDs and commits the existing
 offline-only setup transaction. No UUID editing or pasted Python is needed.

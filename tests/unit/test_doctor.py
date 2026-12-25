@@ -9,13 +9,13 @@ import platform
 import re
 import shlex
 import socket
+import stat
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import Iterator
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -29,6 +29,7 @@ from panestria.contracts.hardware import HostCapacity
 from panestria.inference import runtime
 from panestria.ops import database, doctor
 from panestria.ops.doctor import Check, examine
+from panestria.resources.primary import PrimaryLease
 from panestria.resources.storage import Capacity
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,7 +42,8 @@ def look(name: str) -> Check:
 
 
 def docker_info(**changed: object) -> dict[str, object]:
-    usual = {"ServerVersion": "29.1.3", "KernelVersion": platform.release(), "SecurityOptions": ["name=seccomp"]}
+    usual = {"ServerVersion": "29.1.3", "KernelVersion": platform.release(), "SecurityOptions": ["name=seccomp"],
+             "DockerRootDir": "/var/lib/docker"}  # fmt: skip
     return {**usual, **changed}
 
 
@@ -143,13 +145,33 @@ def test_the_oldest_docker_that_works(programs: Path) -> None:
 
 
 def test_missing_images(programs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_docker(programs, "exit 1", 'case "$*" in *postgres*) exit 1;; esac')
+    fake_docker(programs, "exit 1", 'case "$*" in *postgres*) echo "Error: No such image" >&2; exit 1;; esac')
     assert doctor.missing_images() == [database.IMAGE]
     monkeypatch.delenv(installation.DATABASE_URL, raising=False)
     assert "postgres" in look("images").found and "panestria setup" in look("images").advice
     # Somebody with an own database does not need ours.
     monkeypatch.setenv(installation.DATABASE_URL, "postgresql://their:own-database@127.0.0.1/one")
     assert look("images").status == "OK"
+    # A Docker that is stopped does not know which images it has.
+    fake_docker(programs, "exit 1", "echo 'Cannot connect to the Docker daemon' >&2; exit 1")
+    assert "Not known" in look("images").found and "First repair Docker" in look("images").advice
+
+
+def test_the_docker_of_a_snap(programs: Path) -> None:
+    """It may read only home folders, and Ollama is elsewhere."""
+    info = docker_info(DockerRootDir="/var/snap/docker/common/var-lib-docker")
+    fake_docker(programs, f"echo {shlex.quote(json.dumps(info))}")
+    assert look("docker").status == "PROBLEM" and "snap" in look("docker").found
+
+
+def test_a_variable_that_names_another_docker(programs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`docker context use` has no effect while it is set."""
+    info = docker_info(SecurityOptions=["name=rootless"])
+    fake_docker(programs, f"echo {shlex.quote(json.dumps(info))}")
+    monkeypatch.setenv("DOCKER_HOST", "unix:///run/user/1000/docker.sock")
+    assert "`unset DOCKER_HOST`" in look("docker").advice and "context use" not in look("docker").advice
+    monkeypatch.delenv("DOCKER_HOST")
+    assert "context use default" in look("docker").advice
 
 
 def test_ollama(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,7 +180,14 @@ def test_ollama(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (tmp_path / "ollama").write_text("")
     assert look("ollama").status == "PROBLEM" and "ollama.com/install.sh" in look("ollama").advice
     (tmp_path / "lib").mkdir()
-    assert look("ollama").status == "OK"
+    assert look("ollama").status == "OK" and "unknown version" in look("ollama").found  # It cannot be started.
+    for version in (doctor.OLLAMA_VERSION, "0.12.3-rc1"):
+        script = f"#!/bin/sh\necho could not connect to $OLLAMA_HOST >&2\necho 'Warning: client version is {version}'\n"
+        (tmp_path / "ollama").write_text(script)
+        (tmp_path / "ollama").chmod(0o755)
+        check = look("ollama")
+        assert check.status == "OK" and f"Ollama {version} in" in check.found
+        assert ("is tested with" in check.found) == (version != doctor.OLLAMA_VERSION)
 
 
 def test_the_model(installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -200,20 +229,73 @@ def test_the_rules_of_the_admission(
     monkeypatch.setattr(doctor, "read_host_capacity", lambda: HostCapacity(**{**good, **observed}))
     check = look(name)
     assert (check.status == "OK") is enough and bool(check.advice) is not enough
+    if name != "processor" and not enough and None not in observed.values():
+        assert "refuses each question" in check.found  # The server starts, as resources.admission says.
     # The others see no problem in what is not theirs.
     assert all(look(other).status == "OK" for other in {"memory", "processor", "power"} - {name})
 
 
-def test_a_full_disk(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor, "capacity", lambda path: Capacity("OBSERVED", available_bytes=2 * 1024**3 - 1))
-    assert look("disk").status == "PROBLEM" and "2 GiB" in look("disk").found
+def test_a_full_disk(installed: LocalApplicationSettings, programs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def with_free(size: int) -> Check:
+        monkeypatch.setattr(doctor, "capacity", lambda path: Capacity("OBSERVED", available_bytes=size))
+        return look("disk")
+
+    left_free = 2 * 1024**3
+    assert with_free(left_free).status == "OK"
+    full = with_free(left_free - 1)
+    assert full.status == "PROBLEM" and "2.1 GB of disk space are needed" in full.found and "df -H" in full.advice
+    # Before the first setup, there has to be room for what it brings, also for what Docker keeps elsewhere.
+    installation.settings_file().unlink()
+    (installed.model_cache / runtime.MODEL_MANIFEST).unlink()
+    assert with_free(left_free + doctor.MODEL_BYTES).status == "OK"
+    assert "3.1 GB" in with_free(left_free + doctor.MODEL_BYTES - 1).found
+    info = json.dumps(docker_info())
+    fake_docker(programs, f"echo {shlex.quote(info)}", "echo 'No such image' >&2; exit 1")
+    images = sum(doctor.IMAGE_BYTES.values())
+    same_disk = left_free + doctor.MODEL_BYTES + images
+    assert with_free(same_disk).status == "OK"
+    # Two folders on one disk need the sum of both.
+    both = [(installed.model_cache, doctor.MODEL_BYTES), (installed.token_file.parent, images)]
+    assert doctor.disk_problem(both) is None
+    with_free(same_disk - 1)
+    assert "3.7 GB of disk space are needed" in str(doctor.disk_problem(both))
+    assert with_free(left_free + images - 1).status == "PROBLEM"
 
 
-def test_required_mains_power(installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(doctor, "read_host_capacity", lambda: HostCapacity(on_ac_power=None))
-    settings = installed.model_copy(update={"require_ac_power": True})
-    installation.settings_file().write_text(settings.model_dump_json())
-    assert look("power").status == "PROBLEM" and "require_ac_power" in look("power").advice
+def test_the_disk_of_docker_counts_too(
+    installed: LocalApplicationSettings, programs: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = Path("/dev/shm")  # Always another disk than that of the test.
+    info = json.dumps(docker_info(DockerRootDir=str(elsewhere)))
+    fake_docker(programs, f"echo {shlex.quote(info)}", "echo 'No such image' >&2; exit 1")
+    little = Capacity("OBSERVED", available_bytes=2 * 1024**3)
+    much = Capacity("OBSERVED", available_bytes=2**40)
+    monkeypatch.setattr(doctor, "capacity", lambda path: little if path == elsewhere else much)
+    assert look("disk").status == "PROBLEM" and str(elsewhere) in look("disk").found
+    fake_docker(programs, f"echo {shlex.quote(info)}")  # Nothing has to be brought there.
+    assert look("disk").status == "OK"
+    newer = docker_info(DockerRootDir=str(elsewhere), DriverStatus=[["driver-type", "io.containerd.snapshotter.v1"]])
+    fake_docker(programs, f"echo {shlex.quote(json.dumps(newer))}")
+    assert doctor.image_folder() == Path("/var/lib/containerd")
+
+
+def test_power(installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch) -> None:
+    def look_with(power: bool | None, **settings: bool) -> Check:
+        monkeypatch.setattr(doctor, "read_host_capacity", lambda: HostCapacity(on_ac_power=power))
+        installation.settings_file().write_text(installed.model_copy(update=settings).model_dump_json())
+        return look("power")
+
+    unseen = look_with(None, require_ac_power=True)
+    assert unseen.status == "PROBLEM" and "require_ac_power" in unseen.advice
+    battery = look_with(False)
+    assert battery.status == "PROBLEM" and "Connect the charger" in battery.advice
+    # The advice works.
+    name, value = battery.advice.split("`")[1].replace('"', "").split(": ")
+    assert look_with(False, **{name: value == "true"}) == Check(
+        "power", "OK", "On battery, and your settings allow that"
+    )
+    # Both settings together are not valid.
+    assert "allow_battery" not in look_with(False, require_ac_power=True).advice
 
 
 def test_a_private_installation(installed: LocalApplicationSettings) -> None:
@@ -235,18 +317,86 @@ def test_files_that_others_can_use(installed: LocalApplicationSettings, name: st
 
 
 def test_damaged_files(installed: LocalApplicationSettings) -> None:
-    token = installed.token_file.read_text()
+    token, file = installed.token_file.read_text(), installation.settings_file()
     installed.token_file.write_text("short")
-    assert "invalid_local_token" in look("files").found
+    assert "invalid_local_token" in look("files").found and f"mv '{installed.token_file}'" in look("files").advice
     installed.token_file.unlink()
-    assert look("files").status == "PROBLEM"
+    assert "There is no token" in look("files").found and "`panestria setup`" in look("files").advice
     installed.token_file.symlink_to("/dev/null")
     assert "is a link" in look("files").found
     installed.token_file.unlink()
     installed.token_file.write_text(token)
     installed.token_file.chmod(0o600)
-    installation.settings_file().write_text("{")
-    assert "invalid_local_configuration" in look("files").found
+    whole = file.read_text()
+    for content in ("{", whole.replace("{", '{"a_setting_of_a_newer_version": 1, ', 1)):
+        file.write_text(content)
+        check = look("files")
+        assert "are damaged, or a newer version" in check.found and f"mv '{file}'" in check.advice
+        assert "same project" in check.advice and "token" not in check.advice
+    file.unlink()
+    assert "There is no" in look("files").found and "`panestria setup`" in look("files").advice
+
+
+def test_no_advice_starts_anew(installed: LocalApplicationSettings, tmp_path: Path) -> None:
+    """Whoever makes another project no longer reaches what the old one has saved."""
+    models, elsewhere = installed.model_cache, tmp_path / "models of the owner"
+    models.rename(elsewhere)
+    models.symlink_to(elsewhere)
+    link = look("files")
+    assert f"{models} is a link" in link.found and "panestria model pull" in link.advice
+    subprocess.run(["sh", "-c", link.advice.split("`")[1]], check=True)
+    assert not models.is_symlink() and any((elsewhere / "blobs").iterdir())
+    elsewhere.rename(models)
+    for changed, found in (
+        ({"token_file": Path("local.token")}, "does not begin with /"),
+        ({"runtime_directory": models / "runtime"}, "are inside each other"),
+    ):
+        installation.settings_file().write_text(installed.model_copy(update=changed).model_dump_json())
+        check = look("files")
+        assert found in check.found and "Correct" in check.advice and "anew" not in check.advice
+
+
+@pytest.mark.requires_nonroot
+def test_folders_that_their_owner_cannot_use(
+    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    local = installation.folder() / "local"
+    local.chmod(0)
+    try:
+        check = look("files")
+        assert check.status == "PROBLEM" and str(local) in check.found
+        subprocess.run(["sh", "-c", check.advice.split("`")[1]], check=True)
+        assert look("files").status == "OK"
+        # As after `sudo panestria`. Neither its owner nor its mode lets this user look inside.
+        local.chmod(0)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "getuid", lambda: 4711)
+            assert look("files").advice.startswith("Take it back with `sudo chown -R")
+        lstat = Path.lstat
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "lstat", lambda self: SimpleNamespace(**ROOTS) if self == local else lstat(self))
+            assert f"sudo chown -R \"$USER\" '{local}'" in look("files").advice
+    finally:
+        local.chmod(0o700)
+    closed = tmp_path / "closed"
+    settings = installed.model_copy(update={"runtime_directory": closed / "runtime"})
+    installation.settings_file().write_text(settings.model_dump_json())
+    closed.mkdir(mode=0)
+    try:
+        assert f"`ls -ld '{closed}'`" in look("files").advice
+    finally:
+        closed.chmod(0o700)
+
+
+ROOTS = {"st_mode": stat.S_IFDIR | 0o700, "st_uid": 0}
+
+
+def test_something_else_at_the_place_of_a_folder(installed: LocalApplicationSettings) -> None:
+    local = installation.folder() / "local"
+    local.rename(installation.folder() / "local of the owner")
+    local.write_text("")
+    check = look("files")
+    assert "Something else" in check.found and f"mv '{local}'" in check.advice
 
 
 def test_a_damaged_address(installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -286,7 +436,7 @@ def test_no_place_for_an_installation(monkeypatch: pytest.MonkeyPatch, home: str
 def test_a_folder_with_a_name_that_is_too_long(installed: LocalApplicationSettings) -> None:
     deep = installed.model_copy(update={"runtime_directory": installed.runtime_directory / ("x" * 100)})
     installation.settings_file().write_text(deep.model_dump_json())
-    assert "too long" in look("files").found
+    assert "too long" in look("files").found and "runtime_directory" in look("files").found
 
 
 def test_without_an_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -305,51 +455,39 @@ def test_without_an_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert not (tmp_path / "nothing").exists()
 
 
-class _Health(BaseHTTPRequestHandler):
-    body = b"{}"
-    seen: list[str] = []
-
-    def do_GET(self) -> None:
-        self.seen.append(self.path + str(self.headers))
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(self.body)
-
-    def log_message(self, *_: object) -> None:
-        pass
-
-
 @pytest.fixture
-def server(installed: LocalApplicationSettings) -> Iterator[type[_Health]]:
-    """Another program of the same user, on the port of the installation."""
-    with HTTPServer(("127.0.0.1", installed.bind_port), _Health) as listening:
-        thread = threading.Thread(target=listening.serve_forever, daemon=True)
-        thread.start()
-        yield _Health
-        listening.shutdown()
-        _Health.body = b"{}"
+def running(installed: LocalApplicationSettings) -> Iterator[PrimaryLease]:
+    """Holds the lock of the server of this installation. test_doctor_and_server.py has real servers."""
+    lease = PrimaryLease(installed.runtime_directory)
+    lease.acquire()
+    yield lease
+    lease.release()
 
 
-def test_the_port(installed: LocalApplicationSettings, server: type[_Health], monkeypatch: pytest.MonkeyPatch) -> None:
-    check = look("port")
-    assert check.status == "PROBLEM" and f"sport = :{installed.bind_port}" in check.advice
-    server.body = json.dumps({"schema_version": 1, "status": "live", "version": "1", "profile": "x"}).encode()
-    assert look("port") == Check("port", "OK", f"Panestria is running on port {installed.bind_port}")
-    # A program of another user can give the same answer.
-    monkeypatch.setattr(doctor, "_users_listening", lambda port: {os.getuid() + 1})
-    assert look("port").status == "PROBLEM"
-    # The other program has not got the token.
-    assert server.seen and installed.token_file.read_text() not in "".join(server.seen)
+def test_the_port(installed: LocalApplicationSettings, running: PrimaryLease) -> None:
+    assert look("port") == Check("port", "OK", "Panestria is running")  # It does not listen yet.
+    with socket.create_server(("127.0.0.1", installed.bind_port)):
+        assert look("port") == Check("port", "OK", f"Panestria is running on port {installed.bind_port}")
+        running.release()
+        check = look("port")  # Another program, also another Panestria of this user.
+        assert check.status == "PROBLEM" and f"sport = :{installed.bind_port}" in check.advice
+        without = doctor.port_check(None, wanted=installed.bind_port)
+        assert without.status == "PROBLEM" and f"--port {installed.bind_port + 1}" in without.advice
 
 
-def test_the_memory_of_the_running_model_is_not_missing(
-    installed: LocalApplicationSettings, server: type[_Health], monkeypatch: pytest.MonkeyPatch
+def test_a_server_whose_settings_were_lost_still_runs(
+    installed: LocalApplicationSettings, running: PrimaryLease
+) -> None:
+    installation.settings_file().unlink()
+    assert doctor.is_running()
+
+
+def test_a_question_needs_free_memory_also_while_the_server_runs(
+    installed: LocalApplicationSettings, running: PrimaryLease, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     little = HostCapacity(logical_cores=8, ram_available_gib=3.0, on_ac_power=True)
     monkeypatch.setattr(doctor, "read_host_capacity", lambda: little)
-    assert look("memory").status == "PROBLEM"  # Something else is on the port.
-    server.body = json.dumps({"schema_version": 1, "status": "live", "version": "1", "profile": "x"}).encode()
-    assert look("memory").status == "OK"
+    assert look("memory").status == "PROBLEM"
 
 
 def test_a_free_port_and_one_that_never_answers(installed: LocalApplicationSettings) -> None:
@@ -379,6 +517,19 @@ def test_claude_code_is_optional_and_is_not_started(programs: Path) -> None:
     (programs / "claude").symlink_to(package / "cli.js")
     assert look("claude").status == "OK"
     assert not ran.exists()
+
+
+def test_nothing_about_claude_code_keeps_ask_from_running(programs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    package = programs / "claude-code"
+    package.mkdir()
+    (package / "package.json").write_text("{")
+    (package / "cli.js").write_text("")
+    (package / "cli.js").chmod(0o755)
+    (programs / "claude").symlink_to(package / "cli.js")
+    assert look("claude").status == "OPTIONAL"
+    monkeypatch.setattr(doctor, "ALL_SECONDS", 0.2)
+    (check,) = examine([("claude", lambda: time.sleep(5) or Check("claude", "OK", ""))])
+    assert check.status == "OPTIONAL"
 
 
 def test_an_error_in_a_check_is_a_problem_without_its_text() -> None:

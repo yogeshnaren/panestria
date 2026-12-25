@@ -103,7 +103,8 @@ or volume with its own label, is ever replaced or removed. If something else is 
 ## Find a problem: `panestria doctor`
 
 `panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
-changes and downloads nothing. The only program that it runs is `docker`, with two commands that only read.
+changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
+`ollama --version`.
 
 ```bash
 panestria doctor
@@ -117,14 +118,16 @@ address of the database, so you can show it to others. It does contain the names
 | Check | What it means |
 |---|---|
 | `system`, `user`, `python` | Linux on x86-64, a normal user, Python 3.12 or newer |
-| `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
-| `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them |
-| `processor`, `memory`, `disk`, `power` | The same rules by which Ask starts: 4 processor threads, 4.5 GiB of memory available, 2 GiB of disk space, not on battery. While Panestria runs, its model has its memory already |
+| `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, from a snap, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
+| `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them. Its version is shown; Panestria is tested with 0.7.1 |
+| `start` | Nothing stops the next start of the model: no other Panestria program of this user that uses it, and no model container that may belong to somebody else. It names the process or the container. What a killed server has left is no problem, because [the next start removes it](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
+| `processor`, `memory`, `power` | [The same rules by which Ask answers](../testing/LOCAL_ASK_SERVER.md): 4 processor threads, 4.5 GiB of memory available, and not on battery unless `allow_battery` is set. With too little memory or on battery the server starts, but refuses each question until that is over |
+| `disk` | 2 GiB stay free, and there is room for what setup still has to bring: 1.0 GB for the model and 0.6 GB for the images. Docker's folder counts too if it is on another disk |
 | `images` | The pinned images for the model, the workers and the database are here |
 | `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |
-| `files` | Only you can use the settings, the token and the stored address, and they belong together |
+| `files` | You can use the settings, the token and the stored address, nobody else can, and they belong together. No advice here costs you what you have saved |
 | `database` | It answers, has the tables of this version and knows the owner of the installation |
-| `port` | It is free, or this user's own Panestria answers there |
+| `port` | It is free, or the server of this installation runs. Its server holds the lock `local/runtime/primary.lock`, so another installation is not mistaken for it |
 | `dashboard` | The package contains it |
 | `claude` | Claude Code has the version that Builds need. It is not started |
 

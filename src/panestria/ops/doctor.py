@@ -1,7 +1,7 @@
 """Can Ask run on this computer, and if not, what does its owner have to do? This only looks.
 
-It changes and downloads nothing. The only program that it runs is ``docker``, with two commands that only read. Every
-look has a time limit, because Docker and a database can accept a connection and then never answer.
+It changes and downloads nothing. The only programs that it runs are ``docker`` and ``ollama --version``, which only
+read. Every look has a time limit, because Docker and a database can accept a connection and then never answer.
 
 The texts are for people who do not know Panestria. They never contain a password, a token or the database's address.
 """
@@ -26,7 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, TypeVar
 
-import httpx2 as httpx
 import psycopg
 from pydantic import ValidationError
 
@@ -52,7 +51,7 @@ from panestria.ops import database
 from panestria.ops.folder import NO_FOLDER
 from panestria.resources.admission import admit
 from panestria.resources.hardware import read_host_capacity
-from panestria.resources.primary import state_directory
+from panestria.resources.primary import lease_holder, state_directory
 from panestria.resources.storage import GIB, capacity
 from panestria.sandbox.profiles import DEFAULT_IMAGE
 from panestria.schema_revision import packaged_revisions, schema_position
@@ -60,6 +59,10 @@ from panestria.schema_revision import packaged_revisions, schema_position
 T = TypeVar("T")
 Status = Literal["OK", "PROBLEM", "OPTIONAL"]
 
+GB = 1_000_000_000
+# On the disk, not as a download.
+MODEL_BYTES = 986_000_000
+IMAGE_BYTES = {DEFAULT_IMAGE: 120_000_000, database.IMAGE: 452_000_000}
 PORT = 8768  # Of a new installation, as for `panestria local init`.
 OLDEST_DOCKER = 25
 # Docker and the database get less than the whole, so that their own line can say what is wrong.
@@ -71,8 +74,10 @@ INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'
 )
+DOCKER_FIRST = "Not known, because Docker does not answer", "First repair Docker, then run `panestria doctor` again."
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
-INSTALL_OLLAMA = "Install Ollama with `curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.7.1 sh`."
+OLLAMA_VERSION = "0.7.1"
+INSTALL_OLLAMA = f"Install Ollama with `curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION={OLLAMA_VERSION} sh`."
 INSTALL_CLAUDE = f"Only for Builds: `curl -fsSL https://claude.ai/install.sh | bash -s {CLAUDE_VERSION}`."
 
 
@@ -84,11 +89,11 @@ class Check:
     advice: str = ""  # One sentence that says what to do, with the exact command.
 
 
-def _run(*command: str) -> subprocess.CompletedProcess[str]:
+def _run(*command: str, **environment: str) -> subprocess.CompletedProcess[str]:
     """Run a program that only reads. TimeoutError ends it, together with everything that it has started."""
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-        env={**os.environ, "LC_ALL": "C"}, start_new_session=True,
+        env={**os.environ, "LC_ALL": "C", **environment}, start_new_session=True,
     )  # fmt: skip
     with process:
         try:
@@ -133,6 +138,16 @@ def models_folder() -> Path:
     return installation.folder() / "models" if settings is None else settings.model_cache
 
 
+def _runtime_folder() -> Path:
+    settings = own_settings()
+    return installation.folder() / "local/runtime" if settings is None else settings.runtime_directory
+
+
+def is_running() -> bool:
+    """Whether the server of this installation runs. Its lock is in the installation's own folder."""
+    return lease_holder(_runtime_folder()) is not None
+
+
 def _system() -> Check:
     found = f"{platform.system()} {platform.machine()}"
     if found != "Linux x86_64":
@@ -151,6 +166,14 @@ def _python() -> Check:
     if sys.version_info < (3, 12):
         return Check("python", "PROBLEM", found, "Install Panestria with Python 3.12: `uv venv --python 3.12`.")
     return Check("python", "OK", found)
+
+
+def _usual_docker() -> str:
+    """How to come back to the Docker of this computer. A variable counts more than the context."""
+    named = " ".join(name for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if os.environ.get(name))
+    if named:
+        return f"Run `unset {named}`, and remove it from the start files of your shell, for example `~/.bashrc`."
+    return "Use the Docker of this computer with `docker context use default`."
 
 
 def _docker() -> Check:
@@ -180,26 +203,35 @@ def _docker() -> Check:
         return Check("docker", "PROBLEM", found, "Update Docker, see https://docs.docker.com/engine/install/.")
     if any("rootless" in str(option) for option in info.get("SecurityOptions") or ()):
         found = "This is rootless Docker, in which Panestria's containers cannot use their files"
-        return Check("docker", "PROBLEM", found, "Use the usual Docker with `docker context use default`.")
+        return Check("docker", "PROBLEM", found, _usual_docker())
     # Docker Desktop, or a Docker on another computer: the folders and sockets of this one are not there.
     if info.get("KernelVersion") != platform.release():
         found = "Docker runs in a virtual machine or on another computer"
-        return Check("docker", "PROBLEM", found, "Use the Docker of this computer with `docker context use default`.")
+        return Check("docker", "PROBLEM", found, _usual_docker())
+    if str(info.get("DockerRootDir")).startswith("/var/snap/"):
+        found = "This Docker is from a snap, which can use only files in home folders, but Ollama is in /usr/local"
+        advice = "Install Docker Engine instead, see https://docs.docker.com/engine/install/ubuntu/."
+        return Check("docker", "PROBLEM", found, advice)
     return Check("docker", "OK", f"Docker {version[:40]}. Who can use Docker is as powerful as root on this computer")
 
 
 def missing_images() -> list[str]:
-    """Which of the pinned images are not on this computer. TimeoutError: Docker does not answer."""
-    wanted = dict.fromkeys((runtime.IMAGE, DEFAULT_IMAGE, database.IMAGE))
-    return [image for image in wanted if _run("docker", "image", "inspect", "--format", "-", image).returncode != 0]
+    """Which of the pinned images are not on this computer. OSError or TimeoutError: Docker does not answer."""
+    missing = []
+    for image in dict.fromkeys((runtime.IMAGE, DEFAULT_IMAGE, database.IMAGE)):
+        answer = _run("docker", "image", "inspect", "--format", "-", image)
+        if answer.returncode != 0:
+            if "no such" not in answer.stderr.lower():
+                raise OSError("docker_unavailable")
+            missing.append(image)
+    return missing
 
 
 def _images() -> Check:
     try:
         missing = missing_images()
     except (OSError, TimeoutError):
-        found = "Not known, because Docker does not answer"
-        return Check("images", "PROBLEM", found, "First repair Docker, then run `panestria doctor` again.")
+        return Check("images", "PROBLEM", *DOCKER_FIRST)
     # An own database, for which somebody has given the address, needs no image.
     if missing == [database.IMAGE] and os.environ.get(installation.DATABASE_URL):
         missing = []
@@ -213,7 +245,14 @@ def _ollama() -> Check:
     if not runtime.OLLAMA_BINARY.is_file() or not runtime.OLLAMA_LIBRARIES.is_dir():
         found = f"Ollama is not in {runtime.OLLAMA_BINARY} and {runtime.OLLAMA_LIBRARIES}"
         return Check("ollama", "PROBLEM", found, INSTALL_OLLAMA)
-    return Check("ollama", "OK", f"{runtime.OLLAMA_BINARY}")
+    version = "of an unknown version"
+    with contextlib.suppress(OSError, TimeoutError):
+        # Without a server that it could ask, it names only its own version.
+        answer = _run(str(runtime.OLLAMA_BINARY), "--version", OLLAMA_HOST="127.0.0.1:1")
+        if named := re.search(r"version is (\d[\w.+-]{0,30})", answer.stdout + answer.stderr):
+            version = named[1]
+    other = "" if version == OLLAMA_VERSION else f". Panestria is tested with {OLLAMA_VERSION}"
+    return Check("ollama", "OK", f"Ollama {version} in {runtime.OLLAMA_BINARY}{other}")
 
 
 def _model() -> Check:
@@ -241,9 +280,10 @@ def _model() -> Check:
 _ENOUGH = HostCapacity(logical_cores=64, ram_available_gib=64.0, disk_free_gib=64.0, on_ac_power=True)
 
 
-def _allowed(*, require_ac_power: bool = False, **observed: float | bool | None) -> bool:
+def _allowed(*, require_ac_power: bool = False, allow_battery: bool = False, **observed: float | bool | None) -> bool:
     capacity_with = _ENOUGH.model_copy(update=observed)
-    return admit(capacity_with, gpu=False, require_ac_power=require_ac_power).decision == "PERMIT"
+    admission = admit(capacity_with, gpu=False, require_ac_power=require_ac_power, allow_battery=allow_battery)
+    return admission.decision == "PERMIT"
 
 
 def _processor() -> Check:
@@ -258,61 +298,104 @@ def _memory() -> Check:
     found = f"{free} GiB of {whole:.1f} GiB of memory available"
     if _allowed(ram_available_gib=free):
         return Check("memory", "OK", found)
-    # A model that runs already has its memory.
-    if (settings := own_settings()) is not None and port_check(settings).found.startswith(RUNNING):
-        return Check("memory", "OK", f"{found}, and Panestria is running")
     if whole < 6:
         return Check("memory", "PROBLEM", found, "Use a computer with 8 GiB of memory or more.")
+    found += ". Until there is more, Ask refuses each question"
     return Check("memory", "PROBLEM", found, "Close other programs until 4.5 GiB are available; see `free -h`.")
 
 
-def free_gib(folder: Path) -> float | None:
-    """On the disk of this folder, or of the folder in which it will be made."""
-    present = next((path for path in (folder, *folder.parents) if path.is_dir()), Path("/"))
-    available = capacity(present).available_bytes
-    return None if available is None else available / GIB
+def image_folder() -> Path:
+    """Where Docker keeps its images. Newer versions leave that to containerd, which has a folder of its own."""
+    info = json.loads(_run("docker", "info", "--format", "{{json .}}").stdout)
+    return Path("/var/lib/containerd" if "containerd" in str(info.get("DriverStatus")) else info["DockerRootDir"])
+
+
+def disk_problem(needs: Iterable[tuple[Path, int]]) -> tuple[str, str] | None:
+    """What is wrong, and the advice, if a disk has too little space for what will be written to these folders.
+
+    On each disk, the 2 GiB have to stay free that Ask needs to run.
+    """
+    disks: dict[int, tuple[Path, int]] = {}
+    for folder, size in needs:
+        present = next((path for path in (folder, *folder.parents) if path.is_dir()), Path("/"))
+        disk = present.stat().st_dev
+        first, before = disks.get(disk, (present, 0))
+        disks[disk] = first, before + size
+    for folder, size in disks.values():
+        free = capacity(folder).available_bytes
+        if free is None or not _allowed(disk_free_gib=(free - size) / GIB):
+            there = "an unknown amount is" if free is None else f"{free / GB:.1f} GB are"
+            found = f"{(size + 2 * GIB) / GB:.1f} GB of disk space are needed on the disk of {folder}, and {there} free"
+            return found, f"Delete files there; `df -H '{folder}'` shows the space."
+    return None
 
 
 def _disk() -> Check:
-    settings = own_settings()
-    folders = [models_folder(), installation.folder() if settings is None else settings.runtime_directory]
-    free = [free_gib(folder) for folder in folders]
-    if any(value is None or not _allowed(disk_free_gib=value) for value in free):
-        found = "Less than 2 GiB of disk space free"
-        return Check("disk", "PROBLEM", found, f"Delete files on the disk of `{installation.folder()}`; see `df -h`.")
-    return Check("disk", "OK", f"{min(value for value in free if value is not None):.0f} GiB of disk space free")
+    folder, models = installation.folder(), models_folder()
+    needs = [(folder, 0), (_runtime_folder(), 0), (models, 0)]
+    # What `panestria setup` still has to bring.
+    try:
+        runtime.model_files(models)
+    except (InferenceUnavailable, OSError, ValueError, KeyError, TypeError):
+        needs.append((models, MODEL_BYTES))
+    with contextlib.suppress(OSError, TimeoutError, ValueError, KeyError):  # The line of Docker says this.
+        if missing := missing_images():
+            needs.append((image_folder(), sum(IMAGE_BYTES[image] for image in missing)))
+    if (problem := disk_problem(needs)) is not None:
+        return Check("disk", "PROBLEM", *problem)
+    free = capacity(next(path for path in (folder, *folder.parents) if path.is_dir())).available_bytes or 0
+    return Check("disk", "OK", f"{free / GB:.0f} GB of disk space free")
 
 
 def _power() -> Check:
     power, settings = read_host_capacity().on_ac_power, own_settings()
     required = settings is not None and settings.require_ac_power
-    if _allowed(on_ac_power=power, require_ac_power=required):
+    allowed = settings is not None and settings.allow_battery
+    if _allowed(on_ac_power=power, require_ac_power=required, allow_battery=allowed):
+        if power is False:
+            return Check("power", "OK", "On battery, and your settings allow that")
         return Check("power", "OK", "Mains power" if power else "No battery found")
     if power is None:
         found = "The power supply cannot be seen, and your settings require mains power"
         advice = f"Set `require_ac_power` to `false` in `{installation.settings_file()}`."
         return Check("power", "PROBLEM", found, advice)
-    return Check("power", "PROBLEM", "On battery", "Connect the charger, because Ask does not run on battery.")
+    advice = "Connect the charger."
+    if settings is not None and not required:
+        file = installation.settings_file()
+        advice += f' Or let Ask answer on battery: add `"allow_battery": true` to `{file}`, and restart Panestria.'
+    return Check("power", "PROBLEM", "On battery. Until you connect the charger, Ask refuses each question", advice)
 
 
 def _not_private() -> Check | None:
-    """The first file or folder of the installation that others can read or change."""
+    """The first file or folder of the installation that others can read or change, or that its owner cannot use."""
     settings, folder = own_settings(), installation.folder().resolve()
-    # Others may see the names in the folder itself, but must not put other files there.
-    wanted = {folder: 0o022, folder / "local": 0o077, state_directory(): 0o077}
-    wanted |= {folder / name: 0o077 for name in ("database.url", "local/local.json", "local/local.token")}
+    # Others may see the names in the folder itself, but must not put other files there. Before the first setup, it can
+    # exist with only the program in it, and setup repairs its mode.
+    folders = {folder: 0o022 if os.path.lexists(installation.settings_file()) else 0}
+    folders |= {folder / "local": 0o077, state_directory(): 0o077}
+    files = [folder / name for name in ("database.url", "local/local.json", "local/local.token")]
     if settings is not None:
-        wanted |= {settings.token_file: 0o077, settings.runtime_directory: 0o077}
-    for path, forbidden in wanted.items():
+        folders |= {settings.runtime_directory: 0o077, settings.runtime_directory / "model": 0o077}
+        files.append(settings.token_file)
+    for path, forbidden in (folders | dict.fromkeys(files, 0o077)).items():
         try:
             info = path.lstat()
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             continue
+        except PermissionError:
+            advice = f"See whom it belongs to with `ls -ld '{path.parent}'`."
+            return Check("files", "PROBLEM", f"You may not look into {path.parent}", advice)
         if stat.S_ISLNK(info.st_mode):
             return Check("files", "PROBLEM", f"{path} is a link", f"Put the real one there, see `ls -l '{path}'`.")
         if info.st_uid != os.getuid():
             command = f"""`sudo chown -R "$USER" '{path}'`"""
             return Check("files", "PROBLEM", f"{path} belongs to another user", f"Take it back with {command}.")
+        if stat.S_ISDIR(info.st_mode) != (path in folders):
+            found = f"Something else is at the place of the {'folder' if path in folders else 'file'} {path}"
+            return Check("files", "PROBLEM", found, f"Move it away with `mv '{path}' '{path}.old'`.")
+        needed = 0o700 if path in folders else 0o600
+        if info.st_mode & needed != needed:
+            return Check("files", "PROBLEM", f"You may not use {path}", f"Run `chmod u+rwX '{path}'`.")
         if info.st_mode & forbidden:
             command = f"`chmod {'go-w' if forbidden == 0o022 else 'go='} '{path}'`"
             return Check("files", "PROBLEM", f"Other users can use {path}", f"Run {command}.")
@@ -320,32 +403,50 @@ def _not_private() -> Check | None:
 
 
 def _files() -> Check:
-    folder = installation.folder()
-    if not installation.settings_file().exists():
-        return Check("files", "PROBLEM", "Panestria is not set up yet", SETUP)
+    folder, file = installation.folder(), installation.settings_file()
     if (problem := _not_private()) is not None:
         return problem
     try:
-        installation.stored_database()
+        stored = installation.stored_database()
     except ValueError:
-        file = installation.database_file()
-        advice = f"Move it away with `mv '{file}' '{file}.old'`, then run `panestria setup`."
-        return Check("files", "PROBLEM", f"There is no address of a database in {file}", advice)
+        address = installation.database_file()
+        advice = f"Move it away with `mv '{address}' '{address}.old'`, then run `panestria setup`."
+        return Check("files", "PROBLEM", f"There is no address of a database in {address}", advice)
+    if not file.exists():
+        return Check("files", "PROBLEM", f"There is no {file}" if stored else "Panestria is not set up yet", SETUP)
+    settings = own_settings()
+    if settings is None:
+        advice = (
+            f"Run `mv '{file}' '{file}.old'`, then `panestria setup`. It writes new ones for the same project; your own"
+            " changes stay in the old file."
+        )
+        found = f"The settings in {file} are damaged, or a newer version of Panestria has written them"
+        return Check("files", "PROBLEM", found, advice)
     try:
-        settings, _ = load_local_settings(installation.settings_file())
+        load_local_settings(file)
     except LocalApplicationRejected as error:
-        code = error.code
-        if code != "dedicated_model_cache_required":  # The line of the model says this.
-            advice = (
-                f"Bring `{folder}/local` back from a backup, or move it away and start anew with `panestria setup`."
-            )
-            return Check("files", "PROBLEM", f"The settings are damaged ({code})", advice)
-    else:
-        socket_path = settings.runtime_directory / "model/model.sock"
-        if len(os.fsencode(socket_path)) > 107:  # Linux allows no longer name for a socket.
-            found = "The name of the folder is too long for the model"
-            return Check("files", "PROBLEM", found, "Choose a shorter one: `export PANESTRIA_HOME=/a/short/folder`.")
+        if error.code != "dedicated_model_cache_required":  # The line of the model says this.
+            return Check("files", "PROBLEM", *_refused_settings(settings, error.code))
+    if len(os.fsencode(settings.runtime_directory / "model/model.sock")) > 107:  # Linux allows no longer one.
+        found = "The name of `runtime_directory` is too long for the model"
+        return Check("files", "PROBLEM", found, f"Choose a shorter one in `{file}`.")
     return Check("files", "OK", f"{folder}, private")
+
+
+def _refused_settings(settings: LocalApplicationSettings, code: str) -> tuple[str, str]:
+    """What is wrong if the settings are valid, but not what they name. Nothing here costs the owner any data."""
+    file, token, models = installation.settings_file(), settings.token_file, settings.model_cache
+    if models.is_symlink():
+        advice = f"Remove the link with `rm '{models}'`, then run `panestria model pull`. What it points to stays."
+        return f"{models} is a link, but Ask needs a folder of its own there", advice
+    if code == "local_path_invalid":
+        return f"A path in {file} does not begin with /", "Correct it there."
+    if code == "local_path_overlap":
+        return f"Two folders in {file} are inside each other", "Correct `model_cache` or `runtime_directory` there."
+    if not token.exists():
+        return f"There is no token in {token}", f"{SETUP} It makes a new one, and each browser then needs a new code."
+    advice = f"Run `mv '{token}' '{token}.old'`, then `panestria setup`. Each browser then needs a new code."
+    return f"The token in {token} is damaged ({code})", advice
 
 
 def _look_into_database(url: str, actor: Actor | None) -> str:
@@ -395,7 +496,8 @@ def _database() -> Check:
         return Check("database", "PROBLEM", "The database is still empty", SETUP)
     if problem == "behind":
         found = "The database belongs to an older version of Panestria"
-        return Check("database", "PROBLEM", found, "Make a backup of it, then run `panestria db upgrade`.")
+        advice = f"{SETUP} It changes nothing, and shows the commands for a backup and for the new tables."
+        return Check("database", "PROBLEM", found, advice)
     if problem == "newer":
         found = "A newer version of Panestria has changed the database"
         return Check("database", "PROBLEM", found, "Install that version again; `panestria version` shows this one.")
@@ -418,29 +520,51 @@ def _users_listening(port: int) -> set[int]:
 
 def port_check(settings: LocalApplicationSettings | None, wanted: int = PORT) -> Check:
     host, port = ("127.0.0.1", wanted) if settings is None else (settings.bind_host, settings.bind_port)
+    if is_running():
+        # For a moment after its start, it does not listen yet.
+        return Check("port", "OK", RUNNING + (f" on port {port}" if os.getuid() in _users_listening(port) else ""))
     with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # As the server does.
         with contextlib.suppress(OSError):
             probe.bind((host, port))
             return Check("port", "OK", f"Port {port} is free for `panestria serve`")
-    # This question needs no token, so no other program can get it.
-    if os.getuid() in _users_listening(port) and _is_panestria(host, port):
-        return Check("port", "OK", f"{RUNNING} on port {port}")
     advice = f"End the program that uses it; `ss -ltnp 'sport = :{port}'` shows its name."
     if settings is None:
         advice = f"Choose another one with `panestria setup --port {port + 1}`."
     return Check("port", "PROBLEM", f"Port {port} is not free", advice)
 
 
-def _is_panestria(host: str, port: int) -> bool:
-    address = f"http://{f'[{host}]' if ':' in host else host}:{port}/healthz"
+def _start() -> Check:
+    """What stops the next start of the model, although everything is there. The start itself has the same rules."""
+    if is_running():
+        return Check("start", "OK", RUNNING)
+    if (process := lease_holder(state_directory())) is not None:
+        found = f"Another Panestria program of yours uses the model, and only one can (process {process})"
+        advice = f"`ps -fp {process}` shows it. If you do not need it, end it with Ctrl+C or with `kill {process}`."
+        return Check("start", "PROBLEM", found, advice)
+    folder = _runtime_folder() / "model"
+    model = runtime.ModelRuntime(models_folder(), folder, preserve_existing=True, threads=runtime.threads_for())
     try:
-        with httpx.Client(trust_env=False, follow_redirects=False, timeout=2) as client:
-            with client.stream("GET", address) as response:
-                body = json.loads(next(response.iter_bytes(4096)))
-        return isinstance(body, dict) and {"schema_version", "status", "version", "profile"} == body.keys()
-    except (httpx.HTTPError, ValueError, StopIteration):
-        return False
+        left = _run("docker", "ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model")
+        containers = json.loads(_run("docker", "inspect", *left.stdout.split()).stdout) if left.stdout else []
+        left.check_returncode()
+    except (OSError, TimeoutError, ValueError, subprocess.CalledProcessError):
+        return Check("start", "PROBLEM", *DOCKER_FIRST)
+    for container in containers:
+        try:
+            model.require_orphan(container)
+        except InferenceUnavailable:
+            name = str(container["Name"]).lstrip("/")
+            found = f"The container {name} runs a model, maybe for another user or for another computer"
+            advice = f"If nobody uses it any more, remove it with `docker rm --force {name}`."
+            return Check("start", "PROBLEM", found, advice)
+    if os.path.lexists(model.socket_path) and not stat.S_ISSOCK(model.socket_path.lstat().st_mode):
+        found = f"Something else is at the place of the model's socket {model.socket_path}"
+        advice = f"Move it away with `mv '{model.socket_path}' '{model.socket_path}.old'`."
+        return Check("start", "PROBLEM", found, advice)
+    if containers:
+        return Check("start", "OK", "The last server was killed. The next start removes its model's container")
+    return Check("start", "OK", "Nothing keeps `panestria serve` from starting the model")
 
 
 def _dashboard() -> Check:
@@ -476,6 +600,7 @@ BEFORE_SETUP: tuple[tuple[str, Callable[[], Check]], ...] = (
     ("python", _python),
     ("docker", _docker),
     ("ollama", _ollama),
+    ("start", _start),
     ("processor", _processor),
     ("memory", _memory),
     ("disk", _disk),
@@ -491,11 +616,16 @@ EVERYTHING: tuple[tuple[str, Callable[[], Check]], ...] = (
     ("dashboard", _dashboard),
     ("claude", _claude),
 )
+_OPTIONAL = {"claude"}  # Ask can run without it, whatever is wrong with it.
 
 
 def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> list[Check]:
     """All at the same time, so that what hangs delays nothing else. In the given order."""
     found: dict[str, Check] = {}
+
+    def unknown(name: str, why: str) -> Check:
+        again = "Run `panestria doctor` again."
+        return Check(name, "OPTIONAL" if name in _OPTIONAL else "PROBLEM", f"Not known{why}", again)
 
     def look(name: str, check: Callable[[], Check]) -> None:
         try:
@@ -503,7 +633,7 @@ def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> l
         except installation.NoFolder as error:
             result = Check(name, "PROBLEM", *NO_FOLDER[str(error)])
         except Exception as error:  # Its text could contain something private.
-            result = Check(name, "PROBLEM", f"Not known ({type(error).__name__})", "Run `panestria doctor` again.")
+            result = unknown(name, f" ({type(error).__name__})")
         found.setdefault(name, result)
 
     names = []
@@ -515,8 +645,7 @@ def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> l
         threads[-1].start()
     for thread in threads:
         thread.join(max(0.0, until - time.monotonic()))
-    late = "Run `panestria doctor` again."
-    return [found.setdefault(name, Check(name, "PROBLEM", "Not known, it takes too long", late)) for name in names]
+    return [found.setdefault(name, unknown(name, ", it takes too long")) for name in names]
 
 
 def ask_can_run(checks: Iterable[Check]) -> bool:

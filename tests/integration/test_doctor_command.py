@@ -9,15 +9,11 @@ from test_local_server import configuration
 
 from migration_harness import disposable_database, previous_head
 from panestria import installation
-from panestria.api.health import default_readiness_probe
-from panestria.api.main import create_app
-from panestria.config import Settings
 from panestria.config_local import LocalApplicationSettings, load_local_settings
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import doctor
 from panestria.ops.doctor import Check
-from serving_support import served
 
 
 @pytest.fixture
@@ -46,7 +42,7 @@ def test_the_states_of_a_database(
         assert "empty" in about(db.dsn, monkeypatch).found
     with disposable_database(r1_database, previous_head(), label="doctor_old") as db:
         old = about(db.dsn, monkeypatch)
-        assert "older version" in old.found and "backup" in old.advice and "panestria db upgrade" in old.advice
+        assert "older version" in old.found and "backup" in old.advice and "panestria setup" in old.advice
     with disposable_database(r1_database, "head", label="doctor") as db:
         assert "owner" in about(db.dsn, monkeypatch).found
         with db.connect() as c:
@@ -63,13 +59,3 @@ def test_a_database_that_somebody_else_named(r1_database: str, monkeypatch: pyte
     monkeypatch.setenv(installation.DATABASE_URL, "postgresql://someone:synthetic-password@127.0.0.1:1/nothing")
     (check,) = doctor.examine([entry for entry in doctor.EVERYTHING if entry[0] == "database"])
     assert check.status == "PROBLEM" and "unset PANESTRIA_DATABASE_URL" in check.advice
-
-
-def test_the_port_of_a_running_server(r1_database: str, settings: LocalApplicationSettings) -> None:
-    app = create_app(Settings(database_url=r1_database).validate_profile(), default_readiness_probe)
-    try:
-        with served(app) as port:
-            check = doctor.port_check(settings.model_copy(update={"bind_port": port}))
-            assert check == Check("port", "OK", f"Panestria is running on port {port}")
-    finally:
-        app.state.health.shutdown()

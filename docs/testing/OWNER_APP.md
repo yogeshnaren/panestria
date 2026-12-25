@@ -25,8 +25,10 @@ serves another production build instead.
 The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model. A startup failure prints one fixed code, such as
-`local_setup_policy_conflict` or `mission_build_required`, and exits 2.
+model, and so does closing the terminal. A startup failure prints one fixed code, such as
+`local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
+server was killed, just start it again; see
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
