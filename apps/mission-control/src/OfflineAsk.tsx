@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {Denied, json} from './client';
+import {Denied, ask, json} from './client';
 import type {components, operations} from './schema';
 
 type Receipt = components['schemas']['AskReceipt'];
@@ -21,6 +21,8 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
   const [lookup,setLookup] = useState('');
   const [receipt,setReceipt] = useState<Receipt|null>(null);
   const [answer,setAnswer] = useState<string|null>(null);
+  // What the model has written of an answer that is not there yet, or that never came.
+  const [partial,setPartial] = useState('');
   const [phase,setPhase] = useState<Phase>('IDLE');
   const [reading,setReading] = useState(false);
   const [notice,setNotice] = useState('Ready for an offline question.');
@@ -29,7 +31,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
   const denyRef = useRef(deny); denyRef.current = deny;
   useEffect(()=>{
     const clear = () => {
-      epoch.current++;post.current?.abort();post.current=null;setQuestion('');setAnswer(null);
+      epoch.current++;post.current?.abort();post.current=null;setQuestion('');setAnswer(null);setPartial('');
       if(active.current) {setPhase('UNKNOWN');setNotice('Page left during a request. Inspect its receipt before submitting again.');}
     };
     window.addEventListener('pagehide',clear);
@@ -49,21 +51,24 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
     active.current = true;
     const generation = ++epoch.current, requestId = crypto.randomUUID(), controller = new AbortController();
     post.current = controller;
-    setId(requestId);setLookup(requestId);setReceipt(null);setAnswer(null);setPhase('POSTING');
+    setId(requestId);setLookup(requestId);setReceipt(null);setAnswer(null);setPartial('');setPhase('POSTING');
     setNotice('Running offline. Keep this request ID to inspect or cancel the same request.');
     const body:Submission = {request_id:requestId,project_id:project,question,privacy_label:'RESTRICTED',
       offline:true,retain_response:false,context_tokens:2048,max_output_tokens:128,deadline_seconds:60};
     try {
-      const result = await json<Answer>('/v1/ask',controller.signal,body,csrf,65000);
+      const result = await ask<Answer>(controller.signal,body,csrf,65000,
+        text => {if(generation === epoch.current) setPartial(written => written+text);});
       if(generation !== epoch.current) return;
       validate(result,requestId);setReceipt(result);
       if(result.state==='COMPLETED' && typeof result.text==='string' && !result.replayed_receipt) setAnswer(result.text);
+      setPartial('');
       active.current = !terminal(result.state);setPhase(active.current?'ACTIVE':'TERMINAL');
       setNotice(result.state==='COMPLETED' ? 'Completed. Answer text exists only in this page; the server retains a receipt.' : 'Canonical receipt received.');
     } catch(error) {
       if(generation !== epoch.current) return;
       setAnswer(null);
-      if(error instanceof Denied) {denyRef.current(error);return;}
+      // The server refused the question or ended it, so nothing runs. Without this the form would wait for good.
+      if(error instanceof Denied) {setPartial('');active.current=false;setPhase('TERMINAL');denyRef.current(error);return;}
       setPhase('UNKNOWN');setNotice('UNCONFIRMED. Inspect this request ID before starting another question. No automatic retry was sent.');
     } finally {if(generation===epoch.current) post.current=null;}
   }
@@ -75,7 +80,8 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
     try {
       const value = validate(await json<Receipt>(`/v1/ask/${requestId}`,AbortSignal.timeout(8000)),requestId);
       if(generation!==epoch.current) return;
-      if(requestId!==id) setAnswer(null);
+      if(requestId!==id) {setAnswer(null);setPartial('');}
+      if(value.state==='CANCELLED' || value.state==='UNAVAILABLE') setPartial('');  // It never became an answer.
       setId(requestId);setLookup(requestId);setReceipt(value);
       // A successful POST can still carry the one transient answer. Reading a
       // completed receipt must not discard that pending response.
@@ -99,7 +105,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
       if(result.request_id!==id || !['PREPARED','RUNNING','COMPLETED','CANCELLED','UNAVAILABLE'].includes(result.state)) throw new Error('Unconfirmed cancellation.');
       if(terminal(result.state)) {
         epoch.current++;post.current?.abort();post.current=null;active.current=false;setPhase('TERMINAL');setAnswer(null);
-        setReceipt(null);setNotice(`Canonical request state: ${result.state}. Inspect the receipt for details.`);
+        setPartial('');setReceipt(null);setNotice(`Canonical request state: ${result.state}. Inspect the receipt for details.`);
       } else {setPhase('ACTIVE');setNotice('Cancellation has not reached a terminal state. Inspect the same request.');}
     } catch(error) {
       if(generation!==epoch.current) return;
@@ -109,7 +115,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
   }
   function newQuestion() {
     if(active.current || commands.current || post.current) return;
-    epoch.current++;setId('');setLookup('');setQuestion('');setAnswer(null);setReceipt(null);setPhase('IDLE');setNotice('Ready for an offline question.');
+    epoch.current++;setId('');setLookup('');setQuestion('');setAnswer(null);setPartial('');setReceipt(null);setPhase('IDLE');setNotice('Ready for an offline question.');
   }
   return <section aria-label="Offline Ask"><h2>Offline Ask</h2>
     <p>Uses this workstation’s configured local model. RESTRICTED · offline · no response retention · no profile context.</p>
@@ -138,6 +144,10 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
       <div className="actions">{receipt.sources.map(({item_id,revision_id},i)=>typeof item_id==='string' && typeof revision_id==='string' &&
         <button type="button" key={i} onClick={()=>openMemory(item_id,revision_id)}>Open memory {i+1}</button>)}</div>
     </div>}
-    {answer!==null && <div aria-label="Local answer"><h3>Local answer</h3><pre data-testid="ask-answer">{answer}</pre></div>}
+    {partial && <div aria-label="Unfinished answer"><h3>{phase==='POSTING' ? 'Answer, still being written' : 'Incomplete answer, not confirmed'}</h3>
+      <pre data-testid="ask-partial">{partial}</pre></div>}
+    {/* Screen readers read what is added here: the finished answer, once. */}
+    <div aria-live="polite">{answer!==null && <div aria-label="Local answer"><h3>Local answer</h3><pre data-testid="ask-answer">{answer}</pre>
+      {receipt?.usage?.finish_reason==='length' && <p data-testid="ask-cut">The answer was cut because it reached its maximum length.</p>}</div>}</div>
   </section>;
 }

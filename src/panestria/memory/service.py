@@ -197,7 +197,12 @@ class MemoryService:
         ).fetchone():
             raise KernelDenied("memory_key_pinned")
 
-    def _guard_document_key(self, uow: UnitOfWork, actor: Actor, item_id: str, document: MemorySubmission) -> None:
+    def _guard_document(self, uow: UnitOfWork, actor: Actor, item_id: str, document: MemorySubmission) -> None:
+        # Without a start it begins now. The document itself compares only two given times.
+        if document.valid_from is None and document.valid_until is not None:
+            ended = uow.execute("SELECT %s<=clock_timestamp()", (document.valid_until,)).fetchone()
+            if ended and ended[0]:
+                raise KernelDenied("memory_time_order")
         self._guard_key(
             uow,
             actor,
@@ -239,7 +244,7 @@ class MemoryService:
     def add(self, uow: UnitOfWork, actor: Actor, document: MemorySubmission) -> MemoryRef:
         self._project(uow, actor)
         item_id = str(uuid4())
-        self._guard_document_key(uow, actor, item_id, document)
+        self._guard_document(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         uow.execute(
@@ -304,7 +309,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
-        self._guard_document_key(uow, actor, item_id, document)
+        self._guard_document(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         ref = self._revision(uow, actor, item_id, int(row[0]) + 1, document, review_id)

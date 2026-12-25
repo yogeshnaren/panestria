@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Literal
 
 DEFAULT_IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
-# Total bytes a writable workspace may hold, and the per-file size limit.
+# What the files and folders of a workspace may take in whole disk blocks, and the per-file size limit.
 DEFAULT_WORKSPACE_BYTES = 1024**3
 
 
