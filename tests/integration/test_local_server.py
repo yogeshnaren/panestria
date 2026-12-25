@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 from contextlib import ExitStack, contextmanager
+from dataclasses import replace
 from pathlib import Path
 from uuid import uuid4
 
@@ -432,7 +433,7 @@ def test_a_server_starts_on_battery_or_with_little_memory_and_answers_later(
     assert app.state.local_failure is None
 
 
-def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch):
+def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch, capsys):
     config, token, settings, previous, _ = configured
     previous.state.health.shutdown()
     battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
@@ -440,7 +441,10 @@ def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch):
     config = config.model_copy(update={"allow_battery": True})
     app = local_server.build_local_app(config, settings, token)
     app.state.ask_api.provider.transport, _ = transport(valid_frames())
+    with pytest.raises(TypeError, match="^invalid_power_setting$"):
+        replace(app.state.ask_api, allow_battery=1)
     with TestClient(app, base_url=config.origin) as client:
+        assert "ask_waits" not in capsys.readouterr().err
         headers = {"Authorization": "Bearer " + token}
         assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "BATTERY_ALLOWED"
         assert say_ready(client, config, token).json()["text"] == "READY"
