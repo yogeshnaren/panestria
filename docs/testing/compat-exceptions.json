@@ -284,6 +284,11 @@
       "finding": "EFFICIENCY-PLAN E11"
     },
     {
+      "match": "changed openapi_sha256",
+      "reason": "POST /v1/ask describes a second media type. With `Accept: text/event-stream` the reply is a stream that carries the text while the model writes it and ends with the same JSON as before, or with the usual error body. Without that header the status, headers and bytes of every reply are unchanged.",
+      "finding": "EFFICIENCY-REVIEW-2026-12-22 E8"
+    },
+    {
       "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
       "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
       "finding": "PRODUCTION-READINESS-PLAN 1.20"
