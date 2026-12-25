@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from panestria.contracts.ask import AskSubmission
 from panestria.memory.context import ContextCompiler, pinned_context_bytes, reference_entry
 from panestria.memory.style import charter
 
@@ -87,3 +88,17 @@ def test_e1_a_profile_ask_keeps_the_older_versions():
         "question",
         "untrusted_reference_data",
     }
+
+
+@pytest.mark.parametrize(
+    ("sent", "answer"),
+    [({}, 512), ({"context_tokens": 2048}, 128), ({"context_tokens": 2048, "max_output_tokens": 300}, 300)],
+)
+def test_an_older_client_that_names_only_its_context_gets_the_answer_length_that_belonged_to_it(
+    sent: dict[str, int], answer: int
+) -> None:
+    asked = AskSubmission.model_validate(
+        {"request_id": str(uuid4()), "project_id": str(uuid4()), "question": "Which tea?", **sent}
+    )
+    assert asked.max_output_tokens == answer
+    assert AskSubmission.model_validate(asked.model_dump()) == asked

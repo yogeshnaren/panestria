@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Denied, json, mergeEvents, noticeChange, poll, validateTimeline, waitForChange, whenVisible, type Activity, type Timeline, type Event, type Scope } from './client';
+import { Busy, Denied, json, mergeEvents, noticeChange, pause, poll, quietSeconds, validateTimeline, waitForChange, whenReadable, type Activity, type Timeline, type Event, type Scope } from './client';
 import './style.css';
 import {BuildEvidence} from './BuildEvidence';
 import {BuildReview} from './BuildReview';
@@ -20,6 +20,7 @@ const owner = ownerScopes.length > 0;
 const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && ownerScopes.indexOf(scope) === i) &&
   (!owner || (!phoneMode && ownerScopes.includes('ask')));
 const scopeName: Record<Scope,string> = {activity:'Activity', ask:'Ask', build:'Build'};
+const revoked = (scope: Scope) => `${scopeName[scope]} session revoked.`;
 const scopeReach: Record<Scope,string> = {
   activity:'Observes project activity and Build progress only.',
   ask:'Asks offline questions, reads their receipts, and reads and changes your memories.',
@@ -41,7 +42,8 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
     let after = '0', backoff = 1000;
     void (async () => {
       while (!controller.signal.aborted) {
-        await whenVisible(controller.signal); if (controller.signal.aborted) return;
+        await whenReadable(controller.signal); if (controller.signal.aborted) return;
+        const began = performance.now();
         try {
           const page = validateTimeline(await json<Timeline>(`${path}?after=${after}`, controller.signal), goal, scope);
           if (controller.signal.aborted) return;
@@ -49,7 +51,10 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
             notice:page.resync ? 'History resynchronized. Older retained events are unavailable.' : 'Canonical snapshot confirmed.'}));
           const previous = after; after = page.next_cursor; backoff = 1000;
           if (!page.resync && page.events.length === 50 && after !== previous) continue;
-          if (await waitForChange(path, after, controller.signal)) noticeChange();
+          if (await waitForChange(path, after, controller.signal)) {
+            noticeChange();
+            await pause(1000 - (performance.now() - began), controller.signal);  // A busy Build changes many times a second.
+          }
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof Denied) { setView({page:null,events:[],notice:'Access ended. Pair again.',fresh:false,observedAt:0}); denied(); return; }
@@ -108,7 +113,8 @@ function Dashboard() {
   // A refusal on an Ask or Build route ends only that scope here; the other
   // scopes stay paired. Activity reads accept every scope, so their refusal ends all.
   const lost = (scope: Scope) => (reason: Denied) => {
-    setScopeNotice(prior => ({...prior, [scope]: reason.code === 'session_scope_denied'
+    // After a logout, a read that was still open is refused too. That says nothing new.
+    setScopeNotice(prior => prior[scope] === revoked(scope) && reason.code !== 'session_scope_denied' ? prior : ({...prior, [scope]: reason.code === 'session_scope_denied'
       ? `${scopeName[scope]} session required. Pair ${scopeName[scope]} to continue; other sessions are unchanged.`
       : `${scopeName[scope]} session ended or was refused. Pair ${scopeName[scope]} again; other sessions are unchanged.`}));
     if (!sessions[scope]) return;
@@ -164,7 +170,7 @@ function Dashboard() {
       if (error instanceof Denied) denied();
       setListFresh(false); setNotice(error instanceof OwnerModeMismatch
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
-        : unconfirmed);
+        : error instanceof Busy ? 'Project unconfirmed while the server is busy.' : unconfirmed);
     }};
     void poll(read,controller.signal);
     return () => controller.abort();
@@ -173,10 +179,13 @@ function Dashboard() {
     event.preventDefault(); if (busy) return; setBusy(true);
     try {
       const data = await json<{csrf_token:string}>('/v1/session/pair',AbortSignal.timeout(5000),{code});
-      setCode(''); setCsrf(data.csrf_token); setBefore(null);
-      await load(null,AbortSignal.timeout(5000));
-    } catch {setCode('');denied();setNotice('Pairing failed. Request a new one-use code in your terminal.');}
-    finally {setBusy(false);}
+      setCsrf(data.csrf_token); setNotice('Paired. Reading the project…');
+    } catch (error) {
+      if (error instanceof Busy) {setNotice(`Not paired. ${error.message}`);return;}  // An earlier session still reads.
+      denied();setNotice('Pairing failed. Request a new one-use code in your terminal.');return;
+    } finally {setCode('');setBusy(false);}
+    // The code is used now. If this read is refused, the page reads again like any other time.
+    setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
   }
   async function pairScope(scope: Scope, event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true);
@@ -187,8 +196,9 @@ function Dashboard() {
       if (typeof data.csrf_token !== 'string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
       setSessions(prior => ({...prior, [scope]: {csrf:data.csrf_token, expires}}));
       setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} paired in this tab.`}));
-    } catch {
-      setScopeNotice(prior => ({...prior, [scope]: `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
+    } catch (error) {
+      setScopeNotice(prior => ({...prior, [scope]: error instanceof Busy ? `Not paired. ${error.message}`
+        : `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
       return;
     } finally {setBusy(false);}
     setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
@@ -199,7 +209,7 @@ function Dashboard() {
     try {
       await json(`/v1/session/${scope}/logout`,AbortSignal.timeout(5000),{},session.csrf);
       setSessions(prior => {const next = {...prior}; delete next[scope]; return next;});
-      setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} session revoked.`}));
+      setScopeNotice(prior => ({...prior, [scope]: revoked(scope)}));
     } catch {setScopeNotice(prior => ({...prior, [scope]: 'Logout unconfirmed. The server session may still be active; retry.'}));}
     finally {setBusy(false); setLeaving(false);}  // Then confirm what the remaining sessions can still read.
   }
@@ -216,8 +226,10 @@ function Dashboard() {
   const listCurrent = listFresh && monotonicNow-listAt < 15000;
   return <main className={phoneMode?'phone-observer':undefined}>
     <header><p className="eyebrow">PANESTRIA · {owner?(ownerScopes.includes('build')?'OWNER · ASK AND BUILD':'OWNER · ASK'):phoneMode?'PRIVATE PHONE OBSERVER':storageMode?'OWNER HOST STORAGE':buildRunMode?'EXPLICIT PUBLIC BUILD':askMode?'OFFLINE ASK':researchMode?'PUBLIC DELEGATE STAGING':planAcceptanceMode?'PUBLIC PLAN REVIEW':buildIntakeMode?'PUBLIC BUILD PLAN STAGING':'LOCAL OBSERVER'}</p><h1>Mission Control</h1>
-      <p>Canonical project activity and goal timelines. {owner?(ownerScopes.includes('build')?'Offline Ask, and explicit PUBLIC Build review, plan acceptance and finite runs, each behind its own paired session':'Offline Ask behind its own paired session'):buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</p></header>
+      <p>Canonical project activity and goal timelines. {owner?(ownerScopes.includes('build')?'Ask, and explicit PUBLIC Build review, plan acceptance and finite runs, each behind its own paired session':'Ask behind its own paired session'):buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</p></header>
     <section aria-label="Connection"><p role="status">{notice===confirmed && !listCurrent ? 'Checking the project again…' : notice}</p>
+      {/* Not a status: a screen reader would read it out every second. */}
+      {quietSeconds()>0 && <p data-testid="server-wait">The server is busy. This page waits {quietSeconds()} seconds before it reads again.</p>}
       {phoneMode && <p className="muted" data-testid="last-observed">Workstation last confirmed: {lastObserved??'not yet observed'}. This time describes the last successful read, not current availability.</p>}
       {phoneMode && <p className="muted">Swipe tables sideways to inspect all columns. Decisions and work stay on the workstation.</p>}
       {owner && <div className="scopes">{ownerScopes.map(scope => {
@@ -237,12 +249,12 @@ function Dashboard() {
           className={phoneMode?'phone-code':undefined} pattern={phoneMode?'[0-9A-F]{32}':'[0-9A-F]{8}'} maxLength={phoneMode?32:8} minLength={phoneMode?32:8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
           <button disabled={busy}>Pair</button></div></form>}
       {!owner && csrf && <button onClick={()=>void logout()} disabled={busy}>Log out</button>}
-      <p className="muted">{askMode?'Enter questions only in Offline Ask and facts only in Memory below. Never enter credentials or bearer tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
+      <p className="muted">{askMode?'Write questions only in Ask and facts only in Memory below. Never enter passwords or access tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
     </section>
     {authenticated && activity && <>
       {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
-      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
-        openMemory={(item,revision)=>setUsedMemory(prior=>({item,revision,version:(prior?.version??0)+1}))}/>}
+      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
+        openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
       {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
@@ -271,7 +283,7 @@ function Dashboard() {
       {goal && reviewMode && <BuildReview key={`review:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')}/>}
       {goal && <BuildEvidence key={`evidence:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} paused={leaving} deny={denied}/>}
     </>}
-    <footer>{phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {owner?'Each session scope is paired and expires on its own; the CLI bearer token never enters this page. Final merge uses the existing separate owner CLI.':buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Offline Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
+    <footer>{phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {owner?'Each session scope is paired and expires on its own; the CLI bearer token never enters this page. Final merge uses the existing separate owner CLI.':buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
   </main>;
 }
 class Boundary extends Component<{children: ReactNode},{failed:boolean}> {

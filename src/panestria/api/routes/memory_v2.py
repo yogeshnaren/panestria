@@ -23,7 +23,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.canonical import CanonicalMemoryView
-from panestria.memory.purge import MemoryPurge, find_purged, remove_old_copies
+from panestria.memory.purge import PATIENCE_SECONDS, MemoryPurge, remove_old_copies
 from panestria.memory.reclassification import ReclassificationService
 from panestria.memory.service import MemoryService
 
@@ -181,37 +181,42 @@ async def preview_purge(item_id: UUID, request: Request) -> JSONResponse:
     return await _read(request, lambda u, a: _PURGE.preview(u, a, str(item_id)))
 
 
+class Purge(Suppression):
+    rewrite: bool = False
+
+
 @router.post("/memory/{item_id}/purge")
 async def purge_memory(item_id: UUID, request: Request) -> JSONResponse:
-    """Irreversible. A repetition deletes nothing more, but tries again to remove old copies."""
+    """Irreversible. While the state is PURGING, a repetition goes on with the work. After it, it only tries again to
+    remove old copies."""
+    rewrite = False
+
+    def begin(uow: UnitOfWork, actor: Actor, document: Purge) -> dict[str, object]:
+        nonlocal rewrite
+        rewrite = document.rewrite
+        _PURGE.begin(uow, actor, str(item_id), document.expected_version)
+        return {}
+
     return await _write(
         request,
-        Suppression,
-        lambda u, a, d: _forget(u, a, str(item_id), d.expected_version),
+        Purge,
+        begin,
         status=200,
-        afterwards=lambda url, actor, forgotten: _purge(url, actor, str(item_id), forgotten),
+        afterwards=lambda url, actor, _: _purge(url, actor, str(item_id), rewrite=rewrite),
     )
 
 
-def _forget(uow: UnitOfWork, actor: Actor, item_id: str, version: int) -> dict[str, object]:
-    """The first step, saved on its own. From then on no question uses the memory, so none waits for the second."""
+def _purge(database_url: str, actor: Actor, item_id: str, *, rewrite: bool = False) -> dict[str, object]:
     try:
-        version = _SERVICE.suppress(uow, actor, item_id, version)
-    except KernelDenied as exc:
-        # Only now: an earlier purge of it may still have been running, and this has waited for its end.
-        if exc.code != "not_found" or not find_purged(uow, actor, item_id, limit=1):
-            raise
-    return {"row_version": version}
-
-
-def _purge(database_url: str, actor: Actor, item_id: str, forgotten: dict[str, object]) -> dict[str, object]:
-    try:
-        with open_database(database_url) as connection:
-            result = _PURGE.purge(UnitOfWork(connection), actor, item_id, int(str(forgotten["row_version"])))
+        with open_database(database_url, patience=PATIENCE_SECONDS) as connection:
+            result = _PURGE.purge(connection, actor, item_id, 0)  # It has begun, so the version is checked.
     except UNAVAILABLE as exc:
         raise unavailable(exc) from None
+    if result["state"] != "PURGED":
+        return {**result, "old_copies_removed": False, "old_copies_reason": None}
     try:
-        with open_database(database_url) as connection:
-            return {**result, "old_copies_removed": remove_old_copies(connection)}
+        with open_database(database_url, patience=PATIENCE_SECONDS) as connection:
+            left = remove_old_copies(connection, rewrite=rewrite)
     except (DatabaseUnavailable, psycopg.Error):
-        return {**result, "old_copies_removed": False}  # The purge itself is saved, and has to be reported.
+        left = "failed"  # The purge itself is saved, and has to be reported.
+    return {**result, "old_copies_removed": left is None, "old_copies_reason": left}

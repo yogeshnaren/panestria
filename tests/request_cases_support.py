@@ -120,7 +120,7 @@ DOCUMENTS: dict[str, Callable[[Env], Document]] = {
     "/v1/memory/{item_id}/suppress": lambda env: {"expected_version": 0},
     "/v2/memory/{item_id}/suppress": lambda env: {"expected_version": 0},
     "/v2/memory/{item_id}/unsuppress": lambda env: {"expected_version": 0},
-    "/v2/memory/{item_id}/purge": lambda env: {"expected_version": 0},
+    "/v2/memory/{item_id}/purge": lambda env: {"expected_version": 0, "rewrite": False},
     "/v1/memory-reviews/{review_id}/decision": lambda env: {"effect_digest": SHA, "decision": "approve"},
     "/v2/memory-reviews/{review_id}/decision": lambda env: {"effect_digest": SHA, "decision": "approve"},
     "/v2/profiles": lambda env: _profile(profile_id=ID),

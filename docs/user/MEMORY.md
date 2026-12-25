@@ -111,8 +111,12 @@ Delete this memory for good? [y/N]: y
 Deleted for good: 5b1f0c2e. Copies outside of the database stay, for example in backups.
 ```
 
-Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The command takes some seconds, and up to
-a minute if thousands of answers used the memory. You can ask questions meanwhile.
+Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The command takes some seconds. If
+thousands of answers used the memory, it takes a minute or more and says how far it is. You can ask questions meanwhile.
+
+If you stop the command, or the computer goes off, the memory is forgotten, but its text can still be there. You can no
+longer restore it. Run the same command again, and it goes on where it stopped. It is done when it says "Deleted for
+good".
 
 **This leaves the database:**
 
@@ -120,14 +124,30 @@ a minute if thousands of answers used the memory. You can ask questions meanwhil
 - each correction that you wrote to an answer that used the memory, or that has the same words;
 - each reviewed [training example](../testing/CURATED_EXAMPLES.md) with the same words;
 - the digests of answers that used the memory. A digest is a number that is computed from a text. Panestria never
-  saved the answers themselves. But whoever has the digest of a short text can guess the text and check the guess.
+  saved the answers themselves. But whoever has the digest of a short text can guess the text and check the guess;
+- the digests of a question or an answer that is exactly a text of the memory, letter by letter.
 
-**This stays:** the id, the time, the owner who deleted it, and how much went with it. `panestria memory show` prints
-that. The receipt of an old answer still names the memory. You can no longer correct such an answer.
+**This stays:**
+
+- the id, the time, the owner who deleted it, and how much went with it. `panestria memory show` prints that;
+- the receipt of an old answer. It still names the memory. You can no longer correct such an answer;
+- the digests of all other questions, also of one that says nearly the same as the memory. Panestria cannot find it,
+  because it never saved the question. Somebody who guesses such a question exactly can check the guess.
 
 "The same words" means exactly these words. Capital letters, punctuation and line breaks make no difference. Panestria
-does not find a text that says the same in other words. Another memory with the same words stays, because it is a
-memory of its own. The command names it, so that you can delete it too.
+does not find a text that says the same in other words.
+
+These stay too, and the command names them before it asks you:
+
+- another memory with the same words. It is a memory of its own, so you can delete it too;
+- a correction, an example or a memory that has the words only as a part of longer words. "Tea" is a part of "steam",
+  which means something else. Look at them yourself.
+
+Chinese, Japanese, Thai and some other languages have no spaces between words. There Panestria cannot see where a word
+ends, so it deletes wherever the same signs are.
+
+Be careful with a memory of a single word, such as "tea". Every correction and every example with that word goes,
+whatever it is about. The command warns you.
 
 **No command of Panestria reaches these copies:**
 
@@ -144,9 +164,14 @@ memory of its own. The command names it, so that you can delete it too.
 So do not save a password or another secret, although you can delete a memory.
 
 Sometimes the command says that the files of the database still have old copies. PostgreSQL only marks a deleted text at
-first. So the command also writes the tables with texts anew. It cannot do that while another program reads the
-database for a long time, or while the disk is very busy. The memory is deleted all the same, and no question and no
-search finds it. Run the command again later.
+first. So the command also writes the tables with texts anew. The memory is deleted all the same, and no question and no
+search finds it. But the old copies stay until you do what the command says:
+
+| The command says | What to do |
+|---|---|
+| Another program reads the database | Run the same command again later, when the program is done. A backup is such a program. |
+| A table is too large | Nobody can use a table while it is written anew. So the command stops after 1.5 seconds for each table. Choose a time when nobody asks anything, and run `panestria memory purge 5b1f0c2e --rewrite`. It takes up to a minute, and questions can fail during that time. |
+| It could not write them anew | Look if the disk is full. A table that is written anew needs room for a second copy of itself. |
 
 ## Pin a memory
 
@@ -194,16 +219,21 @@ yours, and it would be part of every question. Save what matters in your own wor
 
 ## In the browser
 
-Mission Control has a view **Memory** below **Offline Ask**. Pair an Ask session first, as
+Mission Control has a view **Memory** below **Ask**. Pair an Ask session first, as
 [the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
 restore, pin and [delete](#delete-for-good) memories. A key, a first day and a last day need the commands.
 
 **Delete** says first what goes and what stays. Only **Delete for good** below that deletes the memory.
 
-After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
-view says that the answer used an older text.
+Below each answer is a list of the memories that it used, each with its first line. **Open** shows the memory. If
+you have changed it since then, the view says that the answer used an older text.
 
-The view keeps nothing in the browser. When you log out or close the page, the texts are gone from it.
+What you type stays in its field until it is saved. If you see `UNCONFIRMED`, the answer of the server was lost.
+Look at the list first: the change may be saved.
+
+The view stores nothing in the browser. When you log out or leave the page, the texts are gone from it. If Panestria
+is open in another tab too, the texts stay there until you switch to that tab. It then asks whether the session is
+still valid, and removes them if it is not.
 
 ## Text from a file, and output for programs
 
@@ -246,9 +276,9 @@ The [exit codes of all commands](../testing/CLI_EXIT_CODES.md) follow the same r
 | What | Limit |
 |---|---|
 | Text of one memory | 4096 bytes. English letters, digits, spaces and punctuation take one byte each, other characters two to four. |
-| Text that Ask can use | About 1000 bytes, or about 550 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out. The command that saves it tells you so, the view in the browser does not. |
+| Text that Ask can use | About 1000 bytes, or about 600 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out. The command that saves it tells you so, the view in the browser does not. |
 | Memories for one question | 20, if they fit. |
-| Pinned memories | 10, but the space ends earlier: one text of about 440 bytes, or two of about 110 bytes each. |
+| Pinned memories | 10, but the space ends earlier: one text of about 2000 bytes, or four of about 350 bytes each. |
 | Key | 128 characters. |
 
 `--kind` is a note for you: `fact`, `preference` or `procedure`. Answers treat all three in the same way.

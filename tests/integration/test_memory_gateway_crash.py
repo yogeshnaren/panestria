@@ -177,7 +177,7 @@ def test_actual_gateway_crash_has_only_exact_durable_runtime_recovery(
                 with connect() as c:
                     InvocationService().finish(UnitOfWork(c), actor, binding, identity, None)
             else:
-                observed = DurableToolAuthority(connect, actor, identity).reconcile_launch(permit, root)
+                observed = DurableToolAuthority(connect, actor, identity).reconcile_launch(binding, root)
                 assert observed.status == ("NOT_OBSERVED" if phase == "intent" else "REMOVED")
             assert exists(unrelated) and all(not exists(identifier) for identifier in matches)
             with connect() as c:

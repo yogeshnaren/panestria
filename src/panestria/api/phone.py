@@ -100,8 +100,10 @@ class PhoneBoundary:
         elif path == "/v1/session/pair" and not self.limits.admit("global-pairing", 10):
             code = "rate_limited"
         if code is not None:
+            limited = code == "rate_limited"
+            again = {"retry-after": str(self.limits.wait("global-pairing"))} if limited else {}
             await JSONResponse(
-                status_code=429 if code == "rate_limited" else 403, content=error_body(code), headers=_SECURITY_HEADERS
+                status_code=429 if limited else 403, content=error_body(code), headers={**_SECURITY_HEADERS, **again}
             )(scope, receive, send)
             return
         await self.app(scope, receive, send)

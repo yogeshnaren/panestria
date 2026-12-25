@@ -98,12 +98,14 @@ COMMANDS = {
     "db status": "",
     "db upgrade": "",
     "deny": DECISION,
+    "doctor": "--json",
     "examples export": f"--config {{file}} --review {SHA} {{new}}",
     "examples inspect": f"--config {{file}} {SHA}",
     "examples prepare": "--config {file} {file}",
     "examples record": f"--config {{file}} {{file}} {SHA}",
     "examples validate-export": "--config {file} {file}",
     "examples withdraw": f"--config {{file}} {SHA}",
+    "explain": "",
     "goal cancel": f"{ID} --expected-version 1 --reason reason {SERVER}",
     "goal events": f"{ID} {SERVER}",
     "goal status": f"{ID} {SERVER}",
@@ -120,7 +122,7 @@ COMMANDS = {
     "memory forget": f"--config {{file}} --json {ID}",
     "memory list": "--config {file} --json",
     "memory pin": f"--config {{file}} --json {ID}",
-    "memory purge": f"--config {{file}} --json --yes {ID}",
+    "memory purge": f"--config {{file}} --json --rewrite --yes {ID}",
     "memory restore": f"--config {{file}} --json {ID}",
     "memory search": "--config {file} --json tea",
     "memory show": f"--config {{file}} --json {ID}",
@@ -133,6 +135,7 @@ COMMANDS = {
     "metrics show": "--directory {file}",
     "mission-control pair-code": "--config {file}",
     "mission-control serve": "--config {file} --assets {file}",
+    "model pull": "--yes --json",
     "native inspect": f"--binary {{file}} --expected-sha256 {SHA} --config-dir {{file}} --skills-archive {{file}}",
     "native qualify-build": "--evidence-directory {file}",
     "pair-code": "--config {file} --scope ask",
@@ -195,15 +198,19 @@ COMMANDS = {
     "service logs": "",
     "service status": "",
     "service uninstall": "",
+    "setup": "--yes --json",
     "storage inspect": "--config {file}",
     "storage watch": "--config {file}",
     "tui": "--config {file}",
+    "uninstall": "--yes",
     "version": "",
 }
 # These need nothing that a row takes away.
-WORK_WITHOUT = {"version"}
+WORK_WITHOUT = {"explain", "version"}
 # These print a report that says what is not ready, on stdout, and exit with 1.
-REPORTS = {"native qualify-build"}
+REPORTS = {"doctor", "native qualify-build"}
+# These have no output for programs. They say in sentences on stderr why they stopped, and exit with 2.
+SENTENCES = {"uninstall"}
 
 SECRET = "SECRET-IN-A-FILE"
 FILES: dict[str, Callable[[Path], object]] = {
@@ -303,6 +310,8 @@ def test_a_command_without_what_it_needs_gives_one_reason(
         assert (result.exit_code, result.stderr) == (0, "")
     elif command in REPORTS or (command == "health" and result.stdout):
         assert result.exit_code == 1 and result.stderr == "" and isinstance(json.loads(result.stdout), dict)
+    elif command in SENTENCES:
+        assert (result.exit_code, result.stdout) == (2, "") and "\nStopped:\n" in result.stderr
     else:
         assert _one_error(result) != "unexpected_error"
 

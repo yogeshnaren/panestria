@@ -15,7 +15,7 @@ from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
-from panestria.memory.purge import find_purged
+from panestria.memory.purge import find_purged, purge_has_begun
 from panestria.memory.reclassification import consume_review, guard_review_policy
 
 _LABELS = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "PRIVATE")
@@ -365,6 +365,8 @@ class MemoryService:
         if row[1] == status:
             return int(row[0])
         if status == "ACTIVE":
+            if purge_has_begun(uow, item_id):
+                raise KernelDenied("memory_purge_begun")
             self._guard_key(
                 uow,
                 actor,
@@ -565,7 +567,13 @@ def without_forgotten_text(history: dict[str, Any]) -> dict[str, object]:
             "body": None,
             "sha256": None,
             **(
-                {"classification": {**revision["classification"], "source_sha256": None}}
+                {
+                    "classification": {
+                        **revision["classification"],
+                        "source_sha256": None,
+                        "review_effect_digest": None,  # Of a document with the text.
+                    }
+                }
                 if "classification" in revision
                 else {}
             ),

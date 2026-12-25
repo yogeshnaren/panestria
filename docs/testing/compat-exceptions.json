@@ -95,13 +95,18 @@
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, an index on memory_use_event (item_id,revision_id) and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, an index on memory_use_event (item_id,revision_id) and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_purge_begun]",
+      "reason": "A memory whose purge has begun cannot be restored, because some of what belonged to it is already deleted. Repeating the purge finishes it. Existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.22"
     },
     {
       "match": "added denial_codes[KernelDenied:memory_suppressed]",
@@ -345,7 +350,7 @@
     },
     {
       "match": "changed openapi_sha256",
-      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
+      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge; while a purge is not done, its state is PURGING, and the same request goes on. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
       "finding": "PRODUCTION-READINESS-PLAN 1.22"
     },
     {
@@ -432,6 +437,51 @@
       "match": "added denial_codes[KernelDenied:memory_pin_needs_own_text]",
       "reason": "A memory that began as a note from a Build cannot be pinned, also not after a correction. A pin is part of every question, and the owner did not write this text. An unchanged note was too long for a pin before, and the answer was memory_pin_budget_exceeded. The commands and Mission Control never pinned one by themselves.",
       "finding": "PRODUCTION-READINESS-PLAN 1.24"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "The defaults of a question change: context_tokens 2048 to 4096, max_output_tokens 128 to 512 and deadline_seconds 30 to 60. The accepted ranges stay. A client that sends its own numbers gets what it got before, and one that sends only context_tokens still gets 128 max_output_tokens.",
+      "finding": "PRODUCTION-READINESS-PLAN 4.7 (useful answers)"
+    },
+    {
+      "match": "added cli/commands/doctor/",
+      "reason": "New `panestria doctor` checks whether Ask can run on this computer and says how to solve each problem. It only reads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/setup/",
+      "reason": "New `panestria setup` prepares the database, the images, the local model and the settings of an installation, after a yes to the downloads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/uninstall/",
+      "reason": "New `panestria uninstall` removes the container that setup has made and, only with --delete-data and a typed name, the data too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/model/",
+      "reason": "New `panestria model pull` brings the pinned local model to this computer, with consent and a check of every file.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> inference]",
+      "reason": "`panestria setup` and `panestria model pull` show the name of the pinned model from panestria.inference.runtime.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "What `panestria doctor` checks and what `panestria setup` makes is in panestria.ops, so that other commands can use it too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added import_graph[ops -> ",
+      "reason": "`panestria doctor` asks the parts that Ask consists of, with their own rules: the pinned images and model, the admission, the settings, the policy and the supported Claude Code version. panestria.ops still may not import the API or the CLI.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/explain",
+      "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.8"
     }
   ]
 }

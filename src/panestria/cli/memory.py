@@ -20,6 +20,7 @@ from panestria.cli.tui_client import TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.classification import CanonicalClass
 from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2, PurgedMemory
+from panestria.explanations import explain
 
 memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct, forget and delete what Ask knows about you.")
 
@@ -30,72 +31,43 @@ _WORDS_LIMIT = 1000  # They are part of the address of the request.
 # this is the strictest: nothing but the local model may read it.
 _LABEL: CanonicalClass = "CONFIDENTIAL"
 
+# The other codes have the same sentence in every command.
 _SENTENCES = {
     "setup_required": "Panestria is not set up on this computer; set it up, or name its local.json with --config.",
-    "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
-    "/home/you/panestria.",
-    "home_folder_unknown": "This user has no home folder; set PANESTRIA_HOME, or name local.json with --config.",
-    "server_not_running": "Panestria is not running; start it in another terminal with: panestria serve",
+    "server_not_running": "Panestria is not running; start it in another terminal with `panestria serve`.",
     "server_scope_mismatch": "The running Panestria belongs to another installation; restart it, or name the right "
     "local.json with --config.",
-    "authentication_lost": "The running Panestria does not accept the token of this installation; restart it with: "
-    "panestria serve",
-    "memory_unanswered": "Panestria did not answer in time; try again.",
-    "memory_answer_unusable": "Another program answers at the address of Panestria; stop it, or choose another "
-    "bind_port in local.json.",
-    "memory_change_unconfirmed": "Panestria did not confirm the change, so it may or may not be saved; look at it "
-    "with: panestria memory list",
-    "request_unavailable": "The running Panestria does not know this request; restart it with the installed version: "
-    "panestria serve",
-    "ask_not_configured": "The running Panestria has no Ask and so no memories; start it with: panestria serve",
+    "authentication_lost": "The running Panestria does not accept the token of this installation; restart it with "
+    "`panestria serve`.",
+    "request_unavailable": "The running Panestria does not know this request; restart it with the installed version "
+    "`panestria serve`.",
     "database_unavailable": "The database of Panestria does not answer; start it, then try again.",
     "rate_limited": "Panestria got too many requests in one minute; wait a minute, then try again.",
-    "memory_text_missing": "There is no text to save; write it after the command, for example: panestria memory add "
-    '"I drink tea, not coffee."',
-    "memory_text_twice": "The text is given twice; use either the argument or --file.",
-    "memory_text_too_long": f"The text is longer than {TEXT_LIMIT} bytes; save one fact at a time.",
-    "memory_text_invalid": "The text is not plain UTF-8 text; save it as UTF-8 and try again.",
-    "memory_file_unreadable": "The file cannot be read; check its name and its permissions.",
-    "memory_key_invalid": f"A key needs 1 to {_KEY_LIMIT} characters; choose a short word such as: drink",
-    "memory_time_invalid": "This is not a day or a time; write it like 2027-01-31 or 2027-01-31T18:00.",
-    "memory_time_order": "The end has to be later than now and later than the start; choose another --until or --from.",
-    "memory_words_invalid": f"Search needs some words, at most {_WORDS_LIMIT} bytes; write words from the memory.",
-    "memory_id_invalid": "This is not the id of a memory; write at least its first 4 characters, as shown by: "
-    "panestria memory list",
-    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
-    "shown by: panestria memory list --json",
-    "memory_purged": "This memory is deleted for good; what is left of it shows: panestria memory show",
-    "memory_purge_needs_yes": "Nobody can answer a question here; look at the memory first, then repeat the command "
-    "with --yes.",
-    "memory_purge_declined": "Nothing is deleted; the memory is as it was.",
-    "memory_purge_unconfirmed": "Panestria did not confirm that the memory is deleted; wait a minute, then run the "
-    "same command again.",
-    "memory_unknown": "No memory has this id; look at the ids with: panestria memory list",
-    "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with: panestria memory list",
-    "not_found": "This memory or page does not exist; look again with: panestria memory list",
+    "not_found": "This memory or page does not exist; look again with `panestria memory list`.",
     "version_conflict": "Somebody changed this memory at the same moment, so nothing was saved; look at it with "
-    "panestria memory show, then try again.",
-    "memory_suppressed": "This memory is forgotten; restore it first with: panestria memory restore",
-    "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
-    "unpin another one.",
-    "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
-    "memory_pin_needs_own_text": "This memory began as a note from a Build, so it cannot be pinned, also not after "
-    "a correction; save what matters in your own words as a new memory, and pin that. If the note is pinned, unpin it "
-    "before you correct it.",
-    "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
-    "the pinned one, or forget the newer one.",
-    "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
+    "`panestria memory show`, then try again.",
 }
 # It is done, but not all of it is as its owner expects.
 _WARNINGS = {
-    "memory_old_copies": "But the files of the database still have old copies of it, because the database is busy; run "
-    "the same command again later.",
+    "memory_old_copies": "But the files of the database still have old copies of it, because another program reads "
+    "the database; run the same command again later.",
+    "memory_old_copies_slow": "But the files of the database still have old copies of it, because a table is too "
+    "large to write it anew without stopping questions; when nobody asks anything for a minute, run the same command "
+    "again with --rewrite.",
+    "memory_old_copies_failed": "But the files of the database still have old copies of it, because it could not "
+    "write them anew; look if its disk is full, then run the same command again.",
     "memory_too_long_for_ask": "But it is too long to fit beside a question, so answers will miss it; correct it to a "
     "shorter text.",
     "memory_no_room_beside_pins": "But it does not fit beside a question and the pinned memories, so answers will miss "
     "it; correct it to a shorter text, or unpin one.",
     "memory_without_words": 'But it has only words like "this" and "is", which a search ignores, so no question finds '
     "it; correct it to a text with other words, or pin it.",
+}
+# Why old copies are left, as Panestria says it.
+_OLD_COPIES = {
+    "in_use": "memory_old_copies",
+    "too_slow": "memory_old_copies_slow",
+    "failed": "memory_old_copies_failed",
 }
 # Nothing was changed, so the command can simply run again. Everything else is a refusal of the server, or a change
 # that may be saved.
@@ -149,7 +121,7 @@ def _server(config: Path | None, as_json: bool) -> Iterator[MemoryClient]:
         if not stopped.args:
             raise
         code, status, sentence = stopped.args[0], 130, ""
-    sentence = _SENTENCES.get(code, sentence)
+    sentence = _SENTENCES.get(code) or explain(code) or sentence
     typer.echo(json.dumps({"code": code, "message": sentence}) if as_json else sentence, err=True)
     raise typer.Exit(status)
 
@@ -238,22 +210,22 @@ def _use_of(memory: MemoryRecord) -> str:
 
 def _warning(server: MemoryClient, item_id: str, text: str, *, counts_now: bool) -> str | None:
     """Why no question will use this saved text, if that is so. Whoever saves it wants to know it now."""
-    from panestria.memory.context import DEFAULT_ASK_BUDGET, ContextCompiler, reference_entry
+    from panestria.memory.context import ContextCompiler, reference_entry, size_with_memories
 
-    def fits(*texts: str) -> bool:
+    def size(*texts: str) -> int:
         entries = [reference_entry("0" * 36, "0" * 36, "0" * 64, body, None) for body in texts]
         question = "?" * 200  # A short one. A longer one leaves less room.
-        prompt = ContextCompiler(include_charter=server.config.assistant_charter).render(question, entries)
-        return len(prompt.encode()) <= DEFAULT_ASK_BUDGET
+        return len(ContextCompiler(include_charter=server.config.assistant_charter).render(question, entries).encode())
 
-    if not fits(text):
+    if size(text) > size_with_memories(size()):
         return "memory_too_long_for_ask"
     try:
         # A question with the words of the text itself. Every search also returns all pins.
         hits = server.search(text.encode()[:_WORDS_LIMIT].decode(errors="ignore"))
     except (TerminalUnavailable, KeyboardInterrupt):
         return None  # The text is saved, so this must not look like a refusal.
-    if not fits(*(hit["body"] for hit in hits if hit["pinned"]), text):
+    pins = [hit["body"] for hit in hits if hit["pinned"]]
+    if size(*pins, text) > size_with_memories(size(*pins)):
         return "memory_no_room_beside_pins"
     found = len(hits) == 20 or any(hit["ref"]["item_id"] == item_id for hit in hits)
     return None if found or not counts_now else "memory_without_words"
@@ -471,6 +443,12 @@ def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
     if others:
         more = f" and {len(others) - 5} more" if len(others) > 5 else ""
         lines.append(f"Other memories with the same words stay: {', '.join(others[:5])}{more}")
+    if counts["similar_count"]:
+        named = [f"{each['kind']} {each['id'][:8]}" for each in counts["similar"][:5]]
+        more = f" and {counts['similar_count'] - 5} more" if counts["similar_count"] > 5 else ""
+        lines.append(f"These have it only as a part of longer words, and stay: {', '.join(named)}{more}")
+    if counts["single_word"] and (counts["corrections"] or counts["examples"]):
+        lines.append("A text of this memory is a single word. So every correction and example with that word goes.")
     # Not typer.confirm: a part of its question goes to standard output, where only the result belongs.
     typer.echo("\n".join([*lines, "It cannot be undone.", "Delete this memory for good? [y/N]: "]), nl=False, err=True)
     if sys.stdin.buffer.readline().strip().lower() not in {b"y", b"yes"}:
@@ -481,6 +459,9 @@ def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
 def purge(
     memory_id: Id,
     yes: Annotated[bool, typer.Option("--yes", help="Delete it without a question, as a script needs it.")] = False,
+    rewrite: Annotated[
+        bool, typer.Option("--rewrite", help="Remove old copies from large tables too. Questions can fail meanwhile.")
+    ] = False,
     config: Config = None,
     as_json: Json = False,
 ) -> None:
@@ -491,12 +472,17 @@ def purge(
             if sys.stdin is None or not sys.stdin.isatty():
                 raise TerminalUnavailable("memory_purge_needs_yes")
             _confirm_purge(memory, server.purge_preview(memory))
-        result = server.purge(memory)
+        result = server.purge(memory, rewrite=rewrite)
+        while result.get("state") == "PURGING":  # Each request does a part, if very many answers used the memory.
+            if not as_json:
+                typer.echo(f"Still deleting: {_many(result['answers'], 'answer')} done.", err=True)
+            result = server.purge(memory, rewrite=rewrite)
+        reason = result.get("old_copies_reason")
         _saved(
             result,
             f"Deleted for good: {memory.item_id[:8]}. Copies outside of the database stay, for example in backups.",
             as_json,
-            None if result.get("old_copies_removed") is True else "memory_old_copies",
+            None if result.get("old_copies_removed") is True else _OLD_COPIES.get(str(reason), "memory_old_copies"),
         )
 
 

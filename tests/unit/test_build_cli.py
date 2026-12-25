@@ -8,6 +8,10 @@ import pytest
 import typer
 
 from panestria.cli.build import _finish
+from panestria.explanations import EXPLANATIONS
+from panestria.kernel.errors import KernelDenied
+from panestria.sandbox.profiles import DEFAULT_WORKSPACE_BYTES
+from panestria.sandbox.runner import FREE_DISK_BYTES
 
 DISK, FOLDER = "scoped_gateway_disk_space_low", "scoped_gateway_workspace_quota_exceeded"
 
@@ -34,3 +38,15 @@ def test_a_stop_for_lack_of_space_is_explained_beside_the_result(capsys, result,
     printed = capsys.readouterr()
     assert json.loads(printed.out) == result
     assert len(printed.err.splitlines()) == bool(said) and all(words in printed.err for words in said)
+
+
+def test_a_refusal_is_explained_too_and_the_sentences_have_the_real_limits(capsys):
+    def refuse():
+        raise KernelDenied("foreground_capacity_wait")
+
+    with pytest.raises(typer.Exit):
+        _finish(refuse)
+    printed = capsys.readouterr()
+    assert printed.out == "" and json.loads(printed.err)["reason"] == "foreground_capacity_wait"
+    assert "foreground_capacity_wait" in EXPLANATIONS  # On a terminal it follows; see test_explanations.
+    assert (FREE_DISK_BYTES, DEFAULT_WORKSPACE_BYTES) == (512 * 1024**2, 1024**3)

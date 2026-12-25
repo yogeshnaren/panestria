@@ -55,7 +55,7 @@ try {
     return reply;
   }
   const activity = page.getByRole('region',{name:'Project activity'});
-  const ask = page.getByRole('region',{name:'Offline Ask'});
+  const ask = page.getByRole('region',{name:'Ask',exact:true});
   const intake = page.getByRole('region',{name:'Build plan intake'});
   async function inspectPlan() {
     await intake.getByLabel('Recover staged plan by plan ID').fill(f.plan);
@@ -85,7 +85,7 @@ try {
   await expect(state('ask')).toContainText('Paired in this tab until');
   await expect(activity).toBeVisible();
   await ask.getByLabel('Question',{exact:true}).fill('Say READY');
-  await ask.getByRole('button',{name:'Ask offline',exact:true}).click();
+  await ask.getByRole('button',{name:'Ask',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   await expect(ask.getByTestId('ask-answer')).toHaveText('READY');
   const asked = await ask.getByTestId('ask-id').textContent();
@@ -104,9 +104,8 @@ try {
   await expect(intake.getByTestId('build-intake-notice')).toHaveText('Plan unavailable or unconfirmed in this project. No action was sent.');
   await expect(notice('build')).toHaveText('Build paired in this tab.');
   // With Ask and Build both paired, Ask still sends Ask's own CSRF token.
-  await ask.getByRole('button',{name:'New question',exact:true}).click();
   await ask.getByLabel('Question',{exact:true}).fill('Say READY again');
-  await ask.getByRole('button',{name:'Ask offline',exact:true}).click();
+  await ask.getByRole('button',{name:'Ask',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   await page.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT,fullPage:true});
 
@@ -135,9 +134,10 @@ try {
   await page.reload();
   for (const scope of ['activity','ask','build']) await expect(state(scope)).toHaveText('Not paired in this tab.');
   await expect(activity).toBeVisible();
-  await expect(ask).toContainText('Pair again to submit or cancel.');
-  await ask.getByLabel('Recover receipt by request ID').fill(asked);
-  await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();
+  await expect(ask).toContainText('To ask a question, first enter a pairing code above.');
+  await ask.getByText('Technical details',{exact:true}).click();
+  await ask.getByLabel('Look up a request by its ID').fill(asked);
+  await ask.getByRole('button',{name:'Look up',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   await expect(page.getByRole('button',{name:/^Log out/})).toHaveCount(0);
 

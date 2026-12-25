@@ -79,14 +79,14 @@ class ConnectionPool:
         self._idle: list[_Idle] = []
         self._closed = False
 
-    def open(self) -> psycopg.Connection[Any]:
+    def open(self, patience: float | None = None) -> psycopg.Connection[Any]:
         idle = self._take()
         if idle is None:
             connection = _Reused.connect(self._url, connect_timeout=self._connect_timeout, options=self._options)
         else:
             connection = _Reused(idle.session)
         connection._home, connection._opened = self, idle.opened if idle else time.monotonic()
-        connection.patience = self._patience
+        connection.patience = self._patience if patience is None else patience
         return connection
 
     def close(self) -> None:

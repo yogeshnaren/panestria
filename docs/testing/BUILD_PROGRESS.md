@@ -41,6 +41,7 @@ Expected attention reasons include:
 | OWNER_PLAN_REVIEW_REQUIRED | Inspect the latest exact pending proposal and separately accept it if appropriate. |
 | OWNER_MERGE_REVIEW_REQUIRED | Final checks are recorded, but the goal stays ACTIVE until exact separate owner approval. |
 | BUILD_STOPPED | Inspect the failed/cancelled task and physical return before any repair. |
+| BUILD_INTERRUPTED | The process of the Build was killed, or the computer stopped. Start a new Build; see [after a crash](OWNER_BUILD_CLI.md#after-a-crash). |
 | REPEATED_UNCHANGED_FAILURE | The same failed tree/check definitions repeat across versions; stop and reconsider the approach. |
 | RECONCILIATION_REQUIRED | UNKNOWN invocations, expired held work or a reconciling task needs qualified inspection; capacity remains held. |
 | VERIFIED_BUILD_COMPLETED | Canonical completion, current passed final evidence and exact confirmed Git-effect receipt agree. |

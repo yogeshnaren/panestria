@@ -20,7 +20,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import active_policy_ref, current_policy, require_current_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.learning.recorder import LearningRecorder
-from panestria.memory.context import ContextCompiler, ContextPack
+from panestria.memory.context import MEMORY_BUDGET, ContextCompiler, ContextPack
 from panestria.memory.profile import ProfileContext, ProfileSelection
 from panestria.memory.profile_ask import manifest, overlay, record_binding, require_binding
 from panestria.policy.engine import PolicyEngine
@@ -118,6 +118,7 @@ class AskService:
             submission.question,
             submission.privacy_label,
             token_budget=token_budget,
+            memory_budget=MEMORY_BUDGET if selection is None else None,
             model_manifest=self.model_manifest,
         )
         policy = current_policy(uow, actor)  # It cannot change before this transaction ends: its project is locked.
@@ -403,8 +404,9 @@ class AskService:
         retained = self.compiler.model_manifest(uow, actor, row[2])
         if retained is not None:
             receipt["model_manifest"] = retained.model_dump(mode="json")
-        if row[9] == "OMITTED_RESTRICTED_PROFILE":
+        if row[9] != "SHA256":
             receipt["response_digest_mode"] = row[9]
+        if row[9] == "OMITTED_RESTRICTED_PROFILE":
             profile = uow.execute(
                 "SELECT profile_id::text,source_revision_id::text,profile_version,row_version,"
                 "ciphertext_sha256,request_body,manifest_sha256 FROM panestria.ask_profile_context"

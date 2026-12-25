@@ -20,6 +20,7 @@ from starlette.types import Scope
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, run_database, unavailable
 from panestria.api.limits import MAX_BODY_BYTES
 from panestria.api.sessions import BrowserAccess, holds_other_scope, selected_access
+from panestria.explanations import explain
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 
@@ -73,11 +74,14 @@ def _admit(request: Request, api: GoalApi) -> BrowserAccess | None:
         raise LoopbackDenied("session_scope_denied", 403)
     if "origin" in request.headers:
         raise LoopbackDenied("origin_denied", 403)
-    header = request.headers.get("authorization", "")
-    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-    if len(supplied) != len(api.token) or not hmac.compare_digest(supplied.encode(), api.token.encode()):
+    if not holds_token(request.headers.get("authorization", ""), api):
         raise LoopbackDenied("unauthorized", 401)
     return None
+
+
+def holds_token(header: str, api: GoalApi) -> bool:
+    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+    return len(supplied) == len(api.token) and hmac.compare_digest(supplied.encode(), api.token.encode())
 
 
 def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any] | None = None) -> Actor:
@@ -154,7 +158,7 @@ def error_body(code: str, *, retryable: bool = False) -> dict[str, object]:
     return {
         "code": code,
         "correlation_id": str(uuid4()),
-        "message": code,
+        "message": explain(code) or code,  # For people. Programs compare the code.
         "retryable": retryable or code in _PASSING,
     }
 

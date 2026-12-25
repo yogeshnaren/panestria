@@ -1764,6 +1764,20 @@
         }
       ]
     },
+    "doctor": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "examples": {
       "hidden": false,
       "params": [],
@@ -1988,6 +2002,20 @@
           ]
         }
       }
+    },
+    "explain": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "code",
+          "opts": [
+            "code"
+          ],
+          "kind": "argument",
+          "required": false,
+          "type": "str"
+        }
+      ]
     },
     "goal": {
       "hidden": false,
@@ -2628,6 +2656,15 @@
               "type": "boolean"
             },
             {
+              "name": "rewrite",
+              "opts": [
+                "--rewrite"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
               "name": "config",
               "opts": [
                 "--config"
@@ -3076,6 +3113,35 @@
               "kind": "option",
               "required": false,
               "type": "path"
+            }
+          ]
+        }
+      }
+    },
+    "model": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "pull": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "yes",
+              "opts": [
+                "--yes"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "json_output",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
             }
           ]
         }
@@ -5447,6 +5513,47 @@
         }
       }
     },
+    "setup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "port",
+          "opts": [
+            "--port"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "int range"
+        },
+        {
+          "name": "project",
+          "opts": [
+            "--project"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "uuid"
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "storage": {
       "hidden": false,
       "params": [],
@@ -5501,6 +5608,29 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        }
+      ]
+    },
+    "uninstall": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "delete_data",
+          "opts": [
+            "--delete-data"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },

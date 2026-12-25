@@ -1,0 +1,232 @@
+"""What a user can do about a refusal, in plain words.
+
+Programs compare the code. These sentences are for people, and may change at any time. A sentence never quotes a file, a
+question or an address, so it is safe wherever its code is.
+"""
+
+from __future__ import annotations
+
+import re
+
+_CHECK = "Run `panestria doctor`; it names what is wrong and how to repair it."
+_RESTART = (
+    "Restart the server: press Ctrl+C and run `panestria serve` again, or run `systemctl --user restart panestria` if "
+    "it is a service."
+)
+
+_ALREADY = (
+    "Panestria already runs on this computer, in another terminal or as a service. Use that one, or stop it first."
+)
+_OTHER_TABLES = (
+    "The database does not fit this version of Panestria. If Panestria is newer, make a backup, then run `panestria db "
+    "upgrade`. If the database is newer, install the newer Panestria again."
+)
+_OTHER_ADDRESS = (
+    "The page was opened at another address than the one of the server, or its session has ended. Open the address "
+    "that `panestria serve` prints, and pair again."
+)
+
+EXPLANATIONS: dict[str, str] = {
+    # Before a question is answered.
+    "battery_or_power_unknown": "The computer runs on battery, and Ask waits for mains power. Connect the charger. "
+    'Or set "allow_battery": true, without "require_ac_power", in local.json and restart the server.',
+    "power_unknown_ac_required": "Your settings allow Ask only on mains power, and no mains supply can be seen. "
+    'Remove "require_ac_power" from local.json and restart the server.',
+    "foreground_ram_pressure": "Too little memory is free: Ask needs about 4.5 GB, so that your other programs stay "
+    "fast. Close a program or some browser tabs, then ask again.",
+    "disk_pressure": "Less than 2 GB of the disk is free. Free some space, then try again.",
+    "capacity_unknown": "Panestria cannot see how much memory or disk space is free. " + _CHECK,
+    "cpu_headroom_unknown_or_insufficient": "Ask needs a computer with at least 4 logical processor cores.",
+    "queue_capacity": "Too many questions are waiting already. Wait for their answers, then ask again.",
+    "queued_deadline_exceeded": "The model was busy with another question for too long. Ask again.",
+    "model_busy": "The model is busy with another task. Ask again in a moment.",
+    "model_capacity": "The model is busy with another task. Ask again in a moment.",
+    "admissions_stopped": "The server is stopping and takes no more questions. " + _RESTART,
+    "context_budget_exceeded": "The question is too long for the local model. Ask it in fewer words.",
+    "pinned_context_budget_exceeded": "The question and your pinned memories together are too long for the local "
+    "model. Ask in fewer words, or unpin a memory.",
+    "invalid_ask": "The question is empty, longer than 4,096 bytes, or not plain text.",
+    # While it is answered.
+    "model_timeout_or_response_unknown": "The model did not finish its answer in time, or it stopped. Ask again; a "
+    "shorter question or fewer other programs help.",
+    "model_output_incomplete": "The model stopped before its answer was complete. Ask again.",
+    "model_unavailable": "The local model does not answer. " + _RESTART,
+    "model_not_ready": "The local model does not run. " + _RESTART,
+    "model_catalog_unavailable": "The local model does not answer as it should. " + _RESTART,
+    "model_request_rejected": "The local model refused this question. Ask again; if that does not help, restart the "
+    "server.",
+    "model_stream_invalid": "The local model sent something that is no answer. Ask again.",
+    "model_profile_not_enforced": "Docker did not keep the limits for the local model, so it was not used. " + _CHECK,
+    "ask_not_admissible": "There was not enough time left for this question, or it was stopped. Ask again.",
+    "memory_stale": "A memory changed while the question was prepared. Ask again.",
+    "ask_unavailable": "The server refused this question and gave no reason that can be read. Ask again.",
+    "ask_cancelled": "You stopped this question.",
+    "owner_cancelled": "You stopped this question.",
+    "connection_unconfirmed_check_receipt": "The connection broke, so it is not known what became of the last "
+    "request. Look at its receipt before you repeat it.",
+    "request_cancelled": "The question was cancelled, or its window was closed before the answer was complete.",
+    "server_stopped_before_answer": "The server stopped before this question had an answer. Ask again.",
+    "request_unavailable": "The server gave no answer that can be read, so nobody knows here what became of this "
+    "question. Ask it again.",
+    # The start of the server.
+    "setup_required": "Panestria is not set up on this computer. Run `panestria setup`.",
+    "primary_in_use": _ALREADY,
+    "primary_controller_still_running": _ALREADY,
+    "local_bind_unavailable": "The port of Panestria is in use. Perhaps Panestria already runs, in another terminal "
+    "or as a service. If not, stop the other program, or choose another `bind_port` in local.json.",
+    "database_unavailable": "The database of Panestria does not answer. " + _CHECK,
+    "database_or_resource_unavailable": "The database of Panestria does not answer, or the computer's state cannot "
+    "be read. " + _CHECK,
+    "database_schema_not_current": _OTHER_TABLES,
+    "local_schema_migration_required": _OTHER_TABLES,
+    "database_schema_newer_than_package": "A newer version of Panestria has made this database. Install that version "
+    "again.",
+    "database_lock_timeout": "Another program held the database for too long. Try again in a moment.",
+    "database_statement_timeout": "The database took too long. Try again in a moment, with fewer other programs.",
+    "policy_unconfigured": "The setup is not complete. Run `panestria setup` again; it continues where it stopped.",
+    "model_missing_or_digest_mismatch": "The local model is not complete. Run `panestria model pull`.",
+    "model_blob_invalid": "A file of the local model is damaged. Run `panestria model pull`; it loads only what is "
+    "wrong.",
+    "ollama_installation_missing": "Ollama, which runs the local model, is not installed. " + _CHECK,
+    "model_runtime_unavailable": "Docker does not answer. " + _CHECK,
+    "model_runtime_operation_failed": "Docker refused to start or stop the local model. " + _CHECK,
+    "model_cold_start_unavailable": "The local model did not start within 25 seconds. Close some programs and start "
+    "the server again.",
+    "model_manifest_mismatch": "The local model or Ollama has changed since the server started. " + _RESTART,
+    "existing_model_service_preserved": "Another Panestria on this computer has left its model behind, or still "
+    "uses it, so nothing was removed. " + _CHECK,
+    "model_orphan_owner_unknown": "A model container is left, and nobody can prove that its server has ended, so it "
+    "was not removed. " + _CHECK,
+    "model_socket_directory_not_private_or_busy": "Another program uses the folder of the local model, or others "
+    "may read it. " + _CHECK,
+    "nonroot_runtime_required": "Do not run Panestria as root. Start it as your own user.",
+    "local_startup_failed": "The server could not start. " + _CHECK,
+    "local_runtime_unavailable": "The server could not read or write one of its files. " + _CHECK,
+    # Settings.
+    "invalid_local_configuration": "The file local.json has a setting that is unknown or wrong, or that contradicts "
+    "another one. " + _CHECK,
+    "invalid_local_token": "The token file of this installation is damaged. " + _CHECK,
+    "local_file_must_be_private": "Other users can read or change a private file of Panestria, or it is not yours. "
+    + _CHECK,
+    "local_directory_must_be_private": "Other users can open a private folder of Panestria, or it is not yours. "
+    + _CHECK,
+    "local_runtime_directory_not_private": "Other users can open the working folder of Panestria, or it is not yours. "
+    + _CHECK,
+    "primary_lock_directory_not_private": "Other users can open the folder in which Panestria notes that it runs, or "
+    "it is not yours. " + _CHECK,
+    "primary_lock_not_private": "Other users can read the file in which Panestria notes that it runs, or it is not "
+    "yours. " + _CHECK,
+    "local_file_unavailable": "A file of this installation is missing or cannot be read. " + _CHECK,
+    "local_file_size_limit": "A file of this installation is empty or too large. " + _CHECK,
+    "local_path_invalid": "The file local.json must name each file and folder with its whole path, and none may be a "
+    "link.",
+    "local_path_overlap": "In local.json, the folder of the model and the working folder must not be inside each "
+    "other, and the folder of the model must not contain local.json or the token.",
+    "stored_database_address_not_private_or_invalid": "The file with the address of the database is damaged, or "
+    "other users can read it. " + _CHECK,
+    "database_address_required_for_these_settings": "This local.json belongs to another installation, so the stored "
+    "database is not used for it. Set PANESTRIA_DATABASE_URL to the database that belongs to it.",
+    "mission_build_required": "The dashboard is not in this installation. Install Panestria again; in a copy of the "
+    "source, run `npm ci` and `npm run build` in apps/mission-control.",
+    "dedicated_model_cache_required": "The folder of the local model is incomplete, or has other files in it. "
+    + _CHECK,
+    "local_runtime_path_too_long": "The name of this folder is too long for the connection to the model. Choose a "
+    "folder nearer to your home folder.",
+    # Sessions.
+    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code from `panestria "
+    "pair-code --scope ask`. In a terminal, look whether the server of another installation is running.",
+    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code --scope ask`.",
+    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with `panestria pair-code --scope "
+    "ask`; it is valid for two minutes.",
+    "session_scope_denied": "This page is paired, but not for this. Enter a code for it as well, for example from "
+    "`panestria pair-code --scope ask`.",
+    "invalid_host": _OTHER_ADDRESS,
+    "origin_denied": _OTHER_ADDRESS,
+    "local_pairing_unavailable": "The server does not answer, or it belongs to another installation. Start this one "
+    "in another terminal with `panestria serve`.",
+    "server_scope_mismatch": "The running Panestria belongs to another installation. Stop it, and start this one with "
+    "`panestria serve`.",
+    "authentication_lost": "The running Panestria does not accept the token of this installation. Stop it, and start "
+    "this one with `panestria serve`.",
+    "rate_limited": "Too many requests came within one minute. Wait a minute, then try again.",
+    "server_busy": "The server has too many open connections. Close some of its pages, then try again.",
+    "not_found": "This does not exist, or it belongs to another project.",
+    # Memories.
+    "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
+    "/home/you/panestria.",
+    "home_folder_unknown": "This user has no home folder; set PANESTRIA_HOME, or name local.json with --config.",
+    "memory_unanswered": "Panestria did not answer in time; try again.",
+    "memory_answer_unusable": "Another program answers at the address of Panestria; stop it, or choose another "
+    "bind_port in local.json.",
+    "memory_change_unconfirmed": "Panestria did not confirm the change, so it may or may not be saved; look at it "
+    "with `panestria memory list`.",
+    "ask_not_configured": "The running Panestria has no Ask and so no memories; start it with `panestria serve`.",
+    "memory_text_missing": "There is no text to save; write it after the command, for example "
+    '`panestria memory add "I drink tea, not coffee."`.',
+    "memory_text_twice": "The text is given twice; use either the argument or --file.",
+    "memory_text_too_long": "The text is longer than 4096 bytes; save one fact at a time.",
+    "memory_text_invalid": "The text is not plain UTF-8 text; save it as UTF-8 and try again.",
+    "memory_file_unreadable": "The file cannot be read; check its name and its permissions.",
+    "memory_key_invalid": "A key needs 1 to 128 characters; choose a short word such as `drink`.",
+    "memory_time_invalid": "This is not a day or a time; write it like 2027-01-31 or 2027-01-31T18:00.",
+    "memory_time_order": "The end has to be later than now and later than the start; choose another --until or --from.",
+    "memory_words_invalid": "Search needs some words, at most 1000 bytes; write words from the memory.",
+    "memory_id_invalid": "This is not the id of a memory; write at least its first 4 characters, as shown by "
+    "`panestria memory list`.",
+    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
+    "shown by `panestria memory list --json`.",
+    "memory_unknown": "No memory has this id; look at the ids with `panestria memory list`.",
+    "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with "
+    "`panestria memory list`.",
+    "memory_suppressed": "This memory is forgotten; restore it first with `panestria memory restore ID`.",
+    "memory_purged": "This memory is deleted for good; what is left of it shows `panestria memory show ID`.",
+    "memory_purge_needs_yes": "Nobody can answer a question here; look at the memory first, then repeat the command "
+    "with --yes.",
+    "memory_purge_begun": "The deletion of this memory has begun, so it does not come back; finish it with "
+    "`panestria memory purge ID`.",
+    "memory_purge_declined": "Nothing is deleted; the memory is as it was.",
+    "memory_purge_unconfirmed": "Panestria did not confirm that the memory is deleted; wait a minute, then run the "
+    "same command again.",
+    "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
+    "unpin another one.",
+    "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
+    "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
+    "the pinned one, or forget the newer one.",
+    "memory_pin_needs_own_text": "This memory began as a note from a Build, so it cannot be pinned, also not after "
+    "a correction; save what matters in your own words as a new memory, and pin that. If the note is pinned, unpin it "
+    "before you correct it.",
+    "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
+    # Any command.
+    "version_conflict": "Somebody changed this at the same moment, so your change was not saved. Look at it again, "
+    "then repeat your change.",
+    "server_not_running": "Panestria is not running. Start it in another terminal with `panestria serve`.",
+    "api_unavailable": "No server answers at this address. Look at the address, and whether its server runs.",
+    "ask_input_or_api_unavailable": "The question is empty or longer than 4,096 bytes, or the server does not "
+    "answer. Check that `panestria serve` runs.",
+    "interactive_terminal_required": "This command asks you something, so it needs a terminal and not a pipe or a "
+    "file.",
+    "terminal_unavailable_check_setup": "This terminal cannot show the window. Make it larger, or use `panestria "
+    "ask` or the browser.",
+    "project_and_token_file_required": "Give --project and --token-file together. Without these two and without "
+    "--base-url, Panestria uses this installation.",
+    "invalid_database_url": "PANESTRIA_DATABASE_URL is missing or is no address of a PostgreSQL database. "
+    "`panestria setup` makes a database and remembers its address.",
+    "database_disk_full": "The disk of the database is full. Free some space, then try again.",
+    "operating_system_error": "The computer refused to read or write something. The word after `error` says why, for "
+    "example ENOSPC for a full disk.",
+    "internal_error": "This is a mistake in Panestria. The terminal of the server, or `panestria service logs`, has a "
+    "line about it. Please report that line and what you did.",
+    "unexpected_error": "This is a mistake in Panestria. Please report it with this line and what you did.",
+    # Build.
+    "foreground_capacity_wait": "The Build waits for more free memory, disk space or processor cores, or for mains "
+    "power.",
+    "scoped_gateway_disk_space_low": "The worker was stopped because this computer's disk is nearly full: less than "
+    "512 MiB were free. Free some disk space before the next Build.",
+    "scoped_gateway_workspace_quota_exceeded": "The worker was stopped because its working folder became too large: "
+    "the files and folders in it may take 1 GiB together. Ask for a change that needs less space.",
+}
+
+
+def explain(code: str) -> str | None:
+    """The sentence for a code, or None if there is none. Any text may come in, also one from another program."""
+    return EXPLANATIONS.get(code) if re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code) else None

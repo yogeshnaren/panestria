@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,12 +30,12 @@ APP = Path(__file__).resolve().parents[2] / "apps/mission-control"
 
 
 def journey(
-    owner: Owner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str
+    owner: Owner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, facts: int = 11
 ) -> tuple[dict[str, Any], list[str]]:
     """What ``tests/memory.mjs`` reports, and the prompts that reached the model."""
     owner.assets = APP / "dist"
     actor = Actor(owner.task["owner"], owner.task["project"])
-    for number in range(1, 12):
+    for number in range(1, facts + 1):
         with psycopg.connect(owner.task["dsn"]) as c:
             document = MemorySubmission(body=f"Old fact {number}.", label="CONFIDENTIAL")
             newest = MemoryService().add(UnitOfWork(c), actor, document)
@@ -87,6 +88,43 @@ def test_browser_saves_corrects_forgets_and_pins_what_answers_use(
     assert texts == []
     # Two texts; a pin repeats the text. The browser saved it with the label that Ask can search.
     assert [(m.revision, m.state, m.pinned, m.label) for m in memories] == [(3, "ACTIVE", True, "CONFIDENTIAL")]
+
+
+@pytest.mark.requires_browser
+def test_browser_loses_no_text_and_says_what_was_saved(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Double clicks, typing during a save, conflicts, refused reads and ended sessions."""
+    actor = Actor(owner_setup.task["owner"], owner_setup.task["project"])
+    began, ends, kept = (datetime(year, 5, 17, 6, 30, 1, 234567, tzinfo=UTC) for year in (2020, 2070, 2071))
+    card = MemorySubmission(
+        body="My library card is blue.",
+        label="PUBLIC",
+        kind="preference",
+        source_uri="letter:42",
+        conflict_key="card",
+        valid_from=began,
+        valid_until=ends,
+        retain_until=kept,
+    )
+    with psycopg.connect(owner_setup.task["dsn"]) as c:
+        item = MemoryService().add(UnitOfWork(c), actor, card).item_id
+    before = datetime.now(UTC)
+    journey(owner_setup, monkeypatch, tmp_path, "interruptions", facts=30)
+    with psycopg.connect(owner_setup.task["dsn"]) as c:
+        (memory,) = MemoryService().page(UnitOfWork(c), actor, item_id=item).memories
+    # Only the text is new, and with it the day from which the fact counts.
+    assert memory.body == "My library card is green."
+    assert (memory.label, memory.kind, memory.source_uri, memory.conflict_key) == (
+        card.label,
+        card.kind,
+        card.source_uri,
+        card.conflict_key,
+    )
+    assert (memory.valid_until, memory.retain_until) == (ends, kept)
+    assert memory.valid_from > before
 
 
 @pytest.mark.requires_browser

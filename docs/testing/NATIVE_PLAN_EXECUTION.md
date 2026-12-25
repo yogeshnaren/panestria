@@ -80,8 +80,12 @@ panestria plan cancel OWNER_UUID PROJECT_UUID PLAN_UUID PROPOSAL_SHA
 
 Cancellation fences every task and both native calls. Claimed/UNKNOWN work retains
 capacity until physical reconciliation proves release safe; expiry alone cannot
-free it. See [lifecycle recovery](PLAN_LIFECYCLE.md). Ctrl-C also requests plan-wide
-cancellation and waits for bounded owned calls. Closing a review screen does not
+free it. See [lifecycle recovery](PLAN_LIFECYCLE.md). If the controller was killed,
+the next start of a Build ends its workers and frees their capacity, but only with
+proof that they have ended: see [after a crash](OWNER_BUILD_CLI.md#after-a-crash).
+The plan does not continue. Ctrl-C also requests plan-wide
+cancellation and waits for bounded owned calls. A place whose worker was in the
+middle of a call is freed by the next start of a Build. Closing a review screen does not
 cancel a running controller.
 
 ## Observed validation and limits

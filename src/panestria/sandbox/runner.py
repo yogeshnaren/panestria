@@ -705,6 +705,12 @@ class DockerSandbox:
         except (SandboxRejected, ValueError, TypeError, KeyError):
             return LaunchReconciliation("UNCONFIRMED", None, "launch_runtime_unconfirmed")
 
+    def is_running(self, launch_id: str) -> bool:
+        """Whether a container of this launch runs. Changes nothing."""
+        label = "label=panestria.launch=" + launch_id
+        found = self._docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", label]).stdout.splitlines()
+        return any(self._inspect(identifier)["State"]["Running"] for identifier in found)
+
     def _inspect(self, container_id: str) -> dict[str, Any]:
         try:
             inspected = json.loads(self._docker(["inspect", container_id]).stdout)
@@ -1036,8 +1042,11 @@ class DockerSandbox:
         """Stop the worker unless it is done. Returns its final state, and whether the attachment confirms it."""
         if reason != "completed":
             attached.drain()
-            self._kill(container_id)
-            if self._inspect(container_id)["State"]["Running"]:
+            for _ in range(2):  # Docker may still be starting the worker at the first look, and then nothing is killed.
+                self._kill(container_id)
+                if not self._inspect(container_id)["State"]["Running"]:
+                    break
+            else:
                 raise SandboxRejected("termination_unconfirmed")
             # Buffered attachment output can block docker after the container exits.
             # Stop only this attach client after proving the worker is stopped.
@@ -1045,7 +1054,7 @@ class DockerSandbox:
         code = attached.exit_code()
         state = self._inspect(container_id)["State"]
         if state["Running"] and reason != "completed":
-            # Docker was still starting the worker when it was looked at above.
+            # Docker was still starting the worker at both looks above.
             self._kill(container_id)
             state = self._inspect(container_id)["State"]
         if state["Running"]:

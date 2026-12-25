@@ -15,15 +15,19 @@ from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationSettings
 from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2, PurgedMemory
 
-# The server ends a purge after 60 seconds at most, and the removal of old copies after 15 more.
-PURGE_SECONDS = 90.0
+# The server begins no new part of a purge after 50 seconds, and a part may take up to 60. Then it removes old copies,
+# for a minute at most, and cleans the other tables, for 45 seconds and some more.
+PURGE_SECONDS = 240.0
+PREVIEW_SECONDS = 10.0
 
 
 class MemoryClient(LocalAskClient):
     config: LocalApplicationSettings
 
     def _seconds(self, method: str, route: str) -> float:
-        return PURGE_SECONDS if method == "POST" and route.endswith("/purge") else super()._seconds(method, route)
+        if route.endswith("/purge"):
+            return PURGE_SECONDS if method == "POST" else PREVIEW_SECONDS
+        return super()._seconds(method, route)
 
     def _request(
         self,
@@ -143,10 +147,13 @@ class MemoryClient(LocalAskClient):
         """What would be deleted, in numbers."""
         return self._request("GET", f"/v2/memory/{memory.item_id}/purge")
 
-    def purge(self, memory: MemoryRecord | PurgedMemory) -> dict[str, Any]:
-        """Irreversible. For a deleted memory it only tries again to remove old copies."""
+    def purge(self, memory: MemoryRecord | PurgedMemory, *, rewrite: bool = False) -> dict[str, Any]:
+        """Irreversible. While the state is PURGING, the next one goes on. For a deleted memory it only tries again
+        to remove old copies."""
         version = memory.row_version if isinstance(memory, MemoryRecord) else 0
-        return self._request("POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version})
+        return self._request(
+            "POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version, "rewrite": rewrite}
+        )
 
     def use(self, memory: MemoryRecord, *, wanted: bool) -> dict[str, Any]:
         route = f"/v2/memory/{memory.item_id}/" + ("unsuppress" if wanted else "suppress")

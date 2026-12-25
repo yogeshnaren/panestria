@@ -156,6 +156,21 @@ def test_browser_drops_an_unfinished_answer_when_its_session_ends(
 
 
 @pytest.mark.requires_browser
+def test_browser_says_when_the_server_takes_no_more_requests(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    outcome = _journey(owner_setup, monkeypatch, tmp_path, "busy.mjs")
+    with psycopg.connect(owner_setup.task["dsn"]) as db:
+        questions = db.execute(
+            "SELECT id::text, state FROM panestria.ask_request WHERE project_id=%s",
+            (str(owner_setup.config.project_id),),
+        ).fetchall()
+    assert questions == [(outcome["answered"], "COMPLETED")]
+
+
+@pytest.mark.requires_browser
 @pytest.mark.parametrize("left_out", ["activity", "build"])
 def test_browser_refuses_a_page_whose_scopes_differ_from_the_server(
     owner_setup: Owner,  # noqa: F811

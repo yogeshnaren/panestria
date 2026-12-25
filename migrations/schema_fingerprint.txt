@@ -402,10 +402,11 @@ column memory_tombstone examples int4 NO
 column memory_tombstone item_id uuid NO
 column memory_tombstone owner_id uuid NO
 column memory_tombstone project_id uuid NO
-column memory_tombstone purged_at timestamptz NO
+column memory_tombstone purged_at timestamptz YES
 column memory_tombstone purged_by uuid NO
 column memory_tombstone source_ids _uuid NO
 column memory_tombstone texts int4 NO
+column memory_tombstone working_at timestamptz NO
 column memory_use_event confidence float8 YES
 column memory_use_event context_pack_id uuid YES
 column memory_use_event created_at timestamptz NO
@@ -1040,7 +1041,6 @@ constraint panestria.memory_tombstone c CHECK ((texts > 0))
 constraint panestria.memory_tombstone f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
 constraint panestria.memory_tombstone f FOREIGN KEY (purged_by) REFERENCES panestria.principal(id)
 constraint panestria.memory_tombstone p PRIMARY KEY (item_id)
-constraint panestria.memory_tombstone t TRIGGER DEFERRABLE INITIALLY DEFERRED
 constraint panestria.memory_use_event c CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision)))
 constraint panestria.memory_use_event c CHECK (((observer_kind <> 'worker_report'::text) OR (confidence IS NULL) OR (confidence <= (0.5)::double precision)))
 constraint panestria.memory_use_event c CHECK (((stage <> 'candidate_helped'::text) OR ((observer_kind = ANY (ARRAY['human'::text, 'verifier'::text])) AND (evidence_ref IS NOT NULL))))
@@ -1343,13 +1343,14 @@ index CREATE INDEX fetch_connection_budget ON panestria.fetch_plan USING btree (
 index CREATE INDEX ix_approvals_owner_pending ON panestria.approval_request USING btree (owner_id, state, expires_at)
 index CREATE INDEX ix_ask_request_project_newest ON panestria.ask_request USING btree (owner_id, project_id, created_at, id)
 index CREATE INDEX ix_attempt_expiry ON panestria.task_attempt USING btree (lease_expires_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'RUNNING'::text]))
+index CREATE INDEX ix_context_pack_question ON panestria.context_pack USING btree (owner_id, project_id, ((metadata ->> 'question_sha256'::text)))
 index CREATE INDEX ix_event_goal_seq ON panestria.task_event USING btree (goal_id, seq)
 index CREATE INDEX ix_goal_project_newest ON panestria.goal USING btree (owner_id, project_id, created_at, id)
 index CREATE INDEX ix_learning_scope ON panestria.learning_record USING btree (owner_id, project_id, request_id)
 index CREATE INDEX ix_memory_fts ON panestria.memory_revision USING gin (search_document) WHERE (search_document IS NOT NULL)
 index CREATE INDEX ix_memory_scope ON panestria.memory_item USING btree (owner_id, project_id, status)
 index CREATE INDEX ix_memory_tombstone_time ON panestria.memory_tombstone USING btree (owner_id, project_id, purged_at DESC)
-index CREATE INDEX ix_memory_use_item ON panestria.memory_use_event USING btree (item_id, revision_id)
+index CREATE INDEX ix_memory_use_item ON panestria.memory_use_event USING btree (item_id, context_pack_id)
 index CREATE INDEX ix_outbox_due ON panestria.effect_outbox USING btree (due_at) WHERE (state = 'PENDING'::text)
 index CREATE INDEX ix_task_event_kind_goal ON panestria.task_event USING btree (kind, goal_id, seq)
 index CREATE INDEX ix_task_event_task_kind ON panestria.task_event USING btree (task_id, kind, seq)

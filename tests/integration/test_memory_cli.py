@@ -223,14 +223,30 @@ def test_a_repeated_purge_never_deletes_another_memory(panestria: Installed, mon
     assert panestria.run("memory", "forget", "abcd").stdout.startswith("Forgotten")
 
 
-def test_old_copies_that_stay_are_told(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
-    item_id = panestria.saved("I drink tea.")
+@pytest.mark.parametrize(
+    ("reason", "warning", "advice"),
+    [
+        ("in_use", "memory_old_copies", "another program reads the database"),
+        ("too_slow", "memory_old_copies_slow", "--rewrite"),
+        ("failed", "memory_old_copies_failed", "disk is full"),
+    ],
+)
+def test_old_copies_that_stay_are_told(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch, reason: str, warning: str, advice: str
+) -> None:
+    item_id, asked = panestria.saved("I drink tea."), []
+
+    def left(_: object, *, rewrite: bool) -> str:
+        asked.append(rewrite)
+        return reason
+
     with monkeypatch.context() as patch:
-        patch.setattr(memory_v2, "remove_old_copies", lambda connection: False)
+        patch.setattr(memory_v2, "remove_old_copies", left)
         told = panestria.run("memory", "purge", item_id, "--yes").stdout
-        assert "Deleted for good" in told and "still have old copies of it" in told
-        result = json.loads(panestria.run("memory", "purge", item_id, "--json").stdout)
-        assert result["warning"]["code"] == "memory_old_copies"
+        assert "Deleted for good" in told and "still have old copies of it" in told and advice in told
+        result = json.loads(panestria.run("memory", "purge", item_id, "--rewrite", "--json").stdout)
+        assert (result["old_copies_removed"], result["old_copies_reason"]) == (False, reason)
+        assert result["warning"]["code"] == warning and asked == [False, True]
     assert "old copies" not in panestria.run("memory", "purge", item_id).stdout
 
 
@@ -252,6 +268,35 @@ def test_a_purge_may_take_long_and_without_an_answer_it_can_be_repeated(
         assert panestria.refused("memory", "purge", second, "--yes") == "memory_purge_unconfirmed"
     assert "Deleted for good" in panestria.run("memory", "purge", second, "--yes").stdout
     assert panestria.listed() == []
+
+
+def test_a_purge_goes_on_until_it_is_done(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = panestria.saved("I drink tea."), panestria.saved("I drink coffee.")
+    for _ in range(3):
+        panestria.ask("What do I drink?")
+    purge = memory_v2._PURGE.purge
+    monkeypatch.setattr("panestria.memory.purge._ANSWERS_AT_ONCE", 2)
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", lambda *args: purge(*args, seconds=0))
+        done = panestria.run("memory", "purge", first, "--yes")
+        quiet = panestria.run("memory", "purge", second, "--yes", "--json")
+    assert (quiet.stderr, json.loads(quiet.stdout)["state"]) == ("", "PURGED")
+    assert done.stderr == "Still deleting: 2 answers done.\nStill deleting: 3 answers done.\n"
+    assert done.stdout.startswith("Deleted for good") and panestria.listed() == []
+
+
+def test_a_purge_that_has_begun_has_to_be_finished(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    item_id = panestria.saved("I drink tea.")
+
+    def broken(*_: object) -> None:
+        raise psycopg.errors.QueryCanceled("too long")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", broken)
+        panestria.run("memory", "purge", item_id, "--yes", status=1)
+    assert panestria.listed()[0]["state"] == "SUPPRESSED"
+    assert panestria.refused("memory", "restore", item_id) == "memory_purge_begun"
+    assert "Deleted for good" in panestria.run("memory", "purge", item_id, "--yes").stdout
 
 
 def test_a_pinned_memory_is_part_of_every_question(panestria: Installed) -> None:
@@ -496,19 +541,22 @@ def test_the_warning_about_a_long_text_is_true(
             return ("My text: " + "green tea " * 200)[: size - 1] + "."
 
         # The guide names these sizes.
-        for size, fits in ((560 if charter else 1090, True), (590 if charter else 1120, False)):
+        for size, fits in ((610 if charter else 1090, True), (640 if charter else 1120, False)):
             text = text_of(size)
             saved = json.loads(here.run("memory", "add", text, "--json").stdout)
             warning = saved.get("warning", {"code": None})["code"]
             assert (warning, used(text)) == ((None, True) if fits else ("memory_too_long_for_ask", False))
             here.run("memory", "forget", saved["item_id"])
         # Beside a pin there is less room.
-        text = text_of(400 if charter else 800)
+        text = text_of(500 if charter else 800)
         saved = here.run("memory", "add", text).stdout
         assert "But" not in saved and used(text)
-        pin = here.saved("Answer me in short sentences. " * 10, "--pin")
+        pin = here.saved("Answer me in short sentences. " * 60, "--pin")
         restored = here.run("memory", "restore", saved[9:17]).stdout
         assert "But it does not fit beside a question and the pinned memories" in restored and not used(text)
+        short = here.run("memory", "add", text_of(300)).stdout
+        assert "But" not in short and used(text_of(300))  # A short one has room beside any pin.
+        here.run("memory", "forget", short[9:17])
         here.run("memory", "forget", pin)
         assert "But" not in here.run("memory", "restore", saved[9:17]).stdout and used(text)
         long = text_of(1200)
@@ -605,9 +653,9 @@ def test_two_simultaneous_corrections_lose_nothing_silently(
 
 
 def test_limits_of_pins_and_a_forgotten_memory_are_explained(panestria: Installed) -> None:
-    long = panestria.saved("Tone. " + "a" * 1000)
+    long = panestria.saved("Tone. " + "a" * 2200)
     assert panestria.refused("memory", "pin", long) == "memory_pin_budget_exceeded"
-    assert panestria.refused("memory", "add", "b" * 1000, "--pin") == "memory_pin_budget_exceeded"
+    assert panestria.refused("memory", "add", "b" * 2200, "--pin") == "memory_pin_budget_exceeded"
     panestria.run("memory", "forget", long)
     panestria.run("memory", "forget", long)  # Again is no mistake.
     for command in (["correct", long, "Tone."], ["pin", long]):
