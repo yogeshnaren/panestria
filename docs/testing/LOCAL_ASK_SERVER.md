@@ -56,8 +56,9 @@ prerequisite: actual container offload and performance still require live proof.
 uv run --frozen panestria local serve --config /ABSOLUTE/PRIVATE/DIRECTORY/local.json
 ```
 
-`STARTING` means startup began. The command stays in the foreground while you
-use Ask from another terminal. Ctrl+C gracefully stops its owned model/container
+The command says when the server answers. If its output goes to a program or a
+file, it prints one JSON line with `STARTING` at the start instead. It stays in
+the foreground while you use Ask from another terminal. Ctrl+C gracefully stops its owned model/container
 and socket. Closing the terminal does the same, unless `nohup` started the server.
 Other listeners, models, DBs and the preserved demo are not stopped.
 Port conflicts fail as `local_bind_unavailable` before a model starts. The model of
