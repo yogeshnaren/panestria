@@ -395,7 +395,7 @@ def _not_private() -> Check | None:
         folders |= {settings.runtime_directory: 0o077, settings.runtime_directory / "model": 0o077}
         files.append(settings.token_file)
     lock = state_directory() / "primary.lock"
-    for path, forbidden in (folders | dict.fromkeys(files, 0o077) | {lock: 0}).items():
+    for path, forbidden in (folders | dict.fromkeys([*files, lock], 0o077)).items():
         try:
             info = path.lstat()
         except (FileNotFoundError, NotADirectoryError):

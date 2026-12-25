@@ -72,9 +72,9 @@ try {
   await expect(ask.getByTestId('ask-state')).toHaveText('CANCELLED');outcomes[disconnected]='CANCELLED';
   await ask.getByRole('button',{name:'New question',exact:true}).click();
   const unavailable = await submit('SYNTHETIC MODEL_UNAVAILABLE');
-  // The existing controller returns an error response after retaining failure.
-  // A response error is not a completed answer: recover the canonical receipt.
-  await expect(ask.getByTestId('ask-notice')).toContainText('UNCONFIRMED');
+  // The server has recorded the failure before it replies, and says what to do. The receipt says the same.
+  await expect(ask.getByTestId('ask-notice')).toHaveText(/^No answer\. /);
+  await expect(ask.getByRole('button',{name:'New question',exact:true})).toBeVisible();
   await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('UNAVAILABLE');
   await expect(ask).toContainText('Unavailable: no completed usage measurement.');
@@ -126,7 +126,7 @@ try {
 
   const crashed = await begin('SYNTHETIC WRITE_THEN_CRASH');
   writeFileSync(fixture.release,'');
-  await expect(ask.getByTestId('ask-notice')).toContainText('UNCONFIRMED');
+  await expect(ask.getByTestId('ask-notice')).toHaveText(/^No answer\. The model did not finish its answer in time/);
   await expect(ask).toContainText('Incomplete answer, not confirmed');
   await expect(partial).toContainText('<img src=x');
   await expect(answer).toHaveCount(0);

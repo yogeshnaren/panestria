@@ -102,6 +102,14 @@ async function run() {
     request.resolve({status:200,ok:true,headers:{get:()=>"application/json"},text:async () => JSON.stringify({text:"LATE_PRIVATE",sources:[]})});
     await answer; h.erased(); assert.equal(h.timers.size, 0);
   }
+  for (const [status, seconds, message, shown] of [
+    [401, null, "This code is wrong.", "Connection failed: This code is wrong."],
+    [429, "42", "Wait a minute.", "Connection failed: rate_limited, try again in 42 seconds. Issue a fresh terminal code and retry."]]) {
+    const h = harness(); h.node("pair-code").value = "ABCD1234";
+    const pairing = h.submit("pair-form");
+    h.reply(status, {code: status === 401 ? "invalid_pairing_code" : "rate_limited", message}, undefined, seconds); await pairing;
+    assert.equal(h.node("connection").textContent, shown); assert.equal(h.node("status").textContent, "Not connected.");
+  }
   {
     const h = harness(); h.node("pair-code").value = "ABCD1234";
     const pairing = h.submit("pair-form"); h.listeners.get("pagehide")();
@@ -182,6 +190,7 @@ async function run() {
     [a => a.send(null), /answer_stream_incomplete/],
     [a => a.send(new Error("network")), /local_connection_unavailable/],
     [a => a.event("error", {code: "database_or_resource_unavailable"}), /database_or_resource_unavailable/],
+    [a => a.event("error", {code: "model_busy", message: "Ask again."}), /^Request stopped: Ask again\. \(model_busy\) Receipt/],
   ]) {
     // Text that never became an answer stays, but says so. The next question removes it.
     const h = harness(); await h.pair(); const a = await h.begin("Half an ans");
