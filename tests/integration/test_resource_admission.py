@@ -64,6 +64,13 @@ def test_observed_battery_is_refused_in_either_mode(require_ac_power: bool) -> N
     assert (decision.decision, decision.reasons) == ("UNAVAILABLE", ("battery_or_power_unknown",))
 
 
+def test_battery_is_permitted_only_if_the_owner_allows_it() -> None:
+    manifest = preset().model_copy(update={"on_ac_power": False})
+    assert admit(manifest, gpu=True, allow_battery=True).decision == "PERMIT"
+    low = manifest.model_copy(update={"ram_available_gib": 1.0})
+    assert admit(low, gpu=True, allow_battery=True).reasons == ("foreground_ram_pressure",)
+
+
 def test_unobserved_thermal_state_does_not_decide_admission() -> None:
     # Nothing observes temperature: the pinned probe has no thermal reading, so every
     # manifest it produces says UNKNOWN and admission must not pretend otherwise.

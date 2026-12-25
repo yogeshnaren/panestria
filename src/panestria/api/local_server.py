@@ -46,7 +46,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
-from panestria.resources.admission import admit, on_volumes
+from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
 SCHEMA_HEAD = "0044_activity_page_indexes"
@@ -92,6 +92,7 @@ class AskRuntime:
             lossless_presentation=config.lossless_presentation,
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
+            allow_battery=config.allow_battery,
         )
         actor = Actor(str(config.owner_id), str(config.project_id))
         return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
@@ -206,9 +207,12 @@ class LocalAskRuntime:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
                 # Every Ask is admitted by the same rules again, on the state at that moment.
                 admission = admit(
-                    await asyncio.to_thread(self.observe_start), gpu=False, require_ac_power=config.require_ac_power
+                    await asyncio.to_thread(self.observe_start),
+                    gpu=False,
+                    require_ac_power=config.require_ac_power,
+                    allow_battery=config.allow_battery,
                 )
-                if admission.decision != "PERMIT":
+                if admission.decision != "PERMIT" and admission.reasons[0] not in PASSING_REASONS:
                     raise InferenceUnavailable(admission.reasons[0])
                 await asyncio.to_thread(model.start)
                 if config.pin_model_manifest:
@@ -267,7 +271,11 @@ class LocalAskRuntime:
                         else None,
                         "cloud_routes": "UNMOUNTED",
                         "resource_headroom": "rechecked_per_inference",
-                        "power_admission": "AC_REQUIRED" if config.require_ac_power else "UNKNOWN_ALLOWED",
+                        "power_admission": "AC_REQUIRED"
+                        if config.require_ac_power
+                        else "BATTERY_ALLOWED"
+                        if config.allow_battery
+                        else "UNKNOWN_ALLOWED",
                         "release_gate": "NOT_EVALUATED",
                     }
                 )
