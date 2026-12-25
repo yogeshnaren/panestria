@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import sys
 from collections.abc import MutableMapping
 from importlib import import_module
-from typing import Any
+from typing import Any, NoReturn, TextIO, cast
 
 import typer
 from typer.core import TyperGroup
@@ -59,6 +61,78 @@ def _load(name: str, module: str, attribute: str) -> Any:
     return typer.main.get_group(holder).commands[name]
 
 
+def _describe(error: Exception) -> tuple[str, int]:
+    """The line and the exit code for an error that no command handled."""
+    try:
+        from panestria.cli.failure import describe
+
+        return describe(error)
+    except Exception:  # The installation itself is damaged. Still one line and no traceback.
+        return json.dumps({"code": "unexpected_error"}), 1
+
+
+def _tell(line: str) -> None:
+    try:
+        typer.echo(line, err=True)
+    except OSError:  # stderr is full or closed too, so nobody can be told. The exit code still counts.
+        sys.stderr = open(os.devnull, "w")  # Python flushes stderr once more when it ends.
+
+
+class _Output:
+    """stdout of a command. When it cannot be written any more, the command ends here with 1.
+
+    SystemExit, because many commands print their result where they also handle OSError. They would report that
+    their work failed, and a script would do it again.
+    """
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError as error:
+            self._end(error)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError as error:
+            self._end(error)
+
+    def _end(self, error: OSError) -> NoReturn:
+        self._stream = open(os.devnull, "w")  # Python flushes stdout once more when it ends.
+        if not isinstance(error, BrokenPipeError):  # That one is `| head -1`: the reader has what it wanted.
+            _tell(_describe(error)[0])
+        raise SystemExit(1)
+
+
+class _Errors:
+    """stderr of a command. If it is full or closed, the command still ends with its own code."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError:
+            self._stream = open(os.devnull, "w")
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError:
+            self._stream = open(os.devnull, "w")
+
+
 class _Commands(TyperGroup):
     """Loads one command to run it, and all of them for the help and for a name that does not exist."""
 
@@ -80,6 +154,19 @@ class _Commands(TyperGroup):
         """Typer passes what is registered on ``app``. A command there would never be found."""
         if registered:
             raise TypeError(f"Add {', '.join(registered)} to _COMMANDS instead of registering it on app")
+
+    def main(self, *args: Any, **extra: Any) -> Any:
+        """Runs a command. An error that the command did not handle becomes one line instead of a traceback."""
+        if sys.stdout is not None:  # None if the caller closed it.
+            sys.stdout = cast(TextIO, _Output(sys.stdout))
+        if sys.stderr is not None:
+            sys.stderr = cast(TextIO, _Errors(sys.stderr))
+        try:
+            return super().main(*args, **extra)
+        except Exception as error:
+            line, exit_code = _describe(error)
+            _tell(line)
+            sys.exit(exit_code)
 
 
 app = typer.Typer(cls=_Commands, add_completion=False, no_args_is_help=True)
