@@ -23,7 +23,7 @@ have.
 sudo apt install curl
 curl -fsSL https://get.docker.com | sudo sh                                   # Docker keeps the parts apart
 curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.7.1 sh            # Ollama runs the language model
-curl -LsSf https://astral.sh/uv/install.sh | sh                               # uv installs Panestria
+curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh                        # uv installs Panestria
 ```
 
 Then allow yourself to use Docker:

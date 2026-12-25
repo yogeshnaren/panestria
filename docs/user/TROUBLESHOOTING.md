@@ -41,7 +41,7 @@ terminal, or as a service.
 Start Panestria again. It ends what was open: a question that had no answer is marked as failed, and you can ask it
 again. For about a minute it can still be shown as running. Nothing that was saved is lost.
 
-If the database itself is damaged, bring back your last backup.
+If the database itself is damaged, [bring back your last backup](BACKUP-AND-RESTORE.md#bring-a-backup-back).
 
 ## Report a problem
 

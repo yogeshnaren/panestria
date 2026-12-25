@@ -31,9 +31,10 @@ has ended.
 
 Copy the file to another disk. A backup on the same disk does not help when that disk breaks.
 
-**Keep the file private.** It is not encrypted. It holds your questions and answers, your memory, your code
-if you use Build, and the token of your server. Only you can read the file that Panestria writes. A USB stick or a
-cloud folder may not keep that protection, so think about who can get at it there.
+**Keep the file private.** It is not encrypted. It holds your memory and corrections, the texts of your Build tasks,
+your training examples with question and answer, your questions if you use research, your code if you use Build, and the
+token of your server. Only you can read the file that Panestria writes. A
+USB stick or a cloud folder may not keep that protection, so think about who can get at it there.
 
 `panestria backup` cannot write to a disk that knows no private files, for example most USB sticks
 (`backup_folder_not_private`). Make the backup on your own disk and copy it to the stick.

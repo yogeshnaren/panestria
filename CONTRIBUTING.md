@@ -1,6 +1,8 @@
 # Contributing
 
-Panestria has an accepted R0 synthetic kernel; R1 is in progress and the complete R3 MVP is not accepted. Consult the source-bound status and evidence in [the phase tracker](docs/phase-tracker.json). A merged change or default CI pass does not establish release acceptance, a fresh-host pass or an owner review. Use [the active build plan](docs/PANESTRIA_PHASED_IMPLEMENTATION_PLAN.md) for current scope and sequencing.
+Thank you for your interest. For a bug, open an issue with the version or commit, what you did, what you expected and what happened. Report a security problem [in private](SECURITY.md#report-a-problem). For a larger change, open an issue before you write code.
+
+Commands and settings for development are in [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Setup
 
@@ -40,6 +42,10 @@ The tests use `PANESTRIA_TEST_NODE` when it is set, as an absolute path or a com
 If the Node version, `@playwright/test` or Chromium is missing, these tests skip locally with the reason; `pytest -rs` prints it. When `CI` is set they fail instead. CI installs Node and Chromium for the platform lane and does not set `PANESTRIA_TEST_NODE`. Its hermeticity lanes also run the kernel and platform lanes on a group-writable checkout under umask 0002 with Node 20.19.0; to reproduce one locally, clone under `umask 0002` and set `PANESTRIA_TEST_NODE` to a Node 20.19 binary.
 
 `make db-up`, `make db-migrate`, and `make reset-synthetic-data` act only on the `panestria-s3` Compose project. Reset removes that named volume and accepts no filesystem path.
+
+## State of the project
+
+Panestria has an accepted R0 synthetic kernel; R1 is in progress and the complete R3 MVP is not accepted. Consult the source-bound status and evidence in [the phase tracker](docs/phase-tracker.json). A merged change or default CI pass does not establish release acceptance, a fresh-host pass or an owner review. Use [the active build plan](docs/PANESTRIA_PHASED_IMPLEMENTATION_PLAN.md) for current scope and sequencing.
 
 ## Changes
 
