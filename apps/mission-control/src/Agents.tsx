@@ -221,15 +221,15 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
     {!running && !thread.can_start && <p>Its last program is not confirmed as gone yet. Panestria keeps looking, and it can start again after that.</p>}
     {before!=null && <button onClick={showOlder} disabled={busy}>Show older entries</button>}
     <ol className="history" aria-label="History">{entries.map(entry=><li key={entry.seq} data-seq={entry.seq}><Line entry={entry} deny={deny}/></li>)}</ol>
-    {page.undelivered.length>0 && <ul aria-label="Not delivered">{page.undelivered.map(order=><li key={order.id}>
-      {order.state==='WAITING' ? 'Waiting for the agent' : 'Not delivered, because the program ended'}: {order.text ? <pre className="prose">{prose(order.text)}</pre> : order.kind==='CLOSE' ? 'end the program' : 'stop the turn'}</li>)}</ul>}
+    {page.waiting_orders.length>0 && <ul aria-label="Not delivered yet">{page.waiting_orders.map(order=><li key={order.id}>
+      Waiting for the agent: {order.text ? <pre className="prose">{prose(order.text)}</pre> : order.kind==='CLOSE' ? 'end the program' : 'stop the turn'}</li>)}</ul>}
     <form onSubmit={event=>{event.preventDefault(); void act(async () => {
         const words = text; if(!words.trim()) return;
         if(!running) await start();
         await say(running && inTurn(thread) ? 'STEER' : 'MESSAGE',words); setText('');
       });}}>
       <label htmlFor="agent-message">{running ? inTurn(thread) ? 'Add something to what it is doing' : 'Your message' : thread.started ? 'Your message. It starts the agent again, with what it remembers of this thread' : 'Your message. It starts the agent'}</label>
-      <textarea id="agent-message" rows={3} value={text} maxLength={60000} onChange={event=>setText(event.target.value)}/>
+      <textarea id="agent-message" rows={3} value={text} maxLength={32768} onChange={event=>setText(event.target.value)}/>
       <div className="actions"><button disabled={!csrf || busy || !text.trim() || (!running && !thread.can_start)}>{running ? 'Send' : 'Start and send'}</button>
         {inTurn(thread) && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('INTERRUPT',''))}>Stop this turn</button>}
         {running && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('CLOSE',''))}>End the program</button>}</div>
@@ -239,12 +239,13 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
 }
 
 const answer = {WAITING:'It waits for your answer.',ALLOWED:'You allowed it, once.',REFUSED:'You refused it.',WITHDRAWN:'No answer counted.'};
+const unsent: Record<string,string> = {stopped:'not delivered, because your stop came first',run_ended:'not delivered, because the program ended'};
 const outcome = {DONE:'Finished its turn.',INTERRUPTED:'The turn was stopped.',FAILED:'The turn failed.',SIGN_IN_NEEDED:'The agent is not signed in.',LIMIT_REACHED:'The limit of your subscription is reached.'};
 function Line({entry, deny}: {entry:Entry, deny:(reason:Denied)=>void}) {
   const [shown,setShown] = useState(false), {asked,notice} = useAsked(shown ? entry.request_id ?? null : null,deny);
   const at = <span className="muted"> · {clock(entry.at)}</span>;
   if(entry.order) {
-    const state = {DONE:'',WAITING:'',TAKEN:' · being delivered',REFUSED:` · the agent refused it (${prose(entry.order_reason ?? 'no reason')})`,UNKNOWN:' · nobody knows whether it arrived. It is not sent again'}[entry.order_state ?? 'DONE'];
+    const state = {DONE:'',WAITING:'',TAKEN:' · being delivered',REFUSED:` · ${unsent[entry.order_reason ?? ''] ?? `the agent refused it (${prose(entry.order_reason ?? 'no reason')})`}`,UNKNOWN:' · nobody knows whether it arrived. It is not sent again'}[entry.order_state ?? 'DONE'];
     if(entry.order==='INTERRUPT' || entry.order==='CLOSE') return <p>You {entry.order==='CLOSE' ? 'ended the program' : 'stopped the turn'}{state}{at}</p>;
     return <><p><strong>You</strong>{state}{at}</p><pre className="prose">{prose(entry.text)}</pre></>;
   }

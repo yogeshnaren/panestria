@@ -23,6 +23,7 @@ OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
 AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
+MESSAGE_CHARS = 32 * 1024  # Of the owner. Every adapter takes this much.
 FILES = 200
 
 
@@ -137,13 +138,12 @@ class ThreadEntry(ThreadContract):
     request_state: AnswerState | None = None
 
 
-class UndeliveredOrder(ThreadContract):
-    """An order that no program took. It waits, or its program ended first. It is not a part of the history."""
+class WaitingOrder(ThreadContract):
+    """An order that no program has yet. In the history it appears when it is handed over or refused."""
 
     id: str
     kind: OrderKind
     text: str
-    state: OrderState
 
 
 class WaitingRequest(ThreadContract):
@@ -192,7 +192,7 @@ class ThreadPage(ThreadContract):
     thread: ThreadSummary
     entries: tuple[ThreadEntry, ...]
     before: StrictInt | None
-    undelivered: tuple[UndeliveredOrder, ...]
+    waiting_orders: tuple[WaitingOrder, ...]
 
 
 class NewThread(ThreadContract):
@@ -205,7 +205,7 @@ class NewOrder(ThreadContract):
 
     order_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     kind: OrderKind
-    text: str = Field(default="", max_length=TEXT_CHARS)
+    text: str = Field(default="", max_length=MESSAGE_CHARS)
 
 
 class RequestDecision(ThreadContract):

@@ -3937,11 +3937,11 @@
           "thread": {
             "$ref": "#/components/schemas/ThreadSummary"
           },
-          "undelivered": {
+          "waiting_orders": {
             "items": {
-              "$ref": "#/components/schemas/UndeliveredOrder"
+              "$ref": "#/components/schemas/WaitingOrder"
             },
-            "title": "Undelivered",
+            "title": "Waiting Orders",
             "type": "array"
           }
         },
@@ -3951,7 +3951,7 @@
           "thread",
           "entries",
           "before",
-          "undelivered"
+          "waiting_orders"
         ],
         "title": "ThreadPage",
         "type": "object"
@@ -4117,49 +4117,6 @@
         "title": "ThreadSummary",
         "type": "object"
       },
-      "UndeliveredOrder": {
-        "additionalProperties": false,
-        "description": "An order that no program took. It waits, or its program ended first. It is not a part of the history.",
-        "properties": {
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "MESSAGE",
-              "STEER",
-              "INTERRUPT",
-              "CLOSE"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "state": {
-            "enum": [
-              "WAITING",
-              "TAKEN",
-              "DONE",
-              "REFUSED",
-              "UNKNOWN"
-            ],
-            "title": "State",
-            "type": "string"
-          },
-          "text": {
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "kind",
-          "text",
-          "state"
-        ],
-        "title": "UndeliveredOrder",
-        "type": "object"
-      },
       "ValidatedDAG": {
         "additionalProperties": false,
         "properties": {
@@ -4262,6 +4219,37 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WaitingOrder": {
+        "additionalProperties": false,
+        "description": "An order that no program has yet. In the history it appears when it is handed over or refused.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "MESSAGE",
+              "STEER",
+              "INTERRUPT",
+              "CLOSE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text"
+        ],
+        "title": "WaitingOrder",
         "type": "object"
       },
       "WaitingRequest": {
@@ -4894,7 +4882,7 @@
                   },
                   "text": {
                     "default": "",
-                    "maxLength": 65536,
+                    "maxLength": 32768,
                     "title": "Text",
                     "type": "string"
                   }

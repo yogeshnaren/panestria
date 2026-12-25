@@ -223,7 +223,7 @@ class Fleet:
             except ThreadProtocolError:
                 pass  # The agent took its request back in the meantime, or the program stopped. Its events say which.
         while not program.stop_reason and (order := self._do(threads.take_order, run)) is not None:
-            refused = ""
+            refused = None
             try:
                 if order.kind == "MESSAGE":
                     program.send(order.text)
@@ -249,15 +249,15 @@ class Fleet:
         def end(uow: UnitOfWork, actor: Actor) -> None:
             if left:
                 threads.record(uow, actor, run, left, "IDLE")
-            threads.end_run(uow, actor, run, state, reason or "not_told")
+            threads.end_run(uow, actor, run, state, reason)
 
         while True:
             try:
                 self._do(end)
                 break
-            except KernelDenied:
-                break  # Another server has already given this run up.
-            except psycopg.Error as error:
+            except (KernelDenied, psycopg.Error) as error:
+                if isinstance(error, KernelDenied) and (error.code == "thread_run_ended" or not left):
+                    break  # Another server has already given this run up.
                 if left and not isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError)):
                     # The database works, but not with these events. The end counts more than they do.
                     left, state, reason = [], "UNKNOWN", "events_not_stored"

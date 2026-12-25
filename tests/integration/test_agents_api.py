@@ -227,9 +227,14 @@ def test_a_message_that_no_program_took_is_not_lost_from_view(home: Home) -> Non
     run = home.stored.started()
     home.say(run.thread_id, text="Are you there?")
     path = f"/threads/{run.thread_id}"
-    assert [(o["text"], o["state"]) for o in home.get(path)["undelivered"]] == [("Are you there?", "WAITING")]
+    assert [o["text"] for o in home.get(path)["waiting_orders"]] == ["Are you there?"]
+    assert home.get(path)["entries"] == []
     home.stored.end_run(run, "UNKNOWN", "contact_lost")
-    assert [(o["text"], o["state"]) for o in home.get(path)["undelivered"]] == [("Are you there?", "REFUSED")]
+    page = home.get(path)
+    assert page["waiting_orders"] == []
+    assert [(e["text"], e["order_state"], e["order_reason"]) for e in page["entries"]] == [
+        ("Are you there?", "REFUSED", "run_ended")
+    ]
 
 
 @pytest.mark.parametrize("size", [1, 60_000])

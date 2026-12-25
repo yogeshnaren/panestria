@@ -39,8 +39,8 @@ _GUARDS = {
     "agent_thread_event": """
         RAISE EXCEPTION 'agent thread event is immutable';""",
     "agent_thread_order": """
-        IF (NEW.id,NEW.thread_id,NEW.run,NEW.owner_id,NEW.project_id,NEW.kind,NEW.text,NEW.created_at)
-            IS DISTINCT FROM (OLD.id,OLD.thread_id,OLD.run,OLD.owner_id,OLD.project_id,OLD.kind,OLD.text,
+        IF (NEW.id,NEW.place,NEW.thread_id,NEW.run,NEW.owner_id,NEW.project_id,NEW.kind,NEW.text,NEW.created_at)
+            IS DISTINCT FROM (OLD.id,OLD.place,OLD.thread_id,OLD.run,OLD.owner_id,OLD.project_id,OLD.kind,OLD.text,
                 OLD.created_at)
             OR NOT ((OLD.state='WAITING' AND NEW.state IN ('TAKEN','REFUSED'))
                 OR (OLD.state='TAKEN' AND NEW.state IN ('DONE','REFUSED','UNKNOWN')))
@@ -86,9 +86,10 @@ def upgrade() -> None:
         CHECK(gone_at IS NULL OR ended_at IS NOT NULL),
         FOREIGN KEY(thread_id,owner_id,project_id) REFERENCES panestria.agent_thread(id,owner_id,project_id))""")
     op.execute(f"""CREATE TABLE panestria.agent_thread_order (
-        id uuid PRIMARY KEY, thread_id uuid NOT NULL, run integer NOT NULL, {_SCOPE},
+        id uuid PRIMARY KEY, place bigint NOT NULL GENERATED ALWAYS AS IDENTITY,
+        thread_id uuid NOT NULL, run integer NOT NULL, {_SCOPE},
         kind text NOT NULL CHECK(kind IN ('MESSAGE','STEER','INTERRUPT','CLOSE')),
-        text text NOT NULL CHECK(char_length(text)<=65536),
+        text text NOT NULL CHECK(char_length(text)<=32768),
         state text NOT NULL DEFAULT 'WAITING' CHECK(state IN ('WAITING','TAKEN','DONE','REFUSED','UNKNOWN')),
         reason text CHECK(char_length(reason) BETWEEN 1 AND 200),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(), taken_at timestamptz, settled_at timestamptz,
@@ -116,7 +117,7 @@ def upgrade() -> None:
         "INDEX ix_agent_thread_newest ON panestria.agent_thread(owner_id,project_id,changed_at,id)",
         "UNIQUE INDEX uq_agent_thread_open_run ON panestria.agent_thread_run(thread_id) WHERE ended_at IS NULL",
         "INDEX ix_agent_thread_run_not_gone ON panestria.agent_thread_run(owner_id,project_id) WHERE gone_at IS NULL",
-        "INDEX ix_agent_thread_order_open ON panestria.agent_thread_order(thread_id,run,created_at)"
+        "INDEX ix_agent_thread_order_open ON panestria.agent_thread_order(thread_id,run,place)"
         " WHERE state IN ('WAITING','TAKEN')",
         "INDEX ix_agent_thread_request_open ON panestria.agent_thread_request(thread_id,run) WHERE delivered_at IS NULL"
         " AND state<>'WITHDRAWN'",
@@ -129,12 +130,16 @@ def upgrade() -> None:
         op.execute(f"""CREATE FUNCTION panestria.guard_{table}() RETURNS trigger LANGUAGE plpgsql
             SET search_path = pg_catalog, pg_temp AS $fn$
             BEGIN
-                IF TG_OP='DELETE' THEN RAISE EXCEPTION '{table} is not deleted'; END IF;{rule}
+                IF TG_OP IN ('DELETE','TRUNCATE') THEN RAISE EXCEPTION '{table} is not deleted'; END IF;{rule}
                 RETURN NEW;
             END; $fn$""")
         op.execute(
             f"CREATE TRIGGER guard_{table} BEFORE UPDATE OR DELETE ON panestria.{table}"
             f" FOR EACH ROW EXECUTE FUNCTION panestria.guard_{table}()"
+        )
+        op.execute(
+            f"CREATE TRIGGER guard_{table}_truncate BEFORE TRUNCATE ON panestria.{table}"
+            f" FOR EACH STATEMENT EXECUTE FUNCTION panestria.guard_{table}()"
         )
 
 

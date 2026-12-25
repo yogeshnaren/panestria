@@ -2471,8 +2471,8 @@ export interface components {
             /** Project Id */
             project_id: string;
             thread: components["schemas"]["ThreadSummary"];
-            /** Undelivered */
-            undelivered: components["schemas"]["UndeliveredOrder"][];
+            /** Waiting Orders */
+            waiting_orders: components["schemas"]["WaitingOrder"][];
         };
         /**
          * ThreadRequest
@@ -2560,26 +2560,6 @@ export interface components {
             /** Waiting Requests */
             waiting_requests: number;
         };
-        /**
-         * UndeliveredOrder
-         * @description An order that no program took. It waits, or its program ended first. It is not a part of the history.
-         */
-        UndeliveredOrder: {
-            /** Id */
-            id: string;
-            /**
-             * Kind
-             * @enum {string}
-             */
-            kind: "MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE";
-            /**
-             * State
-             * @enum {string}
-             */
-            state: "WAITING" | "TAKEN" | "DONE" | "REFUSED" | "UNKNOWN";
-            /** Text */
-            text: string;
-        };
         /** ValidatedDAG */
         ValidatedDAG: {
             /**
@@ -2615,6 +2595,21 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WaitingOrder
+         * @description An order that no program has yet. In the history it appears when it is handed over or refused.
+         */
+        WaitingOrder: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE";
+            /** Text */
+            text: string;
         };
         /** WaitingRequest */
         WaitingRequest: {

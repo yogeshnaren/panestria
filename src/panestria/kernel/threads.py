@@ -16,7 +16,7 @@ from typing import Any, LiteralString
 from uuid import UUID, uuid4
 
 from panestria.contracts.threads import (
-    TEXT_CHARS,
+    MESSAGE_CHARS,
     AgentKind,
     OrderKind,
     StoredRequest,
@@ -25,7 +25,7 @@ from panestria.contracts.threads import (
     ThreadRequest,
     ThreadState,
     ThreadSummary,
-    UndeliveredOrder,
+    WaitingOrder,
     WaitingRequest,
 )
 from panestria.kernel.errors import KernelDenied
@@ -34,14 +34,18 @@ from panestria.kernel.repositories.policy import active_policy_ref, lock_project
 from panestria.kernel.uow import UnitOfWork
 
 ANSWER_SECONDS = 30 * 60
-WAITING_ORDERS = 32
+WAITING_ORDERS = 32  # Of one kind. Messages of both kinds count together, and never keep a stop out.
 _OPEN = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
 _ENDED = ("FAILED", "CLOSED", "UNKNOWN")
 _COLUMNS = """t.id::text,t.agent,t.title,t.state,t.runs>0,
     NOT EXISTS(SELECT 1 FROM panestria.agent_thread_run r WHERE r.thread_id=t.id AND r.gone_at IS NULL),
     (SELECT count(*) FROM panestria.agent_thread_request q WHERE q.thread_id=t.id AND q.run=t.runs
-        AND q.state='WAITING' AND q.expires_at>clock_timestamp()),
+        AND q.state='WAITING' AND q.delivered_at IS NULL AND q.expires_at>clock_timestamp()),
     t.events,t.created_at,t.changed_at"""
+
+
+# One line of the history: the event of an agent, the id of an order, the id of the request in the event.
+type _Entry = tuple[str | None, str | None, str | None]
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,7 @@ def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str) -> st
 
 def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: str) -> ThreadRun:
     """Commit this before the program starts, so that no program runs without a record."""
+    thread_id = _uuid(thread_id)
     policy_ref = _hold_policy(uow, actor)
     if policy_ref is None:
         raise KernelDenied("policy_unconfigured")
@@ -96,7 +101,10 @@ def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: s
         " VALUES (%s,%s,%s,%s,%s,%s)",
         (thread_id, runs + 1, actor.owner_id, actor.project_id, agent_version, policy_ref),
     )
-    _change(uow, thread_id, state="IDLE", runs=runs + 1)
+    uow.execute(
+        "UPDATE panestria.agent_thread SET state='IDLE',runs=runs+1,changed_at=clock_timestamp() WHERE id=%s",
+        (thread_id,),
+    )
     return ThreadRun(thread_id, runs + 1, vendor_thread_id)
 
 
@@ -121,14 +129,16 @@ def record(
     if state not in _OPEN or not 1 <= answer_seconds <= 24 * 3600:
         raise ValueError("invalid_thread_record")
     _lock_run(uow, actor, run)
+    entries: list[_Entry] = []
     for event in events:
         stored_id = None
         if event.request is not None:
             stored_id = str(uuid4())
-            uow.execute(
+            stored = uow.execute(
                 "INSERT INTO panestria.agent_thread_request"
                 "(id,thread_id,run,owner_id,project_id,request_id,body,sha256,expires_at)"
-                " VALUES (%s,%s,%s,%s,%s,%s,%s::json,%s,clock_timestamp()+make_interval(secs=>%s))",
+                " VALUES (%s,%s,%s,%s,%s,%s,%s::json,%s,clock_timestamp()+make_interval(secs=>%s))"
+                " ON CONFLICT (thread_id,run,request_id) DO NOTHING",
                 (
                     stored_id,
                     run.thread_id,
@@ -141,21 +151,23 @@ def record(
                     answer_seconds,
                 ),
             )
+            if stored.rowcount != 1:
+                raise KernelDenied("thread_request_repeated")
         body = _json(event.model_dump(mode="json", exclude_defaults=True, exclude={"request"}))
-        _append(uow, actor, run, body=body, request_id=stored_id)
+        entries.append((body, None, stored_id))
         if event.kind == "REQUEST_CLOSED":
             _withdraw(uow, run, event.text)  # Its text is the id of the request.
         elif event.kind == "TURN_ENDED":
             _withdraw(uow, run)
-    _change(uow, run.thread_id, state=state)
+    _append(uow, actor, run, entries, state=state)
 
 
 def order(uow: UnitOfWork, actor: Actor, thread_id: str, *, order_id: str, kind: OrderKind, text: str = "") -> None:
     """The owner tells the running program something. The same id again changes nothing."""
-    order_id = str(_uuid(order_id))
+    order_id, thread_id = _uuid(order_id), _uuid(thread_id)
     if (kind in ("MESSAGE", "STEER")) != bool(text):
         raise KernelDenied("invalid_thread_order")
-    text = _storable(text, TEXT_CHARS) if text else ""
+    text = _storable(text, MESSAGE_CHARS) if text else ""
     runs, _ = _lock_thread(uow, actor, thread_id)
     earlier = uow.execute(
         "SELECT owner_id::text,thread_id::text,kind,text FROM panestria.agent_thread_order WHERE id=%s", (order_id,)
@@ -166,46 +178,61 @@ def order(uow: UnitOfWork, actor: Actor, thread_id: str, *, order_id: str, kind:
         return
     waiting = uow.execute(
         "SELECT count(o.id) FROM panestria.agent_thread_run r LEFT JOIN panestria.agent_thread_order o"
-        " ON o.thread_id=r.thread_id AND o.run=r.run AND o.state='WAITING'"
+        " ON o.thread_id=r.thread_id AND o.run=r.run AND o.state='WAITING' AND o.kind=ANY(%s)"
         " WHERE r.thread_id=%s AND r.run=%s AND r.ended_at IS NULL GROUP BY r.run",
-        (thread_id, runs),
+        (["MESSAGE", "STEER"] if text else [kind], thread_id, runs),
     ).fetchone()
     if waiting is None:
         raise KernelDenied("thread_not_running")
     if waiting[0] >= WAITING_ORDERS:
         raise KernelDenied("too_many_thread_orders")
-    uow.execute(
+    stored = uow.execute(
         "INSERT INTO panestria.agent_thread_order(id,thread_id,run,owner_id,project_id,kind,text)"
-        " VALUES (%s,%s,%s,%s,%s,%s,%s)",
+        " VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (id) DO NOTHING",
         (order_id, thread_id, runs, actor.owner_id, actor.project_id, kind, text),
     )
+    if stored.rowcount != 1:  # Another thread got the same id at the same moment.
+        raise KernelDenied("idempotency_conflict")
 
 
 def take_order(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> Order | None:
-    """The next order, now marked as handed over. Commit before the program is told. A stop goes before messages."""
-    if not _has(uow, actor, run, "agent_thread_order w WHERE w.state='WAITING'"):
+    """The next order, now marked as handed over. Commit before the program is told.
+
+    A stop goes first. It also stops what waited before it: those messages are refused, and no request can be allowed
+    any more. What the owner orders after the stop stays.
+    """
+    if not _look(uow, actor, run, "agent_thread_order w WHERE w.state='WAITING'")[0]:
         return None
     _lock_run(uow, actor, run)
     row = uow.execute(
         "UPDATE panestria.agent_thread_order SET state='TAKEN',taken_at=clock_timestamp() WHERE id=("
         " SELECT id FROM panestria.agent_thread_order WHERE thread_id=%s AND run=%s AND state='WAITING'"
-        " ORDER BY kind NOT IN ('INTERRUPT','CLOSE'),created_at,id LIMIT 1) RETURNING id::text,kind,text",
+        " ORDER BY kind NOT IN ('INTERRUPT','CLOSE'),place LIMIT 1) RETURNING id::text,kind,text,place",
         (run.thread_id, run.number),
     ).fetchone()
     if row is None:
         return None
-    _append(uow, actor, run, order_id=row[0])
-    _change(uow, run.thread_id)
-    return Order(*row)
+    stopped: list[_Entry] = []
+    if row[1] in ("INTERRUPT", "CLOSE"):
+        stopped = _refuse_waiting(uow, run, "stopped", before=row[3])
+        _withdraw(uow, run)
+    _append(uow, actor, run, [*stopped, (None, row[0], None)])
+    return Order(*row[:3])
 
 
-def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *, refused: str = "") -> None:
-    """The program took the order, or refused it for this reason."""
+def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *, refused: str | None = None) -> None:
+    """The program took the order, or refused it for this reason. None means that it was not refused."""
     _lock_run(uow, actor, run)
     changed = uow.execute(
         "UPDATE panestria.agent_thread_order SET state=%s,reason=%s,settled_at=clock_timestamp()"
         " WHERE id=%s AND thread_id=%s AND run=%s AND state='TAKEN'",
-        ("REFUSED" if refused else "DONE", refused[:200] or None, order_id, run.thread_id, run.number),
+        (
+            "DONE" if refused is None else "REFUSED",
+            None if refused is None else _reason(refused),
+            _uuid(order_id),
+            run.thread_id,
+            run.number,
+        ),
     )
     if changed.rowcount != 1:
         raise KernelDenied("thread_order_not_taken")
@@ -213,12 +240,13 @@ def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *
 
 def decide(uow: UnitOfWork, actor: Actor, request_id: str, *, sha256: str, allow: bool) -> None:
     """The owner's answer to exactly what `sha256` stands for."""
+    request_id = _uuid(request_id)
     policy_ref = _hold_policy(uow, actor)
     row = uow.execute(
         "SELECT q.sha256,q.state,q.expires_at>clock_timestamp(),r.ended_at IS NULL,r.policy_ref"
         " FROM panestria.agent_thread_request q JOIN panestria.agent_thread_run r USING(thread_id,run)"
         " WHERE q.id=%s AND q.owner_id=%s AND q.project_id=%s FOR UPDATE OF q",
-        (str(_uuid(request_id)), actor.owner_id, actor.project_id),
+        (request_id, actor.owner_id, actor.project_id),
     ).fetchone()
     if row is None:
         raise KernelDenied("not_found")
@@ -242,7 +270,11 @@ def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
 
     Too late, or under another policy, means no. A request without an answer in time is refused too.
     """
-    if not _has(uow, actor, run, "agent_thread_request w WHERE w.delivered_at IS NULL AND w.state<>'WITHDRAWN'"):
+    open_one = "agent_thread_request w WHERE w.delivered_at IS NULL AND w.state<>'WITHDRAWN'"
+    due, any_open, policy_of_run = _look(
+        uow, actor, run, open_one + " AND (w.state<>'WAITING' OR w.expires_at<=clock_timestamp())", open_one
+    )
+    if not due and (not any_open or policy_of_run == active_policy_ref(uow, actor.owner_id, actor.project_id)):
         return []
     policy_ref = _hold_policy(uow, actor)
     _lock_run(uow, actor, run)
@@ -250,7 +282,7 @@ def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
         "SELECT q.id,q.request_id,q.sha256,q.state,q.expires_at>clock_timestamp() AND r.policy_ref IS NOT DISTINCT"
         " FROM %s FROM panestria.agent_thread_request q JOIN panestria.agent_thread_run r USING(thread_id,run)"
         " WHERE q.thread_id=%s AND q.run=%s AND q.delivered_at IS NULL AND q.state<>'WITHDRAWN'"
-        " ORDER BY q.created_at,q.id FOR UPDATE OF q",
+        " ORDER BY q.created_at,q.id",
         (policy_ref, run.thread_id, run.number),
     ).fetchall()
     answers = []
@@ -273,17 +305,17 @@ def end_run(uow: UnitOfWork, actor: Actor, run: ThreadRun, state: ThreadState, r
     _lock_run(uow, actor, run)
     _withdraw(uow, run)
     uow.execute(
-        "UPDATE panestria.agent_thread_order SET state=CASE state WHEN 'TAKEN' THEN 'UNKNOWN' ELSE 'REFUSED' END,"
-        "reason='run_ended',settled_at=clock_timestamp()"
-        " WHERE thread_id=%s AND run=%s AND state IN ('WAITING','TAKEN')",
+        "UPDATE panestria.agent_thread_order SET state='UNKNOWN',reason='run_ended',settled_at=clock_timestamp()"
+        " WHERE thread_id=%s AND run=%s AND state='TAKEN'",
         (run.thread_id, run.number),
     )
+    refused = _refuse_waiting(uow, run, "run_ended")
     uow.execute(
         "UPDATE panestria.agent_thread_run SET ended_at=clock_timestamp(),end_state=%s,end_reason=%s"
         " WHERE thread_id=%s AND run=%s",
-        (state, reason[:200] or "not_told", run.thread_id, run.number),
+        (state, _reason(reason), run.thread_id, run.number),
     )
-    _change(uow, run.thread_id, state=state)
+    _append(uow, actor, run, refused, state=state)
 
 
 def lose_open_runs(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
@@ -295,9 +327,15 @@ def lose_open_runs(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
         " WHERE r.owner_id=%s AND r.project_id=%s AND r.ended_at IS NULL ORDER BY r.started_at,r.thread_id",
         (actor.owner_id, actor.project_id),
     ).fetchall()
-    lost = [ThreadRun(*row) for row in rows]
-    for run in lost:
-        end_run(uow, actor, run, "UNKNOWN", "contact_lost")
+    lost = []
+    for run in [ThreadRun(*row) for row in rows]:
+        try:
+            end_run(uow, actor, run, "UNKNOWN", "contact_lost")
+        except KernelDenied as error:
+            if error.code != "thread_run_ended":
+                raise
+            continue  # Its program ended while this waited for the thread.
+        lost.append(run)
     return lost
 
 
@@ -337,7 +375,7 @@ def threads(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[ThreadSu
 def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:
     row = uow.execute(
         f"SELECT {_COLUMNS} FROM panestria.agent_thread t WHERE t.id=%s AND t.owner_id=%s AND t.project_id=%s",
-        (str(_uuid(thread_id)), actor.owner_id, actor.project_id),
+        (_uuid(thread_id), actor.owner_id, actor.project_id),
     ).fetchone()
     if row is None:
         raise KernelDenied("not_found")
@@ -350,7 +388,7 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
         " FROM panestria.agent_thread_event e LEFT JOIN panestria.agent_thread_order o ON o.id=e.order_id"
         " LEFT JOIN panestria.agent_thread_request q ON q.id=e.request_id"
         " WHERE e.thread_id=%s AND e.owner_id=%s AND e.project_id=%s AND e.seq>%s ORDER BY e.seq LIMIT %s",
-        (str(_uuid(thread_id)), actor.owner_id, actor.project_id, after, _bounded(limit)),
+        (_uuid(thread_id), actor.owner_id, actor.project_id, after, _bounded(limit)),
     ).fetchall()
     return [
         ThreadEntry(
@@ -369,16 +407,14 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
     ]
 
 
-def undelivered(uow: UnitOfWork, actor: Actor, thread_id: str) -> list[UndeliveredOrder]:
-    """Orders to the newest program that it never got."""
+def waiting_orders(uow: UnitOfWork, actor: Actor, thread_id: str) -> list[WaitingOrder]:
+    """What the owner ordered and no program has yet, in that order."""
     rows = uow.execute(
-        "SELECT o.id::text,o.kind,o.text,o.state FROM panestria.agent_thread_order o"
-        " JOIN panestria.agent_thread t ON t.id=o.thread_id AND t.runs=o.run"
-        " WHERE o.thread_id=%s AND o.owner_id=%s AND o.project_id=%s AND o.taken_at IS NULL"
-        " ORDER BY o.created_at,o.id LIMIT %s",
-        (str(_uuid(thread_id)), actor.owner_id, actor.project_id, WAITING_ORDERS),
+        "SELECT id::text,kind,text FROM panestria.agent_thread_order"
+        " WHERE thread_id=%s AND owner_id=%s AND project_id=%s AND state='WAITING' ORDER BY place",
+        (_uuid(thread_id), actor.owner_id, actor.project_id),
     ).fetchall()
-    return [UndeliveredOrder(id=row[0], kind=row[1], text=row[2], state=row[3]) for row in rows]
+    return [WaitingOrder(id=row[0], kind=row[1], text=row[2]) for row in rows]
 
 
 def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[WaitingRequest]:
@@ -386,7 +422,8 @@ def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list
     rows = uow.execute(
         "SELECT q.id::text,q.thread_id::text,q.expires_at FROM panestria.agent_thread_request q"
         " JOIN panestria.agent_thread_run r ON r.thread_id=q.thread_id AND r.run=q.run AND r.ended_at IS NULL"
-        " WHERE q.owner_id=%s AND q.project_id=%s AND q.state='WAITING' AND q.expires_at>clock_timestamp()"
+        " WHERE q.owner_id=%s AND q.project_id=%s AND q.state='WAITING' AND q.delivered_at IS NULL"
+        " AND q.expires_at>clock_timestamp()"
         " ORDER BY q.created_at,q.id LIMIT %s",
         (actor.owner_id, actor.project_id, _bounded(limit)),
     ).fetchall()
@@ -398,7 +435,7 @@ def request(uow: UnitOfWork, actor: Actor, request_id: str) -> StoredRequest:
     row = uow.execute(
         "SELECT id::text,thread_id::text,body::text,sha256,state,expires_at FROM panestria.agent_thread_request"
         " WHERE id=%s AND owner_id=%s AND project_id=%s",
-        (str(_uuid(request_id)), actor.owner_id, actor.project_id),
+        (_uuid(request_id), actor.owner_id, actor.project_id),
     ).fetchone()
     if row is None:
         raise KernelDenied("not_found")
@@ -433,7 +470,7 @@ def _lock_thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> tuple[int, st
     row = uow.execute(
         "SELECT runs,vendor_thread_id FROM panestria.agent_thread"
         " WHERE id=%s AND owner_id=%s AND project_id=%s FOR UPDATE",
-        (str(_uuid(thread_id)), actor.owner_id, actor.project_id),
+        (_uuid(thread_id), actor.owner_id, actor.project_id),
     ).fetchone()
     if row is None:
         raise KernelDenied("not_found")
@@ -452,35 +489,51 @@ def _lock_run(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> str | None:
     return vendor_thread_id
 
 
-def _has(uow: UnitOfWork, actor: Actor, run: ThreadRun, what: LiteralString) -> bool:
-    """Is there anything to hand over? A program asks this often, so it takes no lock."""
+def _look(uow: UnitOfWork, actor: Actor, run: ThreadRun, *what: LiteralString) -> tuple[Any, ...]:
+    """Whether there is any of each, and the policy of the run. A program asks this often, so it takes no lock."""
+    found = "".join(
+        f"EXISTS(SELECT 1 FROM panestria.{one} AND w.thread_id=r.thread_id AND w.run=r.run)," for one in what
+    )
     row = uow.execute(
-        f"SELECT r.ended_at IS NULL,EXISTS(SELECT 1 FROM panestria.{what} AND w.thread_id=r.thread_id AND w.run=r.run)"
-        " FROM panestria.agent_thread_run r WHERE r.thread_id=%s AND r.run=%s AND r.owner_id=%s AND r.project_id=%s",
+        f"SELECT r.ended_at IS NULL,{found}r.policy_ref FROM panestria.agent_thread_run r"
+        " WHERE r.thread_id=%s AND r.run=%s AND r.owner_id=%s AND r.project_id=%s",
         (run.thread_id, run.number, actor.owner_id, actor.project_id),
     ).fetchone()
     if row is None:
         raise KernelDenied("not_found")
     if not row[0]:
         raise KernelDenied("thread_run_ended")
-    return bool(row[1])
+    return row[1:]
 
 
 def _append(
-    uow: UnitOfWork,
-    actor: Actor,
-    run: ThreadRun,
-    *,
-    body: str | None = None,
-    order_id: str | None = None,
-    request_id: str | None = None,
+    uow: UnitOfWork, actor: Actor, run: ThreadRun, entries: Sequence[_Entry], *, state: str | None = None
 ) -> None:
+    """Add these to the history. One update of the thread, however many there are."""
+    bodies, orders, requests = ([entry[part] for entry in entries] for part in range(3))
     uow.execute(
-        "WITH next AS (UPDATE panestria.agent_thread SET events=events+1 WHERE id=%s RETURNING events)"
+        "WITH now AS (UPDATE panestria.agent_thread SET events=events+%s,state=COALESCE(%s,state),"
+        "changed_at=clock_timestamp() WHERE id=%s RETURNING events-%s AS before)"
         " INSERT INTO panestria.agent_thread_event(thread_id,seq,run,owner_id,project_id,body,order_id,request_id)"
-        " SELECT %s,events,%s,%s,%s,%s::json,%s,%s FROM next",
-        (run.thread_id, run.thread_id, run.number, actor.owner_id, actor.project_id, body, order_id, request_id),
+        " SELECT %s,now.before+e.place,%s,%s,%s,e.body::json,e.order_id,e.request_id"
+        " FROM now,unnest(%s::text[],%s::uuid[],%s::uuid[]) WITH ORDINALITY AS e(body,order_id,request_id,place)",
+        (
+            *(len(entries), state, run.thread_id, len(entries)),
+            *(run.thread_id, run.number, actor.owner_id, actor.project_id),
+            *(bodies, orders, requests),
+        ),
     )
+
+
+def _refuse_waiting(uow: UnitOfWork, run: ThreadRun, reason: str, *, before: int | None = None) -> list[_Entry]:
+    """Messages that no program will get, or every waiting order without `before`. The history has to name them."""
+    rows = uow.execute(
+        "UPDATE panestria.agent_thread_order SET state='REFUSED',reason=%s,settled_at=clock_timestamp()"
+        " WHERE thread_id=%s AND run=%s AND state='WAITING'"
+        " AND (%s::bigint IS NULL OR (place<%s AND kind IN ('MESSAGE','STEER'))) RETURNING place,id::text",
+        (reason, run.thread_id, run.number, before, before),
+    ).fetchall()
+    return [(None, row[1], None) for row in sorted(rows)]
 
 
 def _withdraw(uow: UnitOfWork, run: ThreadRun, request_id: str | None = None) -> None:
@@ -488,14 +541,6 @@ def _withdraw(uow: UnitOfWork, run: ThreadRun, request_id: str | None = None) ->
         "UPDATE panestria.agent_thread_request SET state='WITHDRAWN' WHERE thread_id=%s AND run=%s"
         " AND delivered_at IS NULL AND state<>'WITHDRAWN' AND request_id=COALESCE(%s,request_id)",
         (run.thread_id, run.number, request_id),
-    )
-
-
-def _change(uow: UnitOfWork, thread_id: str, *, state: str | None = None, runs: int | None = None) -> None:
-    uow.execute(
-        "UPDATE panestria.agent_thread SET state=COALESCE(%s,state),runs=COALESCE(%s,runs),"
-        "changed_at=clock_timestamp() WHERE id=%s",
-        (state, runs, thread_id),
     )
 
 
@@ -519,11 +564,17 @@ def _json(value: object) -> str:
     return json.dumps(value, separators=(",", ":"))  # Plain ASCII: also lone surrogates survive.
 
 
-def _uuid(value: str) -> UUID:
+def _uuid(value: str) -> str:
+    """The one spelling that the database gives back."""
     try:
-        return UUID(value)
+        return str(UUID(value))
     except (TypeError, ValueError, AttributeError):
         raise KernelDenied("not_found") from None
+
+
+def _reason(text: str) -> str:
+    """Of an adapter. Whatever it is, it must not keep a run open."""
+    return text.encode(errors="replace").decode().replace("\x00", "?")[:200] or "not_told"
 
 
 def _storable(text: str, limit: int) -> str:
@@ -531,7 +582,7 @@ def _storable(text: str, limit: int) -> str:
         text.encode()
     except UnicodeEncodeError:
         raise KernelDenied("invalid_thread_text") from None
-    if not 1 <= len(text) <= limit or "\x00" in text:
+    if not text.strip() or len(text) > limit or "\x00" in text:
         raise KernelDenied("invalid_thread_text")
     return text
 

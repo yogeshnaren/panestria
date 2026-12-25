@@ -75,7 +75,7 @@ EXPLANATIONS: dict[str, str] = {
     "Panestria has confirmed that nothing is left of it.",
     "fleet_full": "As many agents run as this computer may run at the same time. End one, then try again.",
     "fleet_not_ready": "Panestria is still checking what an earlier server left running. Try again in a moment.",
-    "too_many_thread_orders": "Too many messages wait for this agent already. Wait until it has taken them.",
+    "too_many_thread_orders": "Too many messages wait for this agent. Stop it, or wait until it has taken them.",
     "request_not_waiting": "This request does not wait any more: it was answered, its time is over, or the agent took "
     "it back.",
     "policy_mismatch": "Your settings changed after this agent started, so nothing it asks for can be allowed. End "

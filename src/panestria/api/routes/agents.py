@@ -144,7 +144,7 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         end = summary.events if before is None else min(before - 1, summary.events)
         first = max(0, end - ENTRIES)
         entries = threads.history(uow, actor, thread_id, after=first, limit=end - first) if end else []
-        undelivered = threads.undelivered(uow, actor, thread_id)
+        waiting = threads.waiting_orders(uow, actor, thread_id)
     kept: list[ThreadEntry] = []
     size = 0
     for entry in reversed(entries):
@@ -158,7 +158,7 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         thread=summary,
         entries=tuple(reversed(kept)),
         before=kept[-1].seq if kept and kept[-1].seq > 1 else None,
-        undelivered=tuple(undelivered),
+        waiting_orders=tuple(waiting),
     )
 
 

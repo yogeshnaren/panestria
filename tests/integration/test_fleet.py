@@ -182,11 +182,41 @@ def test_the_owner_adds_to_a_turn_and_stops_it(case: Case) -> None:
 
 def test_what_the_program_refuses_is_told(case: Case) -> None:
     thread_id = case.running(["expect", "turn/start"], ["refuse", "no"])
-    for text in ("Go", "   "):
-        case.say(thread_id, text=text)
-    soon(lambda: [row[1] for row in case.orders()] == ["REFUSED", "REFUSED"])
-    assert [row[2] for row in case.orders()] == ["turn_refused", "invalid_message"]
+    case.say(thread_id)
+    soon(lambda: case.orders() == [("MESSAGE", "REFUSED", "turn_refused")])
+    case.stage.programs[thread_id, 1].send = lambda text: int("x")  # An adapter that takes less than the contract.
+    case.say(thread_id)
+    soon(lambda: case.orders()[1:] == [("MESSAGE", "REFUSED", "invalid_message")])
     assert case.state(thread_id) == "IDLE"
+
+
+def test_an_order_does_not_wait_for_the_next_check(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 600)
+    thread_id = case.running()
+    for count in (1, 2):  # The first one could meet the check at the start.
+        case.say(thread_id, "INTERRUPT", "")
+        soon(lambda count=count: case.orders() == [("INTERRUPT", "REFUSED", "no_turn_running")] * count)
+
+
+def test_a_stop_before_a_message_was_taken_stops_it(case: Case) -> None:
+    thread_id = case.running()
+    soon(lambda: case.state(thread_id) == "IDLE")
+    case.fleet._do(_message_and_stop, thread_id)
+    case.fleet.wake(thread_id)
+    soon(lambda: [row[1:] for row in case.orders()] == [("REFUSED", "stopped"), ("REFUSED", "no_turn_running")])
+    assert len(case.stage.sent()) == 3  # The program got its opening, and nothing about this message.
+
+
+def _message_and_stop(uow: Any, actor: Any, thread_id: str) -> None:
+    threads.order(uow, actor, thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Delete everything")
+    threads.order(uow, actor, thread_id, order_id=str(uuid4()), kind="INTERRUPT")
+
+
+def test_a_program_that_calls_itself_alive_at_its_end_is_unknown(case: Case) -> None:
+    thread_id = case.thread()
+    run = case.stored.begin_run(thread_id, agent_version="0.163.0")
+    case.fleet._finish(run, [], "IDLE", "")
+    assert case.state(thread_id) == "UNKNOWN"
 
 
 def test_a_program_that_dies_in_a_turn_is_unknown(case: Case) -> None:
@@ -305,12 +335,15 @@ def test_a_lost_database_ends_the_program_and_is_told_later(case: Case, monkeypa
     assert case.kinds(thread_id)[-1] == "STOPPED"
 
 
-def test_events_that_cannot_be_stored_do_not_keep_a_thread_running(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [psycopg.DataError(), KernelDenied("thread_request_repeated")])
+def test_events_that_cannot_be_stored_do_not_keep_a_thread_running(
+    case: Case, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
     works = threads.record
 
     def record(uow: Any, actor: Any, run: Any, events: Any, state: Any) -> None:
         if any(event.text == "bad" for event in events):
-            raise psycopg.DataError
+            raise error
         works(uow, actor, run, events, state)
 
     monkeypatch.setattr(threads, "record", record)
