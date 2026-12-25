@@ -396,6 +396,8 @@ class CodexThread:
             reason = "message_invalid"
         except OSError:
             reason = "read_failed"
+        except Exception:  # Without a reader, the state would stay WORKING for ever.
+            reason = "reader_failed"
         self._stop(reason)
         self._process.stdout.close()
 
@@ -585,7 +587,7 @@ class CodexThread:
             with self._changed:
                 if len(self._commands) >= ITEMS:
                     raise ThreadProtocolError("too_many_commands")
-                if item.get("id") in self._commands:  # One notice could then not tell the end of both.
+                if _name(item.get("id")) in self._commands:  # One notice could then not tell the end of both.
                     raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
         elif done and kind == "agentMessage":

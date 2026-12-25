@@ -136,7 +136,8 @@ can also ask for a run without the sandbox, and the request looks the same excep
 reason. The adapter cannot prevent this. The container must. Even there, an allowed command
 can read what the container holds, Codex's own sign-in file included, and can use the
 network that the container allows. The code that launches the container has to refuse a real
-project and a real sign-in without it; nothing enforces that yet.
+project and a real sign-in without it; nothing enforces that yet. It also gives the project
+a path without links, because the real path is worked out outside the container.
 
 **Work without a request.** Some features let work happen that no request announces, so
 they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
