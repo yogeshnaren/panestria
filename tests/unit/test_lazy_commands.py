@@ -19,8 +19,10 @@ from panestria.cli.main import app
 try:
     app()
 finally:
-    print("LOADED", *sorted(name for name in sys.modules if name.startswith("panestria.cli.")))
+    print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.cli.", "fastapi", "uvicorn"))))
 """
+# These start a server, or are used beside the settings of one.
+SERVERS = {"phone"}
 
 
 @pytest.mark.parametrize(("command", "module"), [(name, module) for name, module, _ in _COMMANDS])
@@ -34,6 +36,8 @@ def test_a_command_loads_without_the_modules_of_the_others(command: str, module:
     # Some modules use a part of another one. None may bring all of them back.
     others = {f"panestria.cli.{name}" for _, name, _ in _COMMANDS} - {"panestria.cli.main"}
     assert len(loaded & others) <= 3, loaded
+    # The web server takes longer to load than most commands take to run.
+    assert command in SERVERS or not loaded & {"fastapi", "uvicorn"}
 
 
 # In the order of `panestria --help`. A command has the start of its help, a group its own commands.

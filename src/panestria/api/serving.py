@@ -30,7 +30,8 @@ from typing import Any
 
 import uvicorn
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES, error_body
+from panestria.api.auth import error_body
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.local_protocol import AnsweringHttpProtocol, LocalHttpProtocol
 from panestria.config_local import LocalApplicationRejected
 
