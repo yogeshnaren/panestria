@@ -118,6 +118,10 @@ def test_a_saved_fact_is_used_until_it_is_corrected_or_forgotten(panestria: Inst
     for named in (source, answer["sources"][0]["revision_id"]):
         assert f"Memory {item_id}: active\n" in panestria.run("memory", "show", named).stdout
 
+    # A person gets the short id, with a command that shows the memory.
+    named = panestria.run("ask", "Do I drink coffee?").stdout.splitlines()[-1]
+    assert named == f"Memory 1: {short[1]} | panestria memory show {short[1]}"
+
     changed = panestria.run("memory", "correct", short[1], "I drink coffee again, but no tea.").stdout
     assert changed == f"Corrected {short[1]}. Ask uses it for questions that share a word with it.\n"
     prompt, answer = panestria.ask("Do I drink coffee?")
