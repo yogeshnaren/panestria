@@ -130,16 +130,12 @@ def upgrade() -> None:
         op.execute(f"""CREATE FUNCTION panestria.guard_{table}() RETURNS trigger LANGUAGE plpgsql
             SET search_path = pg_catalog, pg_temp AS $fn$
             BEGIN
-                IF TG_OP IN ('DELETE','TRUNCATE') THEN RAISE EXCEPTION '{table} is not deleted'; END IF;{rule}
+                IF TG_OP='DELETE' THEN RAISE EXCEPTION '{table} is not deleted'; END IF;{rule}
                 RETURN NEW;
             END; $fn$""")
         op.execute(
             f"CREATE TRIGGER guard_{table} BEFORE UPDATE OR DELETE ON panestria.{table}"
             f" FOR EACH ROW EXECUTE FUNCTION panestria.guard_{table}()"
-        )
-        op.execute(
-            f"CREATE TRIGGER guard_{table}_truncate BEFORE TRUNCATE ON panestria.{table}"
-            f" FOR EACH STATEMENT EXECUTE FUNCTION panestria.guard_{table}()"
         )
 
 

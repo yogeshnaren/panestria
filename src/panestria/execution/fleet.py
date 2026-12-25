@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any, Protocol, TypeVar, get_args
 
 import psycopg
@@ -22,12 +22,13 @@ from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, Thr
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
-from panestria.kernel.threads import ThreadRun
+from panestria.kernel.threads import Answer, ThreadRun
 from panestria.kernel.uow import UnitOfWork
 
 T = TypeVar("T")
 RUNNING = 6
 BATCH = 200
+BATCH_CHARS = 1024 * 1024
 LOOK_SECONDS = 0.1  # So long an order waits at most, once `wake` was called.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
@@ -217,11 +218,7 @@ class Fleet:
                 self._hand_over(run, program)
 
     def _hand_over(self, run: ThreadRun, program: AgentProgram) -> None:
-        for answer in self._do(threads.take_answers, run):
-            try:
-                program.answer(answer.request_id, answer.sha256, answer.allow)
-            except ThreadProtocolError:
-                pass  # The agent took its request back in the meantime, or the program stopped. Its events say which.
+        _tell(program, self._do(threads.take_answers, run))
         while not program.stop_reason and (order := self._do(threads.take_order, run)) is not None:
             refused = None
             try:
@@ -239,6 +236,7 @@ class Fleet:
                 refused = str(error)
             except ValueError:
                 refused = "invalid_message"
+            _tell(program, order.answers)  # After the stop, because a no alone would let the agent go on.
             self._do(threads.settle_order, run, order.id, refused=refused)
 
     def _finish(self, run: ThreadRun, left: list[ThreadEvent], state: ThreadState, reason: str) -> None:
@@ -290,8 +288,19 @@ class Fleet:
             return work(UnitOfWork(connection), self._actor, *args, **kwargs)
 
 
+def _tell(program: AgentProgram, answers: Iterable[Answer]) -> None:
+    for answer in answers:
+        try:
+            program.answer(answer.request_id, answer.sha256, answer.allow)
+        except ThreadProtocolError:
+            pass  # The agent took its request back in the meantime, or the program stopped. Its events say which.
+
+
 def _read(program: AgentProgram, into: list[ThreadEvent]) -> None:
-    event = program.next_event(LOOK_SECONDS)
+    """What one transaction can store quickly. A request, which can be large, ends it, and reaches the owner sooner."""
+    event, chars = program.next_event(LOOK_SECONDS), 0
     while event is not None:
         into.append(event)
-        event = program.next_event(0) if len(into) < BATCH else None
+        chars += len(event.text)
+        full = len(into) >= BATCH or chars >= BATCH_CHARS or event.request is not None
+        event = None if full else program.next_event(0)
