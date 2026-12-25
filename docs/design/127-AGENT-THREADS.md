@@ -56,3 +56,21 @@ Each version is pinned. A newer one is refused until its tests pass.
 4. The home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
+
+## What the real Codex does
+
+Tried on 2026-12-25 with Codex 0.163.0, without a network, an account or a model call:
+
+- A thread that starts with a writable sandbox makes Codex trust the project by itself. It
+  then loads the project's `.codex/config.toml`. A test project used that to open the
+  network, to add a writable folder and to start a program outside the sandbox, before any
+  approval. So a thread starts **read-only**, and each turn carries its exact limits. The
+  same project then got none of the three.
+- Codex reports the limits that a thread and a turn really have. Any other limits than the
+  ones that were set stop the thread.
+- The request to change files does not contain the change. It is matched with the change
+  that Codex announced before. A change that cannot be shown completely is refused.
+- Codex answers a message about 40 ms before its turn can be stopped. Stop and steer wait
+  for the notice that the turn began.
+
+`tests/integration/test_codex_threads_live.py` repeats this with the installed Codex.
