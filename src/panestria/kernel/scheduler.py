@@ -193,7 +193,8 @@ class Scheduler:
         assert count is not None
         workers = count[0] + 1
         if (
-            capacity.on_ac_power is not True
+            # The same rule as for Ask. A desktop without a battery and a virtual machine show no mains supply.
+            capacity.on_ac_power is False
             or capacity.thermal_state == "HOT"
             or capacity.logical_cores is None
             # Ask keeps the cores that its model uses.

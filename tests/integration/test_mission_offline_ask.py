@@ -37,6 +37,27 @@ ASSETS = ROOT / "apps/mission-control/dist"
 ANSWER = '<img src=x onerror="window.askInjected=true"><script>window.askInjected=true</script> READY'
 
 
+def frame(text, **end):
+    return json.dumps({"model": MODEL, "response": text, "done": bool(end), **end}).encode() + b"\n"
+
+
+async def written_slowly(release, prompt):
+    """The first part of an answer, and the rest when the browser has seen that part."""
+    yield frame(ANSWER)
+    if "WRITE_THEN_WAIT" in prompt:
+        await asyncio.sleep(120)
+        raise AssertionError("controller did not cancel")
+    deadline = time.monotonic() + 20
+    while not release.exists():
+        assert time.monotonic() < deadline, "the browser never saw the first part"
+        await asyncio.sleep(0.01)
+    release.unlink()
+    if "WRITE_THEN_CRASH" in prompt:
+        raise httpx.ReadError("synthetic end of the model process")
+    yield frame(" AND MORE")
+    yield frame("", done=True, done_reason="length", prompt_eval_count=12, eval_count=2)
+
+
 @pytest.fixture
 def ask_application(r1_database, tmp_path, monkeypatch):
     with socket.socket() as available:
@@ -68,6 +89,8 @@ def ask_application(r1_database, tmp_path, monkeypatch):
             raise AssertionError("controller did not cancel")
         if "MODEL_UNAVAILABLE" in body["prompt"]:
             return httpx.Response(503)
+        if "WRITE_" in body["prompt"]:
+            return httpx.Response(200, content=written_slowly(tmp_path / "release", body["prompt"]))
         frames = [
             {"model": MODEL, "response": ANSWER, "done": False},
             {
@@ -173,7 +196,15 @@ def test_browser_offline_ask_answer_cancel_recovery_and_refusal(ask_application,
         )
         assert code.returncode == 0 and token not in code.stdout, code.stderr
         fixture = tmp_path / "browser.json"
-        fixture.write_text(json.dumps({"origin": config.origin, "code": json.loads(code.stdout)["code"]}))
+        fixture.write_text(
+            json.dumps(
+                {
+                    "origin": config.origin,
+                    "code": json.loads(code.stdout)["code"],
+                    "release": str(tmp_path / "release"),
+                }
+            )
+        )
         fixture.chmod(0o600)
         screenshot = tmp_path / "offline-ask.png"
         result = subprocess.run(
@@ -190,14 +221,16 @@ def test_browser_offline_ask_answer_cancel_recovery_and_refusal(ask_application,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         outcomes = json.loads(result.stdout)
-        assert len(calls) == 4  # completion, explicit cancel, disconnected cancel, unavailable; no retry/fallback
+        # Completion, explicit cancel, disconnected cancel and unavailable, each without and with a first part of the
+        # answer on the page before; no retry/fallback.
+        assert len(calls) == 8
         with psycopg.connect(settings.database_url.get_secret_value()) as db:
             rows = db.execute(
                 "SELECT id,state,metadata FROM panestria.ask_request WHERE project_id=%s ORDER BY created_at",
                 (config.project_id,),
             ).fetchall()
         assert {str(row[0]): row[1] for row in rows} == outcomes
-        assert sorted(outcomes.values()) == ["CANCELLED", "CANCELLED", "COMPLETED", "UNAVAILABLE"]
+        assert sorted(outcomes.values()) == [*["CANCELLED"] * 4, *["COMPLETED"] * 2, *["UNAVAILABLE"] * 2]
         assert ANSWER not in json.dumps(rows, default=str)
         target = os.environ.get("PANESTRIA_MISSION_SCREENSHOT")
         if target:
