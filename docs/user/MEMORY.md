@@ -22,6 +22,7 @@ $ panestria ask "Do I drink coffee?"
 `5b1f0c2e` is the beginning of the id of this memory. You use it to change the memory later.
 
 Below the answer, `Memory 1: 5b1f0c2e` names a memory that the answer used, and the command that shows its text.
+The command also accepts the longer ids that other places show, such as "Source IDs" in the browser.
 
 ## Write a good memory
 

@@ -87,11 +87,13 @@ def pair_code_command(
             or re.fullmatch(r"[0-9A-F]{8}", str(body.get("code"))) is None
         ):
             raise LocalApplicationRejected("local_pairing_unavailable")
-        if sys.stdout.isatty():
+        if sys.stdout and sys.stdout.isatty():
             typer.echo(
                 f'{body["code"]}\n\nEnter this code at {settings.origin} under "{scope.value.capitalize()} session".'
             )
             typer.echo("It works once, and for two minutes.")
+            if scope is Scope.build:
+                typer.echo("The page has that part only if Panestria was started with `--build-config`.")
         else:
             result = {"code": body["code"], "scope": scope.value, "expires_in_seconds": 120, "origin": settings.origin}
             typer.echo(json.dumps(result))
