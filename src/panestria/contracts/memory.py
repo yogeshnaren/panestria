@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from panestria.contracts.classification import CanonicalClass
 from panestria.contracts.policy import DataLabel
+
+# Every time zone has to be able to show a time. Closer to the ends of the calendar some would need the year 0 or
+# 10000, which Python does not have, and then nobody could read the stored memory again.
+EARLIEST = datetime.min.replace(tzinfo=UTC) + timedelta(days=1)
+LATEST = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
 
 
 class MemorySubmission(BaseModel):
@@ -30,6 +35,8 @@ class MemorySubmission(BaseModel):
         for when in (self.valid_from, self.valid_until, self.retain_until):
             if when is not None and when.tzinfo is None:
                 raise ValueError("memory_requires_timezone")
+            if when is not None and not EARLIEST <= when <= LATEST:
+                raise ValueError("memory_time_out_of_range")
         if self.valid_from and self.valid_until and self.valid_from >= self.valid_until:
             raise ValueError("invalid_validity")
         return self
@@ -45,6 +52,38 @@ class MemorySubmissionV2(MemorySubmission):
         if type(value) is not int or value != 2:
             raise ValueError("invalid_memory_schema_version")
         return value
+
+
+class MemoryRecord(BaseModel):
+    """One memory as its owner sees it: the text that counts now, and everything a correction has to keep."""
+
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+    item_id: str
+    revision_id: str
+    revision: int
+    row_version: int
+    source_id: str
+    sha256: str
+    body: str = Field(repr=False)
+    label: DataLabel
+    kind: Literal["fact", "preference", "procedure"]
+    pinned: bool
+    conflict_key: str | None
+    source_uri: str
+    state: Literal["ACTIVE", "SUPPRESSED"]
+    validity: Literal["LATER", "CURRENT", "ENDED"]
+    valid_from: datetime
+    valid_until: datetime | None
+    retain_until: datetime | None
+    written_at: datetime
+
+
+class MemoryPage(BaseModel):
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+    owner_id: str
+    project_id: str
+    memories: tuple[MemoryRecord, ...]
+    next_cursor: str | None
 
 
 MemoryStage = Literal["retrieved", "included", "used_by_worker", "judged_unused", "candidate_helped"]
