@@ -324,6 +324,8 @@ class ContextCompiler:
             " WHERE id=%s AND owner_id=%s AND project_id=%s",
             (pack.id, actor.owner_id, actor.project_id),
         ).fetchone()
+        if row is not None and any(s["included"] and s.get("purged") for s in row[2]["sources"]):
+            raise KernelDenied("memory_stale")  # Its digest is gone too, but nothing is wrong with the context.
         if row is None or row[0] != pack.sha256 or row[1] != pack.label:
             raise KernelDenied("context_integrity_failed")
         if hashlib.sha256(pack.prompt.encode()).hexdigest() != pack.sha256:

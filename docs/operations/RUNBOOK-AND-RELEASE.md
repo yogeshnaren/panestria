@@ -35,21 +35,32 @@ docker compose -f compose.yaml -p panestria-s3 down
 `down` stops the database and keeps its data. **`down -v` also deletes the volume with all data.** Use it only for a
 database that you do not need any more.
 
-From an installed wheel, `panestria db upgrade` does the same with the migrations the package ships, and `panestria db status` reports the current revision and head; see [migration safety](../testing/MIGRATION_SAFETY.md#installed-package-panestria-db). `panestria health` exits 0 once the database answers at that head, and a server's `/readyz` is 200 once the dependencies it uses are ready as well; see [readiness](../testing/READINESS.md). `upgrade head` applies every migration in `migrations/versions` through the current head, `0044_activity_page_indexes`; check with `uv run --frozen alembic -c migrations/alembic.ini heads`. Migrations are forward-only ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md)): every downgrade refuses to discard data, so take a [backup](../user/BACKUP-AND-RESTORE.md) before upgrading a database that holds real data and restore it to roll back. `panestria db status` advises it when an upgrade is pending and the database holds data; `panestria db upgrade` repeats the advice and goes on, because scripts use it. A migration blocked by live traffic stops after a 5 s lock timeout and changes nothing; retry while the server is idle. Before upgrading to `0043_side_table_event_seq`, stop every other Panestria process that uses this database. That includes `panestria connections serve`, `python -m panestria.api.serve`, any `panestria mission serve` started with `--research-intake`, and an open `panestria research guide`; let a running `panestria research collect` or `panestria research stage` finish. These write research and connection-review rows and do not check the schema revision when they start. An older process left running saves none of those rows after the upgrade. The connection server answers 503 `database_unavailable` with `"retryable": true`, and `panestria research guide --collection-config` could search and use up one-use fetch reservations before its save fails. Start them again from the upgraded release. See [migration safety](../testing/MIGRATION_SAFETY.md). `down -v` removes only the Compose project volume `panestria_s3_pgdata`. The reset helper refuses any other volume name and refuses a symlink data directory.
+From an installed wheel, `panestria db upgrade` does the same with the migrations the package ships, and `panestria db status` reports the current revision and head; see [migration safety](../testing/MIGRATION_SAFETY.md#installed-package-panestria-db). `panestria health` exits 0 once the database answers at that head, and a server's `/readyz` is 200 once the dependencies it uses are ready as well; see [readiness](../testing/READINESS.md). `upgrade head` applies every migration in `migrations/versions` through the current head, `0045_memory_purge`; check with `uv run --frozen alembic -c migrations/alembic.ini heads`. Migrations are forward-only ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md)): every downgrade refuses to discard data, so take a [backup](../user/BACKUP-AND-RESTORE.md) before upgrading a database that holds real data and restore it to roll back. `panestria db status` advises it when an upgrade is pending and the database holds data; `panestria db upgrade` repeats the advice and goes on, because scripts use it. A migration blocked by live traffic stops after a 5 s lock timeout and changes nothing; retry while the server is idle. Before upgrading to `0043_side_table_event_seq`, stop every other Panestria process that uses this database. That includes `panestria connections serve`, `python -m panestria.api.serve`, any `panestria mission serve` started with `--research-intake`, and an open `panestria research guide`; let a running `panestria research collect` or `panestria research stage` finish. These write research and connection-review rows and do not check the schema revision when they start. An older process left running saves none of those rows after the upgrade. The connection server answers 503 `database_unavailable` with `"retryable": true`, and `panestria research guide --collection-config` could search and use up one-use fetch reservations before its save fails. Start them again from the upgraded release. See [migration safety](../testing/MIGRATION_SAFETY.md). `down -v` removes only the Compose project volume `panestria_s3_pgdata`. The reset helper refuses any other volume name and refuses a symlink data directory.
 
 After `uv sync --frozen --group dev` has populated the cache, `UV_OFFLINE=1 uv sync --frozen --group dev` reinstalls without network. That check is not a fresh-machine bootstrap.
 
 ## Install from a wheel
 
-A wheel built with `WHEEL_REQUIRE_DASHBOARD=1 uv build` after `npm run build` in
-`apps/mission-control` carries the migrations, the pinned skills archive and the
+Build the wheel with Git, Node (22.12 or a newer 22) and uv 0.12.3:
+
+```bash
+curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+git clone https://github.com/yogeshnaren/panestria
+cd panestria/apps/mission-control
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+cd ../..
+WHEEL_REQUIRE_DASHBOARD=1 uv build --wheel
+```
+
+It is in `dist/` then, and carries the migrations, the pinned skills archive and the
 Mission Control dashboard. Install it into its own environment, dependencies first
 with their pinned hashes, then the wheel without resolving anything else:
 
 ```bash
 uv venv ~/.local/share/panestria/venv --python 3.12
 uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode --require-hashes -r constraints/runtime.txt
-uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode panestria-*.whl
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode dist/panestria-*.whl
 ```
 
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
@@ -105,7 +116,9 @@ gh attestation verify install.sh --repo yogeshnaren/panestria \
 stop everything else that uses the database. Run the `install.sh` of the newer release, then
 `panestria setup`. If the tables have to change, setup shows the command for a backup and stops: make the
 backup, run `panestria db upgrade`, and run `panestria setup` again. Then start the server, or run
-`panestria service install`. Migrations only go forward. To go back to an older version, restore the backup
+`panestria service install`. With a service,
+[After an upgrade](../user/RUN-AS-A-SERVICE.md#after-an-upgrade) is a shorter way, if the release needs no new
+downloads. `panestria doctor` tells you. Migrations only go forward. To go back to an older version, restore the backup
 that belongs to it, and point the link to `versions/<version>/bin/panestria` again.
 
 **If you have followed [Getting started](../user/GETTING-STARTED.md) before there was a release**, your

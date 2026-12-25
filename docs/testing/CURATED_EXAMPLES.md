@@ -157,13 +157,21 @@ as an active decision automatically.
 
 ## Withdraw and understand storage
 
+`panestria memory purge` also deletes every review of an example that has the
+words of the purged memory, and its withdrawal. So the same content can be
+recorded again after that, by a new owner review. The digests of answers that used
+the memory are gone too, so the check for recorded model output no longer knows
+these answers. Exported files stay. See
+[Delete for good](../user/MEMORY.md#delete-for-good).
+
 ```bash
 panestria examples withdraw --config /absolute/private/scope.json \
   EXACT_REVIEW_SHA256 --confirm-withdrawal
 ```
 
 Expect WITHDRAWN and `history_deleted: false`. Withdrawal for the same content in
-this project is permanent in this first lane; it remains possible after policy
+this project is permanent in this first lane, unless a memory with its words is
+purged; it remains possible after policy
 revocation/expiry. The app stops future export/validation and does not erase
 history or already exported files. Inspect actual canonical state rather than
 replaying old approval. No other project is implicitly granted access.
