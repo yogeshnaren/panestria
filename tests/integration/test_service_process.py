@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import shlex
 import shutil
 import signal
@@ -85,12 +86,12 @@ class Service:
     stop_seconds: int
 
     @contextmanager
-    def started(self, *more: object) -> Iterator[subprocess.Popen[str]]:
+    def started(self, *more: object, output: int = subprocess.PIPE) -> Iterator[subprocess.Popen[str]]:
         command = [*self.command, *map(str, more)]
         if setpriv := shutil.which("setpriv"):
             command = [setpriv, "--no-new-privs", *command]  # NoNewPrivileges=yes
         process = subprocess.Popen(
-            command, env=self.environment, umask=0o077, text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            command, env=self.environment, umask=0o077, text=True, stdout=output, stderr=subprocess.PIPE
         )
         try:
             yield process
@@ -186,6 +187,28 @@ def test_sigterm_stops_the_server_and_then_its_model(service: Service, busy: boo
     assert process.returncode in {0, -signal.SIGTERM} and errors == ""
     assert service.model() == ["started", "stopped"]
     assert json.loads(output)["status"] == "STARTING"
+
+
+def test_in_a_terminal_the_server_says_when_it_answers(service: Service) -> None:
+    screen, terminal = os.openpty()
+    try:
+        with service.started(output=terminal) as process:
+            said = b""
+            while b"runs at" not in said or not said.endswith(b"\n"):
+                assert select.select([screen], [], [], 60)[0], said
+                said += os.read(screen, 1024)
+            address = f"http://127.0.0.1:{service.port}"
+            # Not a moment too early: the first request already gets its answer.
+            assert httpx.get(address, trust_env=False).status_code == 200
+            process.send_signal(signal.SIGINT)
+            process.wait(timeout=service.stop_seconds)
+        assert said.decode().splitlines() == [
+            "Panestria is starting.",
+            f"Panestria runs at {address} until you press Ctrl+C or close this window.",
+        ]
+    finally:
+        os.close(screen)
+        os.close(terminal)
 
 
 def test_a_stop_during_the_start_stops_the_model_too(service: Service) -> None:

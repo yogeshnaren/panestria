@@ -374,6 +374,19 @@ def _closed_terminal_ends(server: uvicorn.Server) -> Iterator[None]:
         signal.signal(signal.SIGHUP, before)
 
 
+class _TerminalServer(uvicorn.Server):
+    """Says in a terminal when the server answers. A program that starts it gets the announcement at the start."""
+
+    def __init__(self, config: uvicorn.Config, origin: str) -> None:
+        super().__init__(config)
+        self.origin = origin
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        if self.started:
+            print(f"Panestria runs at {self.origin} until you press Ctrl+C or close this window.", flush=True)
+
+
 def run_owned(
     app: FastAPI,
     listener: socket.socket,
@@ -386,7 +399,11 @@ def run_owned(
     A startup or shutdown failure raises with the runtime's fixed reason.
     """
     server = uvicorn.Server(server_config(app, http=http))
-    print(json.dumps(announcement), flush=True)
+    if sys.stdout and sys.stdout.isatty():
+        server = _TerminalServer(server.config, announcement["origin"])
+        print("Panestria is starting.", flush=True)
+    else:
+        print(json.dumps(announcement), flush=True)
     try:
         with _closed_terminal_ends(server):
             server.run(sockets=[listener])
