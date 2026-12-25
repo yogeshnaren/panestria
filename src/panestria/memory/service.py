@@ -295,12 +295,14 @@ class MemoryService:
             guard_review_policy(uow, actor, review_id)
         self._lock_item(uow, actor, item_id)
         row = uow.execute(
-            "SELECT i.current_revision,i.row_version,s.privacy_label,i.kind,r.sha256,i.status,s.source_uri"
+            "SELECT i.current_revision,i.row_version,s.privacy_label,i.kind,r.sha256,i.status,"
+            " EXISTS (SELECT 1 FROM panestria.memory_revision h JOIN panestria.memory_source o ON o.id=h.source_id"
+            " WHERE h.item_id=i.id AND starts_with(o.source_uri,%s))"
             " FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " JOIN panestria.memory_source s ON s.id=r.source_id"
             " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
-            (item_id, actor.owner_id, actor.project_id),
+            (DERIVED_SOURCE, item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
             raise KernelDenied("not_found")
@@ -317,7 +319,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
-        self._guard_source(document.pinned, document.source_uri, str(row[6]))
+        self._guard_source(document.pinned, document.source_uri, DERIVED_SOURCE if row[6] else "")
         self._guard_document(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)

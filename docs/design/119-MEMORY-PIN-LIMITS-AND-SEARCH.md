@@ -52,7 +52,7 @@ Write-time refusals return HTTP 422 with `{"code": ...}` and write nothing.
 | `memory_pin_budget_exceeded` | add, correct, unsuppress | The project's pins, with this item, would not fit the default Ask. | Shorten the item, keep it unpinned, or unpin or suppress another pin. |
 | `memory_pin_limit_exceeded` | add, correct, unsuppress | The project already has 10 pins. | Unpin or suppress one. |
 | `memory_key_pinned` | add, correct, unsuppress | A pin would lose to a newer item with its `conflict_key` (see below). | Suppress the other item, or correct the pin instead of adding a fact. |
-| `memory_pin_needs_own_text` | add, correct | The item has, or had until this correction, a source that begins with `panestria:`: a note taken from the result of a Build. A pin is part of every question, so only text that the owner wrote can be one. | Save it in own words as a new item, and pin that. |
+| `memory_pin_needs_own_text` | add, correct | The item gets, or had at any time, a source that begins with `panestria:`: a note taken from the result of a Build. A pin is part of every question, so only text that the owner wrote can be one. | Save it in own words as a new item, and pin that. If it is pinned from an earlier version, unpin it before correcting it. |
 | `pinned_context_budget_exceeded` | Ask (unchanged) | This Ask's budget is smaller than the default and cannot hold the pins. | Raise `context_tokens`, lower `max_output_tokens`, or unpin. |
 | `pinned_memory_limit` | search, Ask (unchanged) | The requested search page is smaller than the pin count. | Request a larger `limit`. |
 

@@ -59,9 +59,15 @@ def test_a_note_from_a_build_cannot_become_part_of_every_question(r1_task: dict[
         for pin in (_pin("The parser is done.", source_uri=source), _pin("The parser is done.")):
             with pytest.raises(KernelDenied, match="^memory_pin_needs_own_text$"), c.transaction():
                 service.correct(uow, actor, note.item_id, 0, pin)
+        # Nor in two steps.
+        service.correct(uow, actor, note.item_id, 0, MemorySubmission(body="The parser is done.", label="CONFIDENTIAL"))
+        with pytest.raises(KernelDenied, match="^memory_pin_needs_own_text$"), c.transaction():
+            service.correct(uow, actor, note.item_id, 1, _pin("The parser is done."))
         # A question finds it as before, and the owner's own words can be pinned.
         assert [hit.ref.item_id for hit in service.search(uow, actor, "parser")] == [note.item_id]
-        service.add(uow, actor, _pin("The parser is done, says the owner."))
+        own = service.add(uow, actor, _pin("The parser is done, says the owner."))
+        with pytest.raises(KernelDenied, match="^memory_pin_needs_own_text$"), c.transaction():
+            service.correct(uow, actor, own.item_id, 0, _pin("The parser is done.", source_uri=source))
 
 
 def test_oversize_pin_is_refused_before_it_can_block_ask(r1_task: dict[str, str]) -> None:

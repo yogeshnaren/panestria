@@ -345,7 +345,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:memory_pin_needs_own_text]",
-      "reason": "A note that Panestria took from a Build can no longer be pinned. A pin is part of every question, and the owner did not write this text. The commands and Mission Control never pinned one by themselves.",
+      "reason": "A memory that began as a note from a Build cannot be pinned, also not after a correction. A pin is part of every question, and the owner did not write this text. An unchanged note was too long for a pin before, and the answer was memory_pin_budget_exceeded. The commands and Mission Control never pinned one by themselves.",
       "finding": "PRODUCTION-READINESS-PLAN 1.24"
     }
   ]
