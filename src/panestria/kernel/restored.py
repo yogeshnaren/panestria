@@ -25,9 +25,11 @@ CAUSE = "restored_from_backup"
 
 def settle(uow: UnitOfWork) -> dict[str, int]:
     """End it for every owner and project, before anybody else can use the database. Returns how many of each."""
+    # First the attempts: a held effect takes its task out of the states in which an attempt runs.
+    attempts = _attempts(uow)
     return {
         "effects_to_reconcile": _effects(uow),
-        "attempts_ended": _attempts(uow),
+        "attempts_ended": attempts,
         **_held_places(uow),
         "approvals_closed": _approvals(uow),
         "approvals_still_valid": _approvals_that_cannot_be_revoked(uow),

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -99,16 +100,21 @@ def restore(saved: SimpleNamespace) -> dict[str, Any]:
     return json.loads(done.stdout)
 
 
+def leftovers(saved: SimpleNamespace) -> list[Path]:
+    """Everything that a restore makes for itself is hidden, also the mark by which it knows its own folder."""
+    return [path for path in saved.installed.home.rglob(".*") if path.name != ".git"]
+
+
 def require_nothing_changed(saved: SimpleNamespace) -> None:
     assert not [path for path in saved.lost if path.exists()]
-    assert not list(saved.installed.home.rglob(".*.restoring"))
+    assert not leftovers(saved)
     assert saved.installed.databases() == saved.databases
 
 
 def require_complete(saved: SimpleNamespace) -> None:
     assert owners(saved.installed) == 1 and saved.build.files() >= saved.expected
     assert all(path.exists() for path in saved.lost)
-    assert not list(saved.installed.home.rglob(".*.restoring"))
+    assert not leftovers(saved)
     assert saved.installed.databases() == saved.databases
     with psycopg.connect(saved.installed.dsn) as c:  # With this mark, the next restore would delete it.
         assert c.execute(
@@ -165,6 +171,218 @@ def test_two_restores_never_share_a_folder(saved: SimpleNamespace, monkeypatch: 
     restore(saved)
     assert refused == [{"code": "restore_already_running"}]
     require_complete(saved)
+
+
+@pytest.mark.parametrize("shared", ["the Build folder", "the settings"])
+def test_a_restore_never_relies_on_files_that_another_one_takes_away(
+    saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, shared: str
+) -> None:
+    """The first has put its files in their place, but does not get the name of its database."""
+    first, refused = saved.installed, list[dict[str, str]]()
+    other = first.home.parent / "second"
+    other.mkdir(mode=0o700)
+    home, root = (other, saved.build.root) if shared == "the Build folder" else (first.home, other / "build")
+    second = Installation(first.dsn + "_2", home, first.settings)
+
+    def meanwhile() -> None:
+        places = ("--build-config", other / "build.json", "--build-root", root)
+        refused.append(second.refused("restore", saved.file, *places, cwd=other))
+        raise BackupRejected("restore_database_in_use")
+
+    before(monkeypatch, restoring._Database, "take_the_name", once(meanwhile))
+    assert first.refused("restore", saved.file, *saved.build.places) == {"code": "restore_database_in_use"}
+    assert refused == [{"code": "restore_already_running"}]
+    require_nothing_changed(saved)
+    restore(saved)
+    require_complete(saved)
+
+
+def test_a_folder_that_is_there_can_disappear_during_the_load(
+    saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whether it can stay as it is was decided before, and nobody had locked it then."""
+    (saved.installed.home / "original-build").rename(saved.build.root)
+    before(monkeypatch, postgres_client, "load", once(lambda: shutil.rmtree(saved.build.root)))
+    restore(saved)
+    require_complete(saved)
+
+
+@pytest.mark.parametrize("moment", ["during the load", "in the last step"])
+def test_a_folder_that_changes_meanwhile_is_not_accepted(
+    saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    build = saved.build
+    (saved.installed.home / "original-build").rename(build.root)
+    if moment == "during the load":  # It has the same size, so only its bytes tell.
+        before(monkeypatch, postgres_client, "load", once(lambda: build.report.write_text("EVIDENCE")))
+    else:
+        before(monkeypatch, restoring._Files, "in_place", once(build.report.unlink))
+    refused = saved.installed.refused("restore", saved.file, *build.places)
+    assert refused == {"code": "restore_folder_not_empty", "path": str(build.root)}
+    assert saved.installed.databases() == saved.databases and owners_or_none(saved) is None
+    assert not [path for path in saved.lost if path.exists() and path != build.root]
+    build.report.write_text("evidence")
+    restore(saved)
+    require_complete(saved)
+
+
+def owners_or_none(saved: SimpleNamespace) -> int | None:
+    try:
+        return owners(saved.installed)
+    except psycopg.errors.UndefinedTable:
+        return None
+
+
+def test_settings_that_somebody_writes_meanwhile_stay(saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    settings = saved.installed.settings
+
+    def write() -> None:
+        settings.write_text('{"of": "another installation"}')
+        settings.chmod(0o600)
+
+    before(monkeypatch, postgres_client, "load", once(write))
+    refused = saved.installed.refused("restore", saved.file, *saved.build.places)
+    assert refused == {"code": "restore_file_exists", "path": str(settings)}
+    assert settings.read_text() == '{"of": "another installation"}'
+    settings.unlink()
+    require_nothing_changed(saved)
+
+
+def test_the_files_are_on_the_disk_before_the_database_has_its_name(
+    saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else a power cut could leave a database without its files."""
+    on_disk, then = list[bool](), list[bool]()
+    before(monkeypatch, os, "sync", lambda: on_disk.append(all(path.exists() for path in saved.lost)))
+    before(monkeypatch, restoring._Database, "take_the_name", lambda *_: then.extend(on_disk))
+    restore(saved)
+    assert then and then[-1]
+
+
+def test_a_hidden_folder_of_the_owner_is_not_deleted(saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the one of a killed restore is, and this has a mark."""
+    loads = list[int]()
+    before(monkeypatch, postgres_client, "load", lambda *_: loads.append(1))
+    hidden = saved.build.root.with_name(".build.restoring")
+    hidden.mkdir()
+    (hidden / "mine").write_text("mine")
+    refused = saved.installed.refused("restore", saved.file, *saved.build.places)
+    assert refused == {"code": "restore_folder_not_empty", "path": str(hidden)}
+    assert (hidden / "mine").read_text() == "mine" and not loads  # The owner hears of it before the long part.
+    (hidden / "mine").unlink()  # A restore can be killed before it has made its mark.
+    restore(saved)
+    require_complete(saved)
+
+
+def test_what_a_killed_restore_unpacked_goes_also_if_the_folder_is_back(saved: SimpleNamespace) -> None:
+    killed(saved, "_unpack after")
+    assert leftovers(saved)
+    (saved.installed.home / "original-build").rename(saved.build.root)
+    restore(saved)
+    require_complete(saved)
+
+
+def test_a_restore_that_is_killed_while_it_cleans_up_can_be_repeated(
+    saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its files were in their place already. Under their hidden name again, they need the mark again."""
+
+    def fail(*_: Any) -> None:
+        raise BackupRejected("restore_database_in_use")
+
+    before(monkeypatch, restoring._Database, "take_the_name", fail)
+    monkeypatch.setattr(restoring, "_remove", lambda folder: None)
+    assert saved.installed.refused("restore", saved.file, *saved.build.places) == {"code": "restore_database_in_use"}
+    assert leftovers(saved)
+    monkeypatch.undo()
+    restore(saved)
+    require_complete(saved)
+
+
+def test_the_mark_goes_last(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder, seen = tmp_path / "folder", dict[Path, set[str]]()
+    (folder / "inside").mkdir(parents=True)
+    for name in ("inside/one", "two", restoring._MARK):
+        (folder / name).touch()
+    before(monkeypatch, shutil, "rmtree", lambda path: seen.update({path: {found.name for found in path.iterdir()}}))
+    restoring._remove(folder)
+    assert not folder.exists() and seen[folder] == {restoring._MARK}
+
+
+def test_newer_files_in_a_folder_are_named(saved: SimpleNamespace) -> None:
+    build = saved.build
+    (saved.installed.home / "original-build").rename(build.root)
+    (build.root / "workspaces/one").mkdir(parents=True)
+    (build.root / "workspaces/one/copy").touch()  # Neither this nor a lock is ever in a backup.
+    (build.root / "operation.lock").touch()
+    assert not any("not in the backup" in notice for notice in restore(saved)["notices"])
+    newer = build.root / "reports/two"
+    newer.write_text("later")
+    saved.installed.drop_database()
+    (told,) = [notice for notice in restore(saved)["notices"] if "not in the backup" in notice]
+    assert str(newer) in told and newer.read_text() == "later"
+
+
+def test_the_same_folder_by_two_names_is_locked_once(saved: SimpleNamespace) -> None:
+    link = saved.installed.home.parent / "link"
+    link.symlink_to(saved.installed.home)
+    places = ("--build-config", link / "build.json", "--build-root", saved.build.root)
+    assert saved.installed.run("restore", saved.file, *places).returncode == 0
+    assert saved.build.config.exists()
+
+
+def test_a_restore_to_a_new_place_can_be_repeated(small: Installation, tmp_path: Path) -> None:
+    """Both configurations are in the Build folder, and a restore has to write its new place into them."""
+    build, file, research = Build(small), tmp_path / "panestria.zip", small.home / "research"
+    inside = [build.root / "build.json", build.root / "research.json"]
+    build.config.rename(inside[0])
+    research.mkdir(mode=0o700)
+    (research / "source").write_text("a source")
+    body = json.loads(small.settings.read_text())
+    ids = {name: body[name] for name in ("owner_id", "project_id")}
+    paths = {"root": str(research), "model_cache": str(tmp_path), "runtime_directory": str(tmp_path)}
+    inside[1].write_text(json.dumps({"schema_version": 1, **ids, **paths}))
+    inside[1].chmod(0o600)
+    small.backup(file, "--build-config", inside[0], "--research-config", inside[1])
+    new, sources = small.home / "new", small.home / "sources"
+    places = ("--build-config", new / "build.json", "--build-root", new)
+    places += ("--research-config", new / "research.json", "--research-root", sources)
+    for _ in range(2):  # The second time, all files are there.
+        small.drop_database()
+        done = small.run("restore", file, *places)
+        assert done.returncode == 0, done.stderr
+    assert json.loads((new / "build.json").read_text())["root"] == str(new)
+    assert json.loads((new / "research.json").read_text())["root"] == str(sources)
+
+
+def test_a_folder_that_was_read_only_comes_back_read_only(small: Installation, tmp_path: Path) -> None:
+    build, file = Build(small), tmp_path / "panestria.zip"
+    build.root.chmod(0o500)
+    new = small.home / "new"
+    try:
+        small.backup(file, "--build-config", build.config)
+        small.drop_database()
+        places = ("--build-config", small.home / "new.json", "--build-root", new)
+        assert small.run("restore", file, *places).returncode == 0
+        assert new.stat().st_mode & 0o777 == 0o500 and {path.name for path in new.iterdir()} == {"protected", "reports"}
+    finally:
+        for folder in (build.root, new):
+            if folder.exists():
+                folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("name", ["a" * 63, "é" * 31, "名" * 21])
+def test_a_long_name_of_a_database(saved: SimpleNamespace, name: str) -> None:
+    """PostgreSQL allows 63 bytes, and cuts a longer name without a word."""
+    name = name[:-8] + uuid4().hex[:8] if name.isascii() else name
+    saved.installed.dsn = saved.installed.dsn.rsplit("/", 1)[0] + "/" + name
+    create(saved.installed, name)
+    saved.databases |= {name}
+    try:
+        restore(saved)
+        require_complete(saved)
+    finally:
+        saved.installed.drop_database()
 
 
 def test_what_was_written_meanwhile_is_not_lost(saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -270,7 +488,7 @@ import os, signal, sys
 from panestria.cli.main import app
 from panestria.ops import restore
 name, after = sys.argv.pop(1), sys.argv.pop(1) == "after"
-owner = restore._Files if name == "_unpack" else restore._Database
+owner = {"_unpack": restore._Files, "take_the_name": restore._Database}.get(name, os)
 real = getattr(owner, name)
 def killed(*arguments):
     if after:
@@ -282,20 +500,31 @@ app()
 """
 
 
-@pytest.mark.parametrize("step", ["_unpack before", "_unpack after", "take_the_name before", "take_the_name after"])
-def test_a_restore_that_is_killed_is_repeated_or_complete(saved: SimpleNamespace, step: str) -> None:
-    installed = saved.installed
-    arguments = ["restore", saved.file, *saved.build.places]
+def killed(saved: SimpleNamespace, step: str) -> None:
+    """A restore that ends without a word before or after this step."""
     done = subprocess.run(
-        [sys.executable, "-c", KILLED, *step.split(), *map(str, arguments)],
-        env=installed.environment, capture_output=True, timeout=120, check=False,
+        [sys.executable, "-c", KILLED, *step.split(), *map(str, ["restore", saved.file, *saved.build.places])],
+        env=saved.installed.environment, capture_output=True, timeout=120, check=False,
     )  # fmt: skip
     assert done.returncode == -signal.SIGKILL, done.stderr
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        *("_unpack before", "_unpack after", "take_the_name before", "take_the_name after"),
+        "rename after",  # The Build folder has its name, but still the mark of the restore in it.
+        *("link before", "link after"),  # A settings file or the token is written under its hidden name.
+    ],
+)
+def test_a_restore_that_is_killed_is_repeated_or_complete(saved: SimpleNamespace, step: str) -> None:
+    installed = saved.installed
+    killed(saved, step)
     left = installed.databases() - saved.databases
     assert len(left) == 1 and saved.databases <= installed.databases()  # The name is never missing.
     if step == "take_the_name after":
         assert owners(installed) == 1 and saved.build.files() >= saved.expected
-        assert installed.refused(*arguments) == {"code": "restore_database_not_empty"}
+        assert installed.refused("restore", saved.file, *saved.build.places) == {"code": "restore_database_not_empty"}
         server = installed.dsn.rsplit("/", 1)[0]
         Installation(f"{server}/{left.pop()}", installed.home, installed.settings).drop_database()
     else:
@@ -385,6 +614,10 @@ def role(small: Installation) -> Iterator[tuple[str, str]]:
             admin.execute(sql.SQL("DROP ROLE {}").format(sql.Identifier(name)))
 
 
+def installed_as(saved: SimpleNamespace, dsn: str) -> Installation:
+    return Installation(dsn, saved.installed.home, saved.installed.settings)
+
+
 def test_the_owner_is_told_which_right_is_missing(saved: SimpleNamespace, role: tuple[str, str]) -> None:
     installed, (name, dsn) = saved.installed, role
     superuser, installed.dsn = installed.dsn, dsn
@@ -399,6 +632,15 @@ def test_the_owner_is_told_which_right_is_missing(saved: SimpleNamespace, role: 
     assert installed.refused(*arguments) == {"code": "restore_needs_create_database"}
     with psycopg.connect(superuser, autocommit=True) as c:
         c.execute(sql.SQL("ALTER ROLE {} CREATEDB").format(sql.Identifier(name)))
+    # It has the right now, but it cannot delete what a killed restore of another user has left.
+    final = superuser.rsplit("/", 1)[1]
+    left = f"{final}_restore_left"
+    create(installed_as(saved, superuser), left)
+    with psycopg.connect(superuser, autocommit=True) as c:
+        mark = sql.Literal(f"panestria: unfinished restore of {final}")
+        c.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(left), mark))
+    assert installed.refused(*arguments) == {"code": "restore_database_of_another_role", "database": left}
+    installed_as(saved, superuser.rsplit("/", 1)[0] + "/" + left).drop_database()
     assert installed.run(*arguments).returncode == 0
     installed.dsn = superuser
     require_complete(saved)
@@ -542,6 +784,23 @@ def test_wrong_places_are_refused_before_anything_happens(saved: SimpleNamespace
     assert refused(*config, "--build-root", used) == {"code": "restore_folder_not_empty", "path": str(used)}
     assert refused(*config, "--build-root", file) == {"code": "restore_file_exists", "path": str(file)}
     assert (used / "something").exists() and file.exists()
+
+
+def test_folders_inside_each_other_are_refused_before_the_backup(small: Installation, tmp_path: Path) -> None:
+    """A restore could not put them back there."""
+    build, file, config = Build(small), tmp_path / "panestria.zip", small.home / "research.json"
+    body = json.loads(small.settings.read_text())
+    ids = {name: body[name] for name in ("owner_id", "project_id")}
+    link = tmp_path / "link"
+    link.symlink_to(small.home)
+    (build.root / "research").mkdir(mode=0o700)
+    for root in (build.root / "research", build.root, small.home, link / "build/research"):
+        paths = {"root": str(root), "model_cache": str(tmp_path), "runtime_directory": str(tmp_path)}
+        config.write_text(json.dumps({"schema_version": 1, **ids, **paths}))
+        config.chmod(0o600)
+        refused = small.refused("backup", "--output", file, "--build-config", build.config, "--research-config", config)
+        assert refused == {"code": "backup_folders_overlap", "path": str(root)}
+        assert not file.exists() and not list(tmp_path.glob(".panestria-backup-*"))
 
 
 def test_build_and_research_come_back_together(small: Installation, tmp_path: Path) -> None:

@@ -22,6 +22,9 @@ panestria backup --build-config /absolute/build.json --research-config /absolute
 the dashboard. All of them name the folder of research. Only the file that you name is in the backup. If you have
 others for the same folder, copy them yourself.
 
+The folder of research may not be inside the folder of Build, or the other way round (`backup_folders_overlap`). Then
+move one of them, and write its new place into its configuration as `root`.
+
 **Read the `notices` in the answer.** If the database names files that are not in the backup, a notice says so. A notice
 also says if this is a bad moment, because workers of a Build plan are running. Then make another backup when the plan
 has ended.
@@ -107,6 +110,9 @@ This is for going back to a backup on the same computer, and for a database that
 Panestria never writes over data or files that are there. It restores into a new database, checks it, puts the files in
 their place, and only then gives the new database the name of yours.
 
+If the folder of Build or research is already there, for example because only the database was lost, it is accepted if
+every file of the backup is in it unchanged. Other files in it stay, and a notice names one of them.
+
 A backup of an older Panestria is brought up to date. A backup of a newer one is refused: install that version first.
 
 ### Get an empty database
@@ -125,11 +131,13 @@ creates it. So you never have to delete your old data first:
 ### If you stop it, or the power fails
 
 - **You press Ctrl+C.** Before the last step, nothing has changed. The last step is short, and Ctrl+C does not stop it.
-- **The program is killed or the power fails.** Restore again. Files that are already in their place are accepted.
-  If the answer is now `restore_database_not_empty`, the first restore was already complete.
+- **The program is killed or the power fails.** Restore again, with the same options. Files that are already in their
+  place are accepted. If the answer is now `restore_database_not_empty`, the first restore was already complete.
 
-The next restore into the same places deletes what a killed one has left: a hidden folder whose name ends with
-`.restoring`, and an unfinished database. An empty database with `_restore_` in its name may stay. You can delete it.
+The next restore into the same places deletes what a killed one has left: an unfinished database, a hidden folder whose
+name ends with `.restoring`, and hidden files whose names end with `.panestria-restoring`. If you do not restore again,
+delete these folders and files yourself. One of the files can be a copy of the token. A folder with such a name that no
+restore has made stays, and the restore stops. An empty database with `_restore_` in its name may stay. You can delete it.
 
 ### What is different after a restore
 
@@ -214,6 +222,7 @@ For a backup:
 | `backup_folder_unavailable` | The folder for the backup is not there, or you may not write into it |
 | `backup_write_failed` | The disk had an error. Use another one |
 | `backup_file_exists` | Choose another name |
+| `backup_folders_overlap` | The folders of Build and research are inside each other, or they are the same. Move one of them, and write its new place into its configuration as `root` |
 | `backup_too_many_files` | Build and research together have more than 500,000 files. A backup cannot hold them |
 | `build_folder_unavailable`, `research_folder_unavailable` | The folder in the configuration is not there |
 | `folder_file_unreadable` | You may not read this file, or the disk had an error |
@@ -235,11 +244,11 @@ For a check or a restore:
 | `restore_place_not_usable` | Use a full path without links. The folders of Build and research may not be inside each other |
 | `restore_database_not_empty` | The database has data. A restore never replaces it. [Name an empty one](#get-an-empty-database) |
 | `restore_database_in_use` | Stop Panestria and every other program that uses this database |
-| `restore_database_of_another_role` | The empty database belongs to another database user. Use the address with that user, or name a database that does not exist yet |
+| `restore_database_of_another_role` | The empty database belongs to another database user. If the answer has a `database`, it is that one: a killed restore of the other user has left it. Use the address with that user, or name a database that does not exist yet |
 | `restore_needs_create_database` | The database user may not create databases. The administrator of the server can allow it: `ALTER ROLE name CREATEDB` |
 | `restore_file_exists` | A different file is at this place. Move it away |
-| `restore_folder_not_empty` | The folder has other files. Move it away, or name another one |
-| `restore_already_running` | Another restore uses this database or this folder. Wait for it |
+| `restore_folder_not_empty` | A file of the backup is missing in this folder, or it is different there. Newer files alone are no problem. If the name of the folder ends with `.restoring`, it is in the way, and no restore has made it. Move the folder away, or name another one |
+| `restore_already_running` | Another restore uses this database, or writes into one of the same folders. Wait for it |
 | `restore_disk_full` | There is no space for the files or the database |
 | `restore_write_failed` | A folder cannot be written, or the disk had an error |
 | `database_load_failed`, `restore_failed` | PostgreSQL refused something. Look into its log, then restore again |

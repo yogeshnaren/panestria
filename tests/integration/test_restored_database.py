@@ -24,6 +24,7 @@ from test_native_plan_execution import prepared_plan as prepared_plan
 from test_plan_revisions import fresh, revise
 
 from migration_harness import disposable_database
+from panestria.contracts.effects import EffectIntent
 from panestria.contracts.goal import contract_sha256, load_contract
 from panestria.execution import build_plan
 from panestria.execution.outbox import EffectExecutor
@@ -116,6 +117,26 @@ def test_a_running_attempt_ends_and_its_worker_is_refused(build: BuildFixture) -
         assert version is not None
         again = LeaseService().acquire(UnitOfWork(c), build.actor, build.task["task"], "synthetic", version[0])
         assert again.attempt_number == 2
+
+
+def test_a_running_attempt_ends_also_if_a_change_is_prepared(build: BuildFixture) -> None:
+    """No command of today prepares a change so early, but the kernel allows it."""
+    policy = one(
+        build,
+        "SELECT c.body->>'autonomy_profile_ref' FROM panestria.task t"
+        " JOIN panestria.goal_contract c ON c.id=t.contract_id WHERE t.id=%s",
+    )
+    intent = EffectIntent(
+        task_id=build.task["task"], effect_key="early", target="synthetic", request_ref="synthetic",
+        classification="read-only", policy_version=policy, effect_digest="ab" * 32,
+    )  # fmt: skip
+    with psycopg.connect(build.task["dsn"]) as c:
+        SideEffectService().prepare(UnitOfWork(c), build.actor, intent, None)
+    assert one(build, STATE) == "RUNNING"
+    assert settled(build) == {"effects_to_reconcile": 1, "attempts_ended": 1}
+    assert one(build, "SELECT status FROM panestria.task_attempt WHERE task_id=%s") == "LOST"
+    # The change decides what comes next: nobody knows whether it has happened.
+    assert one(build, "SELECT state,lease_epoch FROM panestria.task WHERE id=%s") == ("RECONCILING", 2)
 
 
 @pytest.mark.parametrize("approved", [False, True])
