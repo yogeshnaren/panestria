@@ -12,7 +12,7 @@ try {
   const page = await context.newPage();
   const addresses = [];
   page.on('request',request => addresses.push(request.url()));
-  const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Offline Ask'});
+  const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Ask',exact:true});
   // By its role: a screen reader hears what it says.
   const notice = memory.getByRole('status'), rows = memory.getByRole('listitem');
   const row = text => rows.filter({hasText:text});
@@ -30,10 +30,9 @@ try {
   }
   async function question(text) {
     await ask.getByLabel('Question',{exact:true}).fill(text);
-    await press(ask.getByRole('button',{name:'Ask offline',exact:true}));
+    await press(ask.getByRole('button',{name:'Ask',exact:true}));
     await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   }
-  const another = () => ask.getByRole('button',{name:'New question',exact:true}).click();
 
   await page.goto(f.origin);
   if (f.journey==='sessions') {
@@ -199,13 +198,13 @@ try {
     for (const text of [field,memory.getByLabel('Search memories')]) await expect(text).toHaveAttribute('spellcheck','false');
 
     // The memory is saved, but the list cannot be read. "Try again" alone would save it twice.
-    const busy = answer(route => route.fulfill({status:429,contentType:'application/json',body:'{"code":"rate_limited"}'}));
+    const busy = answer(route => route.fulfill({status:429,contentType:'application/json',body:JSON.stringify({code:'rate_limited',message:'Too many requests. Wait a minute.'})}));
     await page.route(list,busy);
     await field.fill('Saved without a list.');await press(save);
     await expect(notice).toHaveText('Saved. The memories cannot be read now. Show them again in a minute.');
     await expect(field).toHaveValue('');
     await press(all);
-    await expect(notice).toHaveText('Too many requests in one minute. Wait a minute, then try again.');
+    await expect(notice).toHaveText('Too many requests. Wait a minute.');
     await page.unroute(list,busy);
     await press(all);await expect(row('Saved without a list.')).toHaveCount(1);
     // The button that has the focus goes away with the list.
@@ -307,7 +306,7 @@ try {
     await expect(rows.first().locator('pre')).toHaveText(markup);
     await expect(memory.locator('img,script')).toHaveCount(0);
     assert.equal(await page.evaluate(()=>window.memoryInjected),undefined);
-    await another();await question('Do I drink coffee?');
+    await question('Do I drink coffee?');
 
     // Forget it: the next answer does not use it. The button for the way back has the focus.
     await press(rows.getByRole('button',{name:'Forget memory 1',exact:true}));
@@ -315,7 +314,7 @@ try {
     await expect(rows.first()).toContainText('forgotten');
     await expect(rows.getByRole('button',{name:'Restore memory 1',exact:true})).toBeFocused();
     await expect(rows.getByRole('button',{name:'Correct memory 1',exact:true})).toHaveCount(0);
-    await another();await question('Do I drink coffee?');
+    await question('Do I drink coffee?');
     await expect(ask.getByRole('button',{name:/^Open memory/})).toHaveCount(0);
     await press(rows.getByRole('button',{name:'Restore memory 1',exact:true}));
     await expect(notice).toContainText('Restored.');
@@ -324,7 +323,7 @@ try {
     await press(rows.getByRole('button',{name:'Pin memory 1',exact:true}));
     await expect(notice).toContainText('Pinned. It is part of every question.');
     await expect(rows.first()).toContainText('active · pinned');
-    await another();await question('Which planet is the largest?');
+    await question('Which planet is the largest?');
     await expect(ask.getByRole('button',{name:'Open memory 1',exact:true})).toBeVisible();
 
     // A pin does not make a fact newer, so it cannot win over a newer one with its key. A newer one cannot win over a pin.
@@ -356,7 +355,7 @@ try {
     await expect(rows.first()).toContainText('forgotten · pinned');
 
     // A refusal is a sentence, and what was written stays.
-    const long = 'All my answers. '.repeat(60);
+    const long = 'All my answers. '.repeat(250);
     await memory.getByLabel('New memory').fill(long);
     await memory.getByLabel(/^Pin:/).check();
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
