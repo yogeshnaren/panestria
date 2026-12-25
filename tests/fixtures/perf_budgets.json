@@ -41,6 +41,6 @@
     "panestria ask --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
     "panestria db status --help: third-party packages": {"limit": 16, "counts": "Packages that the command has loaded when it ends."},
     "Server start: third-party packages": {"limit": 23, "counts": "Packages that the server's code and the preparation of its readiness check load."},
-    "Dashboard files: kB": {"limit": 290, "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
+    "Dashboard files: kB": {"limit": 300, "reason": "The page waits as long as the server says, and shows it (1 kB).", "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
   }
 }
