@@ -231,3 +231,16 @@ def test_browser_runs_two_agents_and_answers_them_from_the_home_screen(
         import shutil
 
         shutil.copyfile(tmp_path / "owner-app.png", target)
+
+
+@pytest.mark.requires_browser
+def test_the_agents_page_is_safe_when_replies_are_late_lost_or_hostile() -> None:
+    result = subprocess.run(
+        [browser_node(), "tests/agents-page.mjs"],
+        cwd=ROOT / "apps/mission-control",
+        capture_output=True,
+        text=True,
+        timeout=240,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout) == {"passed": 12, "failures": []}

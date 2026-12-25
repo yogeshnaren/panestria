@@ -173,9 +173,10 @@ agents, and that comes with the isolated container
 `agents`, the page leads with it, and everything else is folded away. Pair it with
 `panestria pair-code --scope agents`.
 
-- **Waiting for you** has every request of every agent, complete. "Allow this once" is for
-  exactly the text that is shown. When the list moves, its buttons do nothing for a second,
-  so that a click cannot hit another request.
+- **Waiting for you** has the requests of all agents, the oldest first. With more than 100,
+  it says that there are more. "Allow this once" is for exactly the text that is shown, and
+  the page says when you have to scroll to read all of it. A button that has just moved does
+  nothing for a second, so that a click cannot hit another request.
 - **Threads** has all of them: those that need an answer first, then the newest.
 - **The open thread** has its history, and a field for messages. If its program has ended,
   a message starts it again.

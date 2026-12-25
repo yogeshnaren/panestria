@@ -349,6 +349,17 @@ def lose_open_runs(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
     return lost
 
 
+def programs(uow: UnitOfWork, actor: Actor) -> tuple[int, int]:
+    """How many run, and how many ended without being confirmed as gone."""
+    row = uow.execute(
+        "SELECT count(*) FILTER (WHERE ended_at IS NULL),count(ended_at) FROM panestria.agent_thread_run"
+        " WHERE owner_id=%s AND project_id=%s AND gone_at IS NULL",
+        (actor.owner_id, actor.project_id),
+    ).fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
 def runs_not_gone(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
     """Ended runs whose program, or a program that it started, may still run."""
     rows = uow.execute(

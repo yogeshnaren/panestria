@@ -35,5 +35,7 @@ article h4 { margin: 0; }
 .history { list-style: none; padding: 0; }
 .history p { margin: 0; }
 .history pre { margin: 4px 0; max-height: 20rem; }
+/* As it is: every space counts, and no letter changes the order of the others. */
+.exact { white-space: pre-wrap; direction: ltr; unicode-bidi: bidi-override; }
 tr[aria-current] { background: #22384a; }
 .more > summary { padding: 12px 0; font-weight: 600; }

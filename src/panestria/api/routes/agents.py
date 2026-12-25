@@ -43,6 +43,7 @@ from panestria.kernel.uow import UnitOfWork
 router = APIRouter()
 Body = TypeVar("Body", bound=BaseModel)
 THREADS = 200
+WAITING = 100
 ENTRIES = 50
 PAGE_CHARS = 400_000  # Of JSON. One entry alone may have more.
 _STATUS = {
@@ -115,17 +116,20 @@ def _home(request: Request) -> FleetView:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
         fleet, uow = _fleet(request), UnitOfWork(connection)
         found = threads.threads(uow, actor, limit=THREADS + 1)
-        waiting = threads.waiting_requests(uow, actor)
+        waiting = threads.waiting_requests(uow, actor, limit=WAITING + 1)
+        running, may_run = threads.programs(uow, actor)
     return FleetView(
         owner_id=actor.owner_id,
         project_id=actor.project_id,
         observed_at=datetime.now(UTC),
-        running=fleet.running,
+        running=running,
+        may_run=may_run,
         running_limit=fleet.limit,
         agents=fleet.agents(),
         threads=tuple(found[:THREADS]),
         more_threads=len(found) > THREADS,
-        waiting=tuple(waiting),
+        waiting=tuple(waiting[:WAITING]),
+        more_waiting=len(waiting) > WAITING,
     )
 
 

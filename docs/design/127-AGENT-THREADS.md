@@ -131,16 +131,24 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 `Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
 all of it.
 
-- A request is shown complete, or it cannot be answered. Characters that are invisible or
-  that change the order of the text are written out, such as `⟨U+202E⟩`. The reason is
+- A request is shown complete, or it cannot be allowed. When a part of it is out of sight,
+  the page says so. Characters that are invisible or that change the order of the text are
+  written out, such as `⟨U+202E⟩`, and no letter changes the order of the others. A request
+  of more than four million characters is not shown, and can only be refused. The reason is
   marked as the agent's claim. What an approval can cause is said next to the buttons.
-- An answer carries the digest of the request that the page showed. When the list of
-  requests moves, no button works for one second.
-- A message has an id that the page chooses, so a repeated click sends it once. A message
+- An answer carries the digest of the request that the page showed. A button for an answer
+  works only when it has been at its place in the page for one second. So a click cannot
+  reach another request that has just moved there.
+- A message has an id that the page chooses. When its answer was lost, sending the same text
+  again repeats the same message, and the server takes it once. After a reload the page has
+  forgotten that. A message
   that no program took stays visible, and the page says why it was not delivered.
 - The history says what became of every order and request. "Nobody knows" is one of the
   answers.
-- After a logout, or when the page is left, no text of a thread stays on it.
+- The page counts the programs that run. It also says how many ended without being
+  confirmed as gone.
+- After a logout, or when the page is left, no text of a thread stays on it. That does not
+  wait for the server.
 
 ## Order of work
 

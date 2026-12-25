@@ -1,7 +1,7 @@
-import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type RefObject} from 'react';
 import {flushSync} from 'react-dom';
 import {Busy, Denied, Faulted, Refused, json, poll} from './client';
-import {exact, prose} from './visible';
+import {exact, exactName, prose} from './visible';
 import type {components} from './schema';
 
 type Home = components['schemas']['FleetView'];
@@ -11,7 +11,9 @@ type Entry = components['schemas']['ThreadEntry'];
 type Asked = components['schemas']['StoredRequest'];
 type Agent = Thread['agent'];
 const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
-const SETTLE_MS = 1000;  // After the list of requests has moved. A click then meant another one.
+const SETTLE_MS = 1000;  // After a button has moved. A click then meant what was there before.
+const SHOWN_CHARS = 4_000_000;  // A request that is longer blocks the page, so nobody could read it here.
+let jumped = -Infinity;  // When this page last scrolled by itself.
 const live = (thread: Thread) => ['IDLE','WORKING','NEEDS_YOU','STILL_RUNNING'].includes(thread.state) && !thread.can_start;
 const inTurn = (thread: Thread) => live(thread) && ['WORKING','NEEDS_YOU'].includes(thread.state);
 const clock = (value: string) => new Date(value).toLocaleString();
@@ -26,15 +28,34 @@ function says(thread: Thread): string {
     case 'UNKNOWN': return 'Contact lost. Nobody knows what it finished';
   }
 }
+const mayRun = (thread: Thread) => !live(thread) && !thread.can_start && ' · its program may still run';
+// Whether the buttons in this element have stayed at their place in the page for a second. They move when anything above
+// them appears, grows or goes, so their place is measured, and once more at the click.
+function useStill(element: RefObject<HTMLElement|null>): [boolean, () => boolean] {
+  const [still,setStill] = useState(false), since = useRef(Infinity), place = useRef('');
+  const check = useRef(() => {
+    const box = element.current?.getBoundingClientRect();
+    if(!box) {since.current = Infinity; place.current = ''; return false;}
+    const now = [box.left+scrollX,box.top+scrollY,box.width].map(Math.round).join(' ');
+    if(now!==place.current) {place.current = now; since.current = performance.now();}
+    return performance.now()-Math.max(since.current,jumped) >= SETTLE_MS;
+  }).current;
+  useLayoutEffect(()=>{
+    const look = () => setStill(check()); look();
+    const timer = setInterval(look,100);
+    return () => clearInterval(timer);
+  },[check]);
+  return [still,check];
+}
 const failed = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted
   ? error.message : 'The server gave no clear answer. Look at the thread before you repeat this.';
 
 export function Agents({owner, project, csrf, now, deny}: {owner:string, project:string, csrf:string|null, now:number, deny:(reason:Denied)=>void}) {
   const [home,setHome] = useState<Home|null>(null), [stale,setStale] = useState(false), [closed,setClosed] = useState(false);
   const [open,setOpen] = useState<string|null>(null);
-  const [movedAt,setMovedAt] = useState(-Infinity), order = useRef('');
+  const heading = useRef<HTMLHeadingElement>(null), waiting = useRef<HTMLElement>(null);
   const denyRef = useRef(deny); denyRef.current = deny;
-  const paired = useRef(csrf), homeRef = useRef(home); paired.current = csrf; homeRef.current = home;
+  const paired = useRef(csrf), before = useRef(csrf), homeRef = useRef(home); paired.current = csrf; homeRef.current = home;
   function refused(reason: Denied) {
     setHome(null); setOpen(null); setClosed(true);
     if(paired.current) denyRef.current(reason);
@@ -46,38 +67,42 @@ export function Agents({owner, project, csrf, now, deny}: {owner:string, project
   },[]);
   useEffect(()=>{  // A cookie outlives a reload, so this page can read before it can act.
     const controller = new AbortController(); setClosed(false);
+    if(before.current && !csrf) {setHome(null); setOpen(null);}  // After a logout, nothing waits for the server to say so.
+    before.current = csrf;
     const read = async () => {
       try {
         const value = await json<Home>('/v1/agents',controller.signal,undefined,undefined,8000,1<<20);
         if(controller.signal.aborted) return;
         if(value.owner_id!==owner || value.project_id!==project || !Array.isArray(value.threads) || !Array.isArray(value.waiting))
           throw new Error('Unconfirmed agents.');
-        const ids = value.waiting.map(request=>request.id).join(' ');
-        if(ids!==order.current) {order.current = ids; setMovedAt(performance.now());}
         setHome(value); setStale(false);
       } catch(error) {
         if(controller.signal.aborted) return;
         if(error instanceof Denied) {controller.abort(); refused(error);} else setStale(true);
       }
     };
-    void poll(read,controller.signal,()=>homeRef.current?.running ? 2000 : 10000);
+    void poll(read,controller.signal,()=>homeRef.current?.running || homeRef.current?.may_run ? 2000 : 10000);
     return () => controller.abort();
   },[csrf,owner,project]);
+  // A request that goes takes the focus with it. The next key must not start at the top of the page.
+  const focused = waiting.current?.contains(document.activeElement);
+  useLayoutEffect(()=>{if(focused && document.activeElement===document.body) heading.current?.focus({preventScroll:true});});
   const title = (id: string) => home?.threads.find(thread=>thread.id===id);
   if(closed || !home) return <section aria-label="Agents"><h2>Agents</h2>
     <p role="status">{closed ? 'Pair Agents above to see your threads.' : stale ? 'The server did not answer. Trying again…' : 'Reading your threads…'}</p></section>;
-  return <section aria-label="Agents"><h2>Agents</h2>
-    <p role="status">{stale ? 'Not confirmed. The server did not answer; trying again…' : `${home.running} of ${home.running_limit} agents running.`}</p>
+  return <section aria-label="Agents"><h2 ref={heading} tabIndex={-1}>Agents</h2>
+    <p role="status">{stale ? 'Not confirmed. The server did not answer; trying again…' : `${home.running} of ${home.running_limit} agents running.${home.may_run ? ` ${home.may_run} more ended, but nobody has confirmed that everything they started is gone.` : ''}`}</p>
     {!csrf && <p>You can look, but not act: pair Agents above first.</p>}
-    {home.waiting.length>0 && <section aria-label="Waiting for you"><h3>Waiting for you ({home.waiting.length})</h3>
-      {home.waiting.map(request=><Question key={request.id} id={request.id} thread={title(request.thread_id)} csrf={csrf} now={now} movedAt={movedAt} deny={refused}
+    {home.waiting.length>0 && <section aria-label="Waiting for you" ref={waiting}><h3>Waiting for you ({home.waiting.length}{home.more_waiting && ' and more'})</h3>
+      {home.more_waiting && <p>Only the oldest {home.waiting.length} requests are shown. Answer some of them to see the others.</p>}
+      {home.waiting.map(request=><Question key={request.id} id={request.id} thread={title(request.thread_id)} csrf={csrf} now={now} deny={refused}
         open={()=>setOpen(request.thread_id)}/>)}</section>}
     <NewThread csrf={csrf} home={home} deny={refused} open={setOpen}/>
     <h3>Threads</h3>
     {!home.threads.length && <p>No threads yet. Start the first one above.</p>}
     {home.threads.length>0 && <div className="scroll"><table><thead><tr><th>Thread</th><th>Agent</th><th>State</th><th>Last change</th><th>Open</th></tr></thead><tbody>
       {home.threads.map(thread=><tr key={thread.id} data-thread={thread.id} aria-current={thread.id===open || undefined}><td>{prose(thread.title)}</td><td>{vendor[thread.agent]}</td>
-        <td>{says(thread)}</td><td>{clock(thread.changed_at)}</td>
+        <td>{says(thread)}{mayRun(thread)}</td><td>{clock(thread.changed_at)}</td>
         <td><button onClick={()=>setOpen(thread.id===open ? null : thread.id)} aria-expanded={thread.id===open}>{thread.id===open ? 'Close view' : 'Open'}</button></td></tr>)}
     </tbody></table></div>}
     {home.more_threads && <p className="muted">Only the newest {home.threads.length} threads are shown.</p>}
@@ -108,26 +133,30 @@ function NewThread({csrf, home, deny, open}: {csrf:string|null, home:Home, deny:
 }
 
 // One request, complete and as it is. Everything in it was written by the agent.
-function Question({id, thread, csrf, now, movedAt, deny, open}: {id:string, thread:Thread|undefined, csrf:string|null, now:number, movedAt:number, deny:(reason:Denied)=>void, open:()=>void}) {
+function Question({id, thread, csrf, now, deny, open}: {id:string, thread:Thread|undefined, csrf:string|null, now:number, deny:(reason:Denied)=>void, open:()=>void}) {
   const {asked,notice:reading} = useAsked(id,deny);
   const [busy,setBusy] = useState(false), [notice,setNotice] = useState(''), [sent,setSent] = useState<boolean|null>(null);
+  const buttons = useRef<HTMLDivElement>(null), [still,check] = useStill(buttons), told = useRef<HTMLParagraphElement>(null);
+  const tooLong = useMemo(()=>asked!==null && length(asked)>SHOWN_CHARS,[asked]);
+  useLayoutEffect(()=>{if(sent!==null && document.activeElement===document.body) told.current?.focus({preventScroll:true});},[sent]);
+  const left = asked ? Date.parse(asked.expires_at)-now : 0;
   async function decide(allow: boolean) {
-    if(!csrf || !asked || busy || performance.now()-movedAt < SETTLE_MS) return; setBusy(true); setNotice('');
+    if(!csrf || !asked || busy || left<=0 || (allow && tooLong) || !check()) return; setBusy(true); setNotice('');
     try {
       await json(`/v1/agents/requests/${id}/decision`,AbortSignal.timeout(8000),{sha256:asked.sha256,allow},csrf,8000,32<<20);
       setSent(allow);
     } catch(error) {if(error instanceof Denied) deny(error); else setNotice(failed(error));}
     finally {setBusy(false);}
   }
-  const left = asked ? Date.parse(asked.expires_at)-now : 0, settled = performance.now()-movedAt >= SETTLE_MS;
+  const wait = !csrf || busy || left<=0 || !still;  // Not `disabled`, which would lose the focus of the keyboard.
   return <article aria-label={`Request of ${thread ? prose(thread.title) : 'a thread'}`} data-request={id}>
     <h4>{thread ? <>{vendor[thread.agent]} · {prose(thread.title)}</> : 'A thread that is not in this list'}</h4>
     {!asked && <p role="status">{reading}</p>}
-    {asked && <><Request asked={asked}/>
+    {asked && <>{tooLong ? <p><strong>This request is too long to be shown here, so it cannot be allowed.</strong></p> : <Request asked={asked}/>}
       <p className="muted">{left>0 ? `Without an answer in ${Math.max(1,Math.ceil(left/60000))} min, it counts as a no.` : 'Its time is over.'}</p>
-      {sent!==null ? <p role="status">{sent ? 'Allowed, once.' : 'Refused.'}</p> :
-        <div className="actions"><button onClick={()=>void decide(false)} disabled={!csrf || busy || left<=0 || !settled}>Refuse</button>
-          <button onClick={()=>void decide(true)} disabled={!csrf || busy || left<=0 || !settled}>Allow this once</button>
+      {sent!==null ? <p role="status" ref={told} tabIndex={-1}>{sent ? 'Allowed, once.' : 'Refused.'}</p> :
+        <div className="actions" ref={buttons}><button onClick={()=>void decide(false)} aria-disabled={wait}>Refuse</button>
+          <button onClick={()=>void decide(true)} aria-disabled={wait || tooLong}>Allow this once</button>
           <button onClick={open}>Open thread</button></div>}</>}
     {notice && <p role="alert">{notice}</p>}</article>;
 }
@@ -155,26 +184,40 @@ function useAsked(id: string|null, deny: (reason:Denied)=>void) {
   return {asked, notice};
 }
 
-function Request({asked:{request}}: {asked:Asked}) {
-  const lines = (text: string) => text.split('\n').length;
+const length = ({request}: Asked) => [request.command,request.folder,request.reason,...request.files.flatMap(file=>[file.path,file.diff])]
+  .reduce((sum,text)=>sum+exact(text).length,0);
+// Text that the owner decides about. When a part of it is out of sight, the page says so.
+const Exact = memo(function Exact({text}: {text:string}) {
+  const element = useRef<HTMLPreElement>(null), [hidden,setHidden] = useState(false), shown = useMemo(()=>exact(text),[text]);
+  useLayoutEffect(()=>{
+    const pre = element.current!, look = () => setHidden(pre.scrollHeight>pre.clientHeight+1); look();
+    const watch = new ResizeObserver(look); watch.observe(pre);
+    return () => watch.disconnect();
+  },[shown]);
+  return <><pre ref={element} className="exact" tabIndex={hidden ? 0 : undefined}>{shown}</pre>
+    {hidden && <p><strong>You see only a part of this: it has {shown.split('\n').length} lines and {shown.length} characters. Scroll in it to read all of it.</strong></p>}</>;
+});
+const Name = ({text}: {text:string}) => <code className="exact">{exactName(text)}</code>;
+const Request = memo(function Request({asked:{request}}: {asked:Asked}) {
   return <>
-    {request.kind==='COMMAND' ? <><p>It wants to run a command in <code>{exact(request.folder)}</code>:</p>
-      <pre>{exact(request.command)}</pre>
-      {(lines(request.command)>12 || request.command.length>1000) && <p><strong>This command has {lines(request.command)} lines and {request.command.length} characters. Scroll in it to read all of it.</strong></p>}</> :
+    {request.kind==='COMMAND' ? <><p>It wants to run a command in <Name text={request.folder}/>:</p>
+      <Exact text={request.command}/></> :
       <><p>It wants to change {request.files.length===1 ? 'one file' : `${request.files.length} files`}:</p>
-        {request.files.map((file,index)=><div key={index}><p><strong>{{add:'New file',update:'Change',delete:'Delete'}[file.change]}</strong> <code>{exact(file.path)}</code>
+        {request.files.map((file,index)=><div key={index}><p><strong>{{add:'New file',update:'Change',delete:'Delete'}[file.change]}</strong> <Name text={file.path}/>
           {file.replaces_a_file && <strong> · replaces a file that exists</strong>}{file.outside_the_project && <strong> · outside the project</strong>}</p>
-          {file.diff && <pre>{exact(file.diff)}</pre>}</div>)}</>}
-    {request.reason && <p>The agent says why. Nobody has checked it: <q>{exact(request.reason)}</q>{request.reason_shortened && ' (shortened)'}</p>}
+          {file.diff && <Exact text={file.diff}/>}</div>)}</>}
+    {request.reason && <p>The agent says why. Nobody has checked it: <q className="exact">{exact(request.reason)}</q>{request.reason_shortened && ' (shortened)'}</p>}
     {request.can_leave_agent_sandbox && <p>If you allow it, the agent may run it more than once, and outside the agent's own sandbox.</p>}
   </>;
-}
+});
 
 function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason:Denied)=>void}) {
   const [page,setPage] = useState<Page|null>(null), [older,setOlder] = useState<Entry[]>([]), [before,setBefore] = useState<number|null|undefined>(undefined);
-  const [stale,setStale] = useState(false), [busy,setBusy] = useState(false), [notice,setNotice] = useState('');
-  const [text,setText] = useState(''), next = useRef<{id:string,text:string,kind:string}|null>(null);
-  const denyRef = useRef(deny), pageRef = useRef(page); denyRef.current = deny; pageRef.current = page;
+  const [stale,setStale] = useState(false), [busy,setBusy] = useState(false), [stopping,setStopping] = useState(false), [notice,setNotice] = useState('');
+  // A message whose answer was lost. Whoever repeats it sends the same one again, also when the agent works by now.
+  const [text,setText] = useState(''), lost = useRef<{order_id:string,kind:string,text:string}|null>(null);
+  const heading = useRef<HTMLHeadingElement>(null), oldest = useRef(before); oldest.current = before;
+  const denyRef = useRef(deny), pageRef = useRef(page), olderRef = useRef(older); denyRef.current = deny; pageRef.current = page; olderRef.current = older;
   const read = (path: string, signal: AbortSignal) => json<Page>(`/v1/agents/threads/${id}${path}`,signal,undefined,undefined,8000,4<<20);
   useEffect(()=>{
     const controller = new AbortController();
@@ -191,6 +234,12 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
         });
         if(!known || (known.entries.at(-1)?.seq ?? 0) < first-1) setBefore(value.before);
         setPage(value); setStale(false);
+        // What was open when it left the page may be answered or delivered by now.
+        const left = [...olderRef.current,...(known?.entries ?? [])].filter(entry=>entry.seq<first && unsettled(entry)).at(-1);
+        if(left) {
+          const again = await read(`?before=${left.seq+1}`,controller.signal);
+          if(!controller.signal.aborted) setOlder(prior=>prior.map(entry=>again.entries.find(({seq})=>seq===entry.seq) ?? entry));
+        }
       } catch(error) {
         if(controller.signal.aborted) return;
         if(error instanceof Denied) {controller.abort(); denyRef.current(error);} else setStale(true);
@@ -198,25 +247,35 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
     },controller.signal,()=>pageRef.current && live(pageRef.current.thread) ? 2000 : 10000);
     return () => controller.abort();
   },[id]);
-  async function act(work: () => Promise<void>) {
-    if(!csrf || busy) return; setBusy(true); setNotice('');
+  const opened = page!==null;
+  useEffect(()=>{if(opened) {jumped = performance.now(); heading.current?.focus();}},[opened]);  // It can be far below the button.
+  // A stop does not wait for a message that is still on its way.
+  async function act(work: () => Promise<unknown>, [wait,setWait]: [boolean,(value:boolean)=>void] = [busy,setBusy]) {
+    if(!csrf || wait) return; setWait(true); setNotice('');
     try {await work();} catch(error) {if(error instanceof Denied) deny(error); else setNotice(failed(error));}
-    finally {setBusy(false);}
+    finally {setWait(false);}
   }
   const post = (path: string, body: object) => json<Thread>(`/v1/agents/threads/${id}/${path}`,AbortSignal.timeout(15000),body,csrf ?? undefined,15000);
   const start = () => post('run',{});
-  const say = (kind: string, words: string) => {
-    // The same message keeps its id until the server has taken it, so a repeated click sends it once.
-    if(next.current?.text!==words || next.current.kind!==kind) next.current = {id:crypto.randomUUID(),text:words,kind};
-    return post('orders',{order_id:next.current.id,kind,text:words}).then(()=>{next.current = null;});
-  };
+  const stop = (kind: 'INTERRUPT'|'CLOSE') => void act(()=>post('orders',{order_id:crypto.randomUUID(),kind,text:''}),[stopping,setStopping]);
+  async function send(words: string, running: boolean, kind: string) {
+    if(lost.current?.text===words) {
+      try {await post('orders',lost.current); lost.current = null; return;}
+      catch(error) {if(!(error instanceof Refused)) throw error; lost.current = null; if(error.code!=='thread_not_running') throw error;}
+    }
+    if(!running) await start();
+    const order = {order_id:crypto.randomUUID(),kind,text:words};
+    try {await post('orders',order); lost.current = null;}
+    catch(error) {lost.current = error instanceof Refused || error instanceof Busy || error instanceof Denied ? null : order; throw error;}
+  }
   const showOlder = () => void act(async () => {
     const value = await read(`?before=${before}`,AbortSignal.timeout(8000));
+    if(oldest.current!==before) return;  // The history went on without it, and it does not fit any more.
     setOlder(prior=>[...value.entries,...prior]); setBefore(value.before);
   });
   if(!page) return <section aria-label="Open thread"><p role="status">{stale ? 'The server did not answer. Trying again…' : 'Reading the thread…'}</p></section>;
   const {thread} = page, running = live(thread), entries = [...older,...page.entries];
-  return <section aria-label="Open thread"><h3>{prose(thread.title)}</h3>
+  return <section aria-label="Open thread"><h3 ref={heading} tabIndex={-1}>{prose(thread.title)}</h3>
     <p role="status">{vendor[thread.agent]} · {says(thread)}{stale ? ' · not confirmed' : ''}</p>
     {!running && !thread.can_start && <p>Its last program is not confirmed as gone yet. Panestria keeps looking, and it can start again after that.</p>}
     {before!=null && <button onClick={showOlder} disabled={busy}>Show older entries</button>}
@@ -225,14 +284,14 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
       Waiting for the agent: {order.text ? <pre className="prose">{prose(order.text)}</pre> : order.kind==='CLOSE' ? 'end the program' : 'stop the turn'}</li>)}</ul>}
     <form onSubmit={event=>{event.preventDefault(); void act(async () => {
         const words = text; if(!words.trim()) return;
-        if(!running) await start();
-        await say(running && inTurn(thread) ? 'STEER' : 'MESSAGE',words); setText('');
+        await send(words,running,running && inTurn(thread) ? 'STEER' : 'MESSAGE');
+        setText(now=>now===words ? '' : now);  // Something else may have been written in the meantime.
       });}}>
       <label htmlFor="agent-message">{running ? inTurn(thread) ? 'Add something to what it is doing' : 'Your message' : thread.started ? 'Your message. It starts the agent again, with what it remembers of this thread' : 'Your message. It starts the agent'}</label>
       <textarea id="agent-message" rows={3} value={text} maxLength={32768} onChange={event=>setText(event.target.value)}/>
       <div className="actions"><button disabled={!csrf || busy || !text.trim() || (!running && !thread.can_start)}>{running ? 'Send' : 'Start and send'}</button>
-        {inTurn(thread) && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('INTERRUPT',''))}>Stop this turn</button>}
-        {running && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('CLOSE',''))}>End the program</button>}</div>
+        {inTurn(thread) && <button type="button" disabled={!csrf || stopping} onClick={()=>stop('INTERRUPT')}>Stop this turn</button>}
+        {running && <button type="button" disabled={!csrf || stopping} onClick={()=>stop('CLOSE')}>End the program</button>}</div>
     </form>
     {notice && <p role="alert">{notice}</p>}
   </section>;
@@ -241,6 +300,7 @@ function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason
 const answer = {WAITING:'It waits for your answer.',ALLOWED:'You allowed it, once.',REFUSED:'You refused it.',WITHDRAWN:'No answer counted.'};
 const unsent: Record<string,string> = {stopped:'not delivered, because your stop came first',run_ended:'not delivered, because the program ended'};
 const outcome = {DONE:'Finished its turn.',INTERRUPTED:'The turn was stopped.',FAILED:'The turn failed.',SIGN_IN_NEEDED:'The agent is not signed in.',LIMIT_REACHED:'The limit of your subscription is reached.'};
+const unsettled = (entry: Entry) => entry.request_state==='WAITING' || entry.order_state==='TAKEN' || entry.order_state==='WAITING';
 function Line({entry, deny}: {entry:Entry, deny:(reason:Denied)=>void}) {
   const [shown,setShown] = useState(false), {asked,notice} = useAsked(shown ? entry.request_id ?? null : null,deny);
   const at = <span className="muted"> · {clock(entry.at)}</span>;
@@ -253,8 +313,8 @@ function Line({entry, deny}: {entry:Entry, deny:(reason:Denied)=>void}) {
   const text = prose(event.text), cut = event.shortened ? ' (shortened)' : '';
   switch(event.kind) {
     case 'MESSAGE': return <><p><strong>Agent</strong>{cut}{at}</p><pre className="prose">{text}</pre></>;
-    case 'COMMAND': return <details><summary>Ran a command{event.exit_code==null ? '' : event.exit_code===0 ? ', it succeeded' : `, it ended with ${event.exit_code}`}{cut}{at}</summary><pre>{text}</pre></details>;
-    case 'FILES': return <details><summary>Files: {event.files.length || 'none named'} · {text}{cut}{at}</summary><ul>{event.files.map((file,index)=><li key={index}><code>{exact(file)}</code></li>)}</ul></details>;
+    case 'COMMAND': return <details><summary>Ran a command{event.exit_code==null ? '' : event.exit_code===0 ? ', it succeeded' : `, it ended with ${event.exit_code}`}{cut}{at}</summary><Exact text={event.text}/></details>;
+    case 'FILES': return <details><summary>Files: {event.files.length || 'none named'} · {text}{cut}{at}</summary><ul>{event.files.map((file,index)=><li key={index}><Name text={file}/></li>)}</ul></details>;
     case 'REQUEST': return <><p>Asked for your permission. {entry.request_state && answer[entry.request_state]}{at}</p>
       {entry.request_id && <button onClick={()=>setShown(!shown)} aria-expanded={shown}>{shown ? 'Hide what it asked' : 'Show what it asked'}</button>}
       {shown && (asked ? <Request asked={asked}/> : <p role="status">{notice}</p>)}</>;

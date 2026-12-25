@@ -1643,8 +1643,16 @@
             "title": "Agents",
             "type": "array"
           },
+          "may_run": {
+            "title": "May Run",
+            "type": "integer"
+          },
           "more_threads": {
             "title": "More Threads",
+            "type": "boolean"
+          },
+          "more_waiting": {
+            "title": "More Waiting",
             "type": "boolean"
           },
           "observed_at": {
@@ -1688,11 +1696,13 @@
           "project_id",
           "observed_at",
           "running",
+          "may_run",
           "running_limit",
           "agents",
           "threads",
           "more_threads",
-          "waiting"
+          "waiting",
+          "more_waiting"
         ],
         "title": "FleetView",
         "type": "object"

@@ -41,6 +41,6 @@
     "panestria ask --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
     "panestria db status --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
     "Server start: third-party packages": {"limit": 21, "counts": "Packages that the server's code and the preparation of its readiness check load."},
-    "Dashboard files: kB": {"limit": 320, "reason": "The page for memories can delete one for good (6 kB). It says what goes and what stays, asks, says how far it is, and can go on later.", "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
+    "Dashboard files: kB": {"limit": 340, "reason": "The home screen of the agents (17 kB): all threads, their histories, and the requests that wait for the owner.", "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
   }
 }

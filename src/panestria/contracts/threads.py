@@ -177,11 +177,13 @@ class FleetView(ThreadContract):
     project_id: str
     observed_at: datetime
     running: StrictInt
+    may_run: StrictInt  # Programs that ended here, but are not confirmed as gone with all that they started.
     running_limit: StrictInt
     agents: tuple[AgentStatus, ...]
     threads: tuple[ThreadSummary, ...]
     more_threads: StrictBool  # There are older ones that this view leaves out.
     waiting: tuple[WaitingRequest, ...]
+    more_waiting: StrictBool
 
 
 class ThreadPage(ThreadContract):

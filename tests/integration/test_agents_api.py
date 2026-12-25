@@ -215,6 +215,32 @@ def test_refusals_say_why(home: Home) -> None:
     assert home.post(f"/threads/{thread_id}/run", {"force": True}, expect=422) == "invalid_request"
 
 
+def test_the_home_screen_says_what_it_leaves_out_and_what_may_still_run(
+    home: Home, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def counts() -> tuple[Any, ...]:
+        seen = home.get()
+        return (
+            *(seen[name] for name in ("running", "may_run", "more_threads", "more_waiting")),
+            len(seen["threads"]),
+            len(seen["waiting"]),
+        )
+
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    home.stage.not_gone = {1}  # Nobody can confirm that a program is gone.
+    runs = [home.stored.started() for _ in range(3)]
+    for run in runs[:2]:
+        home.stored.asked(run)
+    assert counts() == (3, 0, False, False, 3, 2)
+    monkeypatch.setattr(agents, "THREADS", 2)
+    monkeypatch.setattr(agents, "WAITING", 1)
+    assert counts() == (3, 0, True, True, 2, 1)
+    home.stored.end_run(runs[2], "UNKNOWN", "lost")
+    assert counts() == (2, 1, True, True, 2, 1)
+    home.stored.confirm_gone(runs[2])
+    assert counts() == (2, 0, True, True, 2, 1)
+
+
 def test_a_repeated_message_is_one_message(home: Home) -> None:
     run = home.stored.started()
     order = {"order_id": str(uuid4()), "kind": "MESSAGE", "text": "Go"}

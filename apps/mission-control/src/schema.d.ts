@@ -1496,8 +1496,12 @@ export interface components {
         FleetView: {
             /** Agents */
             agents: components["schemas"]["AgentStatus"][];
+            /** May Run */
+            may_run: number;
             /** More Threads */
             more_threads: boolean;
+            /** More Waiting */
+            more_waiting: boolean;
             /**
              * Observed At
              * Format: date-time
