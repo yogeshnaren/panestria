@@ -15,10 +15,17 @@ import typer
 from pydantic import ValidationError
 
 from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.cli.db import say_which_database
 from panestria.cli.local_init import configured_message, first_run_files
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config import ProfileRejected, Settings
-from panestria.config_local import LocalApplicationRejected, create_local_token, load_local_settings
+from panestria.config_local import (
+    LocalApplicationRejected,
+    chosen_settings,
+    create_local_token,
+    load_local_settings,
+    require_database_for,
+)
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
 from panestria.kernel.errors import KernelDenied
@@ -86,6 +93,8 @@ def initialize(
         if not offline_ask:
             raise KernelDenied("offline_ask_intent_required")
         url = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile().database_url
+        require_database_for(directory / "local.json")  # Else `local serve` would refuse what is made here.
+        say_which_database()
         with first_run_files(directory, model_cache, port) as config:
             from panestria.api.local_server import SCHEMA_HEAD
 
@@ -162,7 +171,7 @@ def serve(
     from panestria.api.local_server import serve_local
 
     try:
-        serve_local(config, mission_assets=mission_assets)
+        serve_local(chosen_settings(config, with_database=True), mission_assets=mission_assets)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied, InferenceUnavailable) as exc:
         code = exc.code
     except (DatabaseUnavailable, psycopg.Error, OSError, ValueError):
@@ -185,6 +194,7 @@ def setup(
             raise KernelDenied("offline_ask_intent_required")
         intent = LocalSetupIntent(owner_id=owner_id, project_id=project_id, intent="OFFLINE_ASK")
         url = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile().database_url
+        say_which_database()
         with open_database(url.get_secret_value()) as c:
             receipt = LocalSetupService().initialize(UnitOfWork(c), intent)
     except ValidationError:

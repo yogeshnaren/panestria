@@ -53,15 +53,20 @@ settings or launcher with local Ask settings.
    the **Question** field and **Ask offline**. UTF-8 input is limited to4096bytes,
    output to128tokens, and execution to60seconds. Initial model loading can take
    time. There is one request ID and no automatic retry/provider fallback.
+   The text appears while the model writes it, under **Answer, still being
+   written**. It is not confirmed yet.
 2. A successful request shows **COMPLETED**, its literal answer, model/context/
    trace identifiers and actual measured usage. Failure/refusal shows its actual
    canonical state/code; it never becomes a successful answer. These states do
    not qualify the runtime or the MVP release. Treat model output as untrusted.
+   If the answer reached its maximum length, the page says that it was cut.
 3. Copy the **Request ID**. During a slow request, **Cancel request** asks the
    canonical controller to stop it. Only a confirmed terminal response permits
-   a new question. A lost cancellation response remains unconfirmed.
+   a new question. A lost cancellation response remains unconfirmed. The text of
+   a cancelled answer is removed.
 4. **Stop waiting** closes the browser response without claiming cancellation.
-   Timeout/disconnect also leaves the request unconfirmed. **Inspect receipt**
+   Timeout/disconnect also leaves the request unconfirmed. Text that was already
+   shown stays under **Incomplete answer, not confirmed**. **Inspect receipt**
    reads that same ID; it never starts inference. While its outcome is unknown
    or active, the view blocks another question. If the server has no receipt,
    check server health/terminal first; do not blindly resubmit ambiguous work.
@@ -70,8 +75,14 @@ settings or launcher with local Ask settings.
    saved ID under **Recover receipt by request ID** and inspect: canonical
    metadata is available, but the answer cannot be recovered because it was
    never retained. Pair again to restore submit/cancel/logout controls.
-6. **Log out** revokes the session and clears the private view. Questions and
+6. **Memory** lists, saves, corrects, forgets, restores and pins what answers may
+   use; see [the guide](../user/MEMORY.md). **Open memory 1** in a receipt shows a
+   memory that the answer used, and says if it was changed since. A change whose
+   response is lost is shown as unconfirmed, and is never sent twice.
+7. **Log out** revokes the session and clears the private view. Questions and
    answers are never placed in browser storage, URLs or the activity ledger.
+   The words of a memory search are in the address of that one request to this
+   computer, but not in the address of the page.
    No durable conversation history or encrypted profile context is enabled.
 
 For an actual local model readiness/quality check, use the existing local setup
@@ -79,7 +90,8 @@ and inference qualification instructions. The focused tests below use explicit
 nonlive model/process/hardware fixtures; they cannot qualify actual inference:
 
 ```bash
-uv run --frozen pytest tests/integration/test_mission_offline_ask.py -q
+uv run --frozen pytest tests/integration/test_mission_offline_ask.py \
+  tests/integration/test_mission_memory.py -q
 ```
 
 They use production assets, cached Chromium, physical loopback HTTP, a real CLI

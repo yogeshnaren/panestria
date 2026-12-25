@@ -36,7 +36,7 @@ If Ollama or Panestria is updated while the app runs, its container keeps the ol
 
 ## One context size
 
-Planning and research allow 4,096 tokens for a request, a question by default 2,048. Ollama loads the model again when this number changes. So every request now asks Ollama for 4,096, and the smaller limit of a question is still checked before and after it. This needs about 60 MB more memory while the model is loaded.
+Planning, research and by default a question allow 4,096 tokens for a request, but a client may ask for less. Ollama loads the model again when this number changes. So every request asks Ollama for 4,096, and a smaller limit of a question is still checked before and after it. This needs about 60 MB more memory while the model is loaded.
 
 ## When something stops
 
@@ -44,7 +44,7 @@ Planning and research allow 4,096 tokens for a request, a question by default 2,
 |---|---|
 | The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model notices this at once before the first word of an answer, and otherwise at the next word. So the next request waits for up to a second for it. This also helps a question right after a cancelled one |
 | The app stops | The command stops with `model_timeout_or_response_unknown`. It does not try again by itself, because the model may have got its text |
-| The app was killed | Its socket and its model container are left, but nobody answers. The command starts no second model beside that container and stops with `existing_model_service_preserved`, as before. The app does not start either, with the same reason, until somebody removes the container. Item 1.20 of the [production readiness plan](../project/PRODUCTION-READINESS-PLAN.md) is about this |
+| The app was killed | Its socket and its model container are left, but nobody answers. The next command removes the container, because its controller is provably dead, and starts its own model. So does the next start of the app; see [after a crash](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
 
 ## What the command trusts
 

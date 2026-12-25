@@ -9,9 +9,9 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI
 
-from panestria.api.app import Activity, AppProfile, ConnectionReviews, Feature, Storage, build_app
+from panestria.api.app import Activity, AppProfile, ConnectionReviews, Feature, Middleware, Storage, build_app
 from panestria.api.auth import GoalApi
-from panestria.api.serving import server_config, tcp_socket
+from panestria.api.serving import TransportLimits, server_config, tcp_socket
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_activity import ActivitySettings, load_activity_settings
 from panestria.config_local import LocalApplicationRejected
@@ -37,7 +37,8 @@ def activity_profile(
         features.append(Storage(StorageObserver(Actor(str(config.owner_id), str(config.project_id)), storage_config)))
     features.append(Activity())
     if connection_reviews:
-        features.append(ConnectionReviews())
+        # The only one of these servers that reads a request body without a browser envelope around it.
+        features += [ConnectionReviews(), Middleware(TransportLimits)]
     return AppProfile(settings, scope, tuple(features))
 
 

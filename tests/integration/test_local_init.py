@@ -1,7 +1,12 @@
 """First-run owner CLI against disposable Postgres, without launching inference."""
 
 import json
+import os
+import socket
 import stat
+import tempfile
+from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 import pytest
@@ -9,7 +14,12 @@ from typer.testing import CliRunner
 
 from panestria.cli.local_init import first_run_files
 from panestria.cli.main import app
-from panestria.config_local import LocalApplicationRejected, load_local_settings
+from panestria.config_local import (
+    LocalApplicationRejected,
+    LocalApplicationSettings,
+    create_local_token,
+    load_local_settings,
+)
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import offline_policy
 from panestria.kernel.repositories.policy import current_policy
@@ -18,14 +28,18 @@ from panestria.kernel.uow import UnitOfWork
 
 @pytest.fixture
 def first_run(tmp_path, r1_database, monkeypatch):
-    directory = tmp_path / "new private setup"
     cache = tmp_path / "public-models"
     cache.mkdir()
     (cache / "blobs").mkdir()
     (cache / "manifests").mkdir()
     monkeypatch.setenv("PANESTRIA_DATABASE_URL", r1_database)
-    args = ["local", "init", "--directory", str(directory), "--model-cache", str(cache), "--offline-ask"]
-    return directory, cache, args
+    with tempfile.TemporaryDirectory(prefix="pns-", dir="/tmp") as short:  # The name of a socket has to be short.
+        directory = Path(short) / "new private setup"
+        yield directory, cache, arguments(directory, cache)
+
+
+def arguments(directory, cache):
+    return ["local", "init", "--directory", str(directory), "--model-cache", str(cache), "--offline-ask"]
 
 
 def test_first_run_creates_private_stable_scope_and_prints_start_instructions(first_run, r1_database):
@@ -96,6 +110,23 @@ def test_first_run_explicit_intent_private_directory_and_cache_required(first_ru
     assert (directory / "PRIVATE_SENTINEL").read_text() == "keep me" and not (directory / "local.json").exists()
 
 
+def test_an_interrupted_first_run_goes_on(first_run, tmp_path):
+    """It leaves a token, and perhaps files that have not got their name yet. The settings come last."""
+    directory, _, args = first_run
+    directory.mkdir(mode=0o700)
+    (directory / "local.token").write_text("t" * 43)
+    (directory / "local.token").chmod(0o600)
+    for name in (".local.json.new", ".local.token.new"):
+        (directory / name).write_text("half a fi")
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert (directory / "local.token").read_text() == "t" * 43
+    assert {path.name for path in directory.iterdir()} == {
+        ".init.lock", "local.json", "local.token", ".local.token.new"
+    }  # fmt: skip
+    config, _ = load_local_settings(directory / "local.json")
+    assert config.token_file == directory / "local.token"
+
+
 def test_first_run_lock_and_missing_or_symlink_token_never_replace_identity(first_run, tmp_path):
     directory, cache, args = first_run
     with first_run_files(directory, cache, 8768):
@@ -111,3 +142,37 @@ def test_first_run_lock_and_missing_or_symlink_token_never_replace_identity(firs
     denied = CliRunner().invoke(app, args)
     assert denied.exit_code == 2 and (directory / "local.token").is_symlink()
     assert (directory / "local.json").read_bytes() == original and target.exists()
+
+
+def test_first_run_refuses_a_directory_whose_socket_name_is_too_long(first_run):
+    directory, cache, _ = first_run
+    others = len(os.fsencode(directory.parent / "runtime/model/model.sock")) + len("/é".encode())
+    longest, too_long = (directory.with_name("é" + "x" * (length - others)) for length in (107, 108))
+    refused = CliRunner().invoke(app, arguments(too_long, cache))
+    assert refused.exit_code == 2 and json.loads(refused.output)["code"] == "local_runtime_path_too_long"
+    assert not too_long.exists()
+    assert CliRunner().invoke(app, arguments(longest, cache)).exit_code == 0
+    # Settings that an earlier version wrote there stay valid: the memories work without the model.
+    too_long.mkdir(mode=0o700)
+    settings = LocalApplicationSettings(
+        schema_version=1,
+        owner_id=uuid4(),
+        project_id=uuid4(),
+        bind_port=8768,
+        token_file=too_long / "local.token",
+        model_cache=cache,
+        runtime_directory=too_long / "runtime",
+    )
+    create_local_token(settings.token_file)
+    (too_long / "local.json").touch(mode=0o600)
+    (too_long / "local.json").write_text(settings.model_dump_json())
+    assert CliRunner().invoke(app, arguments(too_long, cache)).exit_code == 0
+    # This is the limit of Linux.
+    for folder, fits in ((longest, True), (too_long, False)):
+        (folder / "runtime/model").mkdir(parents=True)
+        with socket.socket(socket.AF_UNIX) as model:
+            if fits:
+                model.bind(str(folder / "runtime/model/model.sock"))
+            else:
+                with pytest.raises(OSError, match="too long"):
+                    model.bind(str(folder / "runtime/model/model.sock"))

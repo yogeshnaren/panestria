@@ -13,6 +13,10 @@ put database or provider credentials in the Build configuration. Do not run
 tests against your review database. The integration suite uses its own disposable
 database on 55439 and preserves owner databases/services.
 
+Every command prints one JSON result on stdout. If it cannot confirm one, it
+prints `{"status": "UNAVAILABLE", "reason": …}` on stderr instead; see
+[exit codes and errors](CLI_EXIT_CODES.md).
+
 ## Prepare a fresh PUBLIC exercise
 
 First [qualify the runtime](BUILD_RUNTIME_QUALIFICATION.md). This explicitly opts
@@ -120,7 +124,10 @@ result into a working checkout separately; the CLI does not reset it.
 Repeating `submit` with its original key returns canonical state with
 `replayed: true`; it does not spend another subscription turn. An unavailable,
 cancelled or uncertain invocation is not automatically retried. Inspect state
-before deciding on fresh work. To cancel during execution, use another terminal
+before deciding on fresh work. If a worker was stopped because the disk is
+nearly full or its folder became too large, the command
+[says so](../design/126-WORKSPACE-LIMIT.md#what-the-owner-sees) on the error
+output. To cancel during execution, use another terminal
 and the current task `row_version` from `status`:
 
 ```bash

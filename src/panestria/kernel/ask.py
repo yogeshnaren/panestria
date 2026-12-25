@@ -20,7 +20,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import active_policy_ref, current_policy, require_current_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.learning.recorder import LearningRecorder
-from panestria.memory.context import ContextCompiler, ContextPack
+from panestria.memory.context import MEMORY_BUDGET, ContextCompiler, ContextPack
 from panestria.memory.profile import ProfileContext, ProfileSelection
 from panestria.memory.profile_ask import manifest, overlay, record_binding, require_binding
 from panestria.policy.engine import PolicyEngine
@@ -118,8 +118,10 @@ class AskService:
             submission.question,
             submission.privacy_label,
             token_budget=token_budget,
+            memory_budget=MEMORY_BUDGET if selection is None else None,
             model_manifest=self.model_manifest,
         )
+        policy = current_policy(uow, actor)  # It cannot change before this transaction ends: its project is locked.
         decision = PolicyEngine().authorize(
             PolicyRequest(
                 owner_id=actor.owner_id,
@@ -129,7 +131,7 @@ class AskService:
                 destination="local",
                 effect_digest=submission.sha256(),
             ),
-            current_policy(uow, actor),
+            policy,
         )
         if decision.outcome != "PERMIT":
             raise KernelDenied("ask_policy_denied")
@@ -194,7 +196,7 @@ class AskService:
         )
         evidence_prefix = {"authorized": "policy", "accessible": "context", "observed": "unobserved"}
         for dimension, value, source_kind, evidence in (
-            ("authorized", "yes", "policy", current_policy(uow, actor).sha256()),
+            ("authorized", "yes", "policy", policy.sha256()),
             ("accessible", "yes", "scope_manifest", payload_manifest),
             ("observed", "unknown", "os_network", payload_manifest),
         ):
@@ -365,6 +367,15 @@ class AskService:
         )
         LearningRecorder().outcome(uow, actor, request_id)
         return state
+
+    def unfinished(self, uow: UnitOfWork, actor: Actor) -> dict[str, float]:
+        """The requests without a final state, each with the seconds until its deadline."""
+        rows = uow.execute(
+            "SELECT id::text,EXTRACT(EPOCH FROM deadline_at-clock_timestamp()) FROM panestria.ask_request"
+            " WHERE owner_id=%s AND project_id=%s AND state IN ('PREPARED','RUNNING')",
+            (actor.owner_id, actor.project_id),
+        )
+        return {row[0]: float(row[1]) for row in rows}
 
     def receipt(self, uow: UnitOfWork, actor: Actor, request_id: str) -> dict[str, object]:
         row = uow.execute(

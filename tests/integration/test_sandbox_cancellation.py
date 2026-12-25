@@ -14,6 +14,8 @@ import pytest
 from panestria.sandbox.profiles import SandboxProfile, SandboxRejected
 from panestria.sandbox.runner import DockerSandbox
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def test_pre_cancelled_worker_never_calls_docker(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cancel = threading.Event()
@@ -28,6 +30,7 @@ def test_pre_cancelled_worker_never_calls_docker(tmp_path: Path, monkeypatch: py
         runner.run(tmp_path / "not-created", ("/usr/local/bin/python",), SandboxProfile(), cancel=cancel)
 
 
+@pytest.mark.parametrize("docker_way", ["program"], indirect=True)  # Imitated here; see test_docker_socket.py.
 def test_attachment_eof_does_not_hide_a_running_worker(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
