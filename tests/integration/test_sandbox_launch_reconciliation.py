@@ -10,6 +10,7 @@ from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxRejected
 from panestria.sandbox.runner import DockerSandbox, SandboxLaunchReference, SandboxLaunchUncertain
 from sandbox_launch_support import FaultyCreate, docker, exists, setup, stopped_container
 
+pytestmark = pytest.mark.usefixtures("docker_way")
 COMMAND = ("/usr/local/bin/python", "-c", "from pathlib import Path;Path('/workspace/executed').write_text('once')")
 
 

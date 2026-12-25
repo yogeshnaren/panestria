@@ -14,6 +14,8 @@ from panestria.brokers.research.pdf_bundle import PDF_EXTRACTOR, PYPDF_BUNDLE_SH
 from panestria.brokers.research.reader import IsolatedTextReader
 from panestria.sandbox.profiles import SandboxProfile
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def pdf(pages=(b"Hello static PDF",), *, feature=None, compressed=False):
     writer = PdfWriter()
