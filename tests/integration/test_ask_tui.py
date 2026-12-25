@@ -401,3 +401,48 @@ def test_terminal_text_is_inert_and_headless_cli_does_not_start_or_disclose():
     result = CliRunner().invoke(cli, ["tui", "--config", "/SYNTHETIC_PRIVATE_PATH"])
     assert result.exit_code == 1 and "interactive_terminal_required" in result.output
     assert "SYNTHETIC_PRIVATE_PATH" not in result.output
+
+
+class DrawnWindow:
+    """What the app draws in a window of this size, and the keys that somebody presses."""
+
+    def __init__(self, rows, cols, keys):
+        self.size, self.keys, self.rows, self.frames = (rows, cols), list(keys), {}, []
+
+    def getmaxyx(self):
+        return self.size
+
+    def erase(self):
+        self.rows = {}
+
+    def addnstr(self, row, _column, text, _length):
+        self.rows[row] = text
+
+    def refresh(self):
+        self.frames.append("\n".join(self.rows.values()))
+
+    def keypad(self, _on):
+        pass
+
+    def timeout(self, _milliseconds):
+        pass
+
+    def get_wch(self):
+        return self.keys.pop(0) if self.keys else "q"
+
+
+@pytest.mark.parametrize("size", [(18, 64), (24, 64), (24, 80), (40, 120)])
+@pytest.mark.parametrize("notice", ["Ready.", "word " * 25 + "END"], ids=["short", "long"])
+def test_paging_shows_every_line_of_an_answer(tmp_path, monkeypatch, size, notice):
+    from test_local_server import configuration
+
+    config, _ = configuration(tmp_path)
+    app = AskTerminal(LocalAskClient(config))
+    monkeypatch.setattr(app, "start", lambda *_: None)
+    lines = [f"L{number:03}" for number in range(60)]
+    app.view = TerminalView(connected=True, answer="\n".join(lines), state="COMPLETED", notice=notice)
+    down = DrawnWindow(*size, [curses.KEY_NPAGE] * 60)
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    app.run(down)
+    shown = "\n".join(down.frames)
+    assert [line for line in lines if line not in shown] == [] and notice.split()[-1] in down.frames[0]
