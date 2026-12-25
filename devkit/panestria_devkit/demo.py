@@ -40,8 +40,9 @@ FIXTURE = ROOT / "docs" / "fixtures" / "synthetic-goal-contract.json"
 
 def _cli(base: str, token: str, *args: str) -> dict[str, object]:
     completed = subprocess.run(
-        [sys.executable, "-m", "panestria.cli.main", *args, "--base-url", base, "--token", token],
+        [sys.executable, "-m", "panestria.cli.main", *args, "--base-url", base],
         cwd=ROOT,
+        env={**os.environ, "PANESTRIA_TOKEN": token},
         text=True,
         capture_output=True,
         check=False,
