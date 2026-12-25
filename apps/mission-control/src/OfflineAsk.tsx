@@ -15,7 +15,7 @@ function validate(value: Receipt, id: string): Receipt {
   return value;
 }
 
-export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|null, deny:(reason:Denied)=>void}) {
+export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, csrf:string|null, deny:(reason:Denied)=>void, openMemory:(item:string, sha256:string)=>void}) {
   const [question,setQuestion] = useState('');
   const [id,setId] = useState('');
   const [lookup,setLookup] = useState('');
@@ -54,7 +54,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
     setId(requestId);setLookup(requestId);setReceipt(null);setAnswer(null);setPartial('');setPhase('POSTING');
     setNotice('Running offline. Keep this request ID to inspect or cancel the same request.');
     const body:Submission = {request_id:requestId,project_id:project,question,privacy_label:'RESTRICTED',
-      offline:true,retain_response:false,context_tokens:2048,max_output_tokens:128,deadline_seconds:60};
+      offline:true,retain_response:false,context_tokens:4096,max_output_tokens:512,deadline_seconds:60};
     try {
       const result = await ask<Answer>(controller.signal,body,csrf,65000,
         text => {if(generation === epoch.current) setPartial(written => written+text);});
@@ -125,7 +125,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
     <form onSubmit={submit}><label htmlFor="ask-question">Question</label>
       <textarea id="ask-question" value={question} onChange={e=>{setQuestion(e.target.value);loadModel();}} rows={5} maxLength={4096}
         autoComplete="off" spellCheck={false} disabled={unresolved || phase==='TERMINAL'} required/>
-      <p className="muted">{bytes} / 4096 UTF-8 bytes. Output is limited to 128 tokens; deadline 60 seconds.</p>
+      <p className="muted">{bytes} / 4096 UTF-8 bytes. An answer has at most about 350 words and takes at most 60 seconds.</p>
       <div className="actions"><button disabled={!csrf || unresolved || phase==='TERMINAL' || !question.trim() || bytes>4096}>Ask offline</button>
         {id && <button type="button" onClick={()=>void cancel()} disabled={!csrf || !unresolved || reading}>Cancel request</button>}
         {phase==='POSTING' && <button type="button" onClick={()=>post.current?.abort()}>Stop waiting</button>}
@@ -142,6 +142,8 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
       <p>Context pack <code>{receipt.context_pack_id}</code> · trace <code>{receipt.trace_id}</code></p>
       <h3>Measured usage</h3>{receipt.usage===null?<p>Unavailable: no completed usage measurement.</p>:<pre>{JSON.stringify(receipt.usage,null,2)}</pre>}
       <p>Source context IDs: {receipt.sources.map((source,i)=><code key={i}>{i+1}: {String(source.source_id??source.id??'unavailable')} </code>)}</p>
+      <div className="actions">{receipt.sources.map(({item_id,sha256},i)=>typeof item_id==='string' && typeof sha256==='string' &&
+        <button type="button" key={i} onClick={()=>openMemory(item_id,sha256)}>Open memory {i+1}</button>)}</div>
     </div>}
     {partial && <div aria-label="Unfinished answer"><h3>{phase==='POSTING' ? 'Answer, still being written' : 'Incomplete answer, not confirmed'}</h3>
       <pre data-testid="ask-partial">{partial}</pre></div>}

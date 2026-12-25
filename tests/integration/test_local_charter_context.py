@@ -73,7 +73,8 @@ def test_local_shared_charter_pins_legacy_context_without_retrieving_profile(r1_
         with pytest.raises(KernelDenied, match="context_integrity_failed"), c.transaction():
             legacy.compiler.revalidate(uow, actor, replace(new.context, prompt=new.context.prompt + " "))
         with pytest.raises(KernelDenied, match="context_budget_exceeded"), c.transaction():
-            shared.prepare(uow, actor, question.model_copy(update={"request_id": str(uuid4()), "context_tokens": 1024}))
+            small = {"request_id": str(uuid4()), "context_tokens": 1024, "max_output_tokens": 128}
+            shared.prepare(uow, actor, question.model_copy(update=small))
 
 
 def test_shared_profile_charter_is_single_and_legacy_private_binding_survives(styled):

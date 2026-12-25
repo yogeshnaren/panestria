@@ -20,7 +20,7 @@ A session has its own budgets from the moment it is paired until the server
 refuses it. The server remembers the 128 sessions that it used last, and only
 in memory. So after a restart, a session belongs to the third row until its
 first request is accepted. If other programs have used up that row, the page
-waits for the next minute. The first pairing of a browser counts together with
+waits for the next minute, and again if they do the same in that one. The first pairing of a browser counts together with
 everybody else on its address, too.
 
 ## Why 600

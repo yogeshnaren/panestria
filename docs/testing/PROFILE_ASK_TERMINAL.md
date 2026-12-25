@@ -46,7 +46,7 @@ F6/c requests cancellation, F5/r refreshes status/receipt, F4/t shows the same
 read-only project activity and F10/q quits. There is no automatic resubmission.
 
 The request is fixed to RESTRICTED/offline,4096 context tokens,128 output tokens
-and the existing30-second generation deadline. Its HTTP envelope is65 seconds;
+and a generation deadline of 60 seconds. Its HTTP envelope is65 seconds;
 control/metadata calls remain bounded to5 seconds. The server remains the sole
 admission/verification authority. Status does not load a key/profile/model or
 claim runtime qualification.

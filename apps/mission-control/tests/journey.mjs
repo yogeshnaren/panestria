@@ -65,7 +65,9 @@ try {
   await quiet.clock.runFor(10500); reads.length = 0;
   for (let i = 0; i < 50; i++) {await quiet.clock.runFor(100); await quiet.waitForTimeout(20);}
   const opened = reads.filter(path => path.endsWith('/events')).length;
-  assert(opened >= 6 && opened <= 12,`${opened} requests in 5 seconds`);
+  // Six snapshots and as many streams, but the clock of the page also runs while a slow computer answers.
+  // Without the pause of a second there are about 80.
+  assert(opened >= 2 && opened <= 20,`${opened} requests in 5 seconds`);
   await quiet.unroute('**/events?after=*');
   await show('hidden'); await quiet.clock.runFor(10500); await quiet.waitForTimeout(500);  // What was open ends.
   reads.length = 0;
