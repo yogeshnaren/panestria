@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from panestria.contracts.classification import CanonicalClass
 from panestria.contracts.policy import DataLabel
 
-
 # Every time zone has to be able to show a time. Closer to the ends of the calendar some would need the year 0 or
 # 10000, which Python does not have, and then nobody could read the stored memory again.
 EARLIEST = datetime.min.replace(tzinfo=UTC) + timedelta(days=1)

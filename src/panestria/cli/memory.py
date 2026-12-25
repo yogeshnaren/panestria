@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 from collections.abc import Iterator
@@ -19,7 +20,7 @@ from panestria.cli.tui import literal, wrapped
 from panestria.cli.tui_client import TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.classification import CanonicalClass
-from panestria.contracts.memory import MemoryRecord, MemorySubmissionV2
+from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2
 
 memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct and forget what Ask knows about you.")
 
@@ -41,7 +42,9 @@ _SENTENCES = {
     "authentication_lost": "The running Panestria does not accept the token of this installation; restart it with: "
     "panestria serve",
     "memory_unanswered": "Panestria did not answer in time; try again.",
-    "memory_change_unconfirmed": "Panestria did not answer in time, so the change may or may not be saved; look at it "
+    "memory_answer_unusable": "Another program answers at the address of Panestria; stop it, or choose another "
+    "bind_port in local.json.",
+    "memory_change_unconfirmed": "Panestria did not confirm the change, so it may or may not be saved; look at it "
     "with: panestria memory list",
     "request_unavailable": "The running Panestria does not know this request; restart it with the installed version: "
     "panestria serve",
@@ -60,8 +63,8 @@ _SENTENCES = {
     "memory_words_invalid": f"Search needs some words, at most {_WORDS_LIMIT} bytes; write words from the memory.",
     "memory_id_invalid": "This is not the id of a memory; write at least its first 4 characters, as shown by: "
     "panestria memory list",
-    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it. "
-    "All of them are in: panestria memory list --json",
+    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
+    "shown by: panestria memory list --json",
     "memory_unknown": "No memory has this id; look at the ids with: panestria memory list",
     "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with: panestria memory list",
     "not_found": "This memory or page does not exist; look again with: panestria memory list",
@@ -71,14 +74,24 @@ _SENTENCES = {
     "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
     "unpin another one.",
     "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
-    "memory_key_pinned": "A pinned memory cannot share its key with another one; correct or unpin the pinned one, or "
-    "choose another key.",
+    "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
+    "the pinned one, or forget the newer one.",
     "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
+}
+# The memory is saved, but no question will use it.
+_WARNINGS = {
+    "memory_too_long_for_ask": "But it is too long to fit beside a question, so answers will miss it; correct it to a "
+    "shorter text.",
+    "memory_no_room_beside_pins": "But it does not fit beside a question and the pinned memories, so answers will miss "
+    "it; correct it to a shorter text, or unpin one.",
+    "memory_without_words": 'But it has only words like "this" and "is", which a search ignores, so no question finds '
+    "it; correct it to a text with other words, or pin it.",
 }
 # Nothing reached the server, or nobody knows its answer. Everything else is a refusal of the server.
 _NOT_ASKED = {
     "server_not_running",
     "memory_unanswered",
+    "memory_answer_unusable",
     "memory_change_unconfirmed",
     "memory_text_missing",
     "memory_text_twice",
@@ -135,6 +148,8 @@ def _text(given: str | None, file: Path | None) -> str:
                 raw = stream.read(TEXT_LIMIT + 1)
         elif given is not None:
             raw = given.encode()
+        elif sys.stdin is None:  # The shell closed it, with <&-
+            raw = b""
         else:
             if sys.stdin.isatty():
                 typer.echo("Write the text, then press Enter and Ctrl+D.", err=True)
@@ -162,9 +177,12 @@ def _moment(given: str | None, *, end: bool = False) -> datetime | None:
             moment = datetime.combine(date.fromisoformat(given) + timedelta(days=end), time())
         except ValueError:
             moment = datetime.fromisoformat(given)
-        return moment.astimezone()
+        moment = moment.astimezone()
     except (ValueError, OverflowError, OSError):
         raise TerminalUnavailable("memory_time_invalid") from None
+    if not EARLIEST <= moment <= LATEST:
+        raise TerminalUnavailable("memory_time_invalid")
+    return moment
 
 
 def _line(stored: str) -> str:
@@ -203,20 +221,31 @@ def _use_of(memory: MemoryRecord) -> str:
     return _use(memory.pinned, memory.label, memory.valid_from if memory.validity == "LATER" else None)
 
 
-def _size_note(server: MemoryClient, text: str) -> str:
-    """Ask leaves out what does not fit beside the question. Whoever saves a text wants to know it now."""
+def _warning(server: MemoryClient, item_id: str, text: str, *, counts_now: bool) -> str | None:
+    """Why no question will use this saved text, if that is so. Whoever saves it wants to know it now."""
     from panestria.memory.context import DEFAULT_ASK_BUDGET, ContextCompiler, reference_entry
 
-    entry = reference_entry("0" * 36, "0" * 36, "0" * 64, text, None)
-    question = "?" * 200  # A short one. A longer one leaves less room.
-    prompt = ContextCompiler(include_charter=server.config.assistant_charter).render(question, [entry])
-    if len(prompt.encode()) <= DEFAULT_ASK_BUDGET:
-        return ""
-    return " But it is too long to fit beside a question, so answers will miss it; correct it to a shorter text."
+    def fits(*texts: str) -> bool:
+        entries = [reference_entry("0" * 36, "0" * 36, "0" * 64, body, None) for body in texts]
+        question = "?" * 200  # A short one. A longer one leaves less room.
+        prompt = ContextCompiler(include_charter=server.config.assistant_charter).render(question, entries)
+        return len(prompt.encode()) <= DEFAULT_ASK_BUDGET
+
+    if not fits(text):
+        return "memory_too_long_for_ask"
+    try:
+        # A question with the words of the text itself. Every search also returns all pins.
+        hits = server.search(text.encode()[:_WORDS_LIMIT].decode(errors="ignore"))
+    except TerminalUnavailable:
+        return None  # The text is saved, so this must not look like a refusal.
+    if not fits(*(hit["body"] for hit in hits if hit["pinned"]), text):
+        return "memory_no_room_beside_pins"
+    found = len(hits) == 20 or any(hit["ref"]["item_id"] == item_id for hit in hits)
+    return None if found or not counts_now else "memory_without_words"
 
 
 def _print_rows(rows: list[tuple[str, str, bool, str]]) -> None:
-    room = max(20, shutil.get_terminal_size().columns - 29) if sys.stdout.isatty() else None
+    room = max(20, shutil.get_terminal_size().columns - 29) if sys.stdout and sys.stdout.isatty() else None
     typer.echo("ID        STATE      PINNED  TEXT")
     for item_id, state, pinned, body in rows:
         text = _line(body)
@@ -228,11 +257,26 @@ def _print_rows(rows: list[tuple[str, str, bool, str]]) -> None:
 def _print_text(stored: str) -> None:
     # Indented, so that a line of the text never looks like a line of this command.
     for line in stored.splitlines():
-        typer.echo("    " + literal(line))
+        typer.echo("    " + literal(line.expandtabs()))
 
 
-def _saved(result: dict[str, Any], sentence: str, as_json: bool) -> None:
-    typer.echo(json.dumps(result) if as_json else sentence)
+def _saved(result: dict[str, Any], sentence: str, as_json: bool, warning: str | None = None) -> None:
+    if warning is not None:
+        result = {**result, "warning": {"code": warning, "message": _WARNINGS[warning]}}
+        sentence += " " + _WARNINGS[warning]
+    try:
+        typer.echo(json.dumps(result) if as_json else sentence)
+    except BrokenPipeError:
+        # Nobody reads it any more, but it is saved, so this is no failure. Python writes the rest when it ends.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+
+
+def _changed(server: MemoryClient, done: str, result: dict[str, Any], memory: MemoryRecord, as_json: bool) -> None:
+    """Say what the change means for the next question. ``memory`` is what it is now."""
+    warning = None
+    if _state(memory) in {"active", "later"} and not memory.pinned and memory.label != "RESTRICTED":
+        warning = _warning(server, memory.item_id, memory.body, counts_now=memory.validity == "CURRENT")
+    _saved(result, f"{done} {memory.item_id[:8]}. {_use_of(memory)}", as_json, warning)
 
 
 @memory_app.command()
@@ -269,8 +313,9 @@ def add(
             valid_until=valid_until,
         )
         result = server.add(document)
-        use = _use(pin, begin=valid_from if valid_from and valid_from > now else None)
-        _saved(result, f"Saved as {result['item_id'][:8]}. {use}{_size_note(server, body)}", as_json)
+        later = valid_from if valid_from and valid_from > now else None
+        warning = None if pin else _warning(server, result["item_id"], body, counts_now=later is None)
+        _saved(result, f"Saved as {result['item_id'][:8]}. {_use(pin, begin=later)}", as_json, warning)
 
 
 @memory_app.command("list")
@@ -302,7 +347,11 @@ def search(
 ) -> None:
     """Show what Ask would find for these words."""
     with _server(config, as_json) as server:
-        if not words.strip() or "\0" in words or len(words.encode(errors="replace")) > _WORDS_LIMIT:
+        try:
+            size = len(words.encode())
+        except UnicodeError:  # An argument can be bytes that are no text.
+            raise TerminalUnavailable("memory_words_invalid") from None
+        if not words.strip() or "\0" in words or size > _WORDS_LIMIT:
             raise TerminalUnavailable("memory_words_invalid")
         hits = server.search(words)
         if as_json:
@@ -356,8 +405,7 @@ def correct(memory_id: Id, text: Text = None, file: File = None, config: Config 
         body = _text(text, file)
         memory = server.find(memory_id)
         result = server.correct(memory, body=body)
-        note = "" if memory.pinned else _size_note(server, body)
-        _saved(result, f"Corrected {memory.item_id[:8]}. {_use_of(memory)}{note}", as_json)
+        _changed(server, "Corrected", result, memory.model_copy(update={"body": body}), as_json)
 
 
 @memory_app.command()
@@ -380,8 +428,7 @@ def restore(memory_id: Id, config: Config = None, as_json: Json = False) -> None
     with _server(config, as_json) as server:
         memory = server.find(memory_id)
         result = server.use(memory, wanted=True)
-        use = _use_of(memory.model_copy(update={"state": "ACTIVE"}))
-        _saved(result, f"Restored {memory.item_id[:8]}. {use}", as_json)
+        _changed(server, "Restored", result, memory.model_copy(update={"state": "ACTIVE"}), as_json)
 
 
 def _pin(memory_id: str, pinned: bool, config: Path | None, as_json: bool) -> None:
@@ -391,9 +438,10 @@ def _pin(memory_id: str, pinned: bool, config: Path | None, as_json: bool) -> No
             ref = {"item_id", "revision_id", "revision", "row_version", "source_id", "sha256"}
             result = {"schema_version": 2, **memory.model_dump(include=ref)}
         else:
-            result = server.correct(memory, pinned=pinned)
-        use = _use_of(memory.model_copy(update={"pinned": pinned}))
-        _saved(result, f"{'Pinned' if pinned else 'Unpinned'} {memory.item_id[:8]}. {use}", as_json)
+            # The fact is as old as before. With a new time it would win over a newer fact with its key.
+            result = server.correct(memory, pinned=pinned, valid_from=memory.valid_from.isoformat())
+        done, memory = "Pinned" if pinned else "Unpinned", memory.model_copy(update={"pinned": pinned})
+        _changed(server, done, result, memory, as_json)
 
 
 @memory_app.command()

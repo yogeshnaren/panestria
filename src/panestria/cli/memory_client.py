@@ -23,15 +23,28 @@ class MemoryClient(LocalAskClient):
             return asyncio.run(self._bounded(method, route, body))
         except httpx.ConnectError:
             raise TerminalUnavailable("server_not_running") from None
-        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
-            if method == "GET":
-                raise TerminalUnavailable("memory_unanswered") from None
-            raise TerminalUnavailable("memory_change_unconfirmed") from None  # It may have been saved.
+        except TerminalUnavailable as exc:
+            if exc.code == "invalid_response":
+                lost = TerminalUnavailable("memory_answer_unusable")
+            elif exc.code == "database_unavailable":
+                lost = exc
+            else:
+                raise
+        except (TimeoutError, httpx.HTTPError, OSError):
+            lost = TerminalUnavailable("memory_unanswered")
+        except ValueError:  # Panestria always answers with a JSON object. Another program with its port does not.
+            lost = TerminalUnavailable("memory_answer_unusable")
+        if method == "GET":
+            raise lost
+        # The change may be saved. The database, too, can be lost after it has saved one.
+        raise TerminalUnavailable("memory_change_unconfirmed")
 
     def page(self, *, item_id: str = "", before: str | None = None, limit: int = 20) -> MemoryPage:
         query = {"limit": limit, "item_id": item_id, **({"before": before} if before else {})}
         try:
-            page = MemoryPage.model_validate(self._request("GET", "/v2/memory?" + urlencode(query)))
+            # An argument can be bytes that are no text. The app refuses what replaces them.
+            route = "/v2/memory?" + urlencode(query, errors="replace")
+            page = MemoryPage.model_validate(self._request("GET", route))
         except ValidationError:
             raise TerminalUnavailable("request_unavailable") from None
         if (page.owner_id, page.project_id) != (str(self.config.owner_id), str(self.config.project_id)):
