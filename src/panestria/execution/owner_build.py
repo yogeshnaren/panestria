@@ -6,7 +6,7 @@ import re
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID, uuid4, uuid5
 
 import psycopg
@@ -20,8 +20,9 @@ from panestria.contracts.acceptance import GitDiffPathCheck, PolicyDecision, Tru
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
 from panestria.contracts.native_tools import ToolScope
 from panestria.contracts.policy import AutonomyAxis, PrivacyAxis, TrustAxis
-from panestria.execution.build_files import attempt_folder, base_copies, build_files
+from panestria.execution.build_files import base_copies, begin_attempt, build_files
 from panestria.execution.build_merge import VerifiedGitTarget, prepare_merge
+from panestria.execution.interrupted_builds import why_not_ended
 from panestria.execution.native_build import AdmittedNativeBuild, runtime_versions
 from panestria.execution.native_connection import preflight_connection, selected_authority
 from panestria.execution.outbox import EffectExecutor
@@ -32,6 +33,7 @@ from panestria.kernel.build import BuildEvidenceService, BuildEvidenceStore
 from panestria.kernel.cancellation import CancellationService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor, GoalService
+from panestria.kernel.interruptions import BUILD_INTERRUPTED, open_attempts, was_interrupted
 from panestria.kernel.leases import AttemptLease, LeaseService
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.plan_lifecycle import PlanLifecycle
@@ -208,7 +210,7 @@ class OwnerBuild:
         with (
             exclusive_lock(s.root / "operation.lock"),
             tidy_afterwards(s.repository),
-            build_files(s, self.connect),
+            build_files(s, self.connect) as files_lock,
         ):
             preflight_connection(self)
             if s.repository.is_symlink() or s.repository.resolve() != s.repository:
@@ -252,10 +254,11 @@ class OwnerBuild:
                         ),
                     )
                 c.execute("UPDATE panestria.goal SET status='ACTIVE' WHERE id=%s", (contract.goal_id,))
-            with self.connect() as c:
+                # In the same transaction. Otherwise a Build that is killed in between is ready for ever.
                 lease = LeaseService().acquire(
                     UnitOfWork(c), self.actor, task, "claude-public-bash", 0, ttl_seconds=120
                 )
+                parent = begin_attempt(s.root, lease.attempt_id, files_lock)
             scope = ToolScope(
                 owner_id=s.owner_id,
                 project_id=s.project_id,
@@ -265,9 +268,8 @@ class OwnerBuild:
                 contract_sha256=contract_sha256(contract),
                 policy_ref=contract.autonomy_profile_ref,
             )
-            parent = attempt_folder(s.root, lease.attempt_id)
             try:
-                return self._run(contract, selected, base, task, lease, scope, parent)
+                return self._run(contract, selected, base, task, lease, scope, parent, files_lock)
             except (Exception, KeyboardInterrupt):
                 try:
                     with self.connect() as c:
@@ -287,6 +289,7 @@ class OwnerBuild:
         lease: AttemptLease,
         scope: ToolScope,
         parent: Path,
+        files_lock: IO[str],
     ) -> dict[str, Any]:
         s = self.settings
         prepare_in_background()
@@ -305,6 +308,7 @@ class OwnerBuild:
         native = ClaudeScopedBashAdapter(
             ClaudeProposalAdapter(BinaryPin(s.native_binary, PINNED_BINARY_SHA256), s.native_config, s.skills_archive),
             native_model=s.native_model,
+            files_lock=files_lock,
         )
         cancel = threading.Event()
         try:
@@ -352,6 +356,7 @@ class OwnerBuild:
                 "AND name='Owner PUBLIC native Build'",
                 (goal,),
             ).fetchone()
+            tasks, plan_id = [row[0]] if row else [], None
             if row is None:
                 # Canonical plans use their accepted terminal task, rather than
                 # the legacy single-worker task name. The same review/approve
@@ -373,6 +378,7 @@ class OwnerBuild:
                     "SELECT id::text,state,row_version FROM panestria.task WHERE id=%s", (scope.integration_task_id,)
                 ).fetchone()
                 assert row is not None
+                tasks, plan_id = [node.task_id for node in plan.proposal.nodes], plan.proposal.plan_id
             task, state, version = row
             approvals = c.execute(
                 "SELECT id::text FROM panestria.approval_request WHERE task_id=%s "
@@ -380,6 +386,10 @@ class OwnerBuild:
                 (task,),
             ).fetchone()
             result: dict[str, Any] = {"goal_id": goal, "task_id": task, "task_state": state, "row_version": version}
+            if was_interrupted(UnitOfWork(c), tasks):
+                result["reason"] = BUILD_INTERRUPTED
+            elif doubt := why_not_ended(self.settings.root, open_attempts(UnitOfWork(c), tasks), plan_id):
+                result["reason"] = doubt
             evidence_digest = None
             conflict = c.execute(
                 "SELECT payload->>'report_sha256' FROM panestria.task_event WHERE task_id=%s "

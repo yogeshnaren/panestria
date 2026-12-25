@@ -17,6 +17,7 @@ from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.main import create_app, mount_goal_api
 from panestria.api.serving import GOAL_API_PROTOCOL, TransportLimits
 from panestria.config import Settings
+from panestria.explanations import explain
 from serving_support import exchange, served
 
 TOKEN = "synthetic-loopback-token"
@@ -167,7 +168,7 @@ def test_database_outage_is_unavailable(record_property: pytest.RecordProperty) 
     body = response.json()
     assert set(body) == {"code", "correlation_id", "message", "retryable"}
     assert body["code"] == "database_unavailable"
-    assert body["message"] == "database_unavailable"
+    assert body["message"] == explain("database_unavailable") != body["code"]
     assert body["retryable"] is True
     assert UUID(str(body["correlation_id"])).version == 4
     encoded = json.dumps(body)

@@ -4,18 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import os
+from dataclasses import asdict
 from pathlib import Path
 
+from panestria.fsutil import atomic_write_json, private_dir, sync_folder
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
-from panestria.sandbox.runner import DockerSandbox
+from panestria.sandbox.runner import DockerSandbox, SandboxLaunchReference
 from panestria.telemetry.tracing import metadata_span
 from panestria.verification.registry import CommandRegistry
 from panestria.verification.runner import CheckResult
 
 
 class SandboxedCheckRunner:
-    def __init__(self, registry: CommandRegistry, candidate_root: Path) -> None:
-        self.registry, self.root = registry, candidate_root.resolve()
+    def __init__(self, registry: CommandRegistry, candidate_root: Path, *, launches: Path | None = None) -> None:
+        """``launches`` gets a file for each container, for as long as the container may exist."""
+        self.registry, self.root, self.launches = registry, candidate_root.resolve(), launches
 
     def run(self, ref: str, candidate: Path, deadline_seconds: float, *, expected_exit_code: int = 0) -> CheckResult:
         try:
@@ -31,12 +34,23 @@ class SandboxedCheckRunner:
             return CheckResult(ref, "FAIL", "unreviewed_path")
         if hashlib.sha256(script.read_bytes()).hexdigest() != command.script_sha256:
             return CheckResult(ref, "FAIL", "bundle_tampered")
+        recorded: list[Path] = []
+
+        def record(launch: SandboxLaunchReference, _profile: SandboxProfile) -> None:
+            if self.launches is None:
+                return
+            # Before the container exists. If this process is killed, the next one finds the container by this.
+            recorded.append(private_dir(self.launches) / launch.launch_id)
+            atomic_write_json(recorded[0], asdict(launch))
+            sync_folder(self.launches)
+
         runner = DockerSandbox(
             self.root,
             runtime_mounts=(
                 ReadOnlyMount(self.registry.bundle_root, "/runtime/checks"),
                 ReadOnlyMount(Path(__file__).with_name("sandbox_launch.py"), "/runtime/verify-launch.py"),
             ),
+            on_launch=record,
         )
         profile = SandboxProfile(
             name="restricted-offline",
@@ -63,6 +77,8 @@ class SandboxedCheckRunner:
                 )
         except SandboxRejected as exc:
             return CheckResult(ref, "FAIL", str(exc))
+        for path in recorded:
+            path.unlink()  # The runner has seen that the container is gone.
         passed = receipt.reason == "completed" and receipt.exit_code == expected_exit_code
         return CheckResult(
             ref,

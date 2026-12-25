@@ -30,6 +30,7 @@ _COMMANDS = (
     ("doctor", "doctor", "doctor_command"),
     ("model", "setup", "model_app"),
     ("uninstall", "setup", "uninstall_command"),
+    ("explain", "explain", "explain_command"),
     ("version", "main", "version_command"),
     ("health", "health", "health_command"),
     ("goal", "goals", "goal_app"),
@@ -116,21 +117,47 @@ class _Output:
         raise SystemExit(1)
 
 
+_LONGEST_LINE = 65536  # Of an error. A longer one has no code that somebody could look up.
+
+
 class _Errors:
-    """stderr of a command. If it is full or closed, the command still ends with its own code."""
+    """stderr of a command. If it is full or closed, the command still ends with its own code.
+
+    On a terminal, a sentence for people follows a line with a code. A program that reads stderr gets the line alone.
+    """
 
     def __init__(self, stream: TextIO) -> None:
         self._stream = stream
+        self._line = ""  # What is written of a line that has not ended: `print` ends it with a second call.
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
 
     def write(self, text: str) -> int:
         try:
-            return self._stream.write(text)
+            self._stream.write(text)
+            line, self._line = self._line + text, ""
+            if not line.endswith("\n"):
+                self._line = line[:_LONGEST_LINE]
+            elif line.startswith("{") and self._stream.isatty() and (sentence := self._sentence(line)):
+                self._stream.write(sentence + "\n")
         except OSError:
             self._stream = open(os.devnull, "w")
-            return len(text)
+        return len(text)
+
+    @staticmethod
+    def _sentence(line: str) -> str | None:
+        """What the code in a line means, unless the line has a sentence already."""
+        from panestria.explanations import explain
+
+        try:
+            values = json.loads(line)
+        except ValueError:
+            return None
+        code = values.get("code", values.get("reason", values.get("notice")))
+        if not isinstance(code, str) or any(isinstance(value, str) and " " in value for value in values.values()):
+            return None
+        return explain(code)
 
     def flush(self) -> None:
         try:

@@ -462,10 +462,13 @@ def test_if_both_watchers_notice_that_the_client_has_gone_the_end_is_recorded(
     """The question looks for its client, and so does the response, which cancels while the question cleans up."""
     asked, gone, closed = begin(page), [], slow_model_support._Writing.aclose
 
+    held: list[object] = []
+
     async def slowly(writing: slow_model_support._Writing) -> None:
         gone.append("stopping")
         await asyncio.sleep(0.2)
         await closed(writing)
+        held.append(page.ask_api.governor.status()["active"])
 
     async def disconnected(_: Request) -> bool:
         return bool(gone)
@@ -477,7 +480,7 @@ def test_if_both_watchers_notice_that_the_client_has_gone_the_end_is_recorded(
     asked.response.close()
     asked.connection.close()
     until(page.nothing_is_left)
-    assert page.model.stopped == 1, "the place in the queue is free only after the model has stopped"
+    assert page.model.stopped == 1 and held == [True], "the place in the queue is free only after the model has stopped"
     assert page.receipt(asked)["state"] == "CANCELLED"
 
 

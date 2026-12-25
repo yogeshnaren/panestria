@@ -58,5 +58,8 @@ immutable audit, populated downgrade refusal and actual pg_dump/restore. Native,
 auth and capacity observations are explicit fixtures; the database, protected Git,
 MCP/Docker tools and independent final checks are real. No new provider call or
 live runtime/gate qualification is claimed. The original receipts and returned
-claim rows remain inspectable. Never release by elapsed time, manually relabel an
+claim rows remain inspectable. A start after a crash also writes VERIFIED_RETURN
+releases, with `"ended_by": "build_interrupted"` in the proof. They rest on the lock
+of the Build folder and on the removed containers, not on receipts: see
+[after a crash](OWNER_BUILD_CLI.md#after-a-crash). Never release by elapsed time, manually relabel an
 UNKNOWN outcome, prune storage or assume a disappeared process from a heartbeat.
