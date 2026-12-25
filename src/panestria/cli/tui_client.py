@@ -108,7 +108,7 @@ class LocalAskClient:
                     result = json.loads(data)
                     if not isinstance(result, dict):
                         raise TerminalUnavailable("invalid_response")
-                    if response.status_code != 200:
+                    if response.status_code not in {200, 201}:
                         code = result.get("code")
                         raise TerminalUnavailable(
                             code
