@@ -27,22 +27,18 @@ class LearningRecorder:
         kind: str,
         body: dict[str, object],
     ) -> str:
-        row = uow.execute(
-            "SELECT a.policy_ref,a.trace_id,c.privacy_label FROM panestria.ask_request a"
-            " JOIN panestria.context_pack c ON c.id=a.context_pack_id"
-            " WHERE a.id=%s AND a.owner_id=%s AND a.project_id=%s",
-            (request_id, actor.owner_id, actor.project_id),
-        ).fetchone()
-        if row is None:
-            raise KernelDenied("not_found")
         digest = hashlib.sha256(json.dumps(body, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         identity = str(uuid4())
-        uow.execute(
+        appended = uow.execute(
             "INSERT INTO panestria.learning_record"
             " (id,owner_id,project_id,request_id,trace_id,schema_version,kind,policy_ref,privacy_label,body,sha256)"
-            " VALUES (%s,%s,%s,%s,%s,1,%s,%s,%s,%s,%s)",
-            (identity, actor.owner_id, actor.project_id, request_id, row[1], kind, row[0], row[2], Jsonb(body), digest),
+            " SELECT %s,a.owner_id,a.project_id,a.id,a.trace_id,1,%s,a.policy_ref,c.privacy_label,%s,%s"
+            " FROM panestria.ask_request a JOIN panestria.context_pack c ON c.id=a.context_pack_id"
+            " WHERE a.id=%s AND a.owner_id=%s AND a.project_id=%s",
+            (identity, kind, Jsonb(body), digest, request_id, actor.owner_id, actor.project_id),
         )
+        if appended.rowcount != 1:
+            raise KernelDenied("not_found")
         return identity
 
     def route(
