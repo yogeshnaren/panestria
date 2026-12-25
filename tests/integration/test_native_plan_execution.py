@@ -333,9 +333,18 @@ def test_stopped_native_worker_retains_safe_cause_and_unknown_claim(native_plan,
         before_launch()
         raise error
 
+    finish = InvocationService.finish
+
+    def slow_finish(service, uow, *args):
+        finish(service, uow, *args)
+        uow.connection.commit()
+        time.sleep(0.5)  # The watchdog looks every 0.2 seconds, so it could see the end of the invocation now.
+
     monkeypatch.setattr(ClaudeScopedBashAdapter, "build_public", unavailable)
+    monkeypatch.setattr(InvocationService, "finish", slow_finish)
     result = runner.run(plan.plan_id, public_subscription_run=True)
     assert result["status"] == "STOPPED" and state["launches"] == 0
+    assert {r["status"] for r in result["worker_observations"]} == {"UNAVAILABLE"}
     assert result["worker_observations"] and all(r["reason"] == code for r in result["worker_observations"])
     assert "PRIVATE_" not in json.dumps(result)
     with owner.connect() as c:

@@ -96,6 +96,17 @@ def test_routing_replay_restart(
             c.execute("UPDATE panestria.learning_record SET body='{}' WHERE id=%s", (record["id"],))
         with pytest.raises(KernelDenied, match="not_found"), c.transaction():
             recorder.export(UnitOfWork(c), Actor(actor.owner_id, str(uuid4())), submission.request_id)
+        rows = "SELECT count(*) FROM panestria.learning_record"
+        before = c.execute(rows).fetchone()
+        for who, request in [
+            (Actor(actor.owner_id, str(uuid4())), submission.request_id),
+            (Actor(str(uuid4()), actor.project_id), submission.request_id),
+            (actor, str(uuid4())),
+        ]:
+            # Every caller has checked this already. The record itself checks it again.
+            with pytest.raises(KernelDenied, match="^not_found$"):
+                recorder._append(UnitOfWork(c), who, request, "outcome", {})
+        assert c.execute(rows).fetchone() == before
 
 
 def test_correction_is_not_authority(
