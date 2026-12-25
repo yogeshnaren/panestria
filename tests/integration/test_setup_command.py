@@ -27,11 +27,12 @@ from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings, create_local_token, load_local_settings
 from panestria.fsutil import write_private
+from panestria.inference import runtime
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
 from panestria.ops.folder import Folder, SetupStopped, open_folder
-from panestria.resources.primary import PrimaryLease
+from panestria.resources.primary import PrimaryLease, state_directory
 
 SUPPORT = Path(setup_support.__file__)
 
@@ -582,6 +583,59 @@ def test_uninstall_waits_for_the_end_of_panestria(home: Path, command: list[str]
         assert not database.is_used(home)
     docker("stop", name)
     assert CliRunner().invoke(app, ["uninstall", "--yes"]).exit_code == 0 and not exists("container", name)
+
+
+def left_container(bridge: Path, process: str, ticks: str) -> str:
+    """The container of a model, as a server with this process has made it. It is never started."""
+    identity = uuid4().hex
+    labels = {
+        "purpose": "local-model",
+        "runtime": identity,
+        "owner_uid": str(os.getuid()),
+        "controller_pid": process,
+        "controller_ticks": ticks,
+        "controller_boot": runtime._boot_id(),
+        "controller_pid_namespace": runtime._pid_namespace(),
+    }
+    bridge.mkdir(parents=True, exist_ok=True, mode=0o700)
+    options = [part for key, value in labels.items() for part in ("--label", f"panestria.{key}={value}")]
+    options += ["--user", f"{os.getuid()}:{os.getgid()}", "--mount", f"type=bind,src={bridge},dst=/bridge"]
+    docker("create", "--name", f"panestria-model-{identity}", "--pull", "never", *options, database.IMAGE)
+    return f"panestria-model-{identity}"
+
+
+def test_uninstall_removes_the_model_of_a_killed_server(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))  # For the lock of the model.
+    provide()
+    bridge, ticks = home / "local/runtime/model", runtime._start_ticks("self")
+    assert ticks is not None
+    killed = subprocess.Popen(["sleep", "60"])
+    dead = str(killed.pid), str(runtime._start_ticks(str(killed.pid)))
+    killed.kill()
+    killed.wait()
+    names = []
+    try:
+        names.append(left := left_container(bridge, *dead))
+        names.append(of_a_running_one := left_container(bridge, str(os.getpid()), ticks))
+        names.append(of_another_folder := left_container(tmp_path / "other/local/runtime/model", *dead))
+
+        lock = PrimaryLease(state_directory())
+        lock.acquire()  # Another server starts now. It would remove the container itself.
+        result = uninstall()
+        assert result.exit_code == 2 and "(primary_in_use)" in result.stderr, result.stderr
+        assert exists("container", left) and exists("container", database.name(home))
+        lock.release()
+
+        result = uninstall()
+        assert result.exit_code == 0 and f"container {left}: the model" in result.stderr, result.stderr
+        assert not exists("container", left) and not exists("container", database.name(home))
+        for other in (of_a_running_one, of_another_folder):
+            assert exists("container", other) and other not in result.stderr
+    finally:
+        for name in names:
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
 
 
 def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

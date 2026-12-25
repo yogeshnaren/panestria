@@ -117,6 +117,8 @@ the project of another installation, the new one uses that project too. For a ne
 or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
 `uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
 database. It shows the command for a backup of the database that setup has made.
+`uninstall` also removes the model's container that a killed server of this installation has left. It has to be certain that
+this server has ended; otherwise the container stays.
 
 **A folder that was moved or copied.** The name of the container comes from the folder. After a move, Panestria goes on with
 the old container, but `uninstall` does not find it under the new name. It then stops, names the container and the old

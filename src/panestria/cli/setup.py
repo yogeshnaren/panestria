@@ -35,8 +35,9 @@ from panestria.config_local import (
     create_local_token,
     load_local_settings,
 )
+from panestria.contracts.inference import InferenceUnavailable
 from panestria.fsutil import LocalStateUnavailable
-from panestria.inference.runtime import MODEL
+from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
 from panestria.kernel.uow import UnitOfWork
@@ -465,11 +466,27 @@ def _other_database(folder: Folder, address: str | None) -> str | None:
     raise SetupStopped("installation_was_moved", found, advice)
 
 
+def _dead_model_containers(*, remove: bool = False) -> list[str]:
+    """The names of what a server of this installation has left behind, because it was killed."""
+    model = ModelRuntime(
+        doctor.models_folder(), doctor.runtime_folder() / "model", preserve_existing=True, threads=threads_for()
+    )
+    try:
+        found = model.dead_containers()
+        if remove and found:
+            model.remove_dead_containers()
+    except InferenceUnavailable as error:
+        why, advice = f"The model's container of a killed server cannot be removed ({error.code})", AGAIN
+        raise SetupStopped(error.code, why, f"Run `panestria doctor`. {advice}") from None
+    return [str(container["Name"]).removeprefix("/") for container in found]
+
+
 def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     ours, address = database.name(folder.path), _address()
     _require_unused(folder)
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
+    doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
     other_database = _other_database(folder, address)
     if delete_data:
         if other_database is not None:
@@ -507,6 +524,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     _require_unused(folder)  # It can have been started while the question was open.
     if address is not None and other_database is None:
         folder.note_address(address)  # Without the container, this alone says whose it is.
+    _dead_model_containers(remove=True)
     database.remove_container(folder.path)
     if delete_data:
         # From here on, an interrupted uninstall leaves a database that setup would make anew.

@@ -139,14 +139,14 @@ def models_folder() -> Path:
     return installation.folder() / "models" if settings is None else settings.model_cache
 
 
-def _runtime_folder() -> Path:
+def runtime_folder() -> Path:
     settings = own_settings()
     return installation.folder() / "local/runtime" if settings is None else settings.runtime_directory
 
 
 def is_running() -> bool:
     """Whether the server of this installation runs. Its lock is in the installation's own folder."""
-    return lease_holder(_runtime_folder()) is not None
+    return lease_holder(runtime_folder()) is not None
 
 
 def _system() -> Check:
@@ -346,7 +346,7 @@ def disk_problem(needs: Iterable[tuple[Path, int]]) -> tuple[str, str] | None:
 
 def _disk() -> Check:
     folder, models = installation.folder(), models_folder()
-    needs = [(folder, 0), (_runtime_folder(), 0), (models, 0)]
+    needs = [(folder, 0), (runtime_folder(), 0), (models, 0)]
     # What `panestria setup` still has to bring.
     try:
         runtime.model_files(models)
@@ -582,7 +582,7 @@ def _start() -> Check:
         found = f"Another Panestria program of yours uses the model, and only one can (process {process})"
         advice = f"`ps -fp {process}` shows it. If you do not need it, end it with Ctrl+C or with `kill {process}`."
         return Check("start", "PROBLEM", found, advice, stops_setup=False)
-    folder = _runtime_folder() / "model"
+    folder = runtime_folder() / "model"
     model = runtime.ModelRuntime(models_folder(), folder, preserve_existing=True, threads=runtime.threads_for())
     try:
         left = _run("docker", "ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model")
