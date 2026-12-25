@@ -15,6 +15,7 @@ import psycopg
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import Scope
 
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, run_database, unavailable
 from panestria.api.sessions import BrowserAccess, holds_other_scope, selected_access
@@ -137,6 +138,14 @@ def authorized_snapshot(request: Request, api: GoalApi) -> Iterator[tuple[psycop
 
 # Each of these codes has one cause, and it passes. Of any other code the caller says it.
 _PASSING = frozenset({"database_unavailable", "rate_limited", "server_busy"})
+
+# On a refusal before anything was written, so the client need not ask what became of its request.
+NOT_COMMITTED = {"x-panestria-mutation": "NOT_COMMITTED"}
+
+
+def unseen(scope: Scope) -> dict[str, str]:
+    """The headers of a refusal that no route has seen: ``NOT_COMMITTED`` if the request could have written."""
+    return NOT_COMMITTED if scope.get("method") == "POST" else {}
 
 
 def error_body(code: str, *, retryable: bool = False) -> dict[str, object]:

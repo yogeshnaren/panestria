@@ -167,6 +167,45 @@ def test_a_value_that_only_the_database_refuses_is_the_clients_mistake(env, monk
     assert refused and {(r.status_code, r.json()["code"]) for r in refused} == {(422, "invalid_request")}
 
 
+PLANS = "/v1/mission/build/plans"
+PLAN_MODES = {"mission-build-intake", "mission-plan-review", "mission-build-run", "owner"}
+
+
+@pytest.mark.parametrize("mode", SERVER_MODES)
+def test_a_plan_that_is_refused_before_the_database_is_known_not_to_be_written(mode, env):
+    app = SERVER_MODES[mode](env)
+    client = TestClient(app, base_url=mode_origin(mode, env), raise_server_exceptions=False)
+    token, media = {"authorization": f"Bearer {TOKEN}"}, {"content-type": "application/json"}
+    paths = [path for method, path in routes(app) if path in (PLANS, PLANS + "/{plan_id}/accept") and method == "POST"]
+    assert bool(paths) is (mode in PLAN_MODES)
+    try:
+        for path in paths:
+            text = json.dumps(DOCUMENTS[path](env))
+            for code, body, headers in (
+                ("invalid_body", text.replace("true", '"\\ud83d"'), {**token, **media}),
+                ("invalid_body", text.replace("true", "[" * 70 + "]" * 70), {**token, **media}),
+                ("invalid_body", text[:-1] + ", " + text[1:], {**token, **media}),
+                ("invalid_body", text.encode() + b"\xff", {**token, **media}),
+                ("body_too_large", text + " " * 70_000, {**token, **media}),
+                ("unsupported_media_type", text, {**token, "content-type": "text/plain"}),
+                ("unauthorized", text, media),
+                ("origin_denied", text, {**token, **media, "origin": "https://evil.invalid"}),
+            ):
+                refused = client.post(address(path), content=body, headers=headers)
+                # Without acceptance the address says so first, unless something before the route refuses.
+                assert envelope(refused, path)["code"] in {code, "not_found"}, (path, refused.text)
+                assert refused.headers["x-panestria-mutation"] == "NOT_COMMITTED", (path, code)
+            # What the database did is never known after a failure, not even here, where nothing listens.
+            sessions = getattr(app.state, "browser_scopes", None) or [app.state.browser_access]
+            cookie = {"cookie": "; ".join(f"{access.cookie_name}=synthetic" for access in sessions)}
+            for who in (token, {**cookie, "origin": mode_origin(mode, env), "x-panestria-csrf": "synthetic"}):
+                failed = client.post(address(path), content=text, headers={**who, **media})
+                marked = "x-panestria-mutation" in failed.headers
+                assert (failed.status_code, marked) in {(503, False), (404, True)}, failed.text
+    finally:
+        app.state.health.shutdown()
+
+
 def test_a_request_over_the_connection_limit_is_told_to_come_back(env):
     app = SERVER_MODES["goal-api"](env)
     request = b"GET /healthz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
@@ -177,6 +216,8 @@ def test_a_request_over_the_connection_limit_is_told_to_come_back(env):
             assert head.startswith(b"HTTP/1.1 503 ") and b"retry-after: 1" in head.lower()
             busy = json.loads(body)
             assert busy["code"] == "server_busy" and busy["retryable"] is True
+            head = exchange(port, request.replace(b"GET", b"POST")).lower()
+            assert head.startswith(b"http/1.1 503 ") and b"x-panestria-mutation: not_committed" in head
             idle.pop().close()
             until = time.monotonic() + 5
             while not exchange(port, request).startswith(b"HTTP/1.1 200 "):

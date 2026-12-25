@@ -19,14 +19,14 @@ from typing import Any
 
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from panestria.api.auth import error_body
+from panestria.api.auth import error_body, unseen
 
 _REASONS = {400: "Bad Request", 408: "Request Timeout"}
 _BUSY_RETRY_SECONDS = 1
 
 
 async def _busy(scope: Any, receive: Any, send: Any) -> None:
-    del scope, receive
+    del receive
     payload = json.dumps(error_body("server_busy"), separators=(",", ":")).encode()
     headers = {
         "content-type": "application/json",
@@ -34,6 +34,7 @@ async def _busy(scope: Any, receive: Any, send: Any) -> None:
         "retry-after": str(_BUSY_RETRY_SECONDS),
         "cache-control": "no-store",
         "connection": "close",
+        **unseen(scope),
     }
     start = {"type": "http.response.start", "status": 503}
     await send({**start, "headers": [(name.encode(), value.encode()) for name, value in headers.items()]})
