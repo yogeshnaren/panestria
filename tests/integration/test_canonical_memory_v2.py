@@ -300,3 +300,25 @@ def test_label_upgrade_preserves_legacy_rows_and_denies_data_loss(r1_database: s
                 assert c.execute("SELECT version_num FROM alembic_version").fetchone() == ("0019_canonical_labels",)
         finally:
             admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+
+
+def test_every_memory_and_revision_keeps_its_own_label(r1_task: dict[str, str], tmp_path: Path) -> None:
+    actor, _ = initialize(r1_task, tmp_path)
+    view, memory = CanonicalMemoryView(), MemoryService()
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        for label in ("PUBLIC", "PRIVATE", "INTERNAL"):
+            # A private memory is only found if it is pinned.
+            document = MemorySubmission(body=f"PostgreSQL note, {label}", label=label, pinned=label == "PRIVATE")
+            memory.add(uow, actor, document)
+        found = view.search(uow, actor, "PostgreSQL")
+        expected = {"PUBLIC": "PUBLIC", "PRIVATE": "RESTRICTED", "INTERNAL": "INTERNAL"}
+        assert {str(hit["body"]).split()[-1]: hit["label"] for hit in found} == expected
+        first = memory.add(uow, actor, MemorySubmission(body="Lunch is at noon", label="PUBLIC"))
+        memory.correct(uow, actor, first.item_id, 0, MemorySubmission(body="Lunch is at one", label="PRIVATE"))
+        revisions = view.history(uow, actor, first.item_id)["revisions"]
+        assert {r["body"]: r["label"] for r in revisions} == {
+            "Lunch is at noon": "PUBLIC",
+            "Lunch is at one": "RESTRICTED",
+        }
+        assert [hit["label"] for hit in view.search(uow, actor, "unrelated")] == ["RESTRICTED"]

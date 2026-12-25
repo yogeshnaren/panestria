@@ -234,7 +234,7 @@
             "--project"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
         },
         {
@@ -252,7 +252,7 @@
             "--token-file"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "file"
         },
         {
@@ -2676,15 +2676,6 @@
       "hidden": false,
       "params": [
         {
-          "name": "config",
-          "opts": [
-            "--config"
-          ],
-          "kind": "option",
-          "required": true,
-          "type": "path"
-        },
-        {
           "name": "scope",
           "opts": [
             "--scope"
@@ -2692,6 +2683,15 @@
           "kind": "option",
           "required": true,
           "type": "choice"
+        },
+        {
+          "name": "config",
+          "opts": [
+            "--config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -4885,7 +4885,7 @@
             "--config"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "path"
         },
         {
@@ -4960,7 +4960,7 @@
             "--config"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "path"
         }
       ]
