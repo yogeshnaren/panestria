@@ -19,7 +19,10 @@ def test_ask_cli_offline_and_private_token(tmp_path: Path, monkeypatch: pytest.M
     token.chmod(0o600)
     project = str(uuid4())
     calls = []
-    sources = [{"source_id": f"source-{name}", "revision_id": f"revision-{name}"} for name in "ab"]
+    sources = [{"source_id": f"source-{name}", "revision_id": f"revision-{name}"} for name in "abc"]
+    sources[2]["source_id"] += "\x1b[2J"
+    sources[1]["item_id"] = "5b1f0c2e-8f0f-4a53-9d5e-0a1b2c3d4e5f"
+    sources[2]["item_id"] = "5b1f0c2e\x1b[2J"  # Nothing that a terminal would obey.
 
     def send(request: httpx.Request) -> httpx.Response:
         calls.append(request)
@@ -42,7 +45,11 @@ def test_ask_cli_offline_and_private_token(tmp_path: Path, monkeypatch: pytest.M
     result = runner.invoke(app, args)
     assert result.exit_code == 0 and "READY" in result.output and token.read_text() not in result.output
     # The answer cites a source by its place in this list.
-    assert "Context source 1: source-a (revision revision-a)\nContext source 2: source-b (" in result.output
+    assert result.output.splitlines()[-3:] == [
+        "Context source 1: source-a (revision revision-a)",
+        "Memory 2: 5b1f0c2e",  # Another server than the one of this computer, so without a command.
+        "Context source 3: source-c[2J (revision revision-c)",
+    ]
     assert len(calls) == 1
     rejected = runner.invoke(app, [*args, "--base-url", "https://remote.example"])
     assert rejected.exit_code == 2 and len(calls) == 1
