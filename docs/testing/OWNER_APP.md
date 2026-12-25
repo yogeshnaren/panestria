@@ -118,7 +118,7 @@ mounted scope (Build only with `--build-config`), each with its own pairing
 form and **Log out** button:
 
 1. Run `panestria pair-code --scope ask` and enter the code under **Ask
-   session**. The project activity, Offline Ask and
+   session**. The project activity, Ask and
    [Memory](../user/MEMORY.md#in-the-browser) appear.
 2. To review, accept or run a Build, pair **Build session** the same way. It
    shows when it expires, one hour later.
