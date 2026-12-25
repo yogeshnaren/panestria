@@ -515,6 +515,14 @@ def test_nothing_in_the_unit_changes_by_accident(home: Path, monkeypatch: pytest
     assert allowed == [180] and allowed[0] > int(unit["TimeoutStopSec"])
 
 
+def test_the_guide_explains_every_refusal() -> None:
+    root = Path(__file__).resolve().parents[2]
+    source = "".join((root / "src/panestria" / name).read_text() for name in ("ops/service.py", "cli/service.py"))
+    codes = set(re.findall(r'ServiceRejected\(\s*"(\w+)"', source))
+    guide = (root / "docs/user/RUN-AS-A-SERVICE.md").read_text()
+    assert len(codes) > 10 and {code for code in codes if f"| `{code}` |" not in guide} == set()
+
+
 @pytest.fixture
 def link(tmp_path: Path) -> Iterator[Path]:
     """``~/.local/bin/panestria``, as an installed release has it."""
