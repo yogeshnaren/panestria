@@ -58,7 +58,8 @@ def test_an_upgrade_from_0044_changes_no_row_and_forgets_samples_of_texts(r1_dat
             c.execute(
                 "INSERT INTO panestria.context_pack(id,owner_id,project_id,request_id,sha256,privacy_label,metadata)"
                 " SELECT gen_random_uuid(),%s,%s,gen_random_uuid(),repeat('a',64),'PRIVATE',"
-                " jsonb_build_object('question_sha256',encode(sha256(('question '||n%%3)::bytea),'hex')) FROM generate_series(1,30) n",
+                " jsonb_build_object('question_sha256',encode(sha256(('question '||n%%3)::bytea),'hex'))"
+                " FROM generate_series(1,30) n",
                 (ACTOR.owner_id, ACTOR.project_id),
             )
             c.execute("ANALYZE")
