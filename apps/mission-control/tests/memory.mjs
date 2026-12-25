@@ -399,7 +399,7 @@ try {
     await expect(rows.first()).toContainText('forgotten · pinned');
 
     // A refusal is a sentence, and what was written stays.
-    const long = 'All my answers. '.repeat(60);
+    const long = 'All my answers. '.repeat(150);
     await memory.getByLabel('New memory').fill(long);
     await memory.getByLabel(/^Pin:/).check();
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
