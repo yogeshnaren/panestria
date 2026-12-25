@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -51,6 +53,75 @@ def test_sec_m1_unmeasurable_workspace_counts_as_over(tmp_path, monkeypatch):
     (tmp_path / "private").mkdir()
     monkeypatch.setattr(runner.os, "scandir", denied)
     assert workspace_usage(tmp_path) is None
+
+
+class Workspace:
+    """A workspace with a given size, on a disk with a given free space, and the watch that follows them."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, root: Path, *, slow: float = 0) -> None:
+        self.size, self.free, self.measured, self.slow = 0, 100 * 1024**3, 0, slow
+        self.stopped, self.reasons = threading.Event(), []
+        monkeypatch.setattr(runner, "workspace_usage", self._usage)
+        monkeypatch.setattr(runner._WorkspaceWatch, "_free", lambda _: self.free)
+        self.watch = runner._WorkspaceWatch(root, 1024**2, self._stop_worker)
+        deadline = time.monotonic() + 5
+        while not self.measured and time.monotonic() < deadline:
+            time.sleep(0.001)
+
+    def _usage(self, _root: Path) -> int:
+        size = self.size
+        time.sleep(self.slow)
+        self.measured += 1
+        return size
+
+    def _stop_worker(self) -> None:
+        self.reasons.append(self.watch.reason)
+        self.stopped.set()
+
+
+def test_sec_m1_the_tree_is_measured_as_soon_as_the_disk_lost_the_room(tmp_path, monkeypatch):
+    # Measuring takes half a second here, so without a sign the next time would be two seconds later.
+    workspace = Workspace(monkeypatch, tmp_path, slow=0.5)
+    time.sleep(0.55)
+    workspace.size = 2 * 1024**2
+    workspace.free -= 2 * 1024**2
+    began = time.monotonic()
+    assert workspace.stopped.wait(5) and time.monotonic() - began < 1.5
+    workspace.watch.stop()
+    assert workspace.reasons == ["workspace_quota_exceeded"] and workspace.measured == 2
+
+
+def test_sec_m1_a_growing_workspace_is_noticed_without_a_sign_from_the_disk(tmp_path, monkeypatch):
+    workspace = Workspace(monkeypatch, tmp_path)
+    workspace.size = 2 * 1024**2
+    assert workspace.stopped.wait(5) and workspace.reasons == ["workspace_quota_exceeded"]
+    workspace.watch.stop()
+
+
+def test_sec_m1_what_other_programs_write_does_not_stop_a_worker(tmp_path, monkeypatch):
+    workspace = Workspace(monkeypatch, tmp_path, slow=0.02)
+    until = time.monotonic() + 0.5
+    while time.monotonic() < until:
+        workspace.free -= 10 * 1024**2
+        time.sleep(0.001)
+    workspace.watch.stop()
+    assert workspace.watch.reason is None and not workspace.stopped.is_set()
+    # The tree is measured more often, but at most half of the time.
+    assert workspace.measured <= 0.6 / 0.04 + 1
+
+
+def test_sec_m1_a_worker_stops_when_the_disk_is_nearly_full(tmp_path, monkeypatch):
+    workspace = Workspace(monkeypatch, tmp_path)
+    workspace.free = runner.FREE_DISK_BYTES - 1
+    assert workspace.stopped.wait(5) and workspace.reasons == ["disk_space_low"]
+    workspace.watch.stop()
+
+
+def test_sec_m1_a_disk_that_cannot_be_asked_counts_as_full(tmp_path):
+    stopped = threading.Event()
+    watch = runner._WorkspaceWatch(tmp_path / "missing", 1024**2, stopped.set)
+    assert stopped.wait(5) and watch.reason == "workspace_quota_exceeded"
+    watch.stop()
 
 
 def test_sec_m1_over_quota_workspace_is_refused_before_any_container(tmp_path, monkeypatch):

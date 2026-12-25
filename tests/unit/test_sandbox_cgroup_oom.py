@@ -207,14 +207,58 @@ def test_watch_leaves_no_thread_and_no_open_file(tmp_path, monkeypatch, cgroup, 
     assert {thread.ident for thread in threading.enumerate()} <= before and open_counts() == []
 
 
-def test_a_watch_that_cannot_start_leaves_nothing_running(tmp_path, monkeypatch, cgroup):
-    def refuse(container_id):
+@pytest.mark.parametrize("watch", ["_CgroupOomWatch", "_WorkspaceWatch"])
+def test_a_watch_that_cannot_start_leaves_nothing_running(tmp_path, monkeypatch, cgroup, watch):
+    def refuse(*_):
         raise RuntimeError("can't start new thread")
 
-    monkeypatch.setattr(runner, "_CgroupOomWatch", refuse)
+    monkeypatch.setattr(runner, watch, refuse)
     with pytest.raises(RuntimeError, match="can't start new thread"):
         run(tmp_path, monkeypatch, SLEEP, workspace=tmp_path)
-    assert "panestria-workspace-watch" not in {thread.name for thread in threading.enumerate()}
+    left = {thread.name for thread in threading.enumerate()}
+    assert not left & {"panestria-workspace-watch", "panestria-oom-watch"}
+
+
+def test_kill_ends_the_processes_of_this_cgroup_and_no_others(monkeypatch, cgroup):
+    path = cgroup(0)
+    inside, outside, ended = (subprocess.Popen([sys.executable, "-c", SLEEP]) for _ in range(3))
+    try:
+        ended.kill()
+        ended.wait(timeout=5)
+        watch = runner._CgroupOomWatch(CID)
+        watch.kill()  # There is no list of processes yet.
+        path.with_name("cgroup.procs").write_text(f"0\n{ended.pid}\n{inside.pid}\n")
+        deadline = time.monotonic() + 5
+        while watch._folder is None and time.monotonic() < deadline:
+            time.sleep(0.01)
+        watch.kill()
+        watch.stop()
+        assert inside.wait(timeout=5) == -9 and outside.poll() is None
+    finally:
+        for child in (inside, outside, ended):
+            child.kill()
+            child.wait(timeout=5)
+
+
+@pytest.mark.parametrize("seen", ["completed", "input_incomplete", "attachment_failed", "output_limit", "cancelled"])
+def test_a_worker_ended_by_the_workspace_watch_is_reported_as_such(tmp_path, monkeypatch, cgroup, seen):
+    """The output loop may see the end of the worker first. Only a cancellation says more than the watch."""
+    processes = cgroup(0).with_name("cgroup.procs")
+    program = (
+        "import os,time\n"
+        f"with open({str(processes)!r}, 'w') as stream: stream.write(str(os.getpid()))\n"
+        f"with open({str(tmp_path / 'large')!r}, 'wb') as stream: stream.truncate(2 * 1024**3)\n"
+        "time.sleep(60)"
+    )
+
+    def follow(self, *_, watch, **__):
+        watch._thread.join(timeout=10)
+        return seen, b""
+
+    monkeypatch.setattr(DockerSandbox, "_follow", follow)
+    receipt = run(tmp_path, monkeypatch, program, workspace=tmp_path)
+    assert receipt.reason == ("cancelled" if seen == "cancelled" else "workspace_quota_exceeded")
+    assert receipt.exit_code == 137
 
 
 def test_a_failure_after_the_watches_started_leaves_nothing_running(tmp_path, monkeypatch, cgroup):

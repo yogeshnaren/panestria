@@ -8,10 +8,13 @@ import os
 import re
 import select
 import selectors
+import shutil
+import signal
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -28,6 +31,11 @@ from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRej
 OOM_SETTLE_DELAYS = (0.1, 0.2, 0.4, 0.6)
 # Entries a writable workspace may hold; also bounds the cost of one usage scan.
 MAX_WORKSPACE_ENTRIES = 500_000
+# No worker with a writable workspace goes on when the disk has less left than this, whoever took the space.
+# A Build needs 2 GiB to begin (resources/admission.py), so it does not begin just to be stopped.
+FREE_DISK_BYTES = 512 * 1024**2
+# More than a worker can write, also with several processes at once. The less room, the sooner the next look.
+FASTEST_WRITER = 16 * 1024**3
 # The host's cgroup v2 mount, where the kernel counts each worker's OOM kills.
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 # After the deadline, how long the runner still reads a worker that the daemon
@@ -67,32 +75,61 @@ def workspace_usage(root: Path) -> int | None:
 
 
 class _WorkspaceWatch:
-    """Poll a writable workspace's size off the output loop; flag once over quota.
+    """Follow the size of a writable workspace beside the output loop, and stop the worker once it is too large.
 
-    This is a watchdog, not a filesystem quota: a writer overshoots by its
-    throughput over one scan interval plus kill latency (hundreds of MiB on a
-    fast disk). The interval grows with scan cost; the per-file size limit
-    bounds any single file, and the runner rescans once after the worker stops.
-    A hard cap needs a quota-capable filesystem for the workspace root.
+    This is a watchdog, not a filesystem quota: the worker gets past the limit
+    by what it writes in some milliseconds, or in the time that one
+    measurement of a large tree takes. The tree is measured four times a
+    second, less often if that is slow, and at once when the disk has lost as
+    much space as the workspace had left. The free space costs microseconds to
+    ask for. Other programs change it too, so it only says when to measure.
+
+    ``FREE_DISK_BYTES`` holds for all space together, whether it shows in the
+    tree or not. The per-file size limit bounds any single file, and the
+    runner measures once more after the worker stops.
     """
 
-    def __init__(self, root: Path, limit: int) -> None:
-        self.root, self.limit = root, limit
-        self.exceeded, self._stop = threading.Event(), threading.Event()
+    def __init__(self, root: Path, limit: int, stop_worker: Callable[[], None]) -> None:
+        self.root, self.limit, self._stop_worker = root, limit, stop_worker
+        self.reason: str | None = None  # Set before the worker is stopped.
+        self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="panestria-workspace-watch", daemon=True)
         self._thread.start()
 
-    def over(self) -> bool:
+    def room(self) -> int:
+        """Bytes left until the limit. Negative if there are too many, or if the tree cannot be measured."""
         usage = workspace_usage(self.root)
-        return usage is None or usage > self.limit
+        return -1 if usage is None else self.limit - usage
+
+    def _free(self) -> int:
+        return shutil.disk_usage(self.root).free
+
+    def _look(self) -> str | None:
+        """Why the worker has to stop, as soon as it has to. None if the run ends before."""
+        while True:
+            began, before = time.monotonic(), self._free()
+            room = self.room()
+            if room < 0:
+                return "workspace_quota_exceeded"
+            measured, free = time.monotonic(), before
+            took = measured - began
+            while (waited := time.monotonic() - measured) < max(0.25, 4 * took):
+                if free < FREE_DISK_BYTES:
+                    return "disk_space_low"
+                left = min(room - (before - free), free - FREE_DISK_BYTES)
+                if before - free > room and waited >= took:
+                    break  # Measure again, but never spend more than half of the time on it.
+                if self._stop.wait(min(0.05, max(0.002, left / FASTEST_WRITER))):
+                    return None
+                free = self._free()
 
     def _run(self) -> None:
-        while not self._stop.is_set():
-            began = time.monotonic()
-            if self.over():
-                self.exceeded.set()
-                return
-            self._stop.wait(max(0.25, 4 * (time.monotonic() - began)))
+        try:
+            self.reason = self._look()
+        except OSError:
+            self.reason = "workspace_quota_exceeded"  # The same as for a tree that cannot be measured.
+        if self.reason is not None:
+            self._stop_worker()
 
     def stop(self) -> None:
         self._stop.set()
@@ -122,6 +159,8 @@ class _CgroupOomWatch:
     host view of cgroup v2, a user namespace that does not map root (Docker's
     cgroups have an unknown owner there), or a cgroup that was removed before
     it was found.
+
+    ``kill`` ends all processes in the same cgroup.
     """
 
     # Sample every millisecond this long after a change, the first read included.
@@ -142,6 +181,7 @@ class _CgroupOomWatch:
         # A scope with the systemd driver, a plain directory with cgroupfs.
         self._names = (f"docker-{container_id}.scope", container_id)
         self.kills: int | None = None
+        self._folder: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="panestria-oom-watch", daemon=True)
         self._thread.start()
@@ -149,8 +189,9 @@ class _CgroupOomWatch:
     def _open_under(self, parents: Iterable[str]) -> int | None:
         for parent in parents:
             for name in self._names:
+                folder = f"{CGROUP_ROOT}/{parent}/{name}"
                 try:
-                    descriptor = os.open(f"{CGROUP_ROOT}/{parent}/{name}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
+                    descriptor = os.open(f"{folder}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
                 except OSError:
                     continue
                 if os.fstat(descriptor).st_uid not in (0, os.geteuid()):
@@ -158,6 +199,7 @@ class _CgroupOomWatch:
                     continue
                 if parent not in self._parents:
                     _CgroupOomWatch._parents = (parent, *self._DEFAULT_PARENTS)
+                self._folder = folder
                 return descriptor
         return None
 
@@ -227,6 +269,21 @@ class _CgroupOomWatch:
                 poller.poll(1 if time.monotonic() < pressure_until else 20)
         finally:
             os.close(descriptor)
+
+    def kill(self) -> None:
+        """End the worker at once. Through Docker that takes far longer than writing some more megabytes.
+
+        This works only if the cgroup was found and the worker runs as this
+        user. In any case the runner still stops the container through Docker,
+        and lets Docker say how it ended.
+        """
+        if self._folder is None:
+            return
+        with suppress(OSError):  # The cgroup is gone, so the worker is too.
+            for line in Path(self._folder, "cgroup.procs").read_text().splitlines():
+                if int(line) > 1:  # 0 stands for a process that this one cannot see.
+                    with suppress(ProcessLookupError, PermissionError):
+                        os.kill(int(line), signal.SIGKILL)
 
     def stop(self) -> None:
         self._stop.set()
@@ -794,9 +851,9 @@ class DockerSandbox:
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
         try:
-            if workspace is not None:
-                watch = _WorkspaceWatch(workspace, profile.workspace_bytes)
             oom_watch = _CgroupOomWatch(container_id)
+            if workspace is not None:
+                watch = _WorkspaceWatch(workspace, profile.workspace_bytes, oom_watch.kill)
             reason, output = self._follow(
                 container_id,
                 profile,
@@ -807,6 +864,8 @@ class DockerSandbox:
                 input_frame=input_frame,
                 watch=watch,
             )
+            if watch is not None and watch.reason is not None and reason != "cancelled":
+                reason = watch.reason  # What else was seen can be a result of stopping the worker.
             attached.close_input()
             state, delivered = self._settle(container_id, attached, reason)
             # The worker is stopped, so its cgroup and final count are settled.
@@ -816,9 +875,8 @@ class DockerSandbox:
             exit_code = int(state["ExitCode"])
             if watch is not None and reason in {"completed", "deadline_exceeded", "output_limit"}:
                 watch.stop()
-                if watch.exceeded.is_set() or watch.over():
-                    # A stopped worker's final tree decides; never report it completed.
-                    reason = "workspace_quota_exceeded"
+                # A stopped worker's final tree decides; never report it completed.
+                reason = watch.reason or ("workspace_quota_exceeded" if watch.room() < 0 else reason)
             # Either source is the kernel OOM killer acting in this container:
             # Docker relays the same counter, but can lose it on a fast exit.
             if state["OOMKilled"] or oom_watch.kills:
@@ -884,8 +942,8 @@ class DockerSandbox:
             while True:
                 if cancel is not None and cancel.is_set():
                     return "cancelled", bytes(output)
-                if watch is not None and watch.exceeded.is_set():
-                    return "workspace_quota_exceeded", bytes(output)
+                if watch is not None and watch.reason is not None:
+                    return watch.reason, bytes(output)
                 remaining = profile.wall_seconds - (time.monotonic() - started)
                 if remaining <= 0 and late_output_until is None:
                     if not self._exited_within(container_id, budget_start, budget_start + profile.wall_seconds):

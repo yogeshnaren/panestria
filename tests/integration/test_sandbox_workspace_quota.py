@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from panestria.sandbox import runner
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox, workspace_usage
 
@@ -40,11 +43,43 @@ for index in itertools.count():
     receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), _profile())
     assert receipt.reason == "workspace_quota_exceeded", receipt
     assert receipt.elapsed_seconds < 25
-    # Not a hard filesystem quota: overshoot is the writer's throughput over one
-    # scan interval plus kill latency (about 415 MiB on a CI runner's disk).
+    # Not a hard filesystem quota: the writer gets on for some milliseconds.
+    # That is a few MiB on a fast disk, but a busy computer can take longer.
     usage = workspace_usage(worker)
-    assert usage is not None and QUOTA < usage < 2 * 1024**3
+    assert usage is not None and QUOTA < usage < QUOTA + 256 * 1024**2
     assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+
+
+@pytest.mark.docker_boundary
+def test_sec_m1_space_is_taken_only_by_writing(tmp_path: Path) -> None:
+    root, worker = _worker(tmp_path)
+    program = """import itertools, os
+for index in itertools.count():
+    stream = os.open(f'/workspace/fill-{index}', os.O_CREAT | os.O_WRONLY)
+    os.posix_fallocate(stream, 0, 4 * 1024**2)
+"""
+    receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), _profile())
+    assert receipt.reason == "workspace_quota_exceeded", receipt
+    usage = workspace_usage(worker)
+    assert usage is not None and QUOTA < usage < QUOTA + 256 * 1024**2
+
+
+@pytest.mark.docker_boundary
+def test_sec_m1_a_worker_leaves_space_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, worker = _worker(tmp_path)
+    # The worker may take 64 MiB. If nothing stops it, it ends by itself after 1 GiB.
+    monkeypatch.setattr(runner, "FREE_DISK_BYTES", shutil.disk_usage(worker).free - 64 * 1024**2)
+    program = """import os
+streams = []
+for index in range(64):
+    streams.append(os.open('/workspace/fill', os.O_CREAT | os.O_WRONLY))
+    os.unlink('/workspace/fill')
+    os.write(streams[-1], bytes(16 * 1024**2))
+print('all')
+"""
+    profile = replace(_profile(), workspace_bytes=64 * 1024**2)
+    receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), profile)
+    assert receipt.reason == "disk_space_low" and receipt.output == b"", receipt
 
 
 @pytest.mark.docker_boundary
