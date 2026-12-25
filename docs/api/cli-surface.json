@@ -2003,6 +2003,20 @@
         }
       }
     },
+    "explain": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "code",
+          "opts": [
+            "code"
+          ],
+          "kind": "argument",
+          "required": false,
+          "type": "str"
+        }
+      ]
+    },
     "goal": {
       "hidden": false,
       "params": [],

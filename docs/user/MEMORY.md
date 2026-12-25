@@ -219,12 +219,12 @@ yours, and it would be part of every question. Save what matters in your own wor
 
 ## In the browser
 
-Mission Control has a view **Memory** below **Offline Ask**. Pair an Ask session first, as
+Mission Control has a view **Memory** below **Ask**. Pair an Ask session first, as
 [the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
 restore and pin memories. A key, a first day and a last day need the commands.
 
-After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
-view says that the answer used an older text.
+Below each answer is a list of the memories that it used, each with its first line. **Open** shows the memory. If
+you have changed it since then, the view says that the answer used an older text.
 
 What you type stays in its field until it is saved. If you see `UNCONFIRMED`, the answer of the server was lost.
 Look at the list first: the change may be saved.

@@ -20,6 +20,7 @@ from starlette.types import Scope
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, run_database, unavailable
 from panestria.api.limits import MAX_BODY_BYTES
 from panestria.api.sessions import BrowserAccess, holds_other_scope, selected_access
+from panestria.explanations import explain
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 
@@ -157,7 +158,7 @@ def error_body(code: str, *, retryable: bool = False) -> dict[str, object]:
     return {
         "code": code,
         "correlation_id": str(uuid4()),
-        "message": code,
+        "message": explain(code) or code,  # For people. Programs compare the code.
         "retryable": retryable or code in _PASSING,
     }
 

@@ -10,6 +10,7 @@ from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.native_tools import ToolScope
 from panestria.contracts.plan import StoredPlan
 from panestria.execution.background_account import account_reports, collect_account
+from panestria.execution.build_files import begin_attempt
 from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.execution.worker_authority import WorkerAuthority, intersect_authorities
@@ -59,6 +60,8 @@ class BackgroundPlanRunner(NativePlanRunner):
             digest = collect_account(self.owner, binding.request.policy.quota_windows[0].account_ref)
             with self.owner.connect() as c:
                 result = self.service.claim(UnitOfWork(c), self.owner.actor, self.run_record, digest, capacity)
+                if isinstance(result, Scheduled):
+                    begin_attempt(self.owner.settings.root, result.lease.attempt_id, self.files_lock)
         except KernelDenied as exc:
             result = Queued(binding.task_id, exc.code)
         if isinstance(result, Queued):

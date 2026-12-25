@@ -27,6 +27,7 @@ from panestria.contracts.native_build import bash_script
 from panestria.contracts.native_command import RegisteredCheckReceipt
 from panestria.contracts.native_tools import ToolRequest, ToolScope
 from panestria.contracts.policy import PolicyRequest
+from panestria.execution.interrupted_builds import launch_records
 from panestria.execution.tool_authority import DurableToolAuthority, tool_binding
 from panestria.execution.worker_authority import WorkerAuthority, worker_failure_code
 from panestria.kernel.approvals import ApprovalView
@@ -357,6 +358,7 @@ class ScopedBashController:
             policy=policy,
             deadline=deadline,
             plan_scope=plan_scope,
+            launches=launch_records(frozen_directory.parent),
         )
         for raw in verified.reports:
             self.reports.write_report(raw)

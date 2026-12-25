@@ -22,6 +22,7 @@ from panestria.contracts.progress import (
 from panestria.kernel.build import BuildEvidenceService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
+from panestria.kernel.interruptions import was_interrupted
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.repair_intents import repair_ledger
 from panestria.kernel.uow import UnitOfWork
@@ -202,6 +203,8 @@ class BuildProgressService:
                 "review_goal_result_release_acceptance_separate",
                 "CONFIRMED",
             )
+        elif not repair.held_claims and was_interrupted(uow, [m.task_id for m in current_milestones]):
+            reason, action = "BUILD_INTERRUPTED", "start_a_new_build_this_one_does_not_continue"
         elif (
             repair.unconfirmed_planning_turns
             or repair.unknown_invocations

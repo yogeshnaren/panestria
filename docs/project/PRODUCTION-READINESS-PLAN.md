@@ -287,6 +287,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 1.15 | `task/cli-errors` | In review: the token of the goal and approval commands also comes from `--token-file` or `PANESTRIA_TOKEN`, and `--token` is discouraged; their HTTP client uses no proxy and follows no redirect; an error of any command is one JSON line on stderr instead of a traceback; the [exit codes](../testing/CLI_EXIT_CODES.md) are written down and tested. `--verbose` is still open |
 | 1.16 | `task/kernel-liveness-xfails` | Merged (#252): K1, K2 and K4 reproduced as 10 strict xfails for 2.1/2.2 |
 | 1.17 | `task/approval-expiry` | Merged (#253) |
+| 1.18 | `task/build-crash-cleanup` | In review: the next start of a Build or of Mission Control ends the Builds whose process was killed, with proof that it has ended ([after a crash](../testing/OWNER_BUILD_CLI.md#after-a-crash)). It also removes the containers of final checks, which had no record before. A crashed Build does not continue (2.3) |
 | 1.19 | `task/migration-safety` | Merged (#251); later migration PRs reuse `tests/migration_harness.py` |
 | 1.20 | `task/ask-crash-recovery` | In review: the next start removes the model container and socket of a provably dead controller, gets the port and the lock at once, and ends the questions that it left ten seconds after their deadline; `local init` refuses a directory whose socket name is too long. The default runtime directory did not change |
 | 1.23 | `task/memory-limits-query` | Merged (#250) |
