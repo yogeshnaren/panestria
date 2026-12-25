@@ -85,7 +85,7 @@ def restore(
         if position == "newer":
             raise BackupRejected("backup_schema_newer_than_package")
         files = _Files(saved, build, research)
-        with _new_database(database_url) as database:
+        with _new_database(database_url, saved.sha256) as database:
             postgres_client.load(database.server, database.name, saved.read(DUMP))
             with database.connect() as connection:
                 if (backup.schema_revision(connection), backup.count_rows(connection)) != (
@@ -103,7 +103,7 @@ def restore(
                 connection.execute("ANALYZE")  # Without it, PostgreSQL plans its first queries blindly.
             with files.unpacked(), _without_interruption():
                 with files.in_place(database):
-                    database.take_the_name(saved.sha256)
+                    database.take_the_name()
                 left_out += database.drop_the_empty_one()
     return {
         "status": "RESTORED",
@@ -153,8 +153,8 @@ def _notices(created_at: str, settled: dict[str, int], rows: dict[str, int]) -> 
 class _Database:
     """A new database beside the one that the owner named, until ``take_the_name``."""
 
-    def __init__(self, admin: psycopg.Connection[Any], url: str, exists: bool) -> None:
-        self.admin, self.final_url, self.exists = admin, url, exists
+    def __init__(self, admin: psycopg.Connection[Any], url: str, exists: bool, sha256: str) -> None:
+        self.admin, self.final_url, self.exists, self.sha256 = admin, url, exists, sha256
         self.final_name = urlsplit(url).path.removeprefix("/")
         own, empty = f"_restore_{secrets.token_hex(8)}", "_empty"
         most = _LONGEST_NAME - len(own + empty)
@@ -166,7 +166,7 @@ class _Database:
     def connect(self) -> psycopg.Connection[Any]:
         return _connect(self.url)
 
-    def take_the_name(self, sha256: str) -> None:
+    def take_the_name(self) -> None:
         """In one transaction, so that the name is never missing, also if this program is killed here."""
         final, working, empty = (sql.Identifier(n) for n in (self.final_name, self.name, self.empty_name))
         rename = sql.SQL("ALTER DATABASE {} RENAME TO {}")
@@ -178,7 +178,9 @@ class _Database:
                     self.admin.execute(rename.format(final, empty))
                 self.admin.execute(rename.format(working, final))
                 # Without its first mark, or the next restore would delete it. This one is for ``restored_from``.
-                self.admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(final, sql.Literal(_FROM + sha256)))
+                self.admin.execute(
+                    sql.SQL("COMMENT ON DATABASE {} IS {}").format(final, sql.Literal(_FROM + self.sha256))
+                )
                 self.taken = True  # If something fails from here on, only the server knows whether this happened.
         except psycopg.errors.ObjectInUse:
             raise BackupRejected("restore_database_in_use") from None
@@ -260,7 +262,7 @@ def unfinished(url: str, *, remove: bool = False) -> list[tuple[str, bool]]:
 
 
 @contextmanager
-def _new_database(url: str) -> Iterator[_Database]:
+def _new_database(url: str, sha256: str) -> Iterator[_Database]:
     final_name = urlsplit(url).path.removeprefix("/")
     try:
         with _alone(url) as (admin, mark):
@@ -275,7 +277,7 @@ def _new_database(url: str) -> Iterator[_Database]:
                 if not is_mine:
                     raise BackupRejected("restore_database_of_another_role", database=left)
                 admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(left)))
-            database = _Database(admin, url, mine is not None)
+            database = _Database(admin, url, mine is not None, sha256)
             name = sql.Identifier(database.name)
             admin.execute(sql.SQL("CREATE DATABASE {} TEMPLATE template0 ENCODING 'UTF8'").format(name))
             try:
