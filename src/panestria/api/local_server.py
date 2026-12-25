@@ -383,8 +383,10 @@ class _TerminalServer(uvicorn.Server):
 
     async def startup(self, sockets: list[socket.socket] | None = None) -> None:
         await super().startup(sockets)
-        if self.started:
-            print(f"Panestria runs at {self.origin} until you press Ctrl+C or close this window.", flush=True)
+        if self.started and not self.should_exit:  # Ctrl+C during the start lets the start finish.
+            said = f"Panestria runs at {self.origin} until you press Ctrl+C or close this window.\n"
+            with suppress(OSError):  # A terminal that is gone does not end a server that was told to stay.
+                os.write(sys.stdout.fileno(), said.encode())
 
 
 def run_owned(

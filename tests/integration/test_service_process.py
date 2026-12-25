@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -59,6 +59,8 @@ class SyntheticModel(ModelRuntime):
         self.listener.bind(str(self.socket_path))
         self.id = "synthetic"
         note("started")
+        while os.path.exists(FOLDER + "/slow"):
+            time.sleep(0.05)
 
     def stop(self):
         if self.id is not None:
@@ -189,26 +191,72 @@ def test_sigterm_stops_the_server_and_then_its_model(service: Service, busy: boo
     assert json.loads(output)["status"] == "STARTING"
 
 
-def test_in_a_terminal_the_server_says_when_it_answers(service: Service) -> None:
+def read_until(screen: int, words: bytes, process: subprocess.Popen[str]) -> str:
+    said = b""
+    while words not in said or not said.endswith(b"\n"):
+        ready = select.select([screen], [], [], 1)[0]
+        assert ready or process.poll() is None, (said, process.communicate()[1])
+        said += os.read(screen, 1024) if ready else b""
+    return said.decode()
+
+
+@pytest.fixture
+def terminal() -> Iterator[tuple[int, int]]:
     screen, terminal = os.openpty()
+    os.set_blocking(screen, False)
+    yield screen, terminal
+    for end in (screen, terminal):
+        with suppress(OSError):  # A test may have closed it.
+            os.close(end)
+
+
+def test_in_a_terminal_the_server_says_when_it_answers(service: Service, terminal: tuple[int, int]) -> None:
+    with service.started(output=terminal[1]) as process:
+        said = read_until(terminal[0], b"runs at", process)
+        assert service.model() == ["started"]  # Not a moment too early.
+        address = f"http://127.0.0.1:{service.port}"
+        assert httpx.get(address, trust_env=False).status_code == 200
+        process.send_signal(signal.SIGINT)
+        _, errors = process.communicate(timeout=service.stop_seconds)
+    assert process.returncode == 130 and errors == ""
+    assert said.splitlines() == [
+        "Panestria is starting.",
+        f"Panestria runs at {address} until you press Ctrl+C or close this window.",
+    ]
+
+
+def test_a_stop_during_the_start_does_not_say_that_the_server_runs(service: Service, terminal: tuple[int, int]) -> None:
+    (service.home / "slow").touch()
+    with service.started(output=terminal[1]) as process:
+        read_until(terminal[0], b"starting", process)
+        while not service.model():
+            time.sleep(0.05)
+        process.send_signal(signal.SIGINT)
+        time.sleep(0.5)
+        (service.home / "slow").unlink()
+        process.communicate(timeout=service.stop_seconds)
+        with pytest.raises(BlockingIOError):
+            os.read(terminal[0], 1024)
+    assert process.returncode == 130 and service.model() == ["started", "stopped"]
+
+
+def test_a_lost_terminal_does_not_end_a_server_that_was_told_to_stay(
+    service: Service, terminal: tuple[int, int]
+) -> None:
+    (service.home / "slow").touch()
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)  # The child inherits it, as with `trap '' HUP`.
     try:
-        with service.started(output=terminal) as process:
-            said = b""
-            while b"runs at" not in said or not said.endswith(b"\n"):
-                assert select.select([screen], [], [], 60)[0], said
-                said += os.read(screen, 1024)
-            address = f"http://127.0.0.1:{service.port}"
-            # Not a moment too early: the first request already gets its answer.
-            assert httpx.get(address, trust_env=False).status_code == 200
-            process.send_signal(signal.SIGINT)
-            process.wait(timeout=service.stop_seconds)
-        assert said.decode().splitlines() == [
-            "Panestria is starting.",
-            f"Panestria runs at {address} until you press Ctrl+C or close this window.",
-        ]
+        with service.started(output=terminal[1]) as process:
+            read_until(terminal[0], b"starting", process)
+            for end in terminal:
+                os.close(end)
+            (service.home / "slow").unlink()
+            service.wait_until_ready(process)
+            process.send_signal(signal.SIGTERM)
+            process.communicate(timeout=service.stop_seconds)
     finally:
-        os.close(screen)
-        os.close(terminal)
+        signal.signal(signal.SIGHUP, before)
+    assert service.model() == ["started", "stopped"]
 
 
 def test_a_stop_during_the_start_stops_the_model_too(service: Service) -> None:
