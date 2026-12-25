@@ -11,6 +11,7 @@ import curses
 import errno
 import json
 import os
+import pty
 import re
 import signal
 import socket
@@ -21,14 +22,17 @@ import time
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from urllib.parse import quote
 
 import psycopg
 import pytest
 import typer
 from typer.testing import CliRunner
 
+from panestria.api.auth import MAX_BODY_BYTES
 from panestria.api.db import DatabaseUnavailable
+from panestria.cli import failure, goals
 from panestria.cli import main as entry
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationRejected
@@ -328,37 +332,61 @@ ANSWERS: dict[str, tuple[int, bytes] | None] = {
     "a list": (200, b"[]"),
     "an empty object": (200, b"{}"),
     "invalid UTF-8": (200, b'{"code": "\xff"}'),
-    "deep JSON": (200, b"[" * 100_000),
+    "deep JSON": (200, b"[" * 30_000),
     "an error page": (502, b"<html>"),
     "a list as error": (500, b"[]"),
+    "an error without a reason": (404, b'{"detail": "Not Found"}'),
+    "an error with an empty reason": (500, b'{"code": ""}'),
+    "an error with a number as reason": (500, b'{"code": 5}'),
+    "an echo of the token": (400, json.dumps({name: f"Bearer {TOKEN}" for name in ("code", "message")}).encode()),
     "a refusal": (401, b'{"code": "authentication_required"}'),
+    "a refusal with an echo": (
+        400,
+        json.dumps(
+            {
+                "code": "refused",
+                **{name: f"Bearer {TOKEN}" for name in ("message", "correlation_id", "retryable", "echo")},
+            }
+        ).encode(),
+    ),
 }
 
 
 class _Server:
-    """Another program on the port of Panestria. ``seen`` has the token of each request."""
+    """Another program on the port of Panestria. ``seen`` has the token of each request, ``paths`` its address.
+
+    ``REQUEST`` in an answer stands for the identifier that the request has.
+    """
 
     def __init__(self) -> None:
         self.answer: tuple[int, bytes] | None = None
-        self.location, self.wait = "", threading.Event()
+        self.headers: dict[str, str] = {}
+        self.wait = threading.Event()
         self.seen: list[str | None] = []
+        self.paths: list[str] = []
         self.asked, outer = threading.Event(), self
         self.wait.set()
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
                 outer.seen.append(self.headers.get("Authorization"))
+                outer.paths.append(self.path)
+                asked = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 outer.asked.set()
                 outer.wait.wait(30)
                 if outer.answer is None:
                     return
                 status, body = outer.answer
+                if b"REQUEST" in body:
+                    body = body.replace(b"REQUEST", json.loads(asked)["request_id"].encode())
                 self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
-                if outer.location:
-                    self.send_header("Location", outer.location)
+                for name, value in {"Content-Length": str(len(body)), **outer.headers}.items():
+                    self.send_header(name, value)
                 self.end_headers()
-                self.wfile.write(body)
+                try:
+                    self.wfile.write(body)
+                except OSError:  # The command did not want all of it.
+                    pass
 
             do_POST = do_GET
 
@@ -407,6 +435,22 @@ def test_a_command_gives_one_reason_when_another_program_answers(
     assert _one_error(result) != "unexpected_error"
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"request_id": ID, "text": "to another question"},
+        {"request_id": "REQUEST", "text": 5},
+        {"request_id": "REQUEST", "text": "an answer", "sources": [{}]},
+        {"request_id": "REQUEST", "text": "an answer", "sources": 5},
+    ],
+)
+def test_an_answer_that_does_not_fit_the_question_is_not_printed(
+    owner: Callable[..., Any], server: _Server, answer: dict[str, object]
+) -> None:
+    server.answer = (200, json.dumps(answer).encode())
+    assert _one_error(owner("ask", port=server.port)) == "ask_input_or_api_unavailable"
+
+
 @pytest.mark.parametrize("command", [command for command, kind in CLIENTS.items() if kind is not None])
 def test_a_command_gives_one_reason_when_its_server_does_not_run(
     owner: Callable[..., Any], tmp_path: Path, command: str
@@ -415,15 +459,31 @@ def test_a_command_gives_one_reason_when_its_server_does_not_run(
     assert _one_error(result) != "unexpected_error"
 
 
+class _OtherError(Exception):
+    """Of another package. Its ``code`` may be anything, also what the owner wrote."""
+
+    code = "a_word_of_the_owner"
+
+
 @pytest.mark.parametrize(
     ("error", "exit_code", "code"),
     [
         (RuntimeError(SECRET), 1, "unexpected_error"),
         (AssertionError(), 1, "unexpected_error"),
+        (_OtherError(), 1, "unexpected_error"),
         (psycopg.OperationalError(SECRET), 2, "database_unavailable"),
         (DatabaseUnavailable(), 2, "database_unavailable"),
+        (psycopg.errors.AdminShutdown(SECRET), 2, "database_unavailable"),
         (psycopg.errors.UndefinedTable(SECRET), 2, "database_schema_not_current"),
+        (psycopg.errors.UndefinedColumn(SECRET), 2, "database_schema_not_current"),
+        (psycopg.errors.QueryCanceled(SECRET), 2, "database_statement_timeout"),
+        (psycopg.errors.LockNotAvailable(SECRET), 2, "database_lock_timeout"),
+        (psycopg.errors.DeadlockDetected(SECRET), 2, "database_deadlock"),
+        (psycopg.errors.SerializationFailure(SECRET), 2, "database_serialization_failure"),
+        (psycopg.errors.DiskFull(SECRET), 2, "database_disk_full"),
+        (psycopg.errors.UniqueViolation(SECRET), 1, "unexpected_error"),
         (KernelDenied("reason_of_the_kernel"), 2, "reason_of_the_kernel"),
+        (KernelDenied(f"no {SECRET}"), 1, "unexpected_error"),
         (LocalApplicationRejected("local_bind_unavailable"), 2, "local_bind_unavailable"),
         (OSError(errno.ENOSPC, "No space left", SECRET), 2, "operating_system_error"),
         (curses.error(SECRET), 2, "terminal_unavailable_check_setup"),
@@ -443,6 +503,39 @@ def test_an_error_that_a_command_does_not_handle_becomes_one_line(
         assert re.fullmatch(r"panestria/cli/main\.py:[0-9]+", json.loads(result.stderr)["at"])
 
 
+DAMAGED = """
+import sys
+class Missing:
+    def find_spec(self, name, *_):
+        if name in {"_curses", "psycopg"}:
+            raise ModuleNotFoundError(name)
+sys.meta_path.insert(0, Missing())
+sys.argv = ["panestria", "db", "status"]
+from panestria.cli.main import app
+app()
+"""
+
+
+def test_a_damaged_installation_gives_one_line_with_the_place(owner: Callable[..., Any]) -> None:
+    result = subprocess.run([sys.executable, "-c", DAMAGED], capture_output=True, text=True, timeout=60, check=False)
+    assert (result.returncode, result.stdout, result.stderr.count("\n")) == (1, "", 1), result.stderr
+    error = json.loads(result.stderr)
+    assert (error["code"], error["error"]) == ("unexpected_error", "builtins.ModuleNotFoundError")
+    assert error["at"].startswith("panestria/")
+
+
+def test_an_error_in_the_guard_itself_gives_one_line(
+    owner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(*_: object) -> None:
+        raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(entry, "version_command", fail)
+    monkeypatch.setattr(failure, "describe", fail)
+    result = owner("version")
+    assert (result.exit_code, _one_error(result)) == (1, "unexpected_error")
+
+
 @pytest.mark.parametrize(("stop", "exit_code"), [(KeyboardInterrupt(), 130), (BrokenPipeError(errno.EPIPE, "x"), 1)])
 def test_a_command_that_is_stopped_says_nothing(
     owner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, stop: BaseException, exit_code: int
@@ -455,21 +548,92 @@ def test_a_command_that_is_stopped_says_nothing(
     assert (result.exit_code, result.output) == (exit_code, "")
 
 
-def _start(command: str, arguments: str = "", **values: object) -> subprocess.Popen[str]:
+def _start(
+    command: str, arguments: str = "", stdout: int | IO[Any] = subprocess.PIPE, **values: object
+) -> subprocess.Popen[str]:
     """The real program, in the environment that ``owner`` prepared."""
     given = [*command.split(), *arguments.format(**values).split()]
     program = [sys.executable, "-m", "panestria.cli.main", *given]
-    return subprocess.Popen(
-        program, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
-    )
+    return subprocess.Popen(program, stdin=subprocess.DEVNULL, stdout=stdout, stderr=subprocess.PIPE, text=True)
 
 
-def test_a_closed_pipe_ends_a_command_without_a_message(owner: Callable[..., Any]) -> None:
-    child = _start("version")
-    assert child.stdout is not None and child.stderr is not None
+# These have a result to print. All but the first print it where they also handle errors of the system.
+PRINT = {
+    "version": "",
+    "activity init": f"--directory {{folder}} --owner-id {ID} --project-id {ID}",
+    "ask": COMMANDS["ask"],
+    "storage inspect": "",
+}
+LONG = (200, json.dumps({"request_id": "REQUEST", "text": "one line\n" * 50_000}).encode())  # More than a pipe holds.
+
+
+@pytest.fixture
+def printing(owner: Callable[..., Any], server: _Server, tmp_path: Path) -> Callable[..., subprocess.Popen[str]]:
+    """Starts a command that will print its result to ``stdout``."""
+    server.answer = LONG
+    (tmp_path / "folder").mkdir(mode=0o700)
+    values = {"port": server.port, "token": tmp_path / "token", "folder": tmp_path / "folder"}
+    return lambda command, stdout=subprocess.PIPE: _start(command, PRINT[command], stdout=stdout, **values)
+
+
+@pytest.mark.parametrize("command", PRINT)
+def test_a_closed_pipe_ends_a_command_without_a_message(printing: Callable[..., Any], command: str) -> None:
+    child = printing(command)
     child.stdout.close()  # As `panestria version | true` does.
     assert (child.stderr.read(), child.wait(30)) == ("", 1)
     child.stderr.close()
+
+
+def test_a_reader_that_wants_one_line_gets_it_without_a_message(printing: Callable[..., Any]) -> None:
+    child = printing("ask")
+    assert child.stdout.readline() == "one line\n"  # As `panestria ask … | head -1` does.
+    child.stdout.close()
+    assert (child.stderr.read(), child.wait(30)) == ("", 1)
+    child.stderr.close()
+
+
+@pytest.mark.parametrize("command", PRINT)
+def test_a_result_that_does_not_fit_on_the_disk_gives_one_reason(printing: Callable[..., Any], command: str) -> None:
+    with open("/dev/full", "w") as full:
+        child = printing(command, full)
+        _, err = child.communicate(timeout=30)
+    assert (child.returncode, err.count("\n")) == (1, 1), err
+    error = json.loads(err)
+    assert (error["code"], error["error"]) == ("operating_system_error", "ENOSPC")
+
+
+def test_a_command_works_without_an_open_stdout(owner: Callable[..., Any]) -> None:
+    program = [sys.executable, "-m", "panestria.cli.main", "version"]
+    result = subprocess.run(["/bin/sh", "-c", 'exec "$@" >&-', "sh", *program], capture_output=True, timeout=30)
+    assert (result.returncode, result.stderr) == (0, b"")
+
+
+def test_text_on_a_terminal_is_not_confirmed_by_the_answer_to_another_question(
+    owner: Callable[..., Any], server: _Server, tmp_path: Path
+) -> None:
+    server.headers = {"Content-Type": "text/event-stream"}
+    server.answer = (200, b'event: text\ndata: {"text": "Half"}\n\nevent: answer\ndata: {"text": "Half"}\n\n')
+    screen, terminal = pty.openpty()
+    try:
+        child = _start("ask", COMMANDS["ask"], stdout=terminal, port=server.port, token=tmp_path / "token")
+        _, err = child.communicate(timeout=30)
+        assert (child.returncode, json.loads(err)) == (2, {"code": "ask_input_or_api_unavailable"})
+        assert os.read(screen, 4096).startswith(b"Half\r\n[The text above is incomplete or unconfirmed.")
+    finally:
+        os.close(terminal)
+        os.close(screen)
+
+
+def test_control_c_during_a_build_says_that_its_state_must_be_checked(
+    owner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def stopped(_: Path) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr("panestria.cli.build._service", stopped)
+    result = owner("build status")
+    assert (result.exit_code, result.stdout) == (130, "")
+    assert json.loads(result.stderr) == {"status": "UNAVAILABLE", "reason": "owner_build_interrupted_check_status"}
 
 
 def test_control_c_ends_a_waiting_command_without_a_message(
@@ -576,17 +740,21 @@ def test_a_token_must_be_private_and_fit_a_header(owner: Callable[..., Any], ser
     assert _one_error(owner("goal status", f"{given} --token-file {open_file}")) == "local_file_must_be_private"
     assert _one_error(owner("goal status", f"{given} --token-file {odd}")) == "invalid_api_token"
     assert _one_error(owner("goal status", f"{given} --token-file {tmp_path / 'none'}")) == "local_file_unavailable"
+    long = _private(tmp_path / "long", "t" * 257)  # Not a token: perhaps the wrong file.
+    assert _one_error(owner("goal status", f"{given} --token-file {long}")) == "local_file_size_limit"
     assert server.seen == []
 
 
 def test_a_request_goes_to_the_given_server_only(
-    owner: Callable[..., Any], server: _Server, monkeypatch: pytest.MonkeyPatch
+    owner: Callable[..., Any], server: _Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     other = _Server()
     try:
         monkeypatch.setenv("http_proxy", f"http://127.0.0.1:{other.port}")
-        server.answer, server.location = (307, b""), f"http://127.0.0.1:{other.port}/"
-        assert _one_error(owner("goal status", port=server.port)) == "invalid_api_answer"
+        server.answer, server.headers = (307, b""), {"Location": f"http://127.0.0.1:{other.port}/"}
+        # Its own process: this one read the proxy of the environment when it imported the module.
+        child = _start("goal status", COMMANDS["goal status"], port=server.port, token=tmp_path / "token")
+        assert child.communicate(timeout=30) == ("", '{"code": "invalid_api_answer"}\n')
         assert len(server.seen) == 1 and other.seen == []
     finally:
         other.close()
@@ -599,6 +767,7 @@ def test_a_request_goes_to_the_given_server_only(
         ("--base-url", "http://127.0.0.1:port", "invalid_loopback_url"),
         ("--base-url", "http://[::1", "invalid_loopback_url"),
         ("--base-url", "http://127.0.0.1:1/\u00e9", "invalid_loopback_url"),
+        ("--base-url", "http://name@127.0.0.1:1", "invalid_loopback_url"),
         ("--idempotency-key", "\u20ac", "invalid_request_value"),
     ],
 )
@@ -609,11 +778,45 @@ def test_a_value_that_cannot_be_sent_gives_one_reason(
     assert (result.exit_code, _one_error(result)) == (2, code)
 
 
-def test_an_identifier_stays_one_part_of_the_address(owner: Callable[..., Any], server: _Server) -> None:
+IDENTIFIED = {
+    "approve": "/v1/approvals/{}/decision",
+    "artifact show": "/v1/artifacts/{}",
+    "deny": "/v1/approvals/{}/decision",
+    "goal cancel": "/v1/goals/{}/cancel",
+    "goal events": "/v1/goals/{}/events?after=0",
+    "goal events --after": f"/v1/goals/{ID}/events?after={{}}",
+    "goal status": "/v1/goals/{}",
+}
+
+
+@pytest.mark.parametrize("command", IDENTIFIED)
+def test_an_identifier_stays_one_part_of_the_address(owner: Callable[..., Any], server: _Server, command: str) -> None:
     server.answer = (404, b'{"code": "goal_not_found"}')
-    arguments = SERVER.replace("{port}", str(server.port))
-    for identifier in ("../approvals", "a?after=1", "a\u00e9", "a#b"):
-        assert _one_error(owner("goal status", f"{identifier} {arguments}")) == "goal_not_found"
+    name, _, option = command.partition(" --")
+
+    def give(identifier: str) -> str:
+        given = f"{COMMANDS[name]} --{option} {identifier}" if option else COMMANDS[name].replace(ID, identifier)
+        return _one_error(owner(name, given, port=server.port))
+
+    identifiers = ("../approvals", "a?after=1", "a\u00e9", "a#b", "a&b=1")
+    for identifier in identifiers:
+        assert give(identifier) == "goal_not_found"
+    assert server.paths == [IDENTIFIED[command].format(quote(identifier, safe="")) for identifier in identifiers]
+    assert give("\udcff") == "invalid_request_value"  # A byte that is not UTF-8, as Python reads it.
+    assert len(server.paths) == len(identifiers)
+
+
+def test_an_answer_and_a_contract_have_a_largest_size(
+    owner: Callable[..., Any], server: _Server, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    server.answer = (404, b'{"code":' + b" " * 100 + b'"goal_not_found"}')
+    assert _one_error(owner("goal status", port=server.port)) == "goal_not_found"
+    monkeypatch.setattr(goals, "_MAX_ANSWER_BYTES", 100)
+    assert _one_error(owner("goal status", port=server.port)) == "invalid_api_answer"
+    asked = len(server.seen)
+    (tmp_path / "contract").write_bytes(b" " * (MAX_BODY_BYTES + 1))
+    assert _one_error(owner("goal submit", port=server.port)) == "contract_too_large"
+    assert len(server.seen) == asked
 
 
 def test_the_document_has_every_exit_code() -> None:
@@ -622,3 +825,12 @@ def test_the_document_has_every_exit_code() -> None:
     sources = "".join(path.read_text() for path in (ROOT / "src/panestria/cli").glob("*.py"))
     used = {int(code) for code in re.findall(r"Exit\((?:code=)?([0-9]+)\)", sources)}
     assert documented == {0, 1, 2, 130} and used <= documented
+
+
+def test_the_document_has_every_reason_that_any_command_can_give() -> None:
+    text = (ROOT / "docs/testing/CLI_EXIT_CODES.md").read_text()
+    source = (ROOT / "src/panestria/cli/failure.py").read_text()
+    given = {*failure._DATABASE_REASONS.values(), "database_unavailable", *re.findall(r'"code": "([a-z_]+)"', source)}
+    table = text.partition("These reasons can come from any command:")[2].partition("\n## ")[0]
+    first_cells = "".join(re.findall(r"^\|([^|]*)\|", table, re.MULTILINE))
+    assert set(re.findall(r"`([a-z_]+)`", first_cells)) - {"code"} == given

@@ -3,7 +3,7 @@
 | Code | Meaning | What to do |
 |---|---|---|
 | 0 | The command did its work. | |
-| 1 | The command ran, and the answer is no: refused, failed, not ready or not found. Also a fault in Panestria (`unexpected_error`) and output that nobody reads any more. | Read the reason. |
+| 1 | The command ran, and the answer is no: refused, failed, not ready or not found. Also a fault in Panestria (`unexpected_error`) and a result that could not be written. | Read the reason. |
 | 2 | The command could not start its work: wrong options, a missing or wrong configuration, no database, a port that is taken. | Correct it and run the command again. |
 | 130 | Stopped with Ctrl+C. | |
 
@@ -26,7 +26,7 @@ a fixed word that a script can compare. The line never quotes a file, a question
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
-There are five exceptions:
+There are six exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
 - `health` and `native qualify-build` print their report on stdout also when
@@ -34,16 +34,28 @@ There are five exceptions:
   failed or was cancelled.
 - `plan run` and `plan inventory` can print notices about storage on stderr while
   they work. The error is the last line.
-- A command that runs a server also writes the log of that server on stderr.
-- Ctrl+C and a closed pipe (`panestria … | head -1`) print nothing, unless
-  something may have been saved that you should check.
+- A command that runs a server prints one line on stdout when it starts, and
+  writes the log of that server on stderr. `background work` prints what it sees
+  on stdout while it works. An error can come after that.
+- `ask` on a terminal shows the answer while the model writes it. If an error
+  comes then, it marks the text as unconfirmed. In a pipe, and with `--json`,
+  stdout stays empty.
+- Ctrl+C prints nothing, unless something may have been saved that you should
+  check. A closed pipe (`panestria … | head -1`) prints nothing.
+
+If the result cannot be written, the command ends with 1, because its work may be
+done: silently for a closed pipe, and with `operating_system_error` for a full
+disk. So do not simply run it again.
 
 These reasons can come from any command:
 
 | `code` | Meaning |
 |---|---|
-| `database_unavailable` | The [database](OWNER_APP.md#one-installation-no-paths) does not answer. |
+| `database_unavailable` | The [database](OWNER_APP.md#one-installation-no-paths) does not answer, or it refuses the connection, for example because the password is wrong. PostgreSQL gives no fixed reason that would tell these apart. |
 | `database_schema_not_current` | Run `panestria db upgrade`. |
+| `database_disk_full` | The disk of the database is full. |
+| `database_statement_timeout`, `database_lock_timeout` | The database was too slow, or another command held what this one needs. Try again. |
+| `database_deadlock`, `database_serialization_failure` | Another command changed the same data at the same time. Try again. |
 | `terminal_unavailable_check_setup` | The terminal cannot show a full-screen view. Check `TERM`. |
 | `operating_system_error` | The system refused something. `error` has its name, such as `ENOSPC` for a full disk, and `at` the place in the code. |
 | `unexpected_error` | A fault in Panestria. `error` has its kind and `at` the place in the code. Please report both. |

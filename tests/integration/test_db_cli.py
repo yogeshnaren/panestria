@@ -8,7 +8,11 @@ import subprocess
 import sys
 from pathlib import Path
 
+import psycopg
+import pytest
+
 from migration_harness import MigrationDatabase, current_head, disposable_database, previous_head
+from panestria.cli.failure import _DATABASE_REASONS, describe
 
 PANESTRIA = Path(sys.executable).parent / "panestria"
 
@@ -68,6 +72,26 @@ def test_a_database_from_a_newer_release_is_left_alone(r1_database: str) -> None
         for command in ("status", "upgrade"):
             assert _refused(_db(db.dsn, command)) == "database_schema_newer_than_package"
         assert db.revision() == "9999_from_a_newer_release"
+
+
+def test_the_errors_of_a_real_database_have_the_documented_reasons(r1_database: str) -> None:
+    """Any command can end with one of these (docs/testing/CLI_EXIT_CODES.md)."""
+
+    def reason(error: Exception) -> object:
+        return json.loads(describe(error)[0])["code"]
+
+    with pytest.raises(psycopg.OperationalError) as refused:
+        psycopg.connect(r1_database, password="another-one", connect_timeout=5)
+    assert refused.value.sqlstate is None and reason(refused.value) == "database_unavailable"
+    with psycopg.connect(r1_database, autocommit=True) as connection:
+        for state, expected in _DATABASE_REASONS.items():
+            with pytest.raises(psycopg.Error) as raised:
+                connection.execute(f"DO $$ BEGIN RAISE EXCEPTION 'x' USING ERRCODE = '{state}'; END $$")
+            assert reason(raised.value) == expected
+        connection.execute("SET statement_timeout = 50")
+        with pytest.raises(psycopg.Error) as slow:
+            connection.execute("SELECT pg_sleep(5)")
+        assert reason(slow.value) == "database_statement_timeout"
 
 
 def test_bad_input_is_refused_before_any_connection() -> None:

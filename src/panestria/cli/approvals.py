@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from urllib.parse import quote
 from urllib.request import Request
 
 import typer
 
 from panestria.api.views import ApprovalList, DecisionReceipt
-from panestria.cli.goals import TOKEN, TOKEN_FILE, Send, _default_send, _finish, api_token, loopback_base
+from panestria.cli.goals import TOKEN, TOKEN_FILE, Send, _default_send, _finish, api_token, loopback_base, url_part
 
 _APPROVE_ID = typer.Argument(...)
 _APPROVE_DIGEST = typer.Option(..., "--effect-digest")
@@ -42,7 +41,7 @@ def decide_approval(
         sort_keys=True,
     ).encode()
     request = Request(
-        f"{base}/v1/approvals/{quote(approval_id, safe='')}/decision",
+        f"{base}/v1/approvals/{url_part(approval_id)}/decision",
         data=body,
         headers={
             "Authorization": f"Bearer {token}",

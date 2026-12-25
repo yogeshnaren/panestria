@@ -25,6 +25,13 @@ goal_app = typer.Typer(no_args_is_help=True)
 artifact_app = typer.Typer(no_args_is_help=True)
 _LOOPBACK = frozenset({"127.0.0.1", "localhost"})
 _MAX_ANSWER_BYTES = 16 * 1024 * 1024
+# The fields of a refusal, as JSON. Another program on this port may send anything, also the token it was given.
+_REFUSAL = {
+    "code": r'"[a-z0-9_]{1,80}"',
+    "correlation_id": r'"[0-9a-f-]{36}"',
+    "message": r'"[a-z0-9_]{1,80}"',
+    "retryable": r"true|false",
+}
 TOKEN = typer.Option(
     None,
     "--token",
@@ -70,6 +77,14 @@ def loopback_base(base_url: str) -> str:
     if not valid or re.fullmatch(r"[!-~]+", base_url) is None:
         _fail("invalid_loopback_url", 2)
     return base_url.rstrip("/")
+
+
+def url_part(value: str) -> str:
+    """``value`` as one part of an address, whatever it contains."""
+    try:
+        return quote(value, safe="")
+    except UnicodeEncodeError:  # Bytes on the command line that are not UTF-8.
+        _fail("invalid_request_value", 2)
 
 
 def api_token(token: str | None, token_file: Path | None) -> str:
@@ -142,7 +157,7 @@ def read_status(
 ) -> tuple[int, dict[str, object]]:
     base = loopback_base(base_url)
     request = Request(
-        f"{base}/v1/goals/{quote(goal_id, safe='')}",
+        f"{base}/v1/goals/{url_part(goal_id)}",
         headers={"Authorization": f"Bearer {token}"},
         method="GET",
     )
@@ -160,7 +175,7 @@ def read_events(
 ) -> tuple[int, dict[str, object]]:
     base = loopback_base(base_url)
     request = Request(
-        f"{base}/v1/goals/{quote(goal_id, safe='')}/events?after={quote(after, safe='')}",
+        f"{base}/v1/goals/{url_part(goal_id)}/events?after={url_part(after)}",
         headers={"Authorization": f"Bearer {token}"},
         method="GET",
     )
@@ -180,7 +195,7 @@ def cancel_goal(
     base = loopback_base(base_url)
     body = json.dumps({"expected_version": expected_version, "reason": reason}, separators=(",", ":")).encode()
     request = Request(
-        f"{base}/v1/goals/{quote(goal_id, safe='')}/cancel",
+        f"{base}/v1/goals/{url_part(goal_id)}/cancel",
         data=body,
         headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
         method="POST",
@@ -198,7 +213,7 @@ def show_artifact(
 ) -> tuple[int, dict[str, object]]:
     base = loopback_base(base_url)
     request = Request(
-        f"{base}/v1/artifacts/{quote(artifact_id, safe='')}",
+        f"{base}/v1/artifacts/{url_part(artifact_id)}",
         headers={"Authorization": f"Bearer {token}"},
         method="GET",
     )
@@ -214,7 +229,12 @@ def _finish(status: int, payload: bytes, model: type[BaseModel]) -> tuple[int, d
     if not isinstance(loaded, dict):  # Another program answers on this port.
         _fail("invalid_api_answer")
     if status >= 400:
-        typer.echo(json.dumps(loaded), err=True)
+        refusal = {
+            name: loaded[name] for name, form in _REFUSAL.items() if re.fullmatch(form, json.dumps(loaded.get(name)))
+        }
+        if "code" not in refusal:
+            _fail("invalid_api_answer")
+        typer.echo(json.dumps(refusal), err=True)
         raise typer.Exit(code=1)
     try:
         return status, model.model_validate(loaded).model_dump()

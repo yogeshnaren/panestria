@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -132,6 +133,8 @@ def ask_command(
             if not isinstance(body, dict) or (answered and body.get("request_id") != submission.request_id):
                 raise ValueError("invalid_api_answer")  # Before the text on the screen counts as confirmed.
             text = body.get("text", "Response not retained; receipt available.")
+            if not isinstance(text, str):
+                raise ValueError("invalid_api_answer")
             if answered and live:
                 live.finish(text)
         finally:
@@ -139,24 +142,20 @@ def ask_command(
                 live.close()
         if not answered:
             code = body.get("code", "ask_unavailable")
-            if (
-                not isinstance(code, str)
-                or len(code) > 80
-                or not all(c.islower() or c.isdigit() or c == "_" for c in code)
-            ):
+            if not isinstance(code, str) or re.fullmatch(r"[a-z0-9_]{1,80}", code) is None:
                 code = "ask_unavailable"
             typer.echo(json.dumps({"code": code}), err=True)
             raise typer.Exit(1)
         if json_output:
             typer.echo(json.dumps(body))
         else:
-            if not live:
-                typer.echo(text)
-            typer.echo(f"Request: {body.get('request_id')} | {body.get('state')} | offline")
+            lines = [] if live else [text]
+            lines.append(f"Request: {body.get('request_id')} | {body.get('state')} | offline")
             for number, source in enumerate(body.get("sources", []), 1):  # The answer cites these numbers.
-                typer.echo(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
+                lines.append(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
             if live and was_cut(body):
-                typer.echo(CUT)
+                lines.append(CUT)
+            typer.echo("\n".join(lines))  # At once: an error in a source leaves stdout empty.
     except LocalApplicationRejected as exc:
         typer.echo(json.dumps({"code": exc.code}), err=True)
         raise typer.Exit(2) from None
