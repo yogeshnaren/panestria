@@ -75,6 +75,10 @@ panestria ask "What is a database?"
 
 The model is small, so that it runs on every computer. Its answers can be wrong; check what matters to you.
 
+Panestria does not store the text of your questions and answers. It keeps a record of each question: when it was, how long
+it took, and checksums. So copy an answer that you want to keep. Text is stored only if you save it yourself, as memory or
+as a correction.
+
 ## 5. Open the dashboard
 
 Open <http://127.0.0.1:8768> in the browser of the same computer. The page asks for a code. This command prints one, which
@@ -107,13 +111,15 @@ panestria uninstall
 ```
 
 This removes the database's container and keeps all data, so that `panestria setup` can bring everything back. To delete
-the data too, with all your questions and answers:
+the data too:
 
 ```sh
 panestria uninstall --delete-data
 ```
 
-It lists everything that it is going to delete, and asks you to type a name before it does that. After it, these commands
+It lists everything that it is going to delete, and asks you to type a name before it does that. This deletes the database
+with what you have saved (memory, corrections, goals) and the records of your questions, the settings and the model.
+After it, these commands
 remove the program and what is left:
 
 ```sh

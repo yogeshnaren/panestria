@@ -322,7 +322,9 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     if delete_data:
-        doomed += [f"volume    {ours}, with all questions, answers and memory"] if volume else []
+        # The database never holds the text of a question or an answer; see kernel/ask.py.
+        kept = "what you have saved (memory, corrections, goals), and the records of your questions"
+        doomed += [f"volume    {ours}: {kept}"] if volume else []
         doomed += [f"file      {path}" for path in folder.made() if not path.is_dir()]
         doomed += [f"folder    {path}" for path in folder.made() if path.is_dir()]
     _say("\n  ".join(["This is removed:", *doomed]) if doomed else "There is nothing to remove.")
