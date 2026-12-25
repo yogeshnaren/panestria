@@ -185,7 +185,7 @@ class AgentThread(ABC):
                 self._opening = (number, *opening)
             self._answers[number] = None
         try:
-            self._write({"id": number, "method": method, "params": params})
+            self._write(self._question(number, method, params))
             deadline = time.monotonic() + self._answer_seconds
             with self._changed:
                 while (answer := self._answers[number]) is None:
@@ -200,6 +200,9 @@ class AgentThread(ABC):
         finally:
             with self._changed:
                 self._answers.pop(number, None)
+
+    def _question(self, number: int, method: str, params: dict[str, Any] | None) -> dict[str, Any]:
+        return {"id": number, "method": method, "params": params}
 
     def _write(self, message: dict[str, Any]) -> None:
         data = json.dumps(self._ENVELOPE | message, ensure_ascii=True, separators=(",", ":")).encode() + b"\n"
@@ -288,6 +291,9 @@ class AgentThread(ABC):
         with self._changed:
             if len(self._events) >= EVENTS or self._event_chars >= EVENT_CHARS:  # An event is never dropped silently.
                 raise ThreadProtocolError("events_not_read")
+        self._take(message)
+
+    def _take(self, message: dict[str, Any]) -> None:
         method, number = message.get("method"), message.get("id")
         if method is None:
             if isinstance(number, bool) or not isinstance(number, int) or ("result" in message) == ("error" in message):

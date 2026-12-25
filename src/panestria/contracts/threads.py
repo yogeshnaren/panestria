@@ -17,7 +17,9 @@ ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED",
 TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
 
 OrderKind = Literal["MESSAGE", "STEER", "INTERRUPT", "CLOSE"]
-CAN_ADD: frozenset[AgentKind] = frozenset({"codex"})  # Who takes a message during a turn. A test compares the adapters.
+CAN_ADD: frozenset[AgentKind] = frozenset(
+    {"codex", "claude-code"}
+)  # Who takes a message during a turn. A test compares the adapters.
 # TAKEN: handed to the program, not yet confirmed. UNKNOWN: it may have arrived, and it is never sent again.
 OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
 # WITHDRAWN: no answer counts any more: a stop, too late, the turn or the program ended, or the policy changed.
