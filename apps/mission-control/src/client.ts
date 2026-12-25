@@ -32,10 +32,13 @@ export class Refused extends Error {
     super(sentence === code ? `The server refused this (${code}).` : sentence.slice(0, 500));
   }
 }
-// Null after a fault, and without the database: then the server does not know here what it has recorded.
-const refusal = ({code, message}: {code?: unknown, message?: unknown}) =>
-  typeof code === 'string' && /^[a-z0-9_]{1,80}$/.test(code) && !/^(internal_error|database_(or_resource_)?unavailable)$/.test(code) ?
-    new Refused(code, typeof message === 'string' ? message : code) : null;
+// After a fault, and without its database, the server does not know here what it has recorded. So this is no refusal.
+export class Faulted extends Error {}
+const refusal = ({code, message}: {code?: unknown, message?: unknown}) => {
+  if (typeof code !== 'string' || !/^[a-z0-9_]{1,80}$/.test(code)) return null;
+  const refused = new Refused(code, typeof message === 'string' ? message : code);
+  return /^(internal_error|database_(or_resource_)?unavailable)$/.test(code) ? new Faulted(refused.message) : refused;
+};
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {
   return typeof value === 'string' && decimal.test(value) && BigInt(value) <= 9223372036854775807n;

@@ -22,10 +22,10 @@ try {
   await page.goto(f.origin);
   await pair('build','Build');
   await pair('ask','Ask');
-  const ask = page.getByRole('region',{name:'Offline Ask'});
+  const ask = page.getByRole('region',{name:'Ask',exact:true});
   const submit = async question => {
     await ask.getByLabel('Question',{exact:true}).fill(question);
-    await ask.getByRole('button',{name:'Ask offline',exact:true}).click();
+    await ask.getByRole('button',{name:'Ask',exact:true}).click();
     await expect(ask.getByTestId('ask-id')).toHaveText(/[0-9a-f-]{36}/);
     return ask.getByTestId('ask-id').textContent();
   };
@@ -41,7 +41,6 @@ try {
 
   // The form is not blocked by the question that the server has ended.
   await pair('ask','Ask');
-  await ask.getByRole('button',{name:'New question',exact:true}).click();
   const answered = await submit('Say READY');
   await expect(ask.getByTestId('ask-answer')).toContainText('READY');
   console.log(JSON.stringify({ended,answered}));
