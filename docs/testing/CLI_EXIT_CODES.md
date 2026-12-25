@@ -26,7 +26,7 @@ a fixed word that a script can compare. The line never quotes a file, a question
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
-There are four exceptions:
+There are five exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
 - `health` and `native qualify-build` print their report on stdout also when
@@ -34,6 +34,7 @@ There are four exceptions:
   failed or was cancelled.
 - `plan run` and `plan inventory` can print notices about storage on stderr while
   they work. The error is the last line.
+- A command that runs a server also writes the log of that server on stderr.
 - Ctrl+C and a closed pipe (`panestria … | head -1`) print nothing, unless
   something may have been saved that you should check.
 
