@@ -275,8 +275,8 @@ def test_many_sessions_and_strangers_do_not_fill_the_memory(clients):
 def test_the_limits_are_the_documented_ones():
     text = (Path(__file__).resolve().parents[2] / "docs/testing/RATE_LIMITS.md").read_text()
     for who, limit in (
-        ("The bearer token", 600),
-        ("Each paired browser session", 600),
+        ("The bearer token", 720),
+        ("Each paired browser session", 720),
         ("Everybody else on one address, with a session cookie", 60),
         ("Everybody else on one address, with a wrong token", 60),
         ("Pairing attempts", 5),
@@ -284,7 +284,7 @@ def test_the_limits_are_the_documented_ones():
     ):
         assert re.search(rf"^\| {who}[^|]*\| {limit} \|$", text, re.MULTILINE), who
     limits = security.OWNER_REQUESTS, security.STRANGER_REQUESTS, security.OPEN_REQUESTS, security.PAIRINGS
-    assert limits == (600, 60, 120, 5)
+    assert limits == (720, 60, 120, 5)
 
 
 @pytest.mark.parametrize(("path", "limit"), [("/", security.OPEN_REQUESTS), ("/v1/session/pair", security.PAIRINGS)])
