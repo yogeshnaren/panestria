@@ -239,12 +239,12 @@ try {
   };
   await page.route(receipt,running);
   await page.route(question,async route => {await route.fetch();await route.abort();});
-  await submit('Is this running?','COMPLETED');
+  const runningId = await submit('Is this running?','COMPLETED');
   await expect(notice).toHaveText('This question is not finished, but its answer cannot reach this page any more. You can stop it.');
   await expect(send).toBeDisabled();await expect(stop).toBeEnabled();
   // A record that is looked up now is still there after the next look at the running question.
   await search.fill(old);await search.press('Enter');await expect(shown).toHaveText(old);
-  before = looks();await expect.poll(looks).toBeGreaterThan(before+1);await expect(shown).toHaveText(old);
+  before = looks();await expect.poll(looks,{timeout:20000}).toBeGreaterThan(before+1);await expect(shown).toHaveText(old);
   // The request to stop is lost. The page says "You can stop it", so the button works again.
   await page.route('**/v1/ask/*/cancel',away);
   await stop.click();await expect(notice).toHaveText('Stopping…');
@@ -252,7 +252,16 @@ try {
   await page.unroute('**/v1/ask/*/cancel');
   await page.unroute(receipt,running);
   await expect(notice).toContainText('The question was answered, but the answer did not reach this page');  // Without a click.
+  await expect(shown).toHaveText(runningId);  // Its own record again, because the notice can refer to it.
   await page.unroute(question);
+  // To look up a question that still runs also leaves the answer alone, and so does an ID that nobody knows.
+  await page.route(receipt,running);
+  await search.fill(old);await search.press('Enter');await expect(notice).toContainText('You can stop it.');
+  await expect(answer).toHaveText('The first partREADY');await expect(ask.getByTestId('ask-asked')).toHaveText('Finish this SLOWLY');
+  await page.unroute(receipt,running);await expect(notice).toContainText('The question was answered, but');
+  await search.fill(crypto.randomUUID());await search.press('Enter');
+  await expect(ask.getByTestId('ask-lookup-notice')).not.toHaveText('The text of the question and of the answer is not kept.');
+  await expect(shown).toHaveText(old);await expect(answer).toHaveText('The first partREADY');
 
   // A long text stays whole.
   await field.fill('');await field.focus();

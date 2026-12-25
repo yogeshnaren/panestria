@@ -183,7 +183,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
       if(!terminal(value.state) && !active.current) {active.current=true;setId(requestId);setPartial('');void follow(requestId);}
     } catch(error) {
       if(generation!==epoch.current) return;
-      setFound(null);setLookupNotice(error instanceof Refused || error instanceof Busy ? error.message : 'The record cannot be read now.');
+      setLookupNotice(error instanceof Refused || error instanceof Busy ? error.message : 'The record cannot be read now.');
       if(error instanceof Denied) denyRef.current(error);
     }
   }
