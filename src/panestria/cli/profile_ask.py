@@ -2,6 +2,7 @@
 
 import re
 import resource
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -60,7 +61,7 @@ class ProfileAskClient(ProfileClient):
             raise TerminalUnavailable("profile_scope_unconfirmed", clear=True)
         return result
 
-    def ask(self, request_id: str, question: str) -> dict[str, Any]:
+    def ask(self, request_id: str, question: str, on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
         request = ProfileAskSubmission(
             schema_version=2,
             request_id=request_id,

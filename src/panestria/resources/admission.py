@@ -47,6 +47,7 @@ def admit(
     gpu: bool,
     foreground_active: bool = True,
     require_ac_power: bool = False,
+    allow_battery: bool = False,
     spare_gib: float = 0.0,
 ) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
@@ -54,12 +55,8 @@ def admit(
     headroom = 2.0 if foreground_active else 1.0
     if manifest.ram_available_gib is None or manifest.disk_free_gib is None:
         return Admission("UNAVAILABLE", ("capacity_unknown",))
-    if manifest.ram_available_gib < 2.5 + headroom + spare_gib:
-        return Admission("WAIT", ("foreground_ram_pressure",))
     if manifest.disk_free_gib < 2.0:
         return Admission("WAIT", ("disk_pressure",))
-    if manifest.on_ac_power is False:
-        return Admission("UNAVAILABLE", ("battery_or_power_unknown",))
     # A desktop without a battery or a VM shows no mains supply, so its power is
     # unknown (None). That runs unless the owner requires observed AC power.
     if manifest.on_ac_power is None and require_ac_power:
@@ -67,11 +64,21 @@ def admit(
     # thermal_state is not read: no probe observes it (see HardwareManifest).
     if manifest.logical_cores is None or manifest.logical_cores < 4:
         return Admission("UNAVAILABLE", ("cpu_headroom_unknown_or_insufficient",))
+    # The PASSING_REASONS come after the others, so that they never hide one that stays.
+    if manifest.ram_available_gib < 2.5 + headroom + spare_gib:
+        return Admission("WAIT", ("foreground_ram_pressure",))
+    if manifest.on_ac_power is False and not allow_battery:
+        return Admission("UNAVAILABLE", ("battery_or_power_unknown",))
     # Reserve the complete model profile plus foreground VRAM even if the primary
     # is already resident. This is an admission estimate, not an OS VRAM partition.
     if gpu and not any(g.free_gib is not None and g.free_gib >= 2.5 + 1.0 for g in manifest.accelerators):
         return Admission("WAIT", ("gpu_pressure_or_unknown",))
     return Admission("PERMIT", ("coarse_caps_and_foreground_reserve",))
+
+
+# These end by themselves, so a server starts and refuses only the questions until then. Any other reason needs a
+# change of the computer or of the settings, and the start says so at once.
+PASSING_REASONS = frozenset({"battery_or_power_unknown", "foreground_ram_pressure"})
 
 
 class RuntimeGovernor:

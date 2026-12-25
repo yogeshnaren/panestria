@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import socket
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,13 +34,14 @@ from panestria.config_local import (
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference import shared
-from panestria.inference.runtime import ModelRuntime
+from panestria.inference.runtime import ModelRuntime, _socket_is_taken
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import HardwareProbe
 from panestria.resources.primary import PrimaryLease
 
+BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
 
 
@@ -80,6 +82,8 @@ def configuration(root, *, port=8766):
         {"require_ac_power": "true"},
         {"require_ac_power": 1},
         {"require_ac_power": None},
+        {"allow_battery": 1},
+        {"allow_battery": True, "require_ac_power": True},
     ],
 )
 def test_configuration_rejects_authority_and_version_overrides(tmp_path, mutation):
@@ -121,6 +125,7 @@ def test_required_ac_power_is_an_explicit_boolean_that_defaults_off(tmp_path):
     for required in (True, False):
         path.write_text(json.dumps({**body, "require_ac_power": required}))
         assert load_local_settings(path)[0].require_ac_power is required
+    assert load_local_settings(path)[0].allow_battery is False
 
 
 def test_port_conflict_preserves_original_listener(tmp_path):
@@ -146,18 +151,143 @@ def test_owned_listener_reserves_port_before_model_start(tmp_path):
             local_server.owned_listener(config)
 
 
-def test_preserve_existing_runtime_never_inspects_or_reaps_a_container(tmp_path, monkeypatch):
-    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", preserve_existing=True, threads=MIN_MODEL_THREADS)
+def model_container(running=False, **changes):
+    """What Docker says about a container whose controller has ended: the computer has started again since then."""
+    runtime = uuid4().hex
+    labels = {
+        "purpose": "local-model",
+        "runtime": runtime,
+        "owner_uid": str(os.getuid()),
+        "controller_pid": "1",
+        "controller_ticks": "1",
+        "controller_boot": str(uuid4()),
+        "controller_pid_namespace": os.readlink("/proc/self/ns/pid"),
+    }
+    name = changes.pop("name", f"/panestria-model-{runtime}")
+    user = changes.pop("user", f"{os.getuid()}:{os.getgid()}")
+    labels = {f"panestria.{key}": value for key, value in {**labels, **changes}.items() if value is not None}
+    config = {"Labels": labels, "User": user}
+    return {"Id": "left", "Name": name, "State": {"Running": running}, "Config": config, "Mounts": []}
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"owner_uid": "0"},
+        {"user": ""},
+        {"runtime": "similar"},
+        {"name": "/similar"},
+        {"controller_pid": ""},
+        {"controller_pid": "01"},
+        {"controller_ticks": ""},
+        {"controller_boot": "yesterday"},
+        {"running": True},  # No model runs after a restart. So this one is of another computer with the same Docker.
+        {"running": True, "controller_boot": None, "controller_pid_namespace": None},  # Older versions named neither.
+        {"controller_boot": BOOT, "controller_pid_namespace": "pid:[1]"},  # Its controller is in another container.
+        {"controller_boot": BOOT, "controller_pid_namespace": None},
+    ],
+    ids=str,
+)
+def test_a_start_never_removes_a_container_without_a_complete_proof(tmp_path, monkeypatch, preserve, change):
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=preserve, threads=MIN_MODEL_THREADS)
     calls = []
 
     def docker(args):
-        calls.append(args)
-        return "preexisting-controller\n"
+        calls.append(args[0])
+        if args[0] == "ps":
+            return "proven\nleft\n"
+        return json.dumps([model_container() if args[1] == "proven" else model_container(**change)])
 
     monkeypatch.setattr(runtime, "_docker", docker)
-    with pytest.raises(InferenceUnavailable, match="existing_model_service_preserved"):
+    code = "existing_model_service_preserved" if preserve else "model_orphan_(identity_invalid|owner_unknown)"
+    with pytest.raises(InferenceUnavailable, match=f"^{code}$"):
         runtime._reap_orphans()
-    assert calls == [["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]]
+    assert calls == ["ps", "inspect", "inspect"]  # All are looked at before the first one would be removed.
+
+
+@pytest.mark.parametrize("fails", ["inspect", "rm"])
+def test_a_start_waits_for_the_removal_that_a_killed_server_began(tmp_path, monkeypatch, fails):
+    """``docker rm`` goes on without the server. Until it ends, Docker refuses another one."""
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=True, threads=MIN_MODEL_THREADS)
+    removing = [True, True, True, False]
+
+    def docker(args):
+        if args[0] == "ps":
+            return "left\n" if removing.pop(0) else ""
+        if args[0] == fails:
+            raise InferenceUnavailable("model_runtime_operation_failed")
+        return json.dumps([model_container()])
+
+    monkeypatch.setattr(runtime, "_docker", docker)
+    monkeypatch.setattr("panestria.inference.runtime.time.sleep", lambda seconds: None)
+    runtime._reap_orphans()
+    assert not removing
+    removing = [True] * 100
+    with pytest.raises(InferenceUnavailable, match="^model_runtime_operation_failed$"):
+        runtime._reap_orphans()
+
+
+def bound(path, kind=socket.SOCK_STREAM):
+    """A socket that is bound to this path, however long its name is."""
+    here, bound = os.open(path.parent, os.O_PATH), socket.socket(socket.AF_UNIX, kind)
+    bound.bind(f"/proc/self/fd/{here}/{path.name}")
+    os.close(here)
+    return bound
+
+
+@pytest.mark.parametrize("folder", ["short", "x" * 120])
+def test_only_a_socket_on_which_nobody_listens_is_removed(tmp_path, folder):
+    path = tmp_path / folder / "model.sock"
+    path.parent.mkdir()
+    assert not _socket_is_taken(path)
+    bound(path).close()
+    assert path.is_socket() and not _socket_is_taken(path) and not os.path.lexists(path)
+    with bound(path) as listener:
+        listener.listen()
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    with bound(path) as busy, ExitStack() as clients:
+        busy.listen(0)
+        here = os.open(path.parent, os.O_PATH)
+        clients.callback(os.close, here)
+        with pytest.raises(BlockingIOError):
+            while True:  # Until its queue is full.
+                client = clients.enter_context(socket.socket(socket.AF_UNIX))
+                client.setblocking(False)
+                client.connect(f"/proc/self/fd/{here}/{path.name}")
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    with bound(path, socket.SOCK_DGRAM):
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    path.write_text("not a socket")
+    assert _socket_is_taken(path) and path.read_text() == "not a socket"
+    path.unlink()
+    other = path.with_name("other.sock")
+    path.symlink_to(other)
+    assert _socket_is_taken(path) and path.is_symlink()  # A link to nothing.
+    bound(other).close()
+    assert _socket_is_taken(path) and path.is_symlink() and other.is_socket()
+
+
+def test_the_socket_of_a_removed_container_stays_if_somebody_listens(tmp_path, monkeypatch):
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=True, threads=MIN_MODEL_THREADS)
+    bridge = tmp_path / "bridge"
+    bridge.mkdir(mode=0o700)
+    left = {**model_container(), "Mounts": [{"Source": str(bridge), "Destination": "/bridge"}]}
+    monkeypatch.setattr(runtime, "_docker", lambda args: "")
+    path = bridge / "model.sock"
+    with bound(path) as listener:
+        listener.listen()
+        runtime._remove_orphan(left)
+        assert path.is_socket()
+    runtime._remove_orphan(left)
+    assert not path.exists()
+    path.write_text("not a socket")
+    with pytest.raises(InferenceUnavailable, match="^model_orphan_socket_invalid$"):
+        runtime._remove_orphan(left)
+    assert path.read_text() == "not a socket"
 
 
 class ModelFixture(ModelRuntime):
@@ -237,7 +367,8 @@ def test_unconfigured_policy_stops_before_model_start(configured):
         ("schema", "local_schema_migration_required"),
         ("runtime_permissions", "local_runtime_directory_not_private"),
         ("resources", "capacity_unknown"),
-        ("battery", "battery_or_power_unknown"),
+        ("few_cores_on_battery", "cpu_headroom_unknown_or_insufficient"),
+        ("few_cores_and_little_memory", "cpu_headroom_unknown_or_insufficient"),
         ("model_volume_full", "disk_pressure"),
         ("data_volume_full", "disk_pressure"),
         ("model", "model_missing_or_digest_mismatch"),
@@ -253,9 +384,10 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
     elif fault == "resources":
         manifest = app.state.ask_api.probe().model_copy(update={"ram_available_gib": None})
         pretend_hardware(monkeypatch, manifest)
-    elif fault == "battery":
-        battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
-        pretend_hardware(monkeypatch, battery)
+    elif fault.startswith("few_cores"):  # A reason that passes must not hide the one that stays.
+        shortage = {"on_ac_power": False} if fault.endswith("battery") else {"ram_available_gib": 1.0}
+        manifest = HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
+        pretend_hardware(monkeypatch, manifest.model_copy(update={"logical_cores": 2, **shortage}))
     elif fault == "model_volume_full":
         # The probe's own number stays ample; only the model cache's filesystem is nearly full.
         volumes_with_free_space(monkeypatch, {config.model_cache: 1.0})
@@ -274,6 +406,44 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
         pass
     assert app.state.local_failure == code and app.state.local_model.stopped_fixture
     assert not calls and not app.state.local_model.socket_path.exists()
+
+
+def say_ready(client, config, token):
+    payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+    return client.post("/v1/ask", json=payload | {"deadline_seconds": 1}, headers={"Authorization": "Bearer " + token})
+
+
+@pytest.mark.parametrize(
+    "shortage,code",
+    [({"on_ac_power": False}, "battery_or_power_unknown"), ({"ram_available_gib": 1.0}, "foreground_ram_pressure")],
+)
+def test_a_server_starts_on_battery_or_with_little_memory_and_answers_later(
+    configured, monkeypatch, capsys, shortage, code
+):
+    config, token, settings, app, calls = configured
+    plugged_in = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": True})
+    pretend_hardware(monkeypatch, plugged_in.model_copy(update=shortage))
+    with TestClient(app, base_url=config.origin) as client:
+        assert json.loads(capsys.readouterr().err) == {"notice": "ask_waits", "code": code}
+        refused = say_ready(client, config, token)
+        assert (refused.status_code, refused.json()["code"]) == (503, code) and not calls
+        pretend_hardware(monkeypatch, plugged_in)
+        assert say_ready(client, config, token).json()["text"] == "READY"
+    assert app.state.local_failure is None
+
+
+def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch):
+    config, token, settings, previous, _ = configured
+    previous.state.health.shutdown()
+    battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
+    pretend_hardware(monkeypatch, battery)
+    config = config.model_copy(update={"allow_battery": True})
+    app = local_server.build_local_app(config, settings, token)
+    app.state.ask_api.provider.transport, _ = transport(valid_frames())
+    with TestClient(app, base_url=config.origin) as client:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "BATTERY_ALLOWED"
+        assert say_ready(client, config, token).json()["text"] == "READY"
 
 
 def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):
@@ -435,9 +605,18 @@ def test_e2_the_model_and_its_requests_get_the_same_number_of_threads(tmp_path, 
     assert created.model.threads == created.provider.threads == 5
 
 
-def test_e7_the_running_app_shares_its_model(configured, monkeypatch):
-    """Up to the last word before the model: a program gets its turn, after the app's own look at the computer."""
-    config, _, _, app, calls = configured
+@pytest.mark.parametrize("allow_battery", [False, True])
+def test_e7_the_running_app_shares_its_model(configured, monkeypatch, allow_battery):
+    """Up to the last word before the model: a program gets its turn, after the app's own look at the computer.
+
+    These programs make plans and research, which never run on battery, also if Ask may.
+    """
+    config, token, settings, app, calls = configured
+    if allow_battery:
+        app.state.health.shutdown()
+        app = local_server.build_local_app(config.model_copy(update={"allow_battery": True}), settings, token)
+    plugged_in = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": True})
+    pretend_hardware(monkeypatch, plugged_in)
 
     class Withdrawn(Exception):
         pass
@@ -455,5 +634,8 @@ def test_e7_the_running_app_shares_its_model(configured, monkeypatch):
         monkeypatch.setattr(model, "stop", lambda: (stop(), model.primary.release()))
         with TestClient(app, base_url=config.origin):
             with pytest.raises(Withdrawn):
+                shared.generate_shared(provider_request(), withdrawn)
+            pretend_hardware(monkeypatch, plugged_in.model_copy(update={"on_ac_power": False}))
+            with pytest.raises(InferenceUnavailable, match="^battery_or_power_unknown$"):
                 shared.generate_shared(provider_request(), withdrawn)
         assert not calls and shared.generate_shared(provider_request(), withdrawn) is None

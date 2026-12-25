@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.resources.admission import RuntimeGovernor, admit, on_volumes
+from panestria.resources.admission import PASSING_REASONS, RuntimeGovernor, admit, on_volumes
 from panestria.resources.hardware import PRESETS, HardwareProbe
 
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
@@ -62,6 +62,28 @@ def test_observed_battery_is_refused_in_either_mode(require_ac_power: bool) -> N
     manifest = preset().model_copy(update={"on_ac_power": False})
     decision = admit(manifest, gpu=True, require_ac_power=require_ac_power)
     assert (decision.decision, decision.reasons) == ("UNAVAILABLE", ("battery_or_power_unknown",))
+
+
+def test_battery_is_permitted_only_if_the_owner_allows_it() -> None:
+    manifest = preset().model_copy(update={"on_ac_power": False})
+    assert admit(manifest, gpu=True, allow_battery=True).decision == "PERMIT"
+    low = manifest.model_copy(update={"ram_available_gib": 1.0})
+    assert admit(low, gpu=True, allow_battery=True).reasons == ("foreground_ram_pressure",)
+
+
+@pytest.mark.parametrize(
+    "lasting,required,code",
+    [
+        ({"disk_free_gib": 1.0}, False, "disk_pressure"),
+        ({"logical_cores": 2}, False, "cpu_headroom_unknown_or_insufficient"),
+        ({"logical_cores": None}, False, "cpu_headroom_unknown_or_insufficient"),
+        ({"on_ac_power": None}, True, "power_unknown_ac_required"),
+    ],
+)
+def test_a_reason_that_passes_never_hides_one_that_stays(lasting: dict[str, object], required: bool, code: str) -> None:
+    passing = {"ram_available_gib": 1.0, "on_ac_power": False}
+    decision = admit(preset().model_copy(update=passing | lasting), gpu=False, require_ac_power=required)
+    assert decision.reasons == (code,) and code not in PASSING_REASONS
 
 
 def test_unobserved_thermal_state_does_not_decide_admission() -> None:

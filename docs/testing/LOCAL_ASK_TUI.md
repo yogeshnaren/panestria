@@ -27,7 +27,9 @@ CONNECTED is readiness, not a successful inference or release-gate pass.
 
 1. Press **n** or **F2**, type “Explain what a database is in three simple
    sentences.”, then **Enter**. Up to4096 UTF-8 bytes are accepted.
-2. Wait for the actual answer and **COMPLETED** receipt. The screen remains
+2. The text appears while the model writes it, under **Answer, still being
+   written**. Wait for the **COMPLETED** receipt: only then is the answer complete.
+   If it reached its maximum length, a line below it says so. The screen remains
    responsive. First inference can be cold; there is no cloud fallback. Each
    question is a separate request, not an automatically retained conversation.
 3. **PgUp/PgDn** scroll the answer. Context source IDs appear only when sources
@@ -35,7 +37,9 @@ CONNECTED is readiness, not a successful inference or release-gate pass.
    They are listed below the answer, each with a number. If the answer says "ref 2",
    it means the source with that number.
 4. **c/F6** requests cancellation. Wait for CANCELLED or another actual terminal
-   state. Already completed work remains COMPLETED.
+   state. Already completed work remains COMPLETED. The text of a cancelled request
+   is removed. If the connection or the model fails in the middle, the text stays
+   under **INCOMPLETE OR UNCONFIRMED** until the receipt says how the request ended.
 5. **r/F5** checks the server and refreshes the receipt. After a lost response,
    use the existing request ID; the client will not automatically resubmit.
    A receipt cannot recover answer text that was deliberately not retained.
