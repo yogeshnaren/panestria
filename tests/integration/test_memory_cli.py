@@ -356,11 +356,20 @@ def test_a_text_goes_only_to_the_app_of_this_installation(
     assert panestria.refused("memory", "list") == "authentication_lost"
 
 
-def test_a_computer_without_an_installation_is_told_to_set_it_up(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("folder", "sentence"),
+    [
+        (None, "Panestria is not set up on this computer;"),
+        ("relative/folder", "PANESTRIA_HOME is not an absolute path;"),
+    ],
+)
+def test_a_computer_without_an_installation_is_told_what_to_do(
+    tmp_path: Path, folder: str | None, sentence: str
+) -> None:
     """In a process of its own, as a shell starts it."""
     clean = {key: value for key, value in os.environ.items() if not key.startswith("PANESTRIA_")}
     command = [sys.executable, "-m", "panestria.cli.main", "memory", "add", "I drink tea."]
-    environment = {**clean, "PANESTRIA_HOME": str(tmp_path)}
+    environment = {**clean, "PANESTRIA_HOME": folder or str(tmp_path)}
     result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60, check=False)
     assert result.returncode == 2 and result.stdout == ""
-    assert result.stderr.startswith("Panestria is not set up on this computer;") and "Traceback" not in result.stderr
+    assert result.stderr.splitlines()[-1].startswith(sentence) and "Traceback" not in result.stderr
