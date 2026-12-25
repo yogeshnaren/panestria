@@ -301,7 +301,8 @@ def test_cancellation_stops_current_native_call_and_never_replays(admitted):
     assert run(task, controller, adapter).status == "UNAVAILABLE" and adapter.launches == 1
 
 
-def test_a_stopped_build_names_its_reason_and_not_the_end_of_its_running_tool(admitted):
+@pytest.mark.parametrize("tool_fails_first", [False, True])
+def test_a_stopped_build_names_its_reason_and_not_the_end_of_its_running_tool(admitted, tool_fails_first):
     """The tool gateway knows only that something stopped the tool. The watchdog knows that the time was over."""
     task, controller = admitted
     adapter = NativeTransportFixture(controller.workspace.parent.parent, controller)
@@ -313,13 +314,16 @@ def test_a_stopped_build_names_its_reason_and_not_the_end_of_its_running_tool(ad
 
     def build_public(_session, *, cancel, before_launch, **_options):
         before_launch()
+        if tool_fails_first:
+            controller.last_failure_code = "scoped_gateway_deadline_exceeded"
         assert cancel.wait(10)
-        controller.last_failure_code = "scoped_gateway_cancelled"
+        controller.last_failure_code = controller.last_failure_code or "scoped_gateway_cancelled"
         raise RuntimeError
 
     adapter.build_public = build_public
     outcome = run(task, controller, adapter)
-    assert (outcome.status, outcome.reason) == ("CANCELLED", "native_build_cancelled_or_deadline")
+    first = "scoped_gateway_deadline_exceeded" if tool_fails_first else "native_build_cancelled_or_deadline"
+    assert (outcome.status, outcome.reason) == ("CANCELLED", first)
 
 
 def test_quota_unavailable_finishes_attempt_without_retry_storm(admitted):
