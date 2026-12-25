@@ -61,8 +61,11 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 panestria serve
 panestria ask "Name three prime numbers below 10."
 panestria tui
+panestria memory add "I drink tea, not coffee."
 panestria pair-code --scope ask
 ```
+
+[Memories](../user/MEMORY.md) explains the `panestria memory` commands.
 
 What you give explicitly comes first:
 

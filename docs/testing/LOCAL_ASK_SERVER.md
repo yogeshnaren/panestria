@@ -184,8 +184,9 @@ The server checks the host once when it starts and again before every Ask; both
 `panestria local serve` and the [owner app](OWNER_APP.md) (`panestria serve`) use
 the same rules. On battery, or with too little free memory, the server starts and
 prints `{"notice": "ask_waits", "code": …}` on stderr. Each question is refused with
-that reason until this is over. With any other reason the startup exits. An Ask that must wait is retried for up to five seconds, then
-fails with the same reason. Nothing falls back to a cloud model.
+that reason until this is over. With any other reason the startup exits. An Ask that
+must wait is retried for up to five seconds, then fails with the same reason. Nothing
+falls back to a cloud model.
 
 | Check | Admitted when | Otherwise |
 |---|---|---|
@@ -207,8 +208,8 @@ directories in `local.json`, measured on every check. The PostgreSQL server's ow
 storage is not measured here; watch it with
 [storage awareness](STORAGE_AWARENESS.md).
 
-A desktop without a battery, or a virtual machine, shows no mains supply, so its
-power is unknown. Ask runs there by default. To run only while AC power is
+A desktop without a battery, and usually a virtual machine, shows no mains supply, so
+its power is unknown. Ask runs there by default. To run only while AC power is
 actually observed, for example on a laptop, add one Boolean to your existing
 private `local.json`, keeping every other field and its mode 600:
 
@@ -217,7 +218,9 @@ private `local.json`, keeping every other field and its mode 600:
 ```
 
 Restart the server. Unknown power is then refused at startup and before each Ask
-with `power_unknown_ac_required`.
+with `power_unknown_ac_required`. Do not use this on a laptop that shows no mains
+supply while it charges, as some do that are charged only through USB-C: Ask would
+never run there. `cat /sys/class/power_supply/*/type` lists `Mains` if there is one.
 
 A question uses up to six processor threads for some seconds, so by default Ask
 does not answer on battery. To let it, add this instead, and restart the server:

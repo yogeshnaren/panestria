@@ -130,10 +130,19 @@ def test_the_decision_equals_the_one_of_the_pinned_probe(
     [
         ({"BAT0": {"type": "Battery\n", "status": "Discharging\n"}}, False),
         ({"BAT0": {"type": "Battery\n", "status": "Charging\n"}}, None),
+        ({"BAT0": BATTERY, "BAT1": {"type": "Battery\n", "status": "Discharging\n"}}, False),
+        ({"BAT0": {"type": "Battery\n", "status": "Discharging\n"}, "BAT1": BATTERY}, False),
         ({"mouse": {"type": "Battery\n", "status": "Discharging\n", "scope": "Device\n"}}, None),
         ({"AC": MAINS_ON, "BAT0": {"type": "Battery\n", "status": "Discharging\n"}}, True),
     ],
-    ids=["USB-C laptop on battery", "USB-C laptop that charges", "desktop with a wireless mouse", "mains decide"],
+    ids=[
+        "USB-C laptop on battery",
+        "USB-C laptop that charges",
+        "second battery in use",
+        "first battery in use",
+        "desktop with a wireless mouse",
+        "mains decide",
+    ],
 )
 def test_a_laptop_without_a_mains_supply_shows_its_battery(
     tmp_path: Path, supplies: dict[str, dict[str, str]], on_ac_power: bool | None
