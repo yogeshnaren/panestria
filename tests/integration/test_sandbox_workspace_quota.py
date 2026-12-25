@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from dataclasses import replace
 from pathlib import Path
 
@@ -93,6 +94,10 @@ def test_sec_m1_a_worker_does_not_start_when_the_disk_is_nearly_full(
     receipt = DockerSandbox(root).run(worker, argv, _profile())
     assert (receipt.reason, receipt.exit_code, receipt.output) == ("disk_space_low", None, b"")
     assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+    # Cancelled at the last moment. That is the reason then, not the disk.
+    cancel = threading.Event()
+    sandbox = DockerSandbox(root, before_start=cancel.set)
+    assert sandbox.run(worker, argv, _profile(), cancel=cancel).reason == "cancelled"
     # A worker that cannot write needs no space.
     with pytest.raises(pytest.fail.Exception, match="started"):
         DockerSandbox(root).run(worker, argv, replace(_profile(), name="restricted-offline"))
