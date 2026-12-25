@@ -19,10 +19,10 @@ from panestria.cli.tui import literal, wrapped
 from panestria.cli.tui_client import TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.classification import CanonicalClass
-from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2
+from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2, PurgedMemory
 from panestria.explanations import explain
 
-memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct and forget what Ask knows about you.")
+memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct, forget and delete what Ask knows about you.")
 
 TEXT_LIMIT = 4096  # As for a question. Ask could not use more: a whole prompt is smaller.
 _KEY_LIMIT = 128
@@ -47,14 +47,27 @@ _SENTENCES = {
     "version_conflict": "Somebody changed this memory at the same moment, so nothing was saved; look at it with "
     "`panestria memory show`, then try again.",
 }
-# The memory is saved, but no question will use it.
+# It is done, but not all of it is as its owner expects.
 _WARNINGS = {
+    "memory_old_copies": "But the files of the database still have old copies of it, because another program reads "
+    "the database; run the same command again later.",
+    "memory_old_copies_slow": "But the files of the database still have old copies of it, because a table is too "
+    "large to write it anew without stopping questions; when nobody asks anything for a minute, run the same command "
+    "again with --rewrite.",
+    "memory_old_copies_failed": "But the files of the database still have old copies of it, because it could not "
+    "write them anew; look if its disk is full, then run the same command again.",
     "memory_too_long_for_ask": "But it is too long to fit beside a question, so answers will miss it; correct it to a "
     "shorter text.",
     "memory_no_room_beside_pins": "But it does not fit beside a question and the pinned memories, so answers will miss "
     "it; correct it to a shorter text, or unpin one.",
     "memory_without_words": 'But it has only words like "this" and "is", which a search ignores, so no question finds '
     "it; correct it to a text with other words, or pin it.",
+}
+# Why old copies are left, as Panestria says it.
+_OLD_COPIES = {
+    "in_use": "memory_old_copies",
+    "too_slow": "memory_old_copies_slow",
+    "failed": "memory_old_copies_failed",
 }
 # Nothing was changed, so the command can simply run again. Everything else is a refusal of the server, or a change
 # that may be saved.
@@ -72,6 +85,7 @@ _NOT_ASKED = {
     "memory_time_order",
     "memory_words_invalid",
     "memory_id_invalid",
+    "memory_purge_needs_yes",
 }
 
 
@@ -167,7 +181,9 @@ def _when(moment: datetime) -> str:
     return moment.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
-def _state(memory: MemoryRecord) -> str:
+def _state(memory: MemoryRecord, purging: bool = False) -> str:
+    if purging:
+        return "deleting"
     if memory.state == "SUPPRESSED":
         return "forgotten"
     if memory.validity != "CURRENT":
@@ -184,6 +200,13 @@ def _use(pinned: bool, label: str = _LABEL, begin: datetime | None = None) -> st
     else:
         sentence = "Ask uses it for questions that share a word with it."
     return f"It counts from {_when(begin)} on. {sentence}" if begin else sentence
+
+
+def _go_on(item_id: str) -> str:
+    return (
+        f"The deletion of {item_id[:8]} has begun, but is not finished. Its text is still there. "
+        f"Go on with: panestria memory purge {item_id[:8]}"
+    )
 
 
 def _use_of(memory: MemoryRecord) -> str:
@@ -303,7 +326,9 @@ def list_command(
         if not page.memories:
             typer.echo('Nothing is saved here. Save a fact with: panestria memory add "I drink tea, not coffee."')
             return
-        _print_rows([(memory.item_id, _state(memory), memory.pinned, memory.body) for memory in page.memories])
+        _print_rows([(m.item_id, _state(m, m.item_id in page.purging), m.pinned, m.body) for m in page.memories])
+        for item_id in page.purging:
+            typer.echo(_go_on(item_id))
         if page.next_cursor:
             typer.echo(f"There are more: panestria memory list --limit {limit} --before {page.next_cursor}")
 
@@ -341,13 +366,20 @@ def search(
 def show(memory_id: Id, config: Config = None, as_json: Json = False) -> None:
     """Show one memory with every text it ever had."""
     with _server(config, as_json) as server:
-        memory = server.find(memory_id)
-        revisions = server.revisions(memory)
-        if as_json:
-            typer.echo(json.dumps({**memory.model_dump(mode="json"), "revisions": revisions}))
+        memory = server.find_any(memory_id)
+        if isinstance(memory, PurgedMemory):
+            if as_json:
+                typer.echo(json.dumps(memory.model_dump(mode="json")))
+                return
+            typer.echo(f"Memory {memory.item_id}: deleted for good, {_when(memory.purged_at)}")
+            typer.echo("With it went: " + "; ".join(_parts(memory.model_dump())))
             return
-        typer.echo(f"Memory {memory.item_id}: {_state(memory)}{', pinned' if memory.pinned else ''}")
-        typer.echo(_use_of(memory))
+        revisions, purging = server.revisions(memory), server.purge_has_begun(memory)
+        if as_json:
+            typer.echo(json.dumps({**memory.model_dump(mode="json"), "purging": purging, "revisions": revisions}))
+            return
+        typer.echo(f"Memory {memory.item_id}: {_state(memory, purging)}{', pinned' if memory.pinned else ''}")
+        typer.echo(_go_on(memory.item_id) if purging else _use_of(memory))
         details = [f"kind {memory.kind}", f"label {memory.label}"]
         if memory.conflict_key is not None:
             details.append(f"key {_line(memory.conflict_key)}")
@@ -385,8 +417,8 @@ def forget(memory_id: Id, config: Config = None, as_json: Json = False) -> None:
         short = memory.item_id[:8]
         _saved(
             server.use(memory, wanted=False),
-            f"Forgotten: answers no longer use {short}. Its text is not deleted; it stays in the history and in "
-            f"backups. Undo this with: panestria memory restore {short}",
+            f"Forgotten: answers no longer use {short}. Its text is not deleted; only panestria memory purge does "
+            f"that. Undo this with: panestria memory restore {short}",
             as_json,
         )
 
@@ -398,6 +430,71 @@ def restore(memory_id: Id, config: Config = None, as_json: Json = False) -> None
         memory = server.find(memory_id)
         result = server.use(memory, wanted=True)
         _changed(server, "Restored", result, memory.model_copy(update={"state": "ACTIVE"}), as_json)
+
+
+def _many(number: int, thing: str) -> str:
+    return f"{number} {thing}" + ("" if number == 1 else "s")
+
+
+def _parts(counts: dict[str, Any]) -> list[str]:
+    """What a purge deletes, from the numbers that Panestria gives before and after it."""
+    parts = [
+        ("texts", "text", "{} of this memory"),
+        ("answers", "answer", "the digests of {} that used it"),
+        ("corrections", "correction", "{} that you wrote to such an answer, or with the same words"),
+        ("examples", "reviewed example", "{} with the same words"),
+    ]
+    return [sentence.format(_many(counts[name], thing)) for name, thing, sentence in parts if counts[name]]
+
+
+def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
+    lines = [f"Memory {memory.item_id[:8]}: {_line(memory.body)}", "This deletes for good:"]
+    lines += ["- " + part for part in _parts(counts)]
+    others = [item_id[:8] for item_id in counts["other_memories"]]
+    if others:
+        more = f" and {len(others) - 5} more" if len(others) > 5 else ""
+        lines.append(f"Other memories with the same words stay: {', '.join(others[:5])}{more}")
+    if counts["similar_count"]:
+        named = [f"{each['kind']} {each['id'][:8]}" for each in counts["similar"][:5]]
+        more = f" and {counts['similar_count'] - 5} more" if counts["similar_count"] > 5 else ""
+        lines.append(f"These have it only as a part of longer words, and stay: {', '.join(named)}{more}")
+    if counts["single_word"] and (counts["corrections"] or counts["examples"]):
+        lines.append("A text of this memory is a single word. So every correction and example with that word goes.")
+    # Not typer.confirm: a part of its question goes to standard output, where only the result belongs.
+    typer.echo("\n".join([*lines, "It cannot be undone.", "Delete this memory for good? [y/N]: "]), nl=False, err=True)
+    if sys.stdin.buffer.readline().strip().lower() not in {b"y", b"yes"}:
+        raise TerminalUnavailable("memory_purge_declined")
+
+
+@memory_app.command()
+def purge(
+    memory_id: Id,
+    yes: Annotated[bool, typer.Option("--yes", help="Delete it without a question, as a script needs it.")] = False,
+    rewrite: Annotated[
+        bool, typer.Option("--rewrite", help="Remove old copies from large tables too. Questions can fail meanwhile.")
+    ] = False,
+    config: Config = None,
+    as_json: Json = False,
+) -> None:
+    """Delete a memory for good, with every text it ever had. This cannot be undone."""
+    with _server(config, as_json) as server:
+        memory = server.find_any(memory_id)
+        if isinstance(memory, MemoryRecord) and not yes:
+            if sys.stdin is None or not sys.stdin.isatty():
+                raise TerminalUnavailable("memory_purge_needs_yes")
+            _confirm_purge(memory, server.purge_preview(memory))
+        result = server.purge(memory, rewrite=rewrite)
+        while result.get("state") == "PURGING":  # Each request does a part, if very many answers used the memory.
+            if not as_json:
+                typer.echo(f"Still deleting: {_many(result['answers'], 'answer')} done.", err=True)
+            result = server.purge(memory, rewrite=rewrite)
+        reason = result.get("old_copies_reason")
+        _saved(
+            result,
+            f"Deleted for good: {memory.item_id[:8]}. Copies outside of the database stay, for example in backups.",
+            as_json,
+            None if result.get("old_copies_removed") is True else _OLD_COPIES.get(str(reason), "memory_old_copies"),
+        )
 
 
 def _pin(memory_id: str, pinned: bool, config: Path | None, as_json: bool) -> None:

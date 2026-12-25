@@ -54,7 +54,8 @@ def test_explicit_memory_http_lifecycle(r1_task: dict[str, str], tmp_path: Path)
         == 200
     )
     assert client.get("/v1/memory/search", params={"q": "storage"}, headers=CLI).json()["hits"] == []
-    history = client.get(f"/v1/memory/{ref['item_id']}", headers=CLI).json()
+    assert client.get(f"/v1/memory/{ref['item_id']}", headers=CLI).json()["revisions"][0]["body"] is None
+    history = client.get(f"/v1/memory/{ref['item_id']}", params={"include_text": True}, headers=CLI).json()
     assert history["state"] == "SUPPRESSED" and [r["revision"] for r in history["revisions"]] == [1, 2]
     assert "SQLite" in history["revisions"][0]["body"] and "PostgreSQL" in history["revisions"][1]["body"]
     assert calls == []  # Explicit memory operations never trigger inference or inferred writes.

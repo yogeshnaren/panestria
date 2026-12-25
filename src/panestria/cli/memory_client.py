@@ -13,11 +13,21 @@ from pydantic import ValidationError
 
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationSettings
-from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2
+from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2, PurgedMemory
+
+# The server begins no new part of a purge after 50 seconds, and a part may take up to 60. Then it removes old copies,
+# for a minute at most, and cleans the other tables, for 45 seconds and some more.
+PURGE_SECONDS = 240.0
+PREVIEW_SECONDS = 10.0
 
 
 class MemoryClient(LocalAskClient):
     config: LocalApplicationSettings
+
+    def _seconds(self, method: str, route: str) -> float:
+        if route.endswith("/purge"):
+            return PURGE_SECONDS if method == "POST" else PREVIEW_SECONDS
+        return super()._seconds(method, route)
 
     def _request(
         self,
@@ -26,6 +36,8 @@ class MemoryClient(LocalAskClient):
         body: dict[str, Any] | None = None,
         on_text: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
+        # Only a purge is safe to repeat, so it has a sentence of its own.
+        unconfirmed = "memory_purge_unconfirmed" if route.endswith("/purge") else "memory_change_unconfirmed"
         try:
             return asyncio.run(self._bounded(method, route, body, on_text))
         except httpx.ConnectError:
@@ -47,11 +59,11 @@ class MemoryClient(LocalAskClient):
         except KeyboardInterrupt:
             if method == "GET":
                 raise
-            raise KeyboardInterrupt("memory_change_unconfirmed") from None
+            raise KeyboardInterrupt(unconfirmed) from None
         if method == "GET":
             raise lost
         # The change may be saved: the database can be lost, and a fault can happen, after it has saved one.
-        raise TerminalUnavailable("memory_change_unconfirmed")
+        raise TerminalUnavailable(unconfirmed)
 
     def page(self, *, item_id: str = "", before: str | None = None, limit: int = 20) -> MemoryPage:
         query = {"limit": limit, "item_id": item_id, **({"before": before} if before else {})}
@@ -65,15 +77,30 @@ class MemoryClient(LocalAskClient):
             raise TerminalUnavailable("server_scope_mismatch")
         return page
 
-    def find(self, given: str) -> MemoryRecord:
-        """The one memory whose id begins like this."""
+    def _named(self, given: str) -> MemoryPage:
         beginning = given.strip().lower()
         if re.fullmatch(r"[0-9a-f-]{4,36}", beginning) is None:
             raise TerminalUnavailable("memory_id_invalid")
-        found = self.page(item_id=beginning, limit=2).memories
+        return self.page(item_id=beginning, limit=2)
+
+    def find(self, given: str) -> MemoryRecord:
+        """The one memory whose id begins like this."""
+        page = self._named(given)
+        if len(page.memories) != 1:
+            unknown = "memory_purged" if page.purged else "memory_unknown"
+            raise TerminalUnavailable("memory_id_ambiguous" if page.memories else unknown)
+        return page.memories[0]
+
+    def find_any(self, given: str) -> MemoryRecord | PurgedMemory:
+        """The one that ever had an id like this. If it is deleted, no other memory with such an id takes its place."""
+        page = self._named(given)
+        found: tuple[MemoryRecord | PurgedMemory, ...] = (*page.memories, *page.purged)
         if len(found) != 1:
-            raise TerminalUnavailable("memory_id_ambiguous") if found else TerminalUnavailable("memory_unknown")
+            raise TerminalUnavailable("memory_id_ambiguous" if found else "memory_unknown")
         return found[0]
+
+    def purge_has_begun(self, memory: MemoryRecord) -> bool:
+        return memory.item_id in self.page(item_id=memory.item_id, limit=1).purging
 
     def _list(self, route: str, name: str) -> list[dict[str, Any]]:
         found = self._request("GET", route).get(name)
@@ -88,7 +115,9 @@ class MemoryClient(LocalAskClient):
         """Every text this memory ever had, the oldest first."""
         found: list[dict[str, Any]] = []
         while len(found) < memory.revision:
-            page = self._list(f"/v2/memory/{memory.item_id}?after_revision={len(found)}", "revisions")
+            # The owner named this memory, so also if it is forgotten.
+            query = urlencode({"after_revision": len(found), "include_text": "true"})
+            page = self._list(f"/v2/memory/{memory.item_id}?{query}", "revisions")
             if not page:
                 break
             found += page
@@ -116,6 +145,18 @@ class MemoryClient(LocalAskClient):
         }
         body = {"expected_version": memory.row_version, "document": document}
         return self._request("POST", f"/v2/memory/{memory.item_id}/correct", body)
+
+    def purge_preview(self, memory: MemoryRecord) -> dict[str, Any]:
+        """What would be deleted, in numbers."""
+        return self._request("GET", f"/v2/memory/{memory.item_id}/purge")
+
+    def purge(self, memory: MemoryRecord | PurgedMemory, *, rewrite: bool = False) -> dict[str, Any]:
+        """Irreversible. While the state is PURGING, the next one goes on. For a deleted memory it only tries again
+        to remove old copies."""
+        version = memory.row_version if isinstance(memory, MemoryRecord) else 0
+        return self._request(
+            "POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version, "rewrite": rewrite}
+        )
 
     def use(self, memory: MemoryRecord, *, wanted: bool) -> dict[str, Any]:
         route = f"/v2/memory/{memory.item_id}/" + ("unsuppress" if wanted else "suppress")
