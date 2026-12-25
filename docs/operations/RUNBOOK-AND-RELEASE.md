@@ -1,6 +1,6 @@
 # Operational implementation and release runbook
 
-Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). Operator `backup`, `restore`, `upgrade`, `rollback` and service commands are planned in the [remediation plan](../project/R3-REMEDIATION-PLAN.md) and are not available yet.
+Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria service` runs the server in the background with systemd: see [run as a service](../user/RUN-AS-A-SERVICE.md). Operator `backup`, `restore`, `upgrade` and `rollback` commands are planned in the [remediation plan](../project/R3-REMEDIATION-PLAN.md) and are not available yet.
 
 | Situation | Observe | Safe action | Prohibited shortcut |
 |---|---|---|---|
@@ -58,7 +58,8 @@ Then run `panestria setup`; see [below](#set-up-and-remove-panestria-setup). To 
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
 `python3 tools/wheel_smoke.py <wheel> --umask 0002 --require-dashboard`, with a
 disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
-signing, provenance and `service` commands are later plan items (4.4, 3.4).
+signing and provenance are a later plan item (4.4). To start the server at every login,
+run [`panestria service install`](../user/RUN-AS-A-SERVICE.md).
 
 ## Set up and remove: `panestria setup`
 
