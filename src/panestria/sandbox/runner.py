@@ -491,11 +491,6 @@ class DockerSandbox:
             config_hash = hashlib.sha256(
                 json.dumps(effective, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
-            if not profile.workspace_readonly and shutil.disk_usage(workspace).free < FREE_DISK_BYTES:
-                # Not started at all: a container that has to stop while Docker starts it can end without a receipt.
-                return SandboxReceipt(
-                    container_id, profile.sha256(), config_hash, None, "disk_space_low", b"", 0, False
-                )
             return self._execute(
                 container_id,
                 profile,
@@ -860,17 +855,14 @@ class DockerSandbox:
         started = time.monotonic()
         # The daemon timestamps exits in wall-clock time; keep the budget's span in it too.
         budget_start = time.time()
+        # Not started at all: a container that has to stop while Docker starts it can end without a receipt.
+        not_started = None
         if cancel is not None and cancel.is_set():
-            return SandboxReceipt(
-                container_id,
-                profile.sha256(),
-                config_hash,
-                None,
-                "cancelled",
-                b"",
-                0,
-                False,
-            )
+            not_started = "cancelled"
+        elif workspace is not None and shutil.disk_usage(workspace).free < FREE_DISK_BYTES:
+            not_started = "disk_space_low"
+        if not_started is not None:
+            return SandboxReceipt(container_id, profile.sha256(), config_hash, None, not_started, b"", 0, False)
         attached = self._attach(container_id, with_input=input_frame is not None)
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
