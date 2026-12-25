@@ -425,7 +425,7 @@
     },
     {
       "match": "changed openapi_sha256",
-      "reason": "The defaults of a question change: context_tokens 2048 to 4096, max_output_tokens 128 to 512 and deadline_seconds 30 to 60. The accepted ranges stay, and a client that sends its own numbers gets what it got before.",
+      "reason": "The defaults of a question change: context_tokens 2048 to 4096, max_output_tokens 128 to 512 and deadline_seconds 30 to 60. The accepted ranges stay. A client that sends its own numbers gets what it got before, and one that sends only context_tokens still gets 128 max_output_tokens.",
       "finding": "PRODUCTION-READINESS-PLAN 4.7 (useful answers)"
     }
   ]

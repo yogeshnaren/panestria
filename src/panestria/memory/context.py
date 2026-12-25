@@ -211,21 +211,22 @@ class ContextCompiler:
 
         # UTF-8 bytes bound textual tokens conservatively. Do not silently lose pins,
         # the user's question or standing rules to a tokenizer estimate/truncation.
-        size = len(render().encode())
-        if size > token_budget:
+        if len(render().encode()) > token_budget:
             raise KernelDenied("context_budget_exceeded")
-        most = token_budget if memory_budget is None else size_with_memories(size, token_budget, memory_budget)
         hits = self.memory.search(uow, actor, question, limit=20)
         self._verify(uow, actor, hits)
         superseded = self._superseded(uow, actor, hits)
         included: list[MemoryHit] = []
-        for hit in hits:
+        most = token_budget
+        for hit in hits:  # The pinned ones come first.
             if hit.ref.item_id in superseded:
                 continue
+            if memory_budget is not None and not hit.pinned and (not included or included[-1].pinned):
+                most = size_with_memories(len(render().encode()), token_budget, memory_budget)
             reference_data.append(
                 reference_entry(hit.ref.source_id, hit.ref.revision_id, hit.ref.sha256, hit.body, hit.conflict_key)
             )
-            if len(render().encode()) > (token_budget if hit.pinned else most):  # Every pinned memory has to fit.
+            if len(render().encode()) > most:  # Every pinned memory has to fit.
                 reference_data.pop()
                 if hit.pinned:
                     raise KernelDenied("pinned_context_budget_exceeded")
