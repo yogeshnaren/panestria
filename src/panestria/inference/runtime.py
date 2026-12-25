@@ -58,6 +58,11 @@ def _boot_id() -> str:
     return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 
 
+def _pid_namespace() -> str:
+    """Process ids mean something only within one. A dev container has its own, and so has each WSL distribution."""
+    return os.readlink("/proc/self/ns/pid")
+
+
 def _start_ticks(pid: str) -> str | None:
     """When a process began, in clock ticks since the start of the computer. None if no such process runs."""
     try:
@@ -67,6 +72,24 @@ def _start_ticks(pid: str) -> str | None:
     fields = line[line.rindex(b")") + 2 :].split()
     # A process that was killed stays as a zombie until its parent asks how it ended.
     return None if fields[0] in (b"Z", b"X") else fields[19].decode()
+
+
+def _socket_is_taken(path: Path) -> bool:
+    """Whether something is at the place of a model's socket. A socket on which nobody listens is removed first."""
+    if path.is_socket() and not path.is_symlink():
+        # The full name can be too long for a socket: older versions of ``local init`` allowed that.
+        folder = os.open(path.parent, os.O_PATH | os.O_DIRECTORY)
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(1)
+                client.connect(f"/proc/self/fd/{folder}/{path.name}")
+        except ConnectionRefusedError:
+            path.unlink()
+        except OSError:  # For example, the queue of the one who listens is full.
+            pass
+        finally:
+            os.close(folder)
+    return os.path.lexists(path)
 
 
 def threads_for(manifest: ModelManifest | None = None) -> int:
@@ -181,7 +204,9 @@ class ModelRuntime:
                 raise InferenceUnavailable("model_orphan_identity_invalid")
             pid = labels.get("panestria.controller_pid", "")
             ticks = labels.get("panestria.controller_ticks", "")
-            boot = labels.get("panestria.controller_boot")  # Older versions did not name it.
+            # Older versions named neither of these.
+            boot = labels.get("panestria.controller_boot")
+            namespace = labels.get("panestria.controller_pid_namespace")
             if (
                 not re.fullmatch(r"[1-9][0-9]*", pid)
                 or not re.fullmatch(r"[1-9][0-9]*", ticks)
@@ -191,6 +216,12 @@ class ModelRuntime:
             # After a restart of the computer, another program can have the same process id and even the same ticks.
             if boot in (None, _boot_id()) and _start_ticks(pid) == ticks:
                 raise InferenceUnavailable("primary_controller_still_running")
+            # But the controller may run where we cannot see it: in another container, or on another computer that uses
+            # the same Docker (DOCKER_HOST, a context). No model runs after a restart, because Docker starts none again.
+            # So one that runs, and does not name this start of the computer, may be in use.
+            elsewhere = namespace != _pid_namespace() if boot == _boot_id() else container["State"]["Running"]
+            if elsewhere:
+                raise InferenceUnavailable("model_orphan_owner_unknown")
         except InferenceUnavailable:
             if self.preserve_existing:
                 raise InferenceUnavailable("existing_model_service_preserved") from None
@@ -204,27 +235,8 @@ class ModelRuntime:
             socket_path = directory / "model.sock"
             if directory.is_symlink() or directory.stat().st_uid != self.uid or directory.stat().st_mode & 0o077:
                 raise InferenceUnavailable("model_orphan_socket_not_private")
-            if socket_path.exists():
-                if not stat.S_ISSOCK(socket_path.lstat().st_mode):
-                    raise InferenceUnavailable("model_orphan_socket_invalid")
-                socket_path.unlink()
-
-    def _socket_is_taken(self) -> bool:
-        """Whether something is at the place of the model's socket. A socket on which nobody listens is removed first.
-
-        It is left without its container if somebody removed only that, or if a start was killed between the two steps
-        of ``_remove_orphan``.
-        """
-        if self.socket_path.is_socket() and not self.socket_path.is_symlink():
-            with socket.socket(socket.AF_UNIX) as client:
-                client.settimeout(1)
-                try:
-                    client.connect(str(self.socket_path))
-                except ConnectionRefusedError:
-                    self.socket_path.unlink()
-                except OSError:
-                    pass
-        return self.socket_path.exists()
+            if _socket_is_taken(socket_path) and not stat.S_ISSOCK(socket_path.lstat().st_mode):
+                raise InferenceUnavailable("model_orphan_socket_invalid")
 
     def _start(self) -> None:
         if self.id is not None:
@@ -249,7 +261,8 @@ class ModelRuntime:
             if node.is_symlink():
                 raise InferenceUnavailable("model_cache_link_denied")
         make_private_folders(self.socket_directory)
-        if self.socket_directory.stat().st_mode & 0o077 or self._socket_is_taken():
+        # A socket is left without its container if somebody removed only that, or if a start was killed in between.
+        if self.socket_directory.stat().st_mode & 0o077 or _socket_is_taken(self.socket_path):
             raise InferenceUnavailable("model_socket_directory_not_private_or_busy")
         binary, libraries = OLLAMA_BINARY, OLLAMA_LIBRARIES
         if not binary.is_file() or not libraries.is_dir():
@@ -289,6 +302,8 @@ class ModelRuntime:
             f"panestria.controller_ticks={_start_ticks('self')}",
             "--label",
             f"panestria.controller_boot={_boot_id()}",
+            "--label",
+            f"panestria.controller_pid_namespace={_pid_namespace()}",
             "--pull",
             "never",
             "--network",
