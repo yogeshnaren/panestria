@@ -12,7 +12,7 @@ try {
   const page = await context.newPage();
   const addresses = [];
   page.on('request',request => addresses.push(request.url()));
-  const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Offline Ask'});
+  const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Ask',exact:true});
   // By its role: a screen reader hears what it says.
   const notice = memory.getByRole('status'), rows = memory.getByRole('listitem');
   const row = text => rows.filter({hasText:text});
@@ -30,10 +30,9 @@ try {
   }
   async function question(text) {
     await ask.getByLabel('Question',{exact:true}).fill(text);
-    await press(ask.getByRole('button',{name:'Ask offline',exact:true}));
+    await press(ask.getByRole('button',{name:'Ask',exact:true}));
     await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   }
-  const another = () => ask.getByRole('button',{name:'New question',exact:true}).click();
 
   if (f.journey==='interruptions') await page.clock.install();
   await page.goto(f.origin);
@@ -81,7 +80,17 @@ try {
     session = await pair('ask');
     await expect(row('My train leaves at eight.').getByRole('button',{name:/^Forget memory/})).toBeEnabled();
     await memory.getByLabel('New memory').fill('A half-written thought');
+    // The server refuses a read that was still open at the logout. That must not replace the notice.
+    let refuse;const refused = new Promise(resolve => {refuse = resolve;});
+    await page.route(/\/v2\/memory\?/,async route => {await refused;await route.fulfill({status:401,json:{code:'unauthorized'}}).catch(()=>{});},{times:1});
+    await page.route('**/v1/session/ask/logout',async route => {
+      const response = await route.fetch();
+      refuse();await route.fulfill({response});
+    },{times:1});
+    await press(all);
     await session.getByRole('button',{name:'Log out of Ask',exact:true}).click();
+    await expect(page.getByTestId('session-ask-notice')).toHaveText('Ask session revoked.');
+    await page.waitForTimeout(100);
     await expect(page.getByTestId('session-ask-notice')).toHaveText('Ask session revoked.');
     await expect(rows).toHaveCount(0);
     await expect(memory.getByLabel('New memory')).toHaveValue('');
@@ -194,6 +203,13 @@ try {
     await expect(notice).toContainText('Corrected.');
     await expect(draft).toHaveValue('My second correction, and more');
     await press(correct);await expect(notice).toHaveText(/^Corrected\./);await expect(draft).toHaveCount(0);
+
+    // After a fault in the server nobody knows whether the change is saved.
+    const fault = route => route.fulfill({status:500,contentType:'application/json',body:'{"code":"internal_error","message":"A mistake."}'});
+    await page.route('**/suppress',fault);
+    await press(row('My second correction, and more').getByRole('button',{name:/^Forget memory/}));
+    await expect(notice).toHaveText(/^UNCONFIRMED\. /);
+    await page.unroute('**/suppress',fault);await press(all);
 
     // A key that is held down changes something once.
     let changes = 0;
@@ -354,7 +370,7 @@ try {
     await expect(rows.first().locator('pre')).toHaveText(markup);
     await expect(memory.locator('img,script')).toHaveCount(0);
     assert.equal(await page.evaluate(()=>window.memoryInjected),undefined);
-    await another();await question('Do I drink coffee?');
+    await question('Do I drink coffee?');
 
     // Forget it: the next answer does not use it. The button for the way back has the focus.
     await press(rows.getByRole('button',{name:'Forget memory 1',exact:true}));
@@ -362,7 +378,7 @@ try {
     await expect(rows.first()).toContainText('forgotten');
     await expect(rows.getByRole('button',{name:'Restore memory 1',exact:true})).toBeFocused();
     await expect(rows.getByRole('button',{name:'Correct memory 1',exact:true})).toHaveCount(0);
-    await another();await question('Do I drink coffee?');
+    await question('Do I drink coffee?');
     await expect(ask.getByRole('button',{name:/^Open memory/})).toHaveCount(0);
     await press(rows.getByRole('button',{name:'Restore memory 1',exact:true}));
     await expect(notice).toContainText('Restored.');
@@ -371,7 +387,7 @@ try {
     await press(rows.getByRole('button',{name:'Pin memory 1',exact:true}));
     await expect(notice).toContainText('Pinned. It is part of every question.');
     await expect(rows.first()).toContainText('active · pinned');
-    await another();await question('Which planet is the largest?');
+    await question('Which planet is the largest?');
     await expect(ask.getByRole('button',{name:'Open memory 1',exact:true})).toBeVisible();
 
     // A pin does not make a fact newer, so it cannot win over a newer one with its key. A newer one cannot win over a pin.

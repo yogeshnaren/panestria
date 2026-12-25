@@ -49,36 +49,40 @@ settings or launcher with local Ask settings.
 
 ## Test and expected results
 
-1. **Offline Ask** appears after pairing. Ask a short, nonsecret question using
-   the **Question** field and **Ask offline**. UTF-8 input is limited to4096bytes,
-   output to128tokens, and execution to60seconds. Initial model loading can take
-   time. There is one request ID and no automatic retry/provider fallback.
-   The text appears while the model writes it, under **Answer, still being
-   written**. It is not confirmed yet.
-2. A successful request shows **COMPLETED**, its literal answer, model/context/
-   trace identifiers and actual measured usage. Failure/refusal shows its actual
-   canonical state/code; it never becomes a successful answer. These states do
-   not qualify the runtime or the MVP release. Treat model output as untrusted.
-   If the answer reached its maximum length, the page says that it was cut.
-3. Copy the **Request ID**. During a slow request, **Cancel request** asks the
-   canonical controller to stop it. Only a confirmed terminal response permits
-   a new question. A lost cancellation response remains unconfirmed. The text of
-   a cancelled answer is removed.
-4. **Stop waiting** closes the browser response without claiming cancellation.
-   Timeout/disconnect also leaves the request unconfirmed. Text that was already
-   shown stays under **Incomplete answer, not confirmed**. **Inspect receipt**
-   reads that same ID; it never starts inference. While its outcome is unknown
-   or active, the view blocks another question. If the server has no receipt,
-   check server health/terminal first; do not blindly resubmit ambiguous work.
-5. After a confirmed terminal state, **New question** clears current text. A
-   page reload discards the question/answer and memory-only CSRF value. Enter a
-   saved ID under **Recover receipt by request ID** and inspect: canonical
-   metadata is available, but the answer cannot be recovered because it was
-   never retained. Pair again to restore submit/cancel/logout controls.
+1. **Ask** appears after pairing. Write a short, nonsecret question in the field
+   **Question**. **Ctrl+Enter** (on a Mac: **Cmd+Enter**) or the button **Ask**
+   sends it; **Enter** starts a new line. A question has at most 4096 bytes of
+   UTF-8, an answer at most 512 tokens, and the work ends after 60 seconds.
+   Loading the model for the first time can take time. Each question is sent
+   once: there is no automatic retry and no provider fallback. The text appears
+   while the model writes it, under **Answer, still being written**. It is not
+   confirmed yet.
+2. The finished answer is shown literally below the question, with the memories
+   that it used, or **No memory was used.** If it reached its maximum length,
+   the page says that it was cut. Treat model output as untrusted. After a
+   refusal the page says what happened and what you can do, in the words of the
+   server, and your question stays in its field. An answer stays on the page until
+   the next one begins.
+3. **Stop** asks the server to stop the question. **Stopped. This question has no
+   answer.** appears only when the server has confirmed it, and the text so far
+   is removed. If the server does not confirm it, the page closes the connection
+   and asks what became of the question.
+4. If the connection is lost, the page asks the server what became of the
+   question. This only reads. While the server does not answer, or has a fault, the
+   page says that it is not known, blocks another question and offers **Check
+   again**. If the server has no record of the question, it was not answered. Text that
+   was already shown stays under **Incomplete answer: the rest did not come**.
+   An answer that did not reach the page cannot be fetched later, because it was
+   never retained. Then ask the question again.
+5. After an answer the field is empty, and you can ask the next question at once.
+   A page reload discards the question, the answer and the memory-only CSRF
+   value. **Technical details** has the request ID, the state, the model, the
+   context pack, the trace, and the measured times and tokens. There you can also
+   look up a request by its ID. Pair again to ask, stop or log out.
 6. **Memory** lists, saves, corrects, forgets, restores and pins what answers may
-   use; see [the guide](../user/MEMORY.md). **Open memory 1** in a receipt shows a
-   memory that the answer used, and says if it was changed since. A change whose
-   response is lost is shown as unconfirmed, and is never sent twice.
+   use; see [the guide](../user/MEMORY.md). **Open** beside a memory below an
+   answer shows it, and says if it was changed since. A change whose response is
+   lost is shown as unconfirmed, and is never sent twice.
 7. **Log out** revokes the session and clears the private view. Questions and
    answers are never placed in browser storage, URLs or the activity ledger.
    The words of a memory search are in the address of that one request to this
@@ -91,7 +95,7 @@ nonlive model/process/hardware fixtures; they cannot qualify actual inference:
 
 ```bash
 uv run --frozen pytest tests/integration/test_mission_offline_ask.py \
-  tests/integration/test_mission_memory.py -q
+  tests/integration/test_mission_ask_page.py tests/integration/test_mission_memory.py -q
 ```
 
 They use production assets, cached Chromium, physical loopback HTTP, a real CLI
