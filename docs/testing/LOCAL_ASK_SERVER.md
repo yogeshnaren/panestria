@@ -217,8 +217,9 @@ private `local.json`, keeping every other field and its mode 600:
 ```
 
 Restart the server. Unknown power is then refused at startup and before each Ask
-with `power_unknown_ac_required`. Do not use this on a laptop that is charged only
-through USB-C: it shows no mains supply either, so Ask would never run.
+with `power_unknown_ac_required`. Do not use this on a laptop that shows no mains
+supply while it charges, as some do that are charged only through USB-C: Ask would
+never run there. `cat /sys/class/power_supply/*/type` lists `Mains` if there is one.
 
 A question uses up to six processor threads for some seconds, so by default Ask
 does not answer on battery. To let it, add this instead, and restart the server:

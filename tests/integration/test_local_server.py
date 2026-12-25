@@ -441,10 +441,10 @@ def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch, 
     config = config.model_copy(update={"allow_battery": True})
     app = local_server.build_local_app(config, settings, token)
     app.state.ask_api.provider.transport, _ = transport(valid_frames())
-    assert "ask_waits" not in capsys.readouterr().err
     with pytest.raises(TypeError, match="^invalid_power_setting$"):
         replace(app.state.ask_api, allow_battery=1)
     with TestClient(app, base_url=config.origin) as client:
+        assert "ask_waits" not in capsys.readouterr().err
         headers = {"Authorization": "Bearer " + token}
         assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "BATTERY_ALLOWED"
         assert say_ready(client, config, token).json()["text"] == "READY"

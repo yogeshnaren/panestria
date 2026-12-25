@@ -48,7 +48,7 @@ class HardwareManifest(BaseModel):
     disk_free_gib: float | None = Field(default=None, ge=0)
     accelerators: tuple[Accelerator, ...]
     # None when no mains supply is visible and no battery is in use: a desktop, most virtual machines, or a laptop
-    # that is charged only through USB-C and is charging now.
+    # that is charged only through USB-C and is plugged in.
     on_ac_power: bool | None = None
     # Not observed: the pinned probe has no thermal reading, so this is always
     # UNKNOWN and Ask admission does not read it. Kept because signed manifests
