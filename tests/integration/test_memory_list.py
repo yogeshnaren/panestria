@@ -138,6 +138,26 @@ def test_a_time_that_a_database_connection_cannot_read_back_is_refused(client: A
     assert bodies(listed(client)) == ["I like rice."]
 
 
+def test_a_memory_that_would_end_before_it_begins_is_refused(client: Any, r1_task: dict[str, str]) -> None:
+    """Without a start it begins now, so a past end is as wrong as one before the start."""
+    ref = save(r1_task, "I like rice.")
+    past = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    document = {"body": "I like bread.", "label": "CONFIDENTIAL", "valid_until": past}
+    for version in (1, 2):
+        sent = {**document, "schema_version": 2} if version == 2 else document
+        for route, body in (
+            (f"/v{version}/memory", sent),
+            (f"/v{version}/memory/{ref.item_id}/correct", {"expected_version": 0, "document": sent}),
+        ):
+            response = client.post(route, json=body, headers=CLI)
+            assert (response.status_code, response.json()["code"]) == (422, "memory_time_order"), route
+    assert [(memory["body"], memory["row_version"]) for memory in listed(client)["memories"]] == [("I like rice.", 0)]
+    # A fact of the past needs both times.
+    before = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+    saved = client.post("/v2/memory", json={**document, "schema_version": 2, "valid_from": before}, headers=CLI)
+    assert saved.status_code == 201 and listed(client)["memories"][0]["validity"] == "ENDED"
+
+
 def test_a_memory_carries_everything_a_correction_must_keep(client: Any, r1_task: dict[str, str]) -> None:
     now = datetime.now(UTC)
     until = now + timedelta(days=3)

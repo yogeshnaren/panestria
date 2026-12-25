@@ -294,6 +294,11 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     },
     {
+      "match": "added denial_codes[KernelDenied:memory_time_order]",
+      "reason": "A memory whose end is over is refused if it has no start, because it would begin now. The database refused it before, and the answer was database_unavailable.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
       "match": "added denial_codes[TerminalUnavailable:memory_",
       "reason": "The memory commands refuse a text, a key, a time, an id or an answer that they cannot use. People read a sentence; --json gives the code too.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
