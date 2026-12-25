@@ -127,7 +127,7 @@ def _safe_view(value: object) -> dict[str, object]:
 
 
 def _failure() -> None:
-    typer.echo("quota_input_or_api_unavailable", err=True)
+    typer.echo(json.dumps({"code": "quota_input_or_api_unavailable"}), err=True)
     raise typer.Exit(2)
 
 
@@ -145,7 +145,7 @@ def report_quota(
         if safe["observation"] != submission.observation.model_dump(mode="json"):
             raise ValueError("quota_response_mismatch")
         typer.echo(json.dumps(safe))
-    except (ValueError, ValidationError, OSError, httpx.HTTPError):
+    except (ValueError, ValidationError, OSError, httpx.HTTPError, RecursionError):
         _failure()
 
 
@@ -160,7 +160,7 @@ def show_quota(observation_id: str, token_file: Path = _TOKEN, base_url: str = _
         if QuotaObservation.model_validate_json(json.dumps(safe["observation"])).observation_id != identifier:
             raise ValueError("quota_response_mismatch")
         typer.echo(json.dumps(safe))
-    except (ValueError, ValidationError, OSError, httpx.HTTPError):
+    except (ValueError, ValidationError, OSError, httpx.HTTPError, RecursionError):
         _failure()
 
 
@@ -197,5 +197,5 @@ def current_quota(
         if any(body.scope != query.scope for body in bodies) or len({body.source for body in bodies}) != len(bodies):
             raise ValueError("quota_response_mismatch")
         typer.echo(json.dumps({"lanes": safe, "authority": "OBSERVATION_ONLY"}))
-    except (ValueError, ValidationError, OSError, httpx.HTTPError):
+    except (ValueError, ValidationError, OSError, httpx.HTTPError, RecursionError):
         _failure()

@@ -13,6 +13,10 @@ put database or provider credentials in the Build configuration. Do not run
 tests against your review database. The integration suite uses its own disposable
 database on 55439 and preserves owner databases/services.
 
+Every command prints one JSON result on stdout. If it cannot confirm one, it
+prints `{"status": "UNAVAILABLE", "reason": …}` on stderr instead; see
+[exit codes and errors](CLI_EXIT_CODES.md).
+
 ## Prepare a fresh PUBLIC exercise
 
 First [qualify the runtime](BUILD_RUNTIME_QUALIFICATION.md). This explicitly opts
