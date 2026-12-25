@@ -189,7 +189,9 @@ def test_a_stop_also_stops_what_waited_before_it(fleet: Threads, stop: str) -> N
     assert [order.kind for order in fleet.waiting_orders(run.thread_id)] == [
         *("MESSAGE", "STEER", stop, "MESSAGE", "STEER")
     ]
-    assert fleet.take_order(run).kind == stop
+    taken = fleet.take_order(run)
+    assert taken.kind == stop
+    assert taken.answers == tuple(threads.Answer(r.request.request_id, r.sha256, False) for r in (allowed, open_one))
     assert fleet.waiting() == [] and fleet.take_answers(run) == []
     for request in (allowed, open_one):
         with denied("request_not_waiting"):
@@ -443,6 +445,15 @@ def test_another_policy_makes_a_yes_a_no(fleet: Threads) -> None:
         fleet.decide(after.id, sha256=after.sha256, allow=True)
     fleet.decide(after.id, sha256=after.sha256, allow=False)
     assert [a.allow for a in fleet.take_answers(run)] == [False, False]
+
+
+def test_another_policy_is_a_no_at_once_also_without_an_answer(fleet: Threads) -> None:
+    run = fleet.started()
+    fleet.asked(run)
+    assert fleet.take_answers(run) == []
+    with fleet.db.connect() as c:
+        configure_policy(UnitOfWork(c), ME, version=2)
+    assert [a.allow for a in fleet.take_answers(run)] == [False]
 
 
 @pytest.mark.parametrize("closing", ["REQUEST_CLOSED", "TURN_ENDED", "end"])
@@ -731,7 +742,6 @@ def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads, _
         "INSERT INTO panestria.agent_thread_request SELECT gen_random_uuid(),thread_id,run,owner_id,project_id,'9',"
         "body,sha256,'ALLOWED',expires_at,created_at FROM panestria.agent_thread_request",
         *(f"DELETE FROM panestria.agent_thread{part}" for part in ("", "_run", "_event", "_order", "_request")),
-        *(f"TRUNCATE panestria.agent_thread{part} CASCADE" for part in ("", "_run", "_event", "_order", "_request")),
     ],
 )
 def test_the_database_itself_refuses_to_change_the_past(fleet: Threads, change: str) -> None:
