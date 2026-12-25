@@ -52,7 +52,17 @@ DEFAULT_ASK_BUDGET = (
     - 128
 )
 QUESTION_RESERVE = 256
+# The model reads about 100 tokens a second, so more memories would make every first word later. The best ones come
+# first. They may fill the prompt up to this size, but there is room for some after a long question too.
+MEMORY_BUDGET, LEAST_MEMORY_BUDGET = 1792, 768
 PINNED_CONTEXT_BUDGET = DEFAULT_ASK_BUDGET - QUESTION_RESERVE
+
+
+def size_with_memories(size: int, budget: int = DEFAULT_ASK_BUDGET, memory_budget: int = MEMORY_BUDGET) -> int:
+    """How long a prompt may get by the memories that a search found. `size` is its length with the pinned ones."""
+    return min(budget, max(memory_budget, size + LEAST_MEMORY_BUDGET))
+
+
 _RETRIEVED = MemoryObservation(stage="retrieved", observer_kind="application", observer_id="ask")
 _INCLUDED = MemoryObservation(stage="included", observer_kind="application", observer_id="ask")
 
@@ -185,6 +195,7 @@ class ContextCompiler:
         question_label: DataLabel,
         *,
         token_budget: int = 2048,
+        memory_budget: int | None = None,
         model_manifest: ModelManifest | None = None,
     ) -> ContextPack:
         try:
@@ -206,13 +217,16 @@ class ContextCompiler:
         self._verify(uow, actor, hits)
         superseded = self._superseded(uow, actor, hits)
         included: list[MemoryHit] = []
-        for hit in hits:
+        most = token_budget
+        for hit in hits:  # The pinned ones come first.
             if hit.ref.item_id in superseded:
                 continue
+            if memory_budget is not None and not hit.pinned and (not included or included[-1].pinned):
+                most = size_with_memories(len(render().encode()), token_budget, memory_budget)
             reference_data.append(
                 reference_entry(hit.ref.source_id, hit.ref.revision_id, hit.ref.sha256, hit.body, hit.conflict_key)
             )
-            if len(render().encode()) > token_budget:
+            if len(render().encode()) > most:  # Every pinned memory has to fit.
                 reference_data.pop()
                 if hit.pinned:
                     raise KernelDenied("pinned_context_budget_exceeded")

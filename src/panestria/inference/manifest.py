@@ -8,7 +8,7 @@ from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
 from panestria.inference import runtime
 from panestria.inference.file_hashes import FileHashes
-from panestria.inference.runtime import IMAGE, MODEL, MODEL_DIGEST
+from panestria.inference.runtime import IMAGE, MODEL, MODEL_DIGEST, MODEL_MANIFEST
 
 
 def describe_cpu_model(models: Path, threads: int, hashes: FileHashes) -> ModelManifest:
@@ -18,7 +18,7 @@ def describe_cpu_model(models: Path, threads: int, hashes: FileHashes) -> ModelM
     artifact. Runtime byte identities are observations, not quality certificates.
     """
     try:
-        raw = (models / "manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct").read_bytes()
+        raw = (models / MODEL_MANIFEST).read_bytes()
         if hashlib.sha256(raw).hexdigest() != MODEL_DIGEST:
             raise ValueError
         document = json.loads(raw)
