@@ -763,6 +763,15 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ],
       "commands": {
@@ -4939,6 +4948,24 @@
           "name": "build_root",
           "opts": [
             "--build-root"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_root",
+          "opts": [
+            "--research-root"
           ],
           "kind": "option",
           "required": false,

@@ -344,7 +344,7 @@ def test_backup_destroy_restore_and_go_on(installed: WithBuild, tmp_path: Path) 
     installed.build_file.unlink()
     # Where the file unpacks on this computer is not decided by the file.
     assert installed.refused("restore", file) == {
-        "code": "restore_build_places_required",
+        "code": "restore_places_required",
         "build_config": str(installed.build_file),
         "build_root": str(installed.root),
     }
@@ -503,7 +503,7 @@ def secret(small: Installation) -> Iterator[bytes]:
 def test_the_password_is_in_no_command_line_and_no_container(
     small: Installation, tmp_path: Path, secret: bytes
 ) -> None:
-    seen, containers, earlier = 0, set[str](), copies()
+    seen, containers, earlier, logs = 0, set[str](), copies(), set[str]()
     for arguments in (("backup", "--output", tmp_path / "file.zip"), ("restore", tmp_path / "file.zip")):
         if arguments[0] == "restore":
             small.drop_database()
@@ -518,9 +518,11 @@ def test_the_password_is_in_no_command_line_and_no_container(
                     shown = subprocess.run(["docker", "inspect", name], capture_output=True, check=False).stdout
                     assert secret not in shown
                     containers.add(name)
+                    logs |= {container["HostConfig"]["LogConfig"]["Type"] for container in json.loads(shown)}
             output, errors = process.communicate()
             assert process.returncode == 0 and secret not in output + errors, errors
-    assert seen and containers
+    # Any other log would keep a second copy of the whole database.
+    assert seen and containers and logs == {"none"}
 
 
 def test_a_full_disk_leaves_no_backup(small: Installation, tmp_path: Path) -> None:
@@ -657,11 +659,13 @@ def test_an_older_backup_is_upgraded_and_a_newer_one_refused(r1_database: str, t
         created = seed_representative_rows(database)
         old = new_installation(database.dsn, tmp_path, created["owner"], created["project"])
         assert old.backup(file)["schema_revision"] == previous_head()
-        # The upgrade does what it did before, and now also says what cannot be made up for later.
+        # The owner can see it in time, and once more when it happens. The upgrade itself does what it did before.
+        advice, status = {"notice": "make_a_backup_first", "command": "panestria backup"}, old.run("db", "status")
+        assert json.loads(status.stderr) == advice and json.loads(status.stdout)["current_is_head"] is False
         upgraded = old.run("db", "upgrade")
-        assert json.loads(upgraded.stderr) == {"notice": "make_a_backup_first", "command": "panestria backup"}
+        assert json.loads(upgraded.stderr) == advice
         assert json.loads(upgraded.stdout) == {"status": "UPGRADED", "from": previous_head(), "to": current_head()}
-        assert old.run("db", "upgrade").stderr == ""
+        assert old.run("db", "upgrade").stderr == old.run("db", "status").stderr == ""
 
         # Back to the time before the upgrade, with the files that are still there.
         old.drop_database()

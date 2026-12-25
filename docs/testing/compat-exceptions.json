@@ -260,7 +260,12 @@
     },
     {
       "match": "added import_graph[ops -> execution]",
-      "reason": "A restore cancels unfinished workflows of DBOS through its client.",
+      "reason": "A restore cancels unfinished workflows of DBOS through its client. Backup and restore read the configuration of the research questions from the dashboard, which names the folder of research.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> contracts]",
+      "reason": "That configuration says only in its contract whose research it is.",
       "finding": "PRODUCTION-READINESS-PLAN 3.6"
     },
     {

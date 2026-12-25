@@ -40,7 +40,7 @@ from panestria.kernel.repositories.tasks import append_event
 from panestria.kernel.restored import settle
 from panestria.kernel.scheduler import Scheduled, Scheduler
 from panestria.kernel.uow import UnitOfWork
-from panestria.ops import postgres_client
+from panestria.ops import backup, postgres_client
 from panestria.verification.merge import Conflict, IntegratedCandidate
 
 
@@ -214,6 +214,11 @@ def places(owner: OwnerBuild) -> list[str]:
     return [row[0] for row in rows]
 
 
+def running_at_the_backup(owner: OwnerBuild) -> int:
+    with owner.connect() as c:
+        return backup._running_plan_workers(c)
+
+
 def release(owner: OwnerBuild, plan: Any, attempt: str) -> str:
     with owner.connect() as c:
         return ReturnedBuildRelease(owner.reports).release(UnitOfWork(c), owner.actor, plan.plan_id, attempt)
@@ -234,6 +239,7 @@ def test_a_plan_that_waits_after_a_conflict_can_be_revised(native_plan: Any, mon
     before = owner.status(plan.goal_id)
     assert before["task_state"] == "RECONCILING" and before["integration_conflict"]
 
+    assert running_at_the_backup(owner) == 0
     assert settled_in(owner.dsn) == {"places_held": 1}
     assert owner.status(plan.goal_id) == before
     (attempt,) = places(owner)
@@ -251,6 +257,7 @@ def test_workers_of_a_plan_that_ran_keep_their_places(native_plan: Any) -> None:
     with ThreadPoolExecutor(max_workers=1) as pool:
         running = pool.submit(runner.run, plan.plan_id, public_subscription_run=True)
         assert state["started"].wait(10)
+        assert running_at_the_backup(owner) == 2  # So `panestria backup` already says that this is a bad moment.
         with restored(owner.dsn) as dsn:
             runner.cancel.set()  # What becomes of the original does not matter here.
             wait([running], 60)

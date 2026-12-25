@@ -87,6 +87,12 @@ def _holds_data(url: str) -> bool:
         return False
 
 
+def _advise_a_backup(url: str) -> None:
+    """Only a restore leads back, and only from a backup that is older than the upgrade."""
+    if _holds_data(url):
+        typer.echo(json.dumps({"notice": "make_a_backup_first", "command": "panestria backup"}), err=True)
+
+
 def _state(url: str) -> tuple[str | None, str]:
     packaged = packaged_revisions(migrations())
     current = _current(url)
@@ -141,6 +147,8 @@ def status_command() -> None:
         _fail(_code(error))
         return
     typer.echo(json.dumps({"current": current, "head": head, "current_is_head": current == head}))
+    if current != head:
+        _advise_a_backup(url)  # Here there is still time for it.
 
 
 @db_app.command("upgrade")
@@ -161,9 +169,7 @@ def upgrade_command(
         if before == head:
             typer.echo(json.dumps({"status": "CURRENT", "revision": head}))
             return
-        if _holds_data(url):
-            # Only a restore leads back, and only from a backup that is older than the upgrade.
-            typer.echo(json.dumps({"notice": "make_a_backup_first", "command": "panestria backup"}), err=True)
+        _advise_a_backup(url)
         _upgrade(_alembic(lock_timeout=lock_timeout, statement_timeout=statement_timeout))
         after = _current(url)
     except (

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import errno
 import hashlib
 import os
@@ -172,6 +173,22 @@ def test_something_else_is_not_a_backup(tmp_path: Path, what: str) -> None:
     assert refusal(path) == ("backup_damaged" if what == "text" else "backup_file_unavailable")
 
 
+def test_a_disk_without_permissions_gets_no_backup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A USB stick shows every file with the same mode, and everybody can read it."""
+    real = os.open
+
+    def without(path: Any, flags: int, mode: int = 0o777) -> int:
+        descriptor = real(path, flags, mode)
+        if flags & os.O_CREAT:
+            os.fchmod(descriptor, 0o755)
+        return descriptor
+
+    monkeypatch.setattr(backup_file.os, "open", without)
+    with pytest.raises(BackupRejected, match="^backup_folder_not_private$"):
+        BackupWriter(tmp_path / "backup.zip")
+    assert list(tmp_path.iterdir()) == []
+
+
 @pytest.mark.parametrize("number,code", [(errno.ENOSPC, "backup_disk_full"), (errno.EIO, "backup_write_failed")])
 @pytest.mark.parametrize("after", [0, 1000, 200_000, 299_999, 300_500])
 def test_a_disk_that_takes_no_more_leaves_nothing(
@@ -243,7 +260,7 @@ def copied(root: Path) -> tuple[list[str], list[str]]:
                 pass
             names.append(name.removeprefix("build/root/"))
 
-    backup._add_build_root(Writer(), root)  # type: ignore[arg-type]
+    backup._add_folder(Writer(), "build/root", root)  # type: ignore[arg-type]
     return names, folders
 
 
@@ -257,6 +274,7 @@ def test_what_git_moves_is_copied_before_the_place_it_moves_to(tmp_path: Path, m
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text(name)
     (tmp_path / "reports/.build-half").write_text("half")
+    (tmp_path / "reports/.pending-half").write_text("half")
     names, folders = copied(tmp_path)
     inside = [Path(name).relative_to(repository.relative_to(tmp_path)).as_posix() for name in names if ".git" in name]
     assert inside[-3:] == ["packed-refs", "objects/ab/cdef", "objects/pack/pack-1.pack"]
@@ -302,11 +320,27 @@ def test_a_build_folder_with_something_strange_is_refused(tmp_path: Path, what: 
         strange.mkdir(mode=0)
     else:
         (strange.parent / os.fsdecode(b"\xff")).touch()
-    code = "build_file_unreadable" if what == "unreadable" else "build_folder_has_unexpected_file"
-    with pytest.raises(BackupRejected, match=f"^{code}$"):
+    code = "folder_file_unreadable" if what == "unreadable" else "folder_has_unexpected_file"
+    with pytest.raises(BackupRejected, match=f"^{code}$") as refused:
         copied(tmp_path)
+    assert str(strange.parent) in refused.value.details["path"]  # The owner has to find it.
     if what == "unreadable":
         strange.chmod(0o700)  # Or pytest cannot delete it.
+
+
+def test_the_guide_explains_every_code() -> None:
+    codes = set[str]()
+    for path in (*(ROOT / "src/panestria/ops").glob("*.py"), ROOT / "src/panestria/cli/backup.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Call):
+                raised = getattr(node.func, "id", "") == "BackupRejected"
+                given = [*node.args[:raised], *(word.value for word in node.keywords if word.arg == "refused")]
+                codes |= {str(c.value) for value in given for c in ast.walk(value) if isinstance(c, ast.Constant)}
+            elif isinstance(node, ast.Constant) and str(node.value).endswith("_of_another_installation"):
+                codes.add(str(node.value))
+    assert {"backup_disk_full", "database_load_failed", "research_of_another_installation"} <= codes
+    guide = (ROOT / "docs/user/BACKUP-AND-RESTORE.md").read_text()
+    assert [code for code in sorted(codes) if f"`{code}`" not in guide] == []
 
 
 def test_the_client_is_the_database_of_compose() -> None:

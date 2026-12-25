@@ -58,6 +58,7 @@ class Manifest(_Model):
     # Where the parts were, so that a restore puts them there again.
     installation: str
     build_config: str | None = None
+    research_config: str | None = None
     rows: dict[str, int]
     folders: list[Folder]
     parts: list[Part]
@@ -71,7 +72,7 @@ def _name(name: str) -> str:
         or name.startswith("/")
         or ".." in PurePosixPath(name).parts
         or "\0" in name
-        or not (name == DUMP or name.startswith(("local/", "build/")))
+        or not (name == DUMP or name.startswith(("local/", "build/", "research/")))
     ):
         raise BackupRejected("backup_unsafe_name")
     return name
@@ -290,9 +291,9 @@ class BackupFile:
         if (size, digest.hexdigest()) != (part.size, part.sha256):
             raise BackupRejected("backup_damaged")
 
-    def content(self, name: str) -> bytes:
+    def content(self, name: str, limit: int = 16 * 1024) -> bytes:
         """A small part: settings or a token."""
-        if name not in self.parts or self.parts[name].size > 16 * 1024:
+        if name not in self.parts or self.parts[name].size > limit:
             raise BackupRejected("backup_damaged")
         return b"".join(self.read(name))
 

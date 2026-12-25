@@ -39,7 +39,9 @@ JSON. Before `upgrade` changes a stored database, it prints a notice with the fo
 directory it already has.
 
 - `panestria db status` prints `current` (null for an empty database), the
-  `head` this package ships and `current_is_head`.
+  `head` this package ships and `current_is_head`. If an upgrade is pending and the
+  database holds data, it also prints the notice `make_a_backup_first` on stderr.
+  `upgrade` prints the same notice and goes on, because scripts use it.
 - `panestria db upgrade` applies every packaged migration through head and
   prints `UPGRADED` with `from` and `to`, or `CURRENT` when nothing was needed.
   `--lock-timeout` and `--statement-timeout` raise the defaults for one run.

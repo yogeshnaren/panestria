@@ -27,6 +27,7 @@ backup_app = typer.Typer(
 )
 
 _BUILD_HELP = "Also the evidence and the repository of this Build configuration."
+_RESEARCH_HELP = "Also the questions, sources and drafts in the folder of this research configuration."
 
 
 def _run(command: Callable[[], dict[str, Any]]) -> None:
@@ -59,12 +60,17 @@ def backup_command(
     output: Annotated[Path | None, typer.Option("--output", help="A new file. It never replaces one.")] = None,
     config: Annotated[Path | None, typer.Option("--config")] = None,
     build_config: Annotated[Path | None, typer.Option("--build-config", help=_BUILD_HELP)] = None,
+    research_config: Annotated[Path | None, typer.Option("--research-config", help=_RESEARCH_HELP)] = None,
 ) -> None:
     if context.invoked_subcommand is not None:
         return
     _run(
         lambda: backup.create(
-            output or _new_file(), db._database_url(), chosen_settings(config, with_database=True), build_config
+            output or _new_file(),
+            db._database_url(),
+            chosen_settings(config, with_database=True),
+            build_config,
+            research_config,
         )
     )
 
@@ -109,10 +115,21 @@ def restore_command(
     build_root: Annotated[
         Path | None, typer.Option("--build-root", help="Where the folder of Build goes. It must be empty or missing.")
     ] = None,
+    research_config: Annotated[
+        Path | None, typer.Option("--research-config", help="Where the research configuration of the backup goes.")
+    ] = None,
+    research_root: Annotated[
+        Path | None,
+        typer.Option("--research-root", help="Where the folder of research goes. It must be empty or missing."),
+    ] = None,
 ) -> None:
     """Bring a backup back, into an empty database only. Use only a backup that you made yourself."""
     _run(
         lambda: restore.restore(
-            file, _empty_database(), upgrade=_upgrade, build_file=build_config, build_root=build_root
+            file,
+            _empty_database(),
+            upgrade=_upgrade,
+            build=restore.Places(build_config, build_root),
+            research=restore.Places(research_config, research_root),
         )
     )
