@@ -46,7 +46,7 @@ def serve_command(
     from panestria.api.owner import serve_owner
 
     try:
-        serve_owner(chosen_settings(config), build_run=build_config, assets=assets)
+        serve_owner(chosen_settings(config, with_database=True), build_run=build_config, assets=assets)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied, InferenceUnavailable) as exc:
         code = exc.code
     except (DatabaseUnavailable, psycopg.Error, OSError, ValueError):

@@ -19,6 +19,7 @@ import typer
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.assets import AssetUnavailable, migrations
 from panestria.config import ProfileRejected, Settings
+from panestria.installation import folder, uses_stored_database
 from panestria.schema_revision import packaged_revisions, schema_position
 
 if TYPE_CHECKING:  # Alembic brings SQLAlchemy. Only an upgrade needs them.
@@ -43,6 +44,13 @@ class _Refused(Exception):
 def _database_url() -> str:
     url = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile().database_url
     return url.get_secret_value()
+
+
+def say_which_database() -> None:
+    """For commands that change a database. The owner may have forgotten to name another one than the stored one."""
+    if uses_stored_database():
+        notice = {"notice": "stored_database_address_used", "folder": str(folder())}
+        typer.echo(json.dumps(notice, ensure_ascii=False), err=True)
 
 
 def _alembic(*, lock_timeout: str | None = None, statement_timeout: str | None = None) -> Config:
@@ -148,6 +156,7 @@ def upgrade_command(
         return
     try:
         url = _database_url()
+        say_which_database()
         before, head = _state(url)
         if before == head:
             typer.echo(json.dumps({"status": "CURRENT", "revision": head}))
