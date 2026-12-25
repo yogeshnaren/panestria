@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import UUID
@@ -10,6 +11,7 @@ from uuid import UUID
 import httpx2 as httpx
 from pydantic import SecretStr
 
+from panestria.cli.live_answer import MEDIA_TYPE, AnswerEvents
 from panestria.config_activity import load_activity_settings
 from panestria.config_local import load_local_settings
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
@@ -82,9 +84,16 @@ class LocalAskClient:
             raise TerminalUnavailable("server_scope_mismatch", clear=True)
         return page.model_dump(mode="json")
 
-    def _request(self, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        route: str,
+        body: dict[str, Any] | None = None,
+        on_text: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
+        """``on_text`` gets the text of an answer while the model writes it."""
         try:
-            return asyncio.run(self._bounded(method, route, body))
+            return asyncio.run(self._bounded(method, route, body, on_text))
         except (TimeoutError, httpx.HTTPError, OSError, ValueError):
             # A failed POST can already exist durably. Never replay it here.
             raise TerminalUnavailable("connection_unconfirmed_check_receipt") from None
@@ -92,7 +101,9 @@ class LocalAskClient:
     def _seconds(self, method: str, route: str) -> float:
         return ASK_SECONDS if route == "/v1/ask" else CONTROL_SECONDS
 
-    async def _bounded(self, method: str, route: str, body: dict[str, Any] | None) -> dict[str, Any]:
+    async def _bounded(
+        self, method: str, route: str, body: dict[str, Any] | None, on_text: Callable[[str], None] | None = None
+    ) -> dict[str, Any]:
         seconds = self._seconds(method, route)
         async with asyncio.timeout(seconds):
             async with httpx.AsyncClient(
@@ -102,20 +113,30 @@ class LocalAskClient:
                     method,
                     self.config.origin + route,
                     json=body,
-                    headers={"Authorization": "Bearer " + self._token.get_secret_value()},
+                    headers={
+                        "Authorization": "Bearer " + self._token.get_secret_value(),
+                        **({"Accept": MEDIA_TYPE} if on_text else {}),
+                    },
                 ) as response:
                     if response.status_code in {401, 403}:
                         raise TerminalUnavailable("authentication_lost", clear=True)
-                    data = bytearray()
+                    streamed = response.headers.get("content-type", "").startswith(MEDIA_TYPE)
+                    events, data = AnswerEvents(), bytearray()
                     async for chunk in response.aiter_bytes():
                         if len(data) + len(chunk) > 1024 * 1024:
                             raise TerminalUnavailable("response_size_limit")
                         data.extend(chunk)
-                    result = json.loads(data)
+                        if streamed and (text := events.feed(chunk)) and on_text:
+                            on_text(text)
+                    accepted, result = (
+                        events.end() if streamed else (response.status_code in {200, 201}, json.loads(data))
+                    )
                     if not isinstance(result, dict):
                         raise TerminalUnavailable("invalid_response")
-                    if response.status_code not in {200, 201}:
+                    if not accepted:
                         code = result.get("code")
+                        if streamed and code in {"unauthorized", "csrf_denied"}:
+                            raise TerminalUnavailable("authentication_lost", clear=True)
                         raise TerminalUnavailable(
                             code
                             if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code)
@@ -136,7 +157,7 @@ class LocalAskClient:
             raise TerminalUnavailable("model_not_ready")
         return result
 
-    def ask(self, request_id: str, question: str) -> dict[str, Any]:
+    def ask(self, request_id: str, question: str, on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
         submission = AskSubmission(
             request_id=request_id,
             project_id=str(self.config.project_id),
@@ -147,7 +168,7 @@ class LocalAskClient:
         )
         self.status()  # Same selected scope must be available before disclosure.
         try:
-            result = self._request("POST", "/v1/ask", submission.model_dump())
+            result = self._request("POST", "/v1/ask", submission.model_dump(), on_text)
             return self._receipt(result, request_id)
         except TerminalUnavailable as error:
             error.uncertain = True  # Inspect durable receipt; never assume that a POST did not commit.

@@ -14,7 +14,11 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 pytestmark = [pytest.mark.docker_boundary, pytest.mark.requires_nonroot]
 # These need the local model, which CI does not have.
-WITH_MODEL = {name + end for name in ("answer", "answer_after_break", "answer_after_writing") for end in ("", "_cpu")}
+WITH_MODEL = {
+    name + end
+    for name in ("answer", "answer_after_break", "answer_after_writing")
+    for end in ("", "_first_text", "_cpu")
+}
 
 
 def documented() -> set[str]:

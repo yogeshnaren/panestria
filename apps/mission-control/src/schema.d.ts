@@ -2623,13 +2623,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The complete answer. With `Accept: text/event-stream`, events as soon as there is text: a `text` with `{"text": "..."}` for each new part, and at the end one `answer` with the complete answer, or one `error` with an error body. A stream without one of these two is incomplete. A request that ends before there is any text gets the ordinary reply. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["AskAnswer"];
+                    "text/event-stream": string;
                 };
             };
         };

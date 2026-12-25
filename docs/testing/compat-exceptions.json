@@ -284,6 +284,16 @@
       "finding": "EFFICIENCY-PLAN E11"
     },
     {
+      "match": "changed openapi_sha256",
+      "reason": "POST /v1/ask describes a second media type. With `Accept: text/event-stream` the reply is a stream that carries the text while the model writes it and ends with the same JSON as before, or with the usual error body. Without that header the status, headers and bytes of every reply are unchanged.",
+      "finding": "EFFICIENCY-REVIEW-2026-12-22 E8"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
+      "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.20"
+    },
+    {
       "match": "added cli/commands/memory/",
       "reason": "New command group. An owner can save, list, search, read, correct, forget, restore, pin and purge (delete for good) memories; until now only the HTTP API could. The commands talk to the running app.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
@@ -314,13 +324,8 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     },
     {
-      "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
-      "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
-      "finding": "PRODUCTION-READINESS-PLAN 1.20"
-    },
-    {
       "match": "changed openapi_sha256",
-      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions.",
+      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
       "finding": "PRODUCTION-READINESS-PLAN 1.22"
     }
   ]

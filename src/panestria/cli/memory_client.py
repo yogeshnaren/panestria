@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
@@ -24,9 +25,15 @@ class MemoryClient(LocalAskClient):
     def _seconds(self, method: str, route: str) -> float:
         return PURGE_SECONDS if method == "POST" and route.endswith("/purge") else super()._seconds(method, route)
 
-    def _request(self, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def _request(
+        self,
+        method: str,
+        route: str,
+        body: dict[str, Any] | None = None,
+        on_text: Callable[[str], None] | None = None,
+    ) -> dict[str, Any]:
         try:
-            return asyncio.run(self._bounded(method, route, body))
+            return asyncio.run(self._bounded(method, route, body, on_text))
         except httpx.ConnectError:
             raise TerminalUnavailable("server_not_running") from None
         except TerminalUnavailable as exc:
