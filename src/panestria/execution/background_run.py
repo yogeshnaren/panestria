@@ -61,7 +61,7 @@ class BackgroundPlanRunner(NativePlanRunner):
             with self.owner.connect() as c:
                 result = self.service.claim(UnitOfWork(c), self.owner.actor, self.run_record, digest, capacity)
                 if isinstance(result, Scheduled):
-                    begin_attempt(self.owner.settings.root, result.lease.attempt_id)
+                    begin_attempt(self.owner.settings.root, result.lease.attempt_id, self.files_lock)
         except KernelDenied as exc:
             result = Queued(binding.task_id, exc.code)
         if isinstance(result, Queued):

@@ -8,24 +8,34 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from uuid import uuid4
 
 import httpx2 as httpx
 import psycopg
 import pytest
+from test_background_run import setup as background_setup
 from test_mission_build_run import intent, pair, wait_return
 from test_mission_control_browser import configure
+from test_native_plan_execution import native_plan as native_plan  # noqa: F401
 from test_native_plan_execution import prepared_plan as prepared_plan  # noqa: F401
 from test_owner_build_cli import contract, invoke, prepare, submit
 from test_owner_build_cli import owner_cli as owner_cli  # noqa: F401
+from typer.testing import CliRunner
 
+from panestria.cli.main import app
 from panestria.config_build import load_build_settings
 from panestria.contracts.goal import contract_sha256, load_contract
+from panestria.contracts.plan import HandoffSubmission
+from panestria.contracts.plan_run import PlanRunIntent
 from panestria.execution import build_files, interrupted_builds
 from panestria.execution.owner_build import OwnerBuild
+from panestria.fsutil import waiting_lock
+from panestria.kernel.errors import KernelDenied
 from panestria.kernel.interruptions import interrupted_attempts
+from panestria.kernel.plan_lifecycle import PlanLifecycle
+from panestria.kernel.plan_run import PlanRunStore
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.plan_submission import PlanSubmissionService
 from panestria.kernel.uow import UnitOfWork
@@ -34,13 +44,19 @@ from panestria.sandbox.runner import DockerSandbox
 from sandbox_launch_support import docker
 
 ROOT = Path(__file__).resolve().parents[2]
-# With the file that a slow worker leaves, the final check takes so long that it can be killed.
+# With what a slow worker leaves, the final check takes so long that it can be killed.
 CHECK = (
     "from pathlib import Path\nimport time\n"
-    "if Path('/workspace/notes/slow').exists(): time.sleep(45)\n"
+    "notes = Path('/workspace/notes')\n"
+    "if (notes / 'slow').exists() or 'slow' in (notes / 'build.txt').read_text(): time.sleep(45)\n"
     "assert Path('/workspace/calculator.py').read_text() == 'value = 43\\n'\n"
 )
-THEN = {"tool": "; mkdir -p notes; touch notes/slow; sleep 25", "check": "; mkdir -p notes; touch notes/slow"}
+SLOW_CHECK = "; if [ -d notes ]; then echo slow >> notes/build.txt; fi"  # Only one worker of a plan has this path.
+THEN = {
+    "tool": "; mkdir -p notes; touch notes/slow; sleep 25",
+    "check": "; mkdir -p notes; touch notes/slow",
+    "final check": SLOW_CHECK,
+}
 
 
 @pytest.fixture
@@ -55,13 +71,15 @@ def build(owner_cli):  # noqa: F811
     for child in f.children:
         child.kill()
         child.wait()
+    f.folders.add(f.root / "reviewed")  # Final checks have it, and their own folder can be gone.
     for identity in containers(f):
         docker("rm", "--force", "--volumes", identity)
 
 
 def containers(f) -> dict[str, tuple[str, str]]:
     """The containers that have a folder of this test, with their state and that folder. No other one is looked at."""
-    f.folders |= {folder for folder in f.root.glob("workspaces/*/*") if folder.is_dir()}
+    for pattern in ("workspaces/*/*", "workspaces/*/*/final"):  # The second is of the last step of a plan.
+        f.folders |= {folder for folder in f.root.glob(pattern) if folder.is_dir()}
     found = {}
     for folder in f.folders:
         listed = docker("ps", "--all", "--no-trunc", "--filter", f"volume={folder}", "--format", "{{.ID}} {{.State}}")
@@ -96,7 +114,7 @@ def reach(f, child, phase, ready=None):
         running = [folder for state, folder in containers(f).values() if state == "running"]
         if phase == "tool" and "work" in running and list(f.root.glob("workspaces/*/work/notes/slow")):
             return
-        if phase == "check" and set(running) & {"verified", "integration"}:
+        if phase == "check" and "verified" in running or phase == "final check" and "final" in running:
             return
         if ready is not None and ready.exists():
             return
@@ -230,16 +248,30 @@ def test_a_native_worker_that_outlives_its_controller_is_not_taken_for_ended(bui
     f = build
     document = contract(f, prepare(f))
     child, ready = start(f, "native process", document=document)
-    worker = int(ready.read_text())
+    outlives(f, child, ready, document["goal_id"], 1)
+    is_interrupted(f, document["goal_id"])
+
+
+def outlives(f, child, ready, goal, count):
+    """The native processes of a Build still work when its controller has been killed."""
+    workers = native_processes(ready, count)
     try:
         kill(child)
-        before = rows(f, document["goal_id"])
+        before = rows(f, goal)
         end_interrupted(f, patience=0.5)
-        assert rows(f, document["goal_id"]) == before
+        assert rows(f, goal) == before
     finally:
-        os.kill(worker, signal.SIGKILL)
+        for worker in workers:
+            os.kill(worker, signal.SIGKILL)
     end_interrupted(f, patience=5)
-    is_interrupted(f, document["goal_id"])
+
+
+def native_processes(ready, count):
+    until = time.monotonic() + 30
+    while len(found := [int(path.name.rpartition("-")[2]) for path in ready.parent.glob(ready.name + "-*")]) < count:
+        assert time.monotonic() < until
+        time.sleep(0.05)
+    return found
 
 
 def test_a_build_of_another_folder_or_project_is_not_touched(build, tmp_path):
@@ -457,9 +489,9 @@ def test_which_builds_look_interrupted(build, monkeypatch, task, attempt, approv
         c.execute("UPDATE panestria.task_attempt SET status=%s WHERE id=%s", (attempt, identity))
         if not approval:
             c.execute("DELETE FROM panestria.approval_request WHERE goal_id=%s", (document["goal_id"],))
-        found = interrupted_attempts(UnitOfWork(c), owner.actor, [identity], [])
+        found = interrupted_attempts(UnitOfWork(c), owner.actor, [identity], [], [])
         assert found == ([identity] if expected else [])
-        assert interrupted_attempts(UnitOfWork(c), owner.actor, [], []) == []
+        assert interrupted_attempts(UnitOfWork(c), owner.actor, [], [], []) == []
         c.rollback()
 
 
@@ -498,15 +530,9 @@ def held(f, plan):
 
 
 @pytest.fixture
-def planned(prepared_plan):  # noqa: F811
+def planned(build, prepared_plan):  # noqa: F811
     f, owner, _, plan = prepared_plan
-    f.children, f.folders = [], set()
-    yield f, owner, plan
-    for child in f.children:
-        child.kill()
-        child.wait()
-    for identity in containers(f):
-        docker("rm", "--force", "--volumes", identity)
+    return f, owner, plan
 
 
 @pytest.mark.parametrize("phase,claims", [("tool", 2), ("before the handoff", 2), ("checks recorded", 1)])
@@ -526,6 +552,404 @@ def test_a_killed_plan_gives_its_places_back(planned, phase, claims):
     child, _ = start(f, None, "plan", plan_id=again.plan_id)
     assert child.wait(60) == 0, child.communicate()
     assert owner.status(again.goal_id)["task_state"] == "WAITING_APPROVAL"
+
+
+def go_on(ready):
+    Path(f"{ready}-go").touch()
+
+
+def test_a_replaced_lock_file_ends_no_build_that_runs(planned):
+    """Someone deletes ``files.lock`` of a plan that runs, and another start makes a new one."""
+    f, owner, plan = planned
+    child, ready = start(f, "before the last claim", "plan", plan_id=plan.plan_id)
+    (f.root / "files.lock").unlink()
+    end_interrupted(f)
+    go_on(ready)
+    reach_or_end(f, child)
+    end_interrupted(f)
+    assert events(f, plan.goal_id) == []
+    # The plan has claimed nothing more, and can be run again.
+    assert child.wait(60) == 0 and held(f, plan) == 0
+    child, _ = start(f, None, "plan", plan_id=plan.plan_id)
+    assert child.wait(120) == 0 and owner.status(plan.goal_id)["task_state"] == "WAITING_APPROVAL"
+
+
+def reach_or_end(f, child):
+    """Wait for the final check of a plan, or for the end of its process."""
+    until = time.monotonic() + 60
+    while child.poll() is None and "final" not in [folder for _, folder in containers(f).values()]:
+        assert time.monotonic() < until
+        time.sleep(0.05)
+
+
+def test_a_start_that_waited_for_a_replaced_lock_ends_nothing(build, monkeypatch):
+    """It gets a lock that nobody else holds, but the Build that runs holds the new file at the same path."""
+    f = build
+    document = contract(f, prepare(f))
+    with waiting_lock(f.root / "files.lock") as old:
+        (f.root / "files.lock").unlink()
+        start(f, "tool", document=document)
+        before = rows(f, document["goal_id"]), containers(f)
+        monkeypatch.setattr(interrupted_builds, "waiting_lock", lambda *_, **options: nullcontext(old))
+        end_interrupted(f)
+    assert (rows(f, document["goal_id"]), containers(f)) == before and len(before[1]) == 1
+    assert invoke(f, "status", document["goal_id"])["reason"] == "controller_used_another_folder"
+
+
+@pytest.mark.parametrize("replaced", [False, True], ids=["deleted", "replaced"])
+def test_no_claim_without_the_lock_that_others_see(build, replaced):
+    f = build
+    identity = str(uuid4())
+    with waiting_lock(f.root / "files.lock", shared=True) as lock:
+        (f.root / "files.lock").unlink()
+        if replaced:
+            (f.root / "files.lock").touch()
+        with pytest.raises(KernelDenied, match="build_lock_replaced"):
+            build_files.begin_attempt(f.root, identity, lock)
+        with pytest.raises(KernelDenied, match="build_lock_replaced"):
+            interrupted_builds.run_record(f.root, identity, lock)
+    assert not (f.root / "workspaces" / identity).exists() and not (f.root / "runs" / identity).exists()
+
+
+def test_a_build_whose_lock_was_replaced_deletes_nothing(build):
+    """It cannot see who else uses the files. The next Build deletes them."""
+    f = build
+    owner = owner_of(f)
+    (old := build_files.base_copies(f.root) / ("0" * 40)).mkdir()
+    with build_files.build_files(owner.settings, owner.connect):
+        (f.root / "files.lock").unlink()
+    assert old.exists()
+    with build_files.build_files(owner.settings, owner.connect):
+        pass
+    assert not old.exists()
+
+
+def cancel_plan(owner, plan):
+    with owner.connect() as c:
+        return PlanLifecycle().cancel(UnitOfWork(c), owner.actor, plan.plan_id, plan.sha256())
+
+
+def is_withdrawn(f, owner, plan):
+    """The owner's cancellation is complete: every place is free, and another plan can work."""
+    assert held(f, plan) == 0 and containers(f) == {}
+    assert {row[0] for row in rows(f, plan.goal_id)} <= {"CANCELLED", "COMPLETED"}
+    again = another_plan(f, owner, plan)
+    child, _ = start(f, None, "plan", plan_id=again.plan_id)
+    assert child.wait(60) == 0 and owner.status(again.goal_id)["task_state"] == "WAITING_APPROVAL"
+
+
+@pytest.mark.parametrize("phase", ["tool", "between two tools", "before the handoff"])
+def test_a_plan_that_was_cancelled_and_then_killed_gives_its_places_back(planned, phase):
+    f, owner, plan = planned
+    child, _ = start(f, phase, "plan", plan_id=plan.plan_id)
+    time.sleep(3)  # For the other worker.
+    child.send_signal(signal.SIGSTOP)  # Otherwise it stops by itself.
+    assert cancel_plan(owner, plan).held_claims == 2
+    end_interrupted(f)
+    assert held(f, plan) == 2 and events(f, plan.goal_id) == []  # It still has a process.
+    kill(child)
+    end_interrupted(f)
+    assert len(events(f, plan.goal_id)) == 2
+    is_withdrawn(f, owner, plan)
+
+
+def test_a_plan_that_was_stopped_with_ctrl_c_gives_its_places_back(planned):
+    """Nobody kills it. It stops its workers, but it does not know how their tools have ended."""
+    f, owner, plan = planned
+    child, _ = start(f, "tool", "plan", plan_id=plan.plan_id)
+    time.sleep(1)
+    child.send_signal(signal.SIGINT)
+    assert child.wait(90) != 0 and held(f, plan) == 2
+    end_interrupted(f)
+    is_withdrawn(f, owner, plan)
+
+
+@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGTERM])
+def test_a_server_that_was_stopped_during_a_run_leaves_no_places_taken(planned, stop):
+    f, owner, plan = planned
+    route = f"/v1/mission/build/plans/{plan.plan_id}/run"
+    with server(f, owner, "tool") as (child, client, headers):
+        assert client.post(route, json=intent(plan), headers=headers).status_code == 200
+        reach(f, child, "tool")
+        time.sleep(1)
+        child.send_signal(stop)
+        child.wait(60)
+    end_interrupted(f, patience=5)
+    is_withdrawn(f, owner, plan)
+
+
+def test_the_native_workers_of_a_plan_that_outlive_it_are_not_taken_for_ended(planned):
+    f, _, plan = planned
+    child, ready = start(f, "native process", "plan", plan_id=plan.plan_id)
+    outlives(f, child, ready, plan.goal_id, 2)
+    assert held(f, plan) == 0 and len(events(f, plan.goal_id)) == 2
+
+
+@pytest.mark.parametrize("run", ["plan", "integrate"])
+def test_a_plan_that_is_killed_during_its_final_check(planned, run):
+    f, _, plan = planned
+    child, _ = start(f, "final check", run, plan_id=plan.plan_id)
+    kill(child)
+    [container] = containers(f)
+    assert held(f, plan) == 1
+    end_interrupted(f)
+    [event] = events(f, plan.goal_id)
+    assert [(c["status"], c["container_id"]) for c in event["containers"]] == [("REMOVED", container)]
+    assert held(f, plan) == 0 and containers(f) == {}
+
+
+def test_a_background_run_that_is_killed_gives_its_place_back(planned, prepared_plan, native_plan, monkeypatch):  # noqa: F811
+    f, owner, plan = planned
+    request = background_setup(prepared_plan, native_plan, monkeypatch)[4]
+    child, _ = start(f, "tool", "background", item=request.item_id)
+    kill(child)
+    assert held(f, plan) == 1 and len(containers(f)) == 1
+    end_interrupted(f)
+    assert held(f, plan) == 0 and containers(f) == {} and len(events(f, plan.goal_id)) == 1
+    assert owner.status(plan.goal_id)["reason"] == "build_interrupted"
+
+
+@contextmanager
+def another_build_runs(f):
+    """So nothing is deleted when a Build is done."""
+    with waiting_lock(f.root / "files.lock", shared=True):
+        yield
+
+
+def docker_fails(patch, step, when=lambda args: True):
+    """Docker refuses ``step`` for the containers of final checks."""
+    run, checks = DockerSandbox._docker, []
+
+    def docker_(self, args, **options):
+        if args[0] == "create" and any("/runtime/verify-launch.py" in part for part in args):
+            checks.append(args)
+        if args[0] == step and checks and when(args):
+            raise SandboxRejected("container_operation_failed")
+        return run(self, args, **options)
+
+    patch.setattr(DockerSandbox, "_docker", docker_)
+
+
+def test_a_build_that_failed_by_itself_is_not_called_interrupted(build, monkeypatch):
+    f = build
+    document = contract(f, prepare(f))
+    with another_build_runs(f), monkeypatch.context() as patch:
+        docker_fails(patch, "create")
+        assert submit(f, document, expected=1)["task_state"] == "FAILED"
+    before = rows(f, document["goal_id"])
+    assert [path.parent.name for path in f.root.glob("workspaces/*/launches/*")] == ["launches"]
+    end_interrupted(f)
+    assert rows(f, document["goal_id"]) == before and events(f, document["goal_id"]) == []
+    assert "reason" not in invoke(f, "status", document["goal_id"])
+    assert list(f.root.glob("workspaces/*/launches/*")) == []
+
+
+def test_a_check_container_that_docker_did_not_remove_keeps_its_record(build, monkeypatch):
+    f = build
+    document = contract(f, prepare(f))
+    with monkeypatch.context() as patch:
+        docker_fails(patch, "rm")
+        assert submit(f, document, expected=1)["task_state"] == "FAILED"
+    [record] = f.root.glob("workspaces/*/launches/*")
+    [container] = containers(f)
+    again = submit(f, contract(f, document["autonomy_profile_ref"]))
+    assert again["task_state"] == "WAITING_APPROVAL" and container not in containers(f)
+    assert not record.exists() and list((f.root / "workspaces").iterdir()) == []
+    assert events(f, document["goal_id"]) == []
+
+
+def test_a_verified_node_whose_handoff_failed_is_left_to_the_owner(planned, native_plan, monkeypatch):  # noqa: F811
+    """Its process was never killed: one transaction failed, and ``plan run`` returned."""
+    f, owner, plan = planned
+    runner, handoff, failed = native_plan[1], PlanStore.handoff, []
+
+    def fails_once(self, *args, **options):
+        if not failed:
+            failed.append(args)
+            raise psycopg.errors.LockNotAvailable("lock timeout")
+        return handoff(self, *args, **options)
+
+    with another_build_runs(f), monkeypatch.context() as patch:
+        patch.setattr(PlanStore, "handoff", fails_once)
+        assert runner.run(plan.plan_id, public_subscription_run=True)["status"] == "STOPPED"
+    end_interrupted(f)
+    assert events(f, plan.goal_id) == [] and held(f, plan) == 1
+    assert "reason" not in owner.status(plan.goal_id)
+    with owner.connect() as c:
+        [(task, version, digest)] = c.execute(
+            "SELECT t.id::text,t.row_version,e.sha256 FROM panestria.task t "
+            "JOIN panestria.build_evidence e ON e.task_id=t.id WHERE t.goal_id=%s AND t.state='VERIFYING'",
+            (plan.goal_id,),
+        ).fetchall()
+        submission = HandoffSubmission(
+            handoff_id=str(uuid4()),
+            plan_id=plan.plan_id,
+            task_id=task,
+            expected_task_version=version,
+            evidence_sha256=digest.strip(),
+        )
+        PlanStore().handoff(UnitOfWork(c), owner.actor, submission, runner.evidence)
+        # Or the owner withdraws the plan. Then the next start frees the place.
+        c.rollback()
+    cancel_plan(owner, plan)
+    end_interrupted(f)
+    is_withdrawn(f, owner, plan)
+
+
+def claimed_run(f, owner, plan):
+    """What a server has recorded when it is killed after the claim of the run, and before one of a worker."""
+    store, body = PlanRunStore(), PlanRunIntent.model_validate(intent(plan))
+    with owner.connect() as c:
+        store.request(UnitOfWork(c), owner.actor, plan.plan_id, body, "ab" * 32)
+    with waiting_lock(f.root / "files.lock", shared=True) as lock:
+        record = interrupted_builds.run_record(f.root, plan.plan_id, lock)
+    with owner.connect() as c:
+        store.claim(UnitOfWork(c), owner.actor, plan.plan_id, body.request_id, "ab" * 32)
+    return record
+
+
+def run_state(owner, plan):
+    with owner.connect() as c:
+        return PlanRunStore().inspect(UnitOfWork(c), owner.actor, plan.plan_id, "ab" * 32).state
+
+
+@pytest.mark.parametrize("damage", ["{}", "[]", "", "folder", "lock"])
+def test_a_damaged_record_of_a_run_does_not_block_the_others(planned, damage):
+    f, owner, plan = planned
+    record = json.loads(claimed_run(f, owner, plan).read_text())
+    other = f.root / "runs" / "00000000-0000-4000-8000-000000000000"  # Before the good one.
+    if damage == "folder":
+        other.mkdir()
+    elif damage == "lock":
+        other.write_text(json.dumps({**record, "boot_id": str(uuid4()), "lock": None}))
+    else:
+        other.write_text(damage)
+    end_interrupted(f)
+    if damage != "lock":
+        note = other.with_name(other.name + ".not-ended")
+        assert json.loads(note.read_text()) == "controller_not_recorded"
+    assert run_state(owner, plan) == "RETURN_RECORDED"
+
+
+def test_a_run_that_is_left_alone_says_why(planned):
+    f, owner, plan = planned
+    record = claimed_run(f, owner, plan)
+    original = record.read_text()
+    record.write_text(json.dumps({**json.loads(original), "pid_namespace": "pid:[1]"}))
+    end_interrupted(f)
+    assert run_state(owner, plan) == "CLAIMED_UNCONFIRMED"
+    assert owner.status(plan.goal_id)["reason"] == "controller_in_another_pid_namespace"
+    record.write_text(original)
+    end_interrupted(f)
+    assert run_state(owner, plan) == "RETURN_RECORDED" and "reason" not in owner.status(plan.goal_id)
+    assert list((f.root / "runs").iterdir()) == []
+
+
+def test_a_folder_that_cannot_be_read_stops_no_new_build(build):
+    f = build
+    (runs := f.root / "runs").mkdir(mode=0o000)
+    try:
+        assert submit(f, contract(f, prepare(f)))["task_state"] == "WAITING_APPROVAL"
+    finally:
+        runs.chmod(0o700)
+
+
+def reasons(f, plan):
+    notes = [f.root / "workspaces" / row[2] / "not-ended" for row in rows(f, plan.goal_id) if row[2]]
+    return sorted(json.loads(note.read_text()) for note in notes if note.exists())
+
+
+def test_docker_that_does_not_answer_is_asked_once(planned, monkeypatch):
+    """Each question takes 30 seconds then, and a new Build waits for 60."""
+    f, owner, plan = planned
+    child, _ = start(f, "tool", "plan", plan_id=plan.plan_id)
+    time.sleep(1)
+    kill(child)
+    asked = []
+
+    def silent(_self, args, **_options):
+        asked.append(args)
+        raise SandboxRejected("container_runtime_unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DockerSandbox, "_docker", silent)
+        end_interrupted(f)
+    assert len(asked) == 1 and held(f, plan) == 2
+    assert reasons(f, plan) == ["another_container_unconfirmed", "container_unconfirmed"]
+    end_interrupted(f)
+    assert reasons(f, plan) == [] and held(f, plan) == 0 and containers(f) == {}
+
+
+def test_a_container_that_cannot_be_removed_does_not_block_the_others_for_ever(planned, monkeypatch):
+    f, owner, plan = planned
+    child, _ = start(f, "tool", "plan", plan_id=plan.plan_id)
+    time.sleep(1)
+    kill(child)
+    run, stuck = DockerSandbox._docker, []
+
+    def docker_(self, args, **options):
+        if args[0] == "rm" and (not stuck or args[-1] in stuck):
+            stuck.append(args[-1])
+            raise SandboxRejected("container_operation_failed")
+        return run(self, args, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DockerSandbox, "_docker", docker_)
+        end_interrupted(f)
+        assert held(f, plan) == 2
+        end_interrupted(f)
+    assert held(f, plan) == 1 and [*containers(f)] == stuck[:1]
+    end_interrupted(f)
+    assert held(f, plan) == 0
+
+
+def test_two_containers_that_cannot_be_removed_do_not_take_turns(build, monkeypatch):
+    f = build
+    first, second, third = sorted(str(uuid4()) for _ in range(3))
+    for attempt in (first, second, third):
+        build_files.attempt_folder(f.root, attempt)
+    ended = []
+
+    def end(_root, _connect, _actor, attempt, _lock):
+        if attempt != third:
+            return "container_unconfirmed"
+        ended.append(attempt)
+
+    monkeypatch.setattr(interrupted_builds, "interrupted_attempts", lambda *_: [first, second, third])
+    monkeypatch.setattr(interrupted_builds, "_end", end)
+    for _ in range(3):
+        end_interrupted(f)
+    assert ended == [third]
+
+
+def test_a_wrong_attempt_number_for_integrate_does_not_touch_a_worker(planned):
+    f, owner, plan = planned
+    child, _ = start(f, "tool", "plan", plan_id=plan.plan_id)
+    time.sleep(1)
+    before = {path: path.read_text() for path in f.root.glob("workspaces/*/controller")}
+    assert len(before) == 2
+    for path in before:
+        arguments = ["plan", "integrate", "--config", str(f.config), plan.plan_id, path.parent.name, "1"]
+        assert CliRunner().invoke(app, arguments).exit_code == 1
+    assert {path: path.read_text() for path in f.root.glob("workspaces/*/controller")} == before
+    kill(child)
+    end_interrupted(f)
+    assert held(f, plan) == 0
+
+
+def test_the_record_does_not_name_the_computer(build, monkeypatch, tmp_path):
+    """The folder can be copied or backed up. ``machine-id`` asks for a keyed hash, and can be a placeholder."""
+    f = build
+    goal = killed(f, "between two tools")["goal_id"]
+    identity = Path("/etc/machine-id").read_text().strip()
+    assert identity not in controller_of(f, goal).read_text()
+    pretend(f, goal, boot_id=str(uuid4()))
+    (placeholder := tmp_path / "machine-id").write_text("uninitialized\n")
+    monkeypatch.setattr(interrupted_builds, "MACHINE_ID", placeholder)
+    with waiting_lock(f.root / "files.lock") as lock:
+        interrupted_builds.record_controller(tmp_path / "here", lock)
+    pretend(f, goal, computer=json.loads((tmp_path / "here").read_text())["computer"])
+    is_left_alone(f, goal, "controller_on_another_computer")
 
 
 def test_a_new_server_ends_the_builds_of_a_killed_process(planned):
@@ -589,11 +1013,11 @@ def test_a_new_server_returns_the_run_of_a_killed_one(planned):
             record.write_text(original)
     again = another_plan(f, owner, plan)
     with server(f, owner, None) as (_, client, headers):
-        view = wait_return(client, route.format(plan.plan_id))
+        view = wait_return(client, route.format(plan.plan_id), seconds=60, pause=0.5)
         assert (view["result"]["outcome"], view["result"]["runner_status"]) == ("CONTROLLER_ERROR", "INTERRUPTED")
         assert held(f, plan) == 0 and containers(f) == {}
         assert owner.progress(plan.goal_id)["attention_reason"] == "BUILD_INTERRUPTED"
         assert client.post(route.format(again.plan_id), json=intent(again), headers=headers).status_code == 200
-        view = wait_return(client, route.format(again.plan_id))
+        view = wait_return(client, route.format(again.plan_id), seconds=60, pause=0.5)
         assert view["result"]["runner_status"] == "WAITING_APPROVAL"
     assert list((f.root / "runs").iterdir()) == []

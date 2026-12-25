@@ -7,7 +7,7 @@ controller itself cannot grant cloud permission or accept the resulting task.
 import json
 import threading
 from collections.abc import Callable
-from pathlib import Path
+from typing import IO
 
 from panestria.brokers.harness.bash_protocol import ScopedBashSession
 from panestria.brokers.harness.claude_check import CheckProfileObservation, ClaudeRegisteredCheckAdapter
@@ -24,7 +24,7 @@ class ClaudeScopedBashAdapter(ClaudeRegisteredCheckAdapter):
         native: ClaudeProposalAdapter,
         *,
         native_model: NativeModel | None = None,
-        files_lock: Path | None = None,
+        files_lock: IO[str] | None = None,
     ) -> None:
         super().__init__(native, files_lock=files_lock)
         self.native_model = validate_native_model(native_model)

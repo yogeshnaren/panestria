@@ -52,15 +52,15 @@ def intent(plan):
     return {"request_id": str(uuid4()), "plan_sha256": plan.sha256(), "public_subscription_run": True}
 
 
-def wait_return(client, route):
-    deadline = time.monotonic() + 20
+def wait_return(client, route, *, seconds=20, pause=0.025):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         reply = client.get(route)
         assert reply.status_code == 200, reply.text
         view = reply.json()
         if view["state"] == "RETURN_RECORDED" and not view["controller_active"]:
             return view
-        time.sleep(0.025)
+        time.sleep(pause)
     raise AssertionError(view)
 
 

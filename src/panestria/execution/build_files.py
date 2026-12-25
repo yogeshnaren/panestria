@@ -13,13 +13,20 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID
 
 import psycopg
 
 from panestria.config_build import BuildSettings
-from panestria.execution.interrupted_builds import CONTROLLER, end_interrupted_builds, record_controller
+from panestria.execution.interrupted_builds import (
+    CONTROLLER,
+    RETURNED,
+    end_interrupted_builds,
+    launch_records,
+    record_controller,
+    require_current_lock,
+)
 from panestria.fsutil import private_dir, sync_folder, waiting_lock
 from panestria.kernel.interruptions import BUILD_INTERRUPTED
 from panestria.verification.git_snapshot import protected_git
@@ -36,16 +43,21 @@ def attempt_folder(root: Path, attempt_id: str) -> Path:
     return private_dir(private_dir(root / "workspaces") / str(UUID(attempt_id)))
 
 
-def begin_attempt(root: Path, attempt_id: str) -> Path:
-    """Make its folder, before the attempt is committed. It says who works on the attempt, and from where."""
+def begin_attempt(root: Path, attempt_id: str, lock: IO[str]) -> Path:
+    """Make its folder, before the attempt is committed. It says who works on the attempt, and from where.
+
+    ``lock`` is the one of ``build_files``.
+    """
+    require_current_lock(root, lock)
     folder = attempt_folder(root, attempt_id)
-    record_controller(folder / CONTROLLER, root)
+    record_controller(folder / CONTROLLER, lock)
+    (folder / RETURNED).unlink(missing_ok=True)
     sync_folder(folder.parent)
     return folder
 
 
 @contextmanager
-def build_files(settings: BuildSettings, connect: Connect) -> Iterator[None]:
+def build_files(settings: BuildSettings, connect: Connect) -> Iterator[IO[str]]:
     """Use the files of Builds. The first one ends the Builds that were interrupted before it.
 
     The last one to finish deletes what no Build needs any more. A Build that is done does not fail because its files
@@ -55,10 +67,11 @@ def build_files(settings: BuildSettings, connect: Connect) -> Iterator[None]:
     with waiting_lock(settings.root / "files.lock", shared=True) as lock:
         began = _database_time(connect)
         try:
-            yield
+            yield lock
         finally:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)  # Refused while another one uses the files.
+                require_current_lock(settings.root, lock)  # And others may hold the file that replaced this one.
                 _delete_unused(settings, connect, began)
             except Exception:
                 pass
@@ -95,6 +108,8 @@ def _delete_unused(settings: BuildSettings, connect: Connect, began: datetime | 
             (began, attempts, str(settings.owner_id), str(settings.project_id), BUILD_INTERRUPTED),
         ).fetchall()
     for attempt, goal, ended_before, has_evidence in finished:
+        if any(launch_records(folders[attempt]).glob("*")):
+            continue  # Docker did not say that a container of its checks is gone. The next start asks again.
         # Work that never became a candidate exists only here. The owner can look at it until another Build is done,
         # which has to be one that began later. A plan and a Build in the background can overlap.
         if has_evidence or (ended_before and goal != finished[0][1]):

@@ -4,7 +4,7 @@ import json
 import re
 import threading
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import psycopg
 
@@ -77,13 +77,13 @@ class MissionRunService:
     def _drive(self, plan_id: str, request_id: str, stop: threading.Event) -> None:
         try:
             # From before the claim until the return, so that nobody takes this run for an interrupted one.
-            with build_files(self.settings, self.connect):
-                self._run(plan_id, request_id, stop)
+            with build_files(self.settings, self.connect) as files_lock:
+                self._run(plan_id, request_id, stop, files_lock)
         except Exception:
             return
 
-    def _run(self, plan_id: str, request_id: str, stop: threading.Event) -> None:
-        here = run_record(self.settings.root, plan_id)
+    def _run(self, plan_id: str, request_id: str, stop: threading.Event, files_lock: IO[str]) -> None:
+        here = run_record(self.settings.root, plan_id, files_lock)
         try:
             with self.connect() as c:
                 record = self.store.claim(UnitOfWork(c), self.actor, plan_id, request_id, self.configuration)

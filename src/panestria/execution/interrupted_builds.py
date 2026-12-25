@@ -7,8 +7,9 @@ therefore knows that nobody works on a Build that was started from this folder. 
 it is used again.
 
 This holds for one kernel and one lock file. A folder can also be shared with another computer or a container, or be
-copied. So each attempt has a file that says where its process ran. Without that proof everything stays as it is, and a
-note in the folder of the attempt says why. ``panestria build status`` shows it.
+copied, and someone can delete the lock file and so get a new one. So each attempt has a file that says where its
+process ran and which file it had locked. Without that proof everything stays as it is, and a note says why.
+``panestria build status`` shows it.
 
 What was started from this folder is on disk before the database knows it: a folder for each attempt, a file for each
 run of Mission Control, and a file for each container of a final check. A Build of another folder, or of another
@@ -17,6 +18,7 @@ computer with the same database, has none of them here, and is left alone.
 
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import re
@@ -25,7 +27,7 @@ from collections.abc import Callable, Iterable
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 import psycopg
 
@@ -39,12 +41,15 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.interruptions import end_attempt, interrupted_attempts
 from panestria.kernel.plan_run import PlanRunStore
 from panestria.kernel.uow import UnitOfWork
+from panestria.sandbox.profiles import SandboxRejected
 from panestria.sandbox.runner import DockerSandbox, LaunchReconciliation, SandboxLaunchReference
 
 Connect = Callable[[], psycopg.Connection[Any]]
 Launch = tuple[str, float, Callable[[], LaunchReconciliation]]  # Its id, its age in seconds, and how to remove it.
-# Two files in the folder of an attempt: where its process ran, and why nobody could end it.
-CONTROLLER, NOTE = "controller", "not-ended"
+# Files in the folder of an attempt: where its process ran, that the owner can go on with it, and why it was not ended.
+CONTROLLER, RETURNED, NOTE = "controller", "returned", "not-ended"
+LOCK_REPLACED = "build_lock_replaced"
+MACHINE_ID = Path("/etc/machine-id")
 _ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 # ``docker create`` goes on when Panestria is killed, so a container can appear a little later. Nobody would start it.
 _DOCKER_SETTLES_SECONDS = 10.0
@@ -55,42 +60,72 @@ def launch_records(attempt: Path) -> Path:
     return attempt / "launches"
 
 
-def record_controller(file: Path, root: Path) -> None:
-    """Say that this process works on something. Do it before the database knows of the work."""
-    atomic_write_json(file, _controller(root))
+def require_current_lock(root: Path, lock: IO[str]) -> None:
+    """Begin nothing new when others lock another file than this process. They could not see that it works."""
+    try:
+        shown = (root / "files.lock").stat()
+    except FileNotFoundError:
+        raise KernelDenied(LOCK_REPLACED) from None
+    if not os.path.samestat(shown, os.fstat(lock.fileno())):
+        raise KernelDenied(LOCK_REPLACED)
+
+
+def record_controller(file: Path, lock: IO[str]) -> None:
+    """Say that this process, which holds ``lock``, works on something. Do it before the database knows of the work."""
+    atomic_write_json(file, _controller(lock))
     sync_folder(file.parent)
 
 
-def run_record(root: Path, plan_id: str) -> Path:
+def run_record(root: Path, plan_id: str, lock: IO[str]) -> Path:
     """Says that Mission Control runs this plan from this folder. Make it before the run is claimed."""
+    require_current_lock(root, lock)
     record = private_dir(root / "runs") / plan_id
-    record_controller(record, root)
+    record_controller(record, lock)
     return record
 
 
-def _controller(root: Path) -> dict[str, Any]:
-    lock, computer = (root / "files.lock").stat(), Path("/etc/machine-id")
+def leave_to_owner(attempt: Path) -> None:
+    """Its process has returned, and the owner can go on with the work. No start ends it before the owner cancels it."""
+    (attempt / RETURNED).touch()
+
+
+def _computer() -> str:
+    """Not the id itself: ``man machine-id`` asks for a keyed hash. Empty if the file has no id, only a placeholder."""
+    try:
+        identity = MACHINE_ID.read_text().strip()
+    except OSError:
+        return ""
+    if re.fullmatch(r"[0-9a-f]{32}", identity) is None:
+        return ""
+    return hmac.digest(identity.encode(), b"panestria build controller", "sha256").hex()
+
+
+def _controller(lock: IO[str]) -> dict[str, Any]:
+    # Of the file that is open here. The path can show another one by now.
+    held = os.fstat(lock.fileno())
     context = os.environ.get("DOCKER_CONTEXT")
     with suppress(OSError, ValueError, AttributeError):
         folder = Path(os.environ.get("DOCKER_CONFIG") or Path.home() / ".docker")
         context = context or json.loads((folder / "config.json").read_bytes()).get("currentContext")
     return {
         "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
-        "computer": computer.read_text().strip() if computer.is_file() else "",
+        "computer": _computer(),
         "pid_namespace": os.readlink("/proc/self/ns/pid"),
-        "lock": [lock.st_dev, lock.st_ino],
+        "lock": [held.st_dev, held.st_ino],
         "docker": [os.environ.get("DOCKER_HOST"), context],
     }
 
 
-def _doubt(file: Path, root: Path) -> tuple[str | None, bool]:
-    """Why ``files.lock`` does not prove that the process that wrote ``file`` has ended. And whether it ran before the
-    computer was restarted."""
+def _doubt(file: Path, lock: IO[str]) -> tuple[str | None, bool]:
+    """Why ``lock``, held alone, does not prove that the process that wrote ``file`` has ended. And whether it ran
+    before the computer was restarted."""
+    now = _controller(lock)
     try:
         then = json.loads(file.read_bytes())
-    except (FileNotFoundError, ValueError):
+    except (OSError, ValueError):
+        then = None
+    if not isinstance(then, dict) or then.keys() != now.keys():
         return "controller_not_recorded", False
-    now = _controller(root)
     if then["pid_namespace"] != now["pid_namespace"]:
         return "controller_in_another_pid_namespace", False
     if then["docker"] != now["docker"]:
@@ -109,20 +144,35 @@ def end_interrupted_builds(settings: BuildSettings, connect: Connect, *, patienc
     Does nothing while any Build uses the folder. What cannot be confirmed, for example because Docker does not
     answer, stays as it is, and the next start tries again.
     """
-    attempts, runs = _names(settings.root / "workspaces"), _names(settings.root / "runs")
-    if not attempts and not runs:
-        return
     try:
+        root, folder = settings.root, settings.root / "workspaces"
+        attempts, runs = _names(folder), _names(root / "runs")
+        if not attempts and not runs:
+            return
         actor = Actor(str(settings.owner_id), str(settings.project_id))
-        with waiting_lock(settings.root / "files.lock", seconds=patience):
-            folder = settings.root / "workspaces"
+        with waiting_lock(root / "files.lock", seconds=patience) as lock:
             recorded = [name for name in attempts if _names(launch_records(folder / name))]
+            returned = [name for name in attempts if (folder / name / RETURNED).exists()]
             with connect() as c:
-                interrupted = interrupted_attempts(UnitOfWork(c), actor, attempts, recorded)
-            # Each one by itself: one that cannot be ended must not keep the others, or the new Build, from going on.
-            left = [attempt for attempt in interrupted if not _end(settings.root, connect, actor, attempt)]
+                interrupted = interrupted_attempts(UnitOfWork(c), actor, attempts, recorded, returned)
+            # One whose container could not be removed comes last, so that it does not hold up the others for ever.
+            interrupted.sort(key=lambda attempt: _read_note(folder / attempt / NOTE) == "container_unconfirmed")
+            left, silent = [], False
+            doubt: str | None
+            for attempt in interrupted:
+                if silent:
+                    # If Docker hangs, each question takes half a minute, and a new Build waits for this lock.
+                    # An older note stays, so that two that cannot be removed do not take turns at the front.
+                    doubt = _read_note(folder / attempt / NOTE) or "another_container_unconfirmed"
+                else:
+                    doubt = _end(root, connect, actor, attempt, lock)
+                    silent = doubt == "container_unconfirmed"
+                _write_note(folder / attempt / NOTE, doubt)
+                if doubt is not None:
+                    left.append(attempt)
             for plan_id in runs:
-                _return_run(settings.root, connect, actor, plan_id, left)
+                with suppress(Exception):  # Each one by itself, too.
+                    _return_run(root, connect, actor, plan_id, left, lock)
     except Exception:
         pass  # Another Build runs, or something does not answer. The new Build does not fail because of an old one.
 
@@ -134,28 +184,42 @@ def _names(folder: Path) -> list[str]:
         return []
 
 
-def _end(root: Path, connect: Connect, actor: Actor, attempt: str) -> bool:
-    folder = root / "workspaces" / attempt
-    try:
-        doubt, restarted = _doubt(folder / CONTROLLER, root)
-        if doubt is None:
-            doubt = _end_proven(root, connect, actor, attempt, restarted)
-    except Exception:
-        doubt = "end_unconfirmed"
+def _write_note(note: Path, doubt: str | None) -> None:
     with suppress(OSError):
         if doubt is not None:
-            atomic_write_json(folder / NOTE, doubt)
+            atomic_write_json(note, doubt)
         else:
-            (folder / NOTE).unlink(missing_ok=True)
-    return doubt is None
+            note.unlink(missing_ok=True)
 
 
-def why_not_ended(root: Path, attempts: Iterable[str]) -> str | None:
-    """What the last start has noted about one of these attempts."""
-    for attempt in attempts:
-        with suppress(OSError, ValueError):
-            return str(json.loads((root / "workspaces" / attempt / NOTE).read_bytes()))
-    return None
+def _read_note(note: Path) -> str | None:
+    try:
+        return str(json.loads(note.read_bytes()))
+    except (OSError, ValueError):
+        return None
+
+
+def _run_note(root: Path, plan_id: str) -> Path:
+    return root / "runs" / f"{plan_id}.{NOTE}"
+
+
+def why_not_ended(root: Path, attempts: Iterable[str], plan_id: str | None) -> str | None:
+    """What the last start has noted about one of these attempts, or about the run of this plan."""
+    notes = [root / "workspaces" / attempt / NOTE for attempt in attempts]
+    if plan_id is not None:
+        notes.append(_run_note(root, plan_id))
+    return next((doubt for note in notes if (doubt := _read_note(note)) is not None), None)
+
+
+def _end(root: Path, connect: Connect, actor: Actor, attempt: str, lock: IO[str]) -> str | None:
+    """Why it was not ended. By itself: one that cannot be ended must not keep the others from it."""
+    try:
+        doubt, restarted = _doubt(root / "workspaces" / attempt / CONTROLLER, lock)
+        return _end_proven(root, connect, actor, attempt, restarted) if doubt is None else doubt
+    except SandboxRejected:
+        return "container_unconfirmed"
+    except Exception:
+        return "end_unconfirmed"
 
 
 def _end_proven(root: Path, connect: Connect, actor: Actor, attempt: str, restarted: bool) -> str | None:
@@ -211,9 +275,11 @@ def _check_launches(root: Path, records: Path) -> list[Launch]:
     return launches
 
 
-def _return_run(root: Path, connect: Connect, actor: Actor, plan_id: str, left: list[str]) -> None:
+def _return_run(root: Path, connect: Connect, actor: Actor, plan_id: str, left: list[str], lock: IO[str]) -> None:
     """Without a return, Mission Control starts no other run of the project."""
-    if _doubt(root / "runs" / plan_id, root)[0] is not None:
+    doubt = _doubt(root / "runs" / plan_id, lock)[0]
+    _write_note(_run_note(root, plan_id), doubt)
+    if doubt is not None:
         return
     store = PlanRunStore()
     try:

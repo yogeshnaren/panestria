@@ -15,21 +15,27 @@ from panestria.kernel.uow import UnitOfWork
 BUILD_INTERRUPTED = "build_interrupted"
 
 
-def interrupted_attempts(uow: UnitOfWork, actor: Actor, started: list[str], recorded: list[str]) -> list[str]:
-    """Which of the attempts ``started`` here look as if they still ran. ``recorded`` ones may have a container."""
+def interrupted_attempts(
+    uow: UnitOfWork, actor: Actor, started: list[str], recorded: list[str], returned: list[str]
+) -> list[str]:
+    """Which of the attempts ``started`` here look as if they still ran, or may have a container.
+
+    ``recorded`` ones may have a container of a check. With ``returned`` ones, only the owner goes on.
+    """
     rows = uow.execute(
         "SELECT a.id::text FROM panestria.task_attempt a JOIN panestria.task t ON t.id=a.task_id "
         "JOIN panestria.goal g ON g.id=t.goal_id "
         "WHERE a.id=ANY(%s::uuid[]) AND g.owner_id=%s AND g.project_id=%s AND ("
-        "(t.state IN ('RUNNING','VERIFYING') AND a.status='RUNNING') "
+        "(t.state IN ('RUNNING','VERIFYING') AND a.status='RUNNING' AND a.id<>ALL(%s::uuid[])) "
         # The checks have passed, but nobody asked the owner or handed the work on. After an approval, a task is
-        # VERIFYING too.
-        "OR (t.state='VERIFYING' AND a.status='SUCCEEDED' AND NOT EXISTS("
-        "SELECT 1 FROM panestria.approval_request r WHERE r.task_id=t.id)) "
-        # The owner had cancelled the work, but its process was killed before it could stop.
-        "OR (t.state IN ('CANCELLING','CANCELLED','FAILED') AND (a.id=ANY(%s::uuid[]) OR EXISTS("
+        # VERIFYING too. Or the owner had cancelled the plan by then.
+        "OR ((t.state='VERIFYING' AND a.id<>ALL(%s::uuid[]) OR t.state='CANCELLING') AND a.status='SUCCEEDED' "
+        "AND NOT EXISTS(SELECT 1 FROM panestria.approval_request r WHERE r.task_id=t.id)) "
+        # The owner had cancelled the plan, or stopped it, and its process did not see how its workers ended.
+        "OR (t.state='CANCELLING' AND a.status IN ('RUNNING','CANCELLING')) "
+        "OR (t.state IN ('CANCELLED','FAILED') AND (a.id=ANY(%s::uuid[]) OR EXISTS("
         "SELECT 1 FROM panestria.worker_invocation i WHERE i.attempt_id=a.id AND i.state='CLAIMED')))) ORDER BY a.id",
-        (started, actor.owner_id, actor.project_id, recorded),
+        (started, actor.owner_id, actor.project_id, returned, returned, recorded),
     ).fetchall()
     return [row[0] for row in rows]
 
@@ -53,12 +59,12 @@ def was_interrupted(uow: UnitOfWork, tasks: list[str]) -> bool:
 
 def end_attempt(uow: UnitOfWork, actor: Actor, attempt_id: str, containers: list[dict[str, Any]]) -> None:
     row = uow.execute(
-        "SELECT a.task_id::text,c.plan_id::text,c.lease_epoch FROM panestria.task_attempt a "
+        "SELECT a.task_id::text,c.plan_id::text,c.lease_epoch,a.finished_at IS NOT NULL FROM panestria.task_attempt a "
         "LEFT JOIN panestria.build_active_worker_claim c ON c.attempt_id=a.id WHERE a.id=%s",
         (attempt_id,),
     ).fetchone()
     assert row is not None
-    task_id, plan_id, epoch = row
+    task_id, plan_id, epoch, finished = row
     plan = PlanLifecycle()._locked(uow, actor, plan_id) if plan_id is not None else None
     locked = lock_task(uow, actor.owner_id, actor.project_id, task_id)
     assert locked is not None
@@ -69,6 +75,8 @@ def end_attempt(uow: UnitOfWork, actor: Actor, attempt_id: str, containers: list
         "WHERE attempt_id=%s AND state='CLAIMED' RETURNING id::text",
         (attempt_id,),
     ).fetchall()
+    if finished and state in {"FAILED", "CANCELLED"}:
+        return  # Its own process has recorded how it ended. Only a container was left.
     # The lease epoch stays, so that evidence that was already published can still be read.
     ended = {"RUNNING": "FAILED", "VERIFYING": "FAILED", "CANCELLING": "CANCELLED"}.get(state, state)
     if ended != state:

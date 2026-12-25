@@ -1,6 +1,8 @@
 """One process that runs a Build, to be killed by a test. The worker, its account and the capacity are synthetic."""
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import time
@@ -10,21 +12,25 @@ from pathlib import Path
 from panestria.api.activity_server import build_activity_app
 from panestria.api.mission_web import mount_mission_control
 from panestria.brokers.harness import claude_check
+from panestria.brokers.harness.account_profile import NativeAccountProbe
 from panestria.brokers.harness.claude_build import PROFILE, ClaudeScopedBashAdapter
 from panestria.brokers.harness.claude_check import CheckProfileObservation
 from panestria.brokers.harness.claude_proposal import ClaudeProposalAdapter
 from panestria.brokers.harness.process_runner import ProcessReceipt
+from panestria.cli.main import app
 from panestria.config import Settings
 from panestria.config_activity import load_activity_settings
 from panestria.config_build import load_build_settings
 from panestria.contracts.hardware import HardwareManifest
-from panestria.execution import interrupted_builds
+from panestria.execution import background_account, interrupted_builds
+from panestria.execution.background_run import BackgroundPlanRunner
 from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.execution.scoped_bash import ScopedBashController
 from panestria.kernel.build import BuildEvidenceService
 from panestria.kernel.leases import LeaseService
-from panestria.kernel.scheduler import Scheduler
+from panestria.kernel.scheduler import Queued, Scheduled, Scheduler
+from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import PROBE_SHA256, HardwareProbe
 from panestria.sandbox.runner import DockerSandbox
 
@@ -105,9 +111,7 @@ def create_goes_on():
 def real_transport(config):
     """Start a native process as for a real worker. The program is a script of the test."""
     program = config.native_binary
-    program.write_text(
-        f"#!/bin/sh\necho $$ > {JOB['ready']}.new; mv {JOB['ready']}.new {JOB['ready']}; exec sleep 60\n"
-    )
+    program.write_text(f"#!/bin/sh\ntouch {JOB['ready']}-$$ {JOB['ready']}; exec sleep 60\n")
     program.chmod(0o700)
     claude_check._unchanged = lambda *_: None  # It is not the pinned program.
 
@@ -131,6 +135,47 @@ def capacity(_self):
     )
 
 
+def claims_are_limited(allowed):
+    """After so many claims, wait until the test says go. Or leave the rest of the plan, if the test wants that."""
+    original, made = NativePlanRunner._claim, []
+
+    def claim(self, plan, capacity):
+        if len(made) == allowed:
+            if JOB["run"] != "plan":
+                return Queued(plan.proposal.nodes[-1].task_id, "TEST_FIXTURE")
+            Path(JOB["ready"]).touch()
+            while not Path(JOB["ready"] + "-go").exists():
+                time.sleep(0.05)
+        job = original(self, plan, capacity)
+        if isinstance(job, Scheduled):
+            made.append(job)
+        return job
+
+    NativePlanRunner._claim = claim
+
+
+def integrate(owner):
+    """The owner runs the workers of a plan, claims its last step, and starts the command for it."""
+    claims_are_limited(2)
+    NativePlanRunner(owner).run(JOB["plan_id"], public_subscription_run=True)
+    with owner.connect() as c:
+        evidence = BuildEvidenceService(owner.reports)
+        lease = Scheduler().claim_ready(UnitOfWork(c), owner.actor, JOB["plan_id"], capacity(None), evidence).lease
+    os.environ["PANESTRIA_DATABASE_URL"] = JOB["dsn"]
+    app(["plan", "integrate", "--config", JOB["config"], JOB["plan_id"], lease.attempt_id, str(lease.epoch)])
+
+
+def background(owner):
+    tests = Path(__file__).resolve().parents[1]
+    sys.path += [str(tests), str(tests / "integration")]
+    from test_background_account import metadata
+
+    transport = metadata()
+    background_account.PINNED_BINARY_SHA256 = hashlib.sha256(owner.settings.native_binary.read_bytes()).hexdigest()
+    background_account.NativeAccountProbe = lambda adapter: NativeAccountProbe(adapter, runner=transport)
+    return BackgroundPlanRunner(owner, JOB["item"]).run_item(allow_background_subscription_run=True)
+
+
 def serve():
     import uvicorn
 
@@ -148,6 +193,8 @@ def main():
         ClaudeScopedBashAdapter.build_public = worker
     if JOB["phase"] == "create under way":
         create_goes_on()
+    if JOB["phase"] == "before the last claim":
+        claims_are_limited(2)
     ClaudeProposalAdapter.inspect = lambda _self: None
     HardwareProbe.collect_cpu = capacity
     before(LeaseService, "acquire", "before the claim")
@@ -161,6 +208,10 @@ def main():
     owner = OwnerBuild(config, JOB["dsn"])
     if JOB["run"] == "plan":
         result = NativePlanRunner(owner).run(JOB["plan_id"], public_subscription_run=True)
+    elif JOB["run"] == "integrate":
+        integrate(owner)
+    elif JOB["run"] == "background":
+        result = background(owner)
     else:
         goal = JOB["document"]["goal_id"]
         result = owner.submit(JOB["document"], ("calculator.py",), JOB["base"], goal, public_subscription_run=True)

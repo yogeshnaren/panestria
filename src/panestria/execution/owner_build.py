@@ -6,7 +6,7 @@ import re
 import threading
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID, uuid4, uuid5
 
 import psycopg
@@ -210,7 +210,7 @@ class OwnerBuild:
         with (
             exclusive_lock(s.root / "operation.lock"),
             tidy_afterwards(s.repository),
-            build_files(s, self.connect),
+            build_files(s, self.connect) as files_lock,
         ):
             preflight_connection(self)
             if s.repository.is_symlink() or s.repository.resolve() != s.repository:
@@ -258,7 +258,7 @@ class OwnerBuild:
                 lease = LeaseService().acquire(
                     UnitOfWork(c), self.actor, task, "claude-public-bash", 0, ttl_seconds=120
                 )
-                parent = begin_attempt(s.root, lease.attempt_id)
+                parent = begin_attempt(s.root, lease.attempt_id, files_lock)
             scope = ToolScope(
                 owner_id=s.owner_id,
                 project_id=s.project_id,
@@ -269,7 +269,7 @@ class OwnerBuild:
                 policy_ref=contract.autonomy_profile_ref,
             )
             try:
-                return self._run(contract, selected, base, task, lease, scope, parent)
+                return self._run(contract, selected, base, task, lease, scope, parent, files_lock)
             except (Exception, KeyboardInterrupt):
                 try:
                     with self.connect() as c:
@@ -289,6 +289,7 @@ class OwnerBuild:
         lease: AttemptLease,
         scope: ToolScope,
         parent: Path,
+        files_lock: IO[str],
     ) -> dict[str, Any]:
         s = self.settings
         prepare_in_background()
@@ -307,7 +308,7 @@ class OwnerBuild:
         native = ClaudeScopedBashAdapter(
             ClaudeProposalAdapter(BinaryPin(s.native_binary, PINNED_BINARY_SHA256), s.native_config, s.skills_archive),
             native_model=s.native_model,
-            files_lock=s.root / "files.lock",
+            files_lock=files_lock,
         )
         cancel = threading.Event()
         try:
@@ -355,7 +356,7 @@ class OwnerBuild:
                 "AND name='Owner PUBLIC native Build'",
                 (goal,),
             ).fetchone()
-            tasks = [row[0]] if row else []
+            tasks, plan_id = [row[0]] if row else [], None
             if row is None:
                 # Canonical plans use their accepted terminal task, rather than
                 # the legacy single-worker task name. The same review/approve
@@ -377,7 +378,7 @@ class OwnerBuild:
                     "SELECT id::text,state,row_version FROM panestria.task WHERE id=%s", (scope.integration_task_id,)
                 ).fetchone()
                 assert row is not None
-                tasks = [node.task_id for node in plan.proposal.nodes]
+                tasks, plan_id = [node.task_id for node in plan.proposal.nodes], plan.proposal.plan_id
             task, state, version = row
             approvals = c.execute(
                 "SELECT id::text FROM panestria.approval_request WHERE task_id=%s "
@@ -387,7 +388,7 @@ class OwnerBuild:
             result: dict[str, Any] = {"goal_id": goal, "task_id": task, "task_state": state, "row_version": version}
             if was_interrupted(UnitOfWork(c), tasks):
                 result["reason"] = BUILD_INTERRUPTED
-            elif doubt := why_not_ended(self.settings.root, open_attempts(UnitOfWork(c), tasks)):
+            elif doubt := why_not_ended(self.settings.root, open_attempts(UnitOfWork(c), tasks), plan_id):
                 result["reason"] = doubt
             evidence_digest = None
             conflict = c.execute(

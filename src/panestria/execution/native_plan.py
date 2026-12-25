@@ -12,7 +12,7 @@ from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 from uuid import UUID, uuid4, uuid5
 
 from panestria.brokers.harness.claude_build import ClaudeScopedBashAdapter
@@ -27,6 +27,7 @@ from panestria.contracts.policy import PolicyRequest
 from panestria.execution.build_files import attempt_folder, base_copies, begin_attempt, build_files
 from panestria.execution.build_plan import BuildIntegrator
 from panestria.execution.build_storage import build_storage_admission
+from panestria.execution.interrupted_builds import LOCK_REPLACED, leave_to_owner
 from panestria.execution.native_build import AdmittedNativeBuild, NativeBuildOutcome, runtime_versions
 from panestria.execution.native_connection import preflight_connection, selected_authority
 from panestria.execution.owner_build import OwnerBuild
@@ -75,6 +76,7 @@ def worker_declarations(native_model: NativeModel | None = None) -> tuple[Worker
 
 class NativePlanRunner:
     maximum_parallel = 2
+    files_lock: IO[str]  # The one of ``build_files``, while the plan runs.
 
     def __init__(
         self, owner: OwnerBuild, *, on_storage_observation: Callable[[dict[str, Any]], None] | None = None
@@ -95,7 +97,7 @@ class NativePlanRunner:
                 UnitOfWork(c), self.owner.actor, plan.proposal.plan_id, capacity, self.evidence
             )
             if isinstance(job, Scheduled):
-                begin_attempt(self.owner.settings.root, job.lease.attempt_id)
+                begin_attempt(self.owner.settings.root, job.lease.attempt_id, self.files_lock)
             return job
 
     def _worker_authority(self, job: Scheduled, scope: ToolScope) -> WorkerAuthority | None:
@@ -276,7 +278,7 @@ class NativePlanRunner:
         adapter = ClaudeScopedBashAdapter(
             ClaudeProposalAdapter(BinaryPin(s.native_binary, PINNED_BINARY_SHA256), s.native_config, s.skills_archive),
             native_model=s.native_model,
-            files_lock=s.root / "files.lock",
+            files_lock=self.files_lock,
         )
         admitted = AdmittedNativeBuild(controller, selected, native_model=s.native_model)
         try:
@@ -296,30 +298,40 @@ class NativePlanRunner:
             cancel=self.cancel,
         )
         if outcome.status == "NODE_VERIFIED" and outcome.review is not None:
-            with owner.connect() as c:
-                if controller.authority is not None:
-                    controller.authority.authorize(c)
-                version = c.execute("SELECT row_version FROM panestria.task WHERE id=%s", (node.task_id,)).fetchone()
-                assert version is not None
-                handoff = PlanStore().handoff(
-                    UnitOfWork(c),
-                    owner.actor,
-                    HandoffSubmission(
-                        handoff_id=str(uuid4()),
-                        plan_id=plan.proposal.plan_id,
-                        task_id=node.task_id,
-                        expected_task_version=version[0],
-                        evidence_sha256=outcome.review.evidence_sha256,
-                    ),
-                    self.evidence,
-                )
-            with owner.connect() as c:
-                if controller.authority is not None:
-                    controller.authority.authorize(c)
-                Scheduler().complete_node(
-                    UnitOfWork(c), owner.actor, plan.proposal.plan_id, handoff.submission.handoff_id, self.evidence
-                )
+            try:
+                self._complete(plan, node.task_id, outcome.review.evidence_sha256, controller.authority)
+            except Exception:
+                leave_to_owner(parent)  # ``plan handoff`` and ``plan complete-node`` do the same.
+                raise
         return outcome
+
+    def _complete(
+        self, plan: StoredPlan, task_id: str, evidence_sha256: str, authority: WorkerAuthority | None
+    ) -> None:
+        owner = self.owner
+        with owner.connect() as c:
+            if authority is not None:
+                authority.authorize(c)
+            version = c.execute("SELECT row_version FROM panestria.task WHERE id=%s", (task_id,)).fetchone()
+            assert version is not None
+            handoff = PlanStore().handoff(
+                UnitOfWork(c),
+                owner.actor,
+                HandoffSubmission(
+                    handoff_id=str(uuid4()),
+                    plan_id=plan.proposal.plan_id,
+                    task_id=task_id,
+                    expected_task_version=version[0],
+                    evidence_sha256=evidence_sha256,
+                ),
+                self.evidence,
+            )
+        with owner.connect() as c:
+            if authority is not None:
+                authority.authorize(c)
+            Scheduler().complete_node(
+                UnitOfWork(c), owner.actor, plan.proposal.plan_id, handoff.submission.handoff_id, self.evidence
+            )
 
     def _summary(self, plan: StoredPlan) -> list[dict[str, object]]:
         with self.owner.connect() as c:
@@ -349,12 +361,12 @@ class NativePlanRunner:
         with (
             self._operation_lock(),
             tidy_afterwards(owner.settings.repository),
-            build_files(owner.settings, owner.connect),
+            build_files(owner.settings, owner.connect) as self.files_lock,
         ):
             plan = self._preflight(plan_id)
             probe = HardwareProbe(owner.settings.skills_archive)
             active: dict[Future[NativeBuildOutcome], Scheduled] = {}
-            stop_new, storage_deferred = False, False
+            stop_new, storage_deferred, lock_replaced = False, False, False
             with ThreadPoolExecutor(
                 max_workers=self.maximum_parallel, thread_name_prefix="panestria-native-plan"
             ) as pool:
@@ -365,7 +377,14 @@ class NativePlanRunner:
                                 stop_new, storage_deferred = True, True
                                 break
                             capacity = probe.collect_cpu()
-                            job = self._claim(plan, capacity)
+                            try:
+                                job = self._claim(plan, capacity)
+                            except KernelDenied as error:
+                                if error.code != LOCK_REPLACED:
+                                    raise
+                                # What runs goes on. The owner can run the plan again, for the rest of it.
+                                stop_new, lock_replaced = True, True
+                                break
                             if not isinstance(job, Scheduled):
                                 break
                             node = next(n for n in plan.proposal.nodes if n.task_id == job.lease.task_id)
@@ -408,6 +427,8 @@ class NativePlanRunner:
                                 "goal_id": plan.proposal.goal_id,
                                 "reason": "storage_admission_deferred"
                                 if storage_deferred
+                                else LOCK_REPLACED
+                                if lock_replaced
                                 else "inspect_canonical_queue_and_claims",
                                 "storage_admission": self.storage_observation,
                             }

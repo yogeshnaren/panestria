@@ -19,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from panestria.brokers.harness.claude_proposal import PINNED_BINARY_SHA256, ClaudeProposalAdapter, ProposalUnavailable
 from panestria.brokers.harness.cli_profile import _unchanged, run_metadata
@@ -90,7 +91,7 @@ def _hostile_fixture(root: Path) -> tuple[Path, Path, Path]:
 
 
 class ClaudeRegisteredCheckAdapter:
-    def __init__(self, native: ClaudeProposalAdapter, *, files_lock: Path | None = None) -> None:
+    def __init__(self, native: ClaudeProposalAdapter, *, files_lock: IO[str] | None = None) -> None:
         """The native process holds ``files_lock`` too, shared. It can live longer than a controller that is killed."""
         self.native, self.files_lock = native, files_lock
 
@@ -151,7 +152,8 @@ class ClaudeRegisteredCheckAdapter:
         binary_fd = config_fd = lock_fd = -1
         try:
             if self.files_lock is not None:
-                lock_fd = os.open(self.files_lock, os.O_RDONLY | os.O_NOFOLLOW)
+                # A lock of its own on the very file that is open here, whatever its path shows by now.
+                lock_fd = os.open(f"/proc/self/fd/{self.files_lock.fileno()}", os.O_RDONLY)
                 fcntl.flock(lock_fd, fcntl.LOCK_SH)
             binary_fd = os.open(self.native.pin.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             _unchanged(self.native.pin, binary_fd, deadline)

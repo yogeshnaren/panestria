@@ -28,7 +28,7 @@ not a termination confirmation. Even expired/failed attempts are not automatical
 assumed stopped. This component does not force-release, kill unrelated processes,
 prune containers/files or invent a successful reconciliation. Qualified physical
 termination/recovery for uncertain processes remains executor work. The executor
-does it for a controller that was killed: see
+does it for a controller that was killed, also when the plan was cancelled before: see
 [after a crash](OWNER_BUILD_CLI.md#after-a-crash). The release then has the reason
 VERIFIED_RETURN, and its proof says `"ended_by": "build_interrupted"`.
 
