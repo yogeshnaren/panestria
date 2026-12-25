@@ -1,6 +1,7 @@
 """Runs in a real model container instead of Ollama and the bridge, and answers at once. Only for tests.
 
-It creates its socket after ``/bridge/hold`` is gone, and never answers a question with the word NEVER.
+It creates its socket after ``/bridge/hold`` is gone. It never answers a question with the word NEVER, and one with the
+word SLOW only after ``/bridge/slow`` is gone.
 """
 
 import json
@@ -25,8 +26,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
-        while b"NEVER" in body:
-            time.sleep(1)
+        while b"NEVER" in body or (b"SLOW" in body and os.path.exists("/bridge/slow")):
+            time.sleep(0.1)
         counts = {"prompt_eval_count": 9, "eval_count": 1, "eval_duration": 1_000_000}
         self.reply(
             {"response": "READY", "done": False}, {"response": "", "done": True, "done_reason": "stop", **counts}

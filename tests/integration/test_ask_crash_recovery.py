@@ -19,7 +19,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -42,6 +42,7 @@ from panestria.kernel.uow import UnitOfWork
 CHILD = Path(__file__).resolve().parents[1] / "fixtures/crash_server_child.py"
 DOCKER = shutil.which("docker") or "docker"
 BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+NAMESPACE = os.readlink("/proc/self/ns/pid")
 SERVE, LOCAL_SERVE = ("serve",), ("local", "serve")
 LOST = ("UNAVAILABLE", "server_stopped_before_answer")
 Server = subprocess.Popen[str]
@@ -167,14 +168,16 @@ class Installation:
         headers = {"Authorization": "Bearer " + self.token}
         return httpx.request(method, url, headers=headers, trust_env=False, timeout=70, **options)
 
-    def ask(self, question: str = "Say READY", identity: str | None = None, port: int | None = None) -> httpx.Response:
+    def ask(
+        self, question: str = "Say READY", identity: str | None = None, port: int | None = None, seconds: float = 60.0
+    ) -> httpx.Response:
         body = {"request_id": identity or str(uuid4()), "project_id": self.actor.project_id, "question": question}
-        return self.request("POST", "/v1/ask", port, json={**body, "deadline_seconds": 60.0})
+        return self.request("POST", "/v1/ask", port, json={**body, "deadline_seconds": seconds})
 
-    def never_answered(self, state: str, port: int | None = None) -> str:
+    def never_answered(self, state: str, port: int | None = None, seconds: float = 60.0) -> str:
         """Ask a question that the model never answers, and return its id as soon as it has this state."""
         identity = str(uuid4())
-        in_background(lambda: self.ask("NEVER", identity, port))
+        in_background(lambda: self.ask("NEVER", identity, port, seconds))
         until(lambda: self.rows().get(identity, ("",))[0] == state, f"question_not_{state}")
         return identity
 
@@ -183,6 +186,13 @@ class Installation:
         with psycopg.connect(self.database) as c:
             query = "SELECT id::text,state,code FROM panestria.ask_request WHERE project_id=%s"
             return {row[0]: (row[1], row[2]) for row in c.execute(query, (self.actor.project_id,))}
+
+    def late(self, identity: str) -> float:
+        """The seconds since the deadline of a question."""
+        with psycopg.connect(self.database) as c:
+            query = "SELECT EXTRACT(EPOCH FROM clock_timestamp()-deadline_at) FROM panestria.ask_request WHERE id=%s"
+            ((seconds,),) = c.execute(query, (identity,))
+            return float(seconds)
 
     def outcomes(self, identity: str) -> list[str]:
         """The events that say how a question ended."""
@@ -203,8 +213,8 @@ class Installation:
             "panestria.controller_pid": str(pid),
             "panestria.controller_ticks": ticks,
         }
-        if boot is not None:
-            labels["panestria.controller_boot"] = boot
+        if boot is not None:  # Older versions named neither.
+            labels |= {"panestria.controller_boot": boot, "panestria.controller_pid_namespace": NAMESPACE}
         name = changes.pop("name", f"panestria-model-{runtime}")
         labels |= {f"panestria.{key}": value for key, value in changes.items()}
         options = [f"--label={key}={value}" for key, value in labels.items()]
@@ -231,8 +241,14 @@ def owner(r1_database: str) -> Iterator[Installation]:
     intent = LocalSetupIntent(owner_id=uuid4(), project_id=uuid4(), intent="OFFLINE_ASK")
     with psycopg.connect(r1_database) as c:
         LocalSetupService().initialize(UnitOfWork(c), intent)
+    with installed(r1_database, intent.actor()) as installation:
+        yield installation
+
+
+@contextmanager
+def installed(database: str, actor: Actor) -> Iterator[Installation]:
     with tempfile.TemporaryDirectory(prefix="pns-", dir="/tmp") as short:  # The name of a socket has to be short.
-        installation = Installation(Path(short), r1_database, intent.actor())
+        installation = Installation(Path(short), database, actor)
         try:
             yield installation
         finally:
@@ -273,23 +289,28 @@ def test_a_server_killed_while_it_starts_starts_again(owner: Installation) -> No
     assert owner.ask().json()["text"] == "READY"
 
 
-def test_a_server_killed_in_the_middle_of_an_ask_ends_the_questions_at_its_next_start(owner: Installation) -> None:
+def test_the_next_server_ends_the_questions_of_one_that_was_killed_in_the_middle_of_an_ask(owner: Installation) -> None:
     server = owner.ready(owner.start())
     answered = owner.ask().json()["request_id"]
-    running = owner.never_answered("RUNNING")
-    waiting = owner.never_answered("PREPARED")  # In the queue behind the first one.
+    running = owner.never_answered("RUNNING", seconds=6)
+    waiting = owner.never_answered("PREPARED", seconds=6)  # In the queue behind the first one.
     kill(server)
-    assert owner.rows()[running] == ("RUNNING", None) and owner.outcomes(running) == []
     owner.ready(owner.start())
-    # Both deadlines are still in the future. The next question does not have to wait for them.
-    assert owner.rows() == {answered: ("COMPLETED", None), running: LOST, waiting: LOST}
+    # A server on another computer could still answer them. New questions do not wait for that.
+    assert owner.ask().json()["text"] == "READY"
+    assert owner.rows()[running] == ("RUNNING", None) and owner.rows()[waiting] == ("PREPARED", None)
+    assert owner.outcomes(running) == []
+    until(lambda: owner.rows()[running] == LOST, "question_not_ended")
+    assert 10 <= owner.late(running) < 13
+    until(lambda: owner.rows()[waiting] == LOST, "question_not_ended", 5)
+    assert owner.rows()[answered] == ("COMPLETED", None)
     assert owner.outcomes(running) == owner.outcomes(waiting) == ["UNAVAILABLE"]
-    repeated = owner.ask("NEVER", running)
+    repeated = owner.ask("NEVER", running, seconds=6)
     assert repeated.status_code == 200 and repeated.json()["replayed_receipt"] is True
     assert (repeated.json()["state"], repeated.json()["code"]) == LOST and "text" not in repeated.json()
     receipt = owner.request("GET", f"/v1/ask/{waiting}").json()
     assert (receipt["state"], receipt["code"]) == LOST
-    assert owner.ask("Another question", running).status_code == 409
+    assert owner.ask("Another question", running, seconds=6).status_code == 409
     assert owner.ask().json()["text"] == "READY"
 
 
@@ -347,11 +368,31 @@ def test_a_process_id_that_another_program_has_now_does_not_stop_the_start(owner
                 owner.left_container(other.pid, str(int(ticks) - 1), None),
                 owner.left_container(other.pid, ticks, str(uuid4())),
             ]
+            docker("kill", *reused[1:])  # No model runs after a restart of the computer.
             owner.ready(owner.start())
             assert len(owner.containers()) == 1 and not set(reused) & set(owner.containers())
             assert other.poll() is None
         finally:
             other.kill()
+
+
+def test_the_model_of_a_server_that_cannot_be_seen_from_here_stays(owner: Installation) -> None:
+    elsewhere = docker("run", "--detach", f"--label={owner.label}", "--pull=never", IMAGE, "sleep", "600")
+    namespace = docker("exec", elsewhere, "readlink", "/proc/self/ns/pid")
+    ticks = docker("exec", elsewhere, "cat", "/proc/1/stat").rpartition(") ")[2].split()[19]
+    ended = subprocess.Popen(["true"])
+    ended.wait()
+    for pid, start, boot, where in (
+        (1, ticks, BOOT, namespace),  # The first process of another container, which uses the Docker of this computer.
+        (ended.pid, "1", str(uuid4()), NAMESPACE),  # A process of another computer, which uses the Docker of this one.
+        (ended.pid, "1", None, None),  # An older version did not say where its process is.
+    ):
+        changes = {} if where is None else {"controller_pid_namespace": where}
+        model = owner.left_container(pid, start, boot, **changes)
+        assert owner.refused(owner.start()) == "existing_model_service_preserved", where
+        assert docker("inspect", "--format={{.State.Running}}", model) == "true", where
+        docker("rm", "--force", model)
+    owner.ready(owner.start())
 
 
 def test_a_killed_server_that_its_parent_has_not_noticed_is_dead(owner: Installation) -> None:
@@ -405,10 +446,26 @@ def test_a_socket_without_its_container_is_removed_unless_somebody_listens(owner
     assert path.read_text() == "not a socket"
 
 
-def test_a_question_that_another_computer_may_still_answer_ends_after_its_deadline(
+def test_a_start_leaves_a_question_that_another_computer_answers(owner: Installation) -> None:
+    """Both use one database, maybe on the first computer. Neither sees the containers and the lock of the other."""
+    with installed(owner.database, owner.actor) as other:
+        other.ready(other.start())
+        (other.bridge / "slow").touch()
+        identity, answers = str(uuid4()), []
+        asking = threading.Thread(target=lambda: answers.append(other.ask("SLOW", identity)))
+        asking.start()
+        until(lambda: owner.rows().get(identity, ("",))[0] == "RUNNING", "question_not_running")
+        owner.ready(owner.start())
+        time.sleep(1)  # Now it has looked for old questions.
+        assert owner.rows()[identity] == ("RUNNING", None)
+        (other.bridge / "slow").unlink()
+        asking.join(timeout=30)
+        assert answers[0].json()["text"] == "READY" and owner.rows()[identity] == ("COMPLETED", None)
+
+
+def test_nothing_that_happens_to_an_old_question_stops_a_start(
     configured: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """This server holds no lock of the model, as if the database had servers on several computers."""
     config, _, settings, app, _ = configured
     actor, url = Actor(str(config.owner_id), str(config.project_id)), settings.database_url.get_secret_value()
 
@@ -423,15 +480,28 @@ def test_a_question_that_another_computer_may_still_answer_ends_after_its_deadli
             ((found,),) = c.execute("SELECT state FROM panestria.ask_request WHERE id=%s", (identity,))
             return str(found)
 
+    def ended(identity: str) -> bool:
+        return state(identity) == "UNAVAILABLE"
+
+    look, errors = AskService.unfinished, [psycopg.OperationalError("the connection is lost")]
+
+    def unfinished(*arguments: Any) -> dict[str, float]:
+        if errors:
+            raise errors.pop()
+        return look(*arguments)
+
     monkeypatch.setattr(local_server, "_LATE_SECONDS", 0.2)
-    old, recent = question(0.1), question(4.0)
+    monkeypatch.setattr(AskService, "unfinished", unfinished)
+    locked, old, recent = question(0.1), question(0.1), question(8.0)
     time.sleep(0.4)
-    with TestClient(app, base_url=config.origin):
-        assert (state(old), state(recent)) == ("UNAVAILABLE", "PREPARED")
-        until(lambda: state(recent) == "UNAVAILABLE", "question_not_ended", 10)
-    # The lock says nothing about the other computer that has the database.
-    recent = question(4.0)
-    monkeypatch.setattr(local_server, "open_database", lambda _url: psycopg.connect(url))
-    elsewhere = settings.model_copy(update={"database_url": type(settings.database_url)("postgresql://db.example/x")})
-    assert 3 < local_server.end_lost_questions(elsewhere, actor, alone=True) < 4.3 and state(recent) == "PREPARED"
-    assert local_server.end_lost_questions(settings, actor, alone=True) == 0 and state(recent) == "UNAVAILABLE"
+    with psycopg.connect(url) as other:
+        other.execute("SELECT 1 FROM panestria.ask_request WHERE id=%s FOR UPDATE", (locked,))
+        began = time.monotonic()
+        with TestClient(app, base_url=config.origin) as client:
+            assert client.get("/healthz").status_code == 200 and time.monotonic() - began < 2
+            until(lambda: ended(old), "question_not_ended", 7)
+            assert (state(locked), state(recent)) == ("PREPARED", "PREPARED")
+            other.rollback()
+            until(lambda: ended(locked), "question_not_ended", 7)
+            until(lambda: ended(recent), "question_not_ended", 12)
+    assert not errors

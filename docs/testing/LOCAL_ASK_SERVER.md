@@ -114,25 +114,36 @@ There is nothing to remove by hand. This holds for `panestria serve` and
 `panestria local serve`. The new server first cleans up:
 
 - **The model container of the killed server, and its socket.** The container names the
-  process that started it, the time when that process began, and the start of the
-  computer (Linux's boot ID). The server removes the container only if it holds the
-  lock of the model, the container belongs to the same user, and that process has
-  ended. A process ID that another program has now does not matter.
-- **Questions without an answer.** They end as `UNAVAILABLE` with the code
-  `server_stopped_before_answer`, and get the same outcome record as every other
-  question. If you repeat a request with its old ID, you get this receipt; the
-  question is not asked again. Ask it with a new ID.
+  process that started it, the time when that process began, the start of the computer
+  (Linux's boot ID) and the PID namespace. The server removes the container only if it
+  holds the lock of the model, the container belongs to the same user, and that process
+  has ended. A process ID that another program has now does not matter. A socket on
+  which somebody still listens stays.
+- **Questions without an answer.** Another server, also on another computer, may use
+  the same database and still work on a question. So a question ends ten seconds after
+  its deadline, which is at most 70 seconds after it was asked. The server does this
+  while it already runs, and tries again later if the database is busy. Until then
+  such a question still says `PREPARED` or `RUNNING`; new questions do not wait for it.
+  Then it is `UNAVAILABLE` with the code `server_stopped_before_answer`, and has the
+  same outcome record as every other question. If you repeat a request with its old
+  ID, you get this receipt; the question is not asked again. Ask it with a new ID.
 
 | Refusal | Meaning |
 |---|---|
 | `primary_in_use` | Another Panestria program of this user runs the model right now |
-| `existing_model_service_preserved` | There is a model container whose controller still runs, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
+| `existing_model_service_preserved` | There is a model container that may be in use, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
 | `model_socket_directory_not_private_or_busy` | The folder `model` in `runtime_directory` is open to other users, or something else is at the place of the socket |
 
-If the database is on another computer, a server there could still be answering. Then
-only questions more than ten seconds past their deadline end at once, and the others
-as soon as they are. An address such as `127.0.0.1` counts as this computer, so do not
-run two servers for one project through a tunnel.
+In three cases the server cannot see whether the process of a container still runs, and
+so refuses it. If you know that its server has ended, remove that one container with
+`docker rm --force` and its ID:
+
+- The server ran in another PID namespace, for example in a dev container that uses the
+  Docker of this computer, or in another WSL distribution.
+- The container runs, but names another start of a computer. Then another computer uses
+  the same Docker, for example through `DOCKER_HOST` or a Docker context. After a real
+  restart of this computer no model container runs, so its old one is removed.
+- The container runs, and an older version of Panestria started it.
 
 The tests kill real servers with synthetic models in real containers:
 
