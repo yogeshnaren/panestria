@@ -63,7 +63,12 @@ def test_the_ask_page_explains_itself_and_sends_each_question_once(
         owner_setup, monkeypatch, tmp_path, "ask-page.mjs", httpx.MockTransport(model), release=str(release)
     )
     with psycopg.connect(owner_setup.task["dsn"]) as c:
-        states = dict(c.execute("SELECT id::text,state FROM panestria.ask_request").fetchall())
+        # Other tests use the database too, each with a project of its own.
+        states = dict(
+            c.execute(
+                "SELECT id::text,state FROM panestria.ask_request WHERE project_id=%s", (actor.project_id,)
+            ).fetchall()
+        )
     # Each question that the page sent is recorded once, and nothing else is.
     assert states.keys() == outcome["states"].keys()
     assert {key: states[key] for key, state in outcome["states"].items() if state} == {

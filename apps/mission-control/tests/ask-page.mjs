@@ -82,6 +82,7 @@ try {
   await page.unroute(one,wait);
   await ask.getByRole('button',{name:'Show all 7 memories',exact:true}).click();
   await expect(used).toHaveCount(7);
+  await expect(used.nth(5).getByRole('button')).toBeFocused();  // The button that had the focus is gone.
   await expect(used.last()).toHaveText(/^Garden fact \d: /);
   const text = await used.nth(1).locator('span').textContent();
   await used.nth(1).getByRole('button',{name:'Open memory 2',exact:true}).press('Enter');
@@ -91,10 +92,11 @@ try {
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
 
   // A text that cannot be read, or that is not the one that the answer used, is no error of the answer.
-  await page.route(one,route => route.abort());
+  let first = true;
+  await page.route(one,route => {if(!first) return route.fallback();first = false;return route.abort();});
   await submit('Are my roses red?','COMPLETED');
   await expect(notice).toHaveText(done);
-  await page.waitForTimeout(300);
+  await expect(used.nth(4)).toHaveText(/^Garden fact \d: /);  // One that fails does not keep the others from it.
   await expect(used.first()).toHaveText('A memory Open');
   await expect(notice).toHaveText(done);
   await page.unroute(one);
@@ -106,13 +108,22 @@ try {
   await submit('Are my roses white?','COMPLETED');
   await expect(used.first()).toHaveText('A memory that was changed after the answer Open');
   await page.unroute(one);
+  // Invented: no such memory, as after its removal.
+  await page.route(one,async route => {
+    const response = await route.fetch();
+    await route.fulfill({response,json:{...await response.json(),memories:[]}}).catch(()=>{});
+  });
+  await submit('Are my roses gone?','COMPLETED');
+  await expect(used.first()).toHaveText('A memory that cannot be found any more Open');
+  await page.unroute(one);
 
   // The reply is lost after the server has answered. The page asks what became of the question, and sends nothing again.
   let sent = posts;
   await page.route(question,async route => {await route.fetch();await route.abort();});
   await submit('Is this lost?','COMPLETED');
   await expect(notice).toHaveText('The question was answered, but the answer did not reach this page, and Panestria does not keep it. Ask it again.');
-  await expect(answer).toHaveCount(0);
+  // The last answer is nowhere else, so it stays, with its question.
+  await expect(answer).toHaveText('READY');await expect(ask.getByTestId('ask-asked')).toHaveText('Are my roses gone?');
   await expect(field).toHaveValue('Is this lost?');
   assert.equal(posts,sent+1);
   await page.unroute(question);
@@ -120,7 +131,8 @@ try {
   await page.route(question,route => route.abort());
   const reads = addresses.filter(address => receipt(new URL(address))).length;
   delete states[await submit('Does this arrive?')];
-  await expect(notice).toHaveText('The question did not reach Panestria. Ask it again.');
+  const nothing = 'Panestria has no record of this question, so it was not answered. Ask it again.';
+  await expect(notice).toHaveText(nothing);
   assert.equal(addresses.filter(address => receipt(new URL(address))).length,reads+2);
   assert.equal(posts,sent+2);
   await page.unroute(question);
@@ -137,17 +149,38 @@ try {
   await expect.poll(()=>posts).toBe(held+1);await expect(send).toBeEnabled();
   await page.keyboard.down('Enter');await page.keyboard.up('Enter');await page.keyboard.up('Control');
   await page.waitForTimeout(200);assert.equal(posts,held+1);
+  // Nor does a double click, or a key that is held on the button.
+  await send.click();await expect.poll(()=>posts).toBe(held+2);await expect(send).toBeEnabled();
+  await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});  // The second click, after the refusal.
+  await page.waitForTimeout(200);assert.equal(posts,held+2);
+  await send.focus();await page.keyboard.down('Enter');await expect.poll(()=>posts).toBe(held+3);await expect(send).toBeEnabled();
+  await page.keyboard.down('Enter');await page.keyboard.up('Enter');await page.waitForTimeout(200);assert.equal(posts,held+3);
+  await page.unroute(question);
+  // The server has a fault. It says so, and later that it has no record of the question.
+  await page.route(question,route => route.fulfill({status:503,contentType:'application/json',
+    body:'{"code":"database_or_resource_unavailable","message":"The database does not answer."}'}));
+  delete states[await submit('Is this recorded?')];
+  await expect(notice).toHaveText(`The database does not answer. ${nothing}`);
   await page.unroute(question);
   // Without its database the server cannot say what it has recorded, so the page does not call this a refusal.
   await page.route(question,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"internal_error","message":"No."}'}));
   await page.route(receipt,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"database_unavailable","message":"No."}'}));
   delete states[await submit('Is this known?')];
-  await expect(notice).toHaveText('Panestria does not answer, so it is not known what became of this question. Nothing was sent again.');
+  const unknown = 'It is not known yet what became of this question, and nothing was sent again.';
+  await expect(notice).toHaveText(`${unknown} No.`);
   await expect(send).toBeDisabled();sent = posts;
   await field.focus();await page.keyboard.press('Control+Enter');assert.equal(posts,sent);
   await page.unroute(receipt);await page.unroute(question);
-  await again.focus();await page.keyboard.press('Enter');
-  await expect(notice).toHaveText('The question did not reach Panestria. Ask it again.');
+  const away = route => route.abort();
+  await page.route(receipt,away);await again.click();
+  await expect(notice).toHaveText(`${unknown} Panestria does not answer.`);
+  await page.unroute(receipt,away);
+  // One look at a time, however often and long the button is pressed.
+  const looks = () => addresses.filter(address => receipt(new URL(address))).length;
+  let before = looks();
+  await again.focus();await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.up('Enter');
+  await expect(notice).toHaveText(nothing);
+  assert.equal(looks(),before+2);
   await expect(field).toBeFocused();  // The button that had the focus is gone.
 
   // While it works: a sign, the text so far, and one button to stop. The question cannot be changed, and no second one sent.
@@ -157,10 +190,12 @@ try {
   await expect(notice).toHaveText('Working on the answer. This can take up to a minute.');
   await expect(send).toBeDisabled();await expect(field).not.toBeEditable();
   sent = posts;await page.keyboard.press('Control+Enter');await send.focus();await page.keyboard.press('Enter');assert.equal(posts,sent);
-  await stop.focus();await page.keyboard.press('Enter');
+  await stop.focus();await page.keyboard.down('Enter');
   await expect(notice).toHaveText('Stopped. This question has no answer.');
+  await expect(field).toBeFocused();await page.keyboard.down('Enter');await page.keyboard.up('Enter');  // Writes no line.
   await expect(partial).toHaveCount(0);await expect(ask.getByRole('progressbar')).toHaveCount(0);
   await expect(stop).toHaveCount(0);await expect(field).toBeFocused();
+  await expect(answer).toHaveCount(0);  // Since the first words of this one.
   await expect(field).toHaveValue('Write this SLOWLY');
 
   // It ends in the moment in which it is stopped. Invented: only the reply to the button. The answer is still shown.
@@ -181,8 +216,13 @@ try {
   await page.route(receipt,running);
   await page.route(question,async route => {await route.fetch();await route.abort();});
   await submit('Is this running?','COMPLETED');
-  await expect(notice).toContainText('Panestria still works on this question');
+  await expect(notice).toHaveText('This question is not finished, but its answer cannot reach this page any more. You can stop it.');
   await expect(send).toBeDisabled();await expect(stop).toBeEnabled();
+  // The request to stop is lost. The page says "You can stop it", so the button works again.
+  await page.route('**/v1/ask/*/cancel',away);
+  await stop.click();await expect(notice).toHaveText('Stopping…');
+  await expect(notice).toContainText('You can stop it.');await expect(stop).toBeEnabled();
+  await page.unroute('**/v1/ask/*/cancel');
   await page.unroute(receipt,running);
   await expect(notice).toContainText('The question was answered, but the answer did not reach this page');  // Without a click.
   await page.unroute(question);
@@ -191,24 +231,25 @@ try {
   await field.fill('');await field.focus();
   await page.keyboard.insertText('x'.repeat(4090)+' and never at night.');
   await expect(field).toHaveValue(/ at night\.$/);
-  await expect(ask).toContainText('This question is too long: 4110 of at most 4096 bytes. Shorten it.');
+  await expect(ask).toContainText('This question is too long. Shorten it.');
+  await expect(field).toHaveAccessibleDescription(/^4110 of at most 4096 bytes\./);
   sent = posts;await page.keyboard.press('Control+Enter');await expect(send).toBeDisabled();assert.equal(posts,sent);
 
   // Leaving the page removes everything at once.
-  await submit('Say READY for the last time','COMPLETED');await expect(notice).toHaveText(done);
+  await submit('Say READY to my roses for the last time','COMPLETED');await expect(notice).toHaveText(done);await expect(used.first()).toHaveText(/^Garden/);
   await field.fill('Half a thought');
   assert.deepEqual(await page.evaluate(()=>{
     window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
-    return [document.querySelector('#ask-question').value,/last time|READY/.test(document.querySelector('section[aria-label=Ask]').textContent)];
+    return [document.querySelector('#ask-question').value,/last time|READY|Garden/.test(document.querySelector('section[aria-label=Ask]').textContent)];
   }),['',false]);
 
   // So does the end of the session, also while another session keeps the page open.
-  await submit('Say READY and log out','COMPLETED');await expect(notice).toHaveText(done);
+  await submit('Say READY to my roses and log out','COMPLETED');await expect(notice).toHaveText(done);await expect(used.first()).toHaveText(/^Garden/);
   await field.fill('Half a thought');
   await page.getByRole('button',{name:'Log out of Ask',exact:true}).click();
   await expect(notice).toHaveText('The session has ended, so the question and the answer were removed from this page.');
   await expect(field).toHaveValue('');await expect(answer).toHaveCount(0);await expect(ask.getByTestId('ask-asked')).toHaveCount(0);
-  await expect(ask).not.toContainText('READY');
+  await expect(ask).not.toContainText(/READY|Garden/);
   // If a question was running, the page finds out what became of it as soon as it may.
   await pair('ask','Ask');
   await submit('End this SLOWLY',null);

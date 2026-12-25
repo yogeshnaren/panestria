@@ -61,14 +61,16 @@ settings or launcher with local Ask settings.
    that it used, or **No memory was used.** If it reached its maximum length,
    the page says that it was cut. Treat model output as untrusted. After a
    refusal the page says what happened and what you can do, in the words of the
-   server, and your question stays in its field.
+   server, and your question stays in its field. An answer stays on the page until
+   the next one begins.
 3. **Stop** asks the server to stop the question. **Stopped. This question has no
    answer.** appears only when the server has confirmed it, and the text so far
    is removed. If the server does not confirm it, the page closes the connection
    and asks what became of the question.
 4. If the connection is lost, the page asks the server what became of the
-   question. This only reads. While the server does not answer, the page says that
-   it is not known, blocks another question and offers **Check again**. Text that
+   question. This only reads. While the server does not answer, or has a fault, the
+   page says that it is not known, blocks another question and offers **Check
+   again**. If the server has no record of the question, it was not answered. Text that
    was already shown stays under **Incomplete answer: the rest did not come**.
    An answer that did not reach the page cannot be fetched later, because it was
    never retained. Then ask the question again.
