@@ -339,13 +339,15 @@ def test_a_question_locks_its_memories_in_the_order_of_their_identifiers(r1_task
         waits = "SELECT cardinality(pg_blocking_pids(%s))"
         with ThreadPoolExecutor(1) as pool:
             checked = pool.submit(compiler.revalidate, UnitOfWork(c), actor, pack)
-            until = time.monotonic() + 10
-            while looker.execute(waits, (c.info.backend_pid,)).fetchone() == (0,):
-                assert time.monotonic() < until and not checked.done()
-                time.sleep(0.01)
-            free = looker.execute("SELECT id::text FROM panestria.memory_item ORDER BY id FOR UPDATE SKIP LOCKED")
-            assert [row[0] for row in free if row[0] in items] == items[3:]
-            owner.rollback()
+            try:
+                until = time.monotonic() + 10
+                while looker.execute(waits, (c.info.backend_pid,)).fetchone() == (0,):
+                    assert time.monotonic() < until and not checked.done()
+                    time.sleep(0.01)
+                rows = looker.execute("SELECT id::text FROM panestria.memory_item ORDER BY id FOR UPDATE SKIP LOCKED")
+                assert [row[0] for row in rows if row[0] in items] == items[3:]
+            finally:
+                owner.rollback()  # Or the question waits forever when this test fails.
             checked.result(10)
 
 
