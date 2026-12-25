@@ -7,13 +7,14 @@ import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import psycopg
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body, reauthorize_mutation
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
@@ -134,7 +135,16 @@ def _status(code: str) -> int:
 
 @router.post(
     "/v1/ask",
-    responses={200: {"model": AskAnswer}},
+    responses={
+        200: {
+            "model": AskAnswer,
+            "description": "The complete answer. With `Accept: text/event-stream`, events as soon as there is text: "
+            'a `text` with `{"text": "..."}` for each new part, and at the end one `answer` with the complete answer, '
+            "or one `error` with an error body. A stream without one of these two is incomplete. A request that ends "
+            "before there is any text gets the ordinary reply.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -142,9 +152,12 @@ def _status(code: str) -> int:
         }
     },
 )
-async def ask_question(request: Request) -> JSONResponse:
+async def ask_question(request: Request) -> Response:
     ask = getattr(request.app.state, "ask_api", None)
     service = AskService(include_charter=True) if isinstance(ask, AskApi) and ask.include_charter else _SERVICE
+    if wants_events(request):
+        live = LiveText()
+        return AnswerStream(live, lambda: _execute_ask(request, service, AskSubmission, live))
     return await _execute_ask(request, service, AskSubmission)
 
 
@@ -202,7 +215,10 @@ async def profile_ask_question(request: Request) -> JSONResponse:
     return response
 
 
-async def _execute_ask(request: Request, service: AskService, submission_type: type[AskSubmission]) -> JSONResponse:
+async def _execute_ask(
+    request: Request, service: AskService, submission_type: type[AskSubmission], live: LiveText | None = None
+) -> JSONResponse:
+    """``live`` gets the text while the model writes it. The reply is the same with and without it."""
     prepared: PreparedAsk | None = None
     ticket, model_task = None, None
     client_disconnected = False
@@ -244,14 +260,27 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         )
         await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
-        model_task = asyncio.create_task(ask.provider.agenerate(inference))
+        model_task = asyncio.create_task(
+            ask.provider.agenerate(inference, live.add) if live else ask.provider.agenerate(inference)
+        )
         ask.active[submission.request_id] = model_task
         while not model_task.done():
-            await asyncio.wait({model_task}, timeout=0.1)
+            # The first text goes out at once, and then all new text about every 0.1 s.
+            awaited: set[asyncio.Future[Any]] = {model_task}
+            if live and not live.begun.done():
+                awaited.add(live.begun)
+            await asyncio.wait(awaited, timeout=0.1, return_when=asyncio.FIRST_COMPLETED)
             if not model_task.done() and await request.is_disconnected():
                 client_disconnected = True
                 model_task.cancel()
                 raise asyncio.CancelledError()
+            if live and not model_task.done():
+                try:
+                    await live.allow(request, api)
+                except BaseException:  # Usually the session has ended. The model stops before anything else happens.
+                    model_task.cancel()
+                    await asyncio.gather(model_task, return_exceptions=True)
+                    raise
         result = await model_task
 
         def finish(uow: UnitOfWork) -> InferenceResult:
