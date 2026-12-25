@@ -135,6 +135,49 @@ uv run --frozen panestria build cancel \
 Revocation does not wait for the submission lock. It stops new actions; already
 started effects retain their normal reconciliation semantics.
 
+## After a crash
+
+A Build can end in the middle: its process was killed, or the computer stopped.
+Its container can then stay on the computer, and `status` still says `RUNNING`.
+
+Start another Build with `build submit` or `plan run`, or start Mission Control with
+Builds. First Panestria looks for interrupted Builds in this Build folder. For each
+one it
+
+- removes exactly the containers that were recorded for it, and no other container,
+- keeps everything that was recorded: events, reports and evidence,
+- gives its place back, so that another worker can start,
+- sets the task to `FAILED`. `status` then shows `"reason": "build_interrupted"`.
+
+An interrupted Build does not continue. Submit the work again with a new goal ID
+and a new key. The unfinished files of the worker stay in
+`root/workspaces/ATTEMPT_UUID/work` until another Build is done.
+If `status` says `not_found`, the Build was killed before it was recorded, and left
+nothing. Repeat the same `submit`.
+
+This happens only with proof that the old process has ended. Every Build holds a
+lock on the file `root/files.lock` while it runs, and so does its Claude process.
+Linux removes the lock when they end, also after `kill -9`. It does not remove it
+because a computer is slow or a lease has expired. So a Build that still runs in
+another terminal or server is never touched. While one runs, nothing is cleaned
+up; a later start does it.
+
+Without the proof, everything stays as it is, and `status` shows the reason:
+
+| Reason | What it means |
+| --- | --- |
+| `controller_in_another_pid_namespace` | The Build ran in a container, or in another one than now. |
+| `controller_on_another_computer` | The Build folder is shared with, or came from, another computer. |
+| `controller_used_another_folder` | This is a copy of the Build folder. The original may still be in use. |
+| `controller_used_another_docker` | `DOCKER_HOST` or the Docker context was a different one. Set it as it was. |
+| `controller_not_recorded` | The Build is from a version of Panestria that did not record this. |
+| `container_still_runs` | The computer was restarted, but the container runs. Perhaps it was another computer. |
+| `container_unconfirmed`, `end_unconfirmed` | Docker or the database did not answer. The next start tries again. |
+
+If you know that the old process has ended, `build cancel` withdraws such a Build.
+Its container then stays until you remove it yourself. In a plan, the places of the
+workers that had started also stay taken.
+
 ## Bounds and observed validation
 
 V1 permits PUBLIC-only context, at most 16 selected UTF-8 files / 16 KiB prompt,
