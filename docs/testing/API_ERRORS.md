@@ -17,7 +17,7 @@ own](READINESS.md).
 | 401 | The token or the browser session is missing, wrong or no longer valid. | `unauthorized` |
 | 403 | The token or the session is good, but not for this, or the request comes from another page or host. | `session_scope_denied`, `csrf_denied`, `origin_denied`, `invalid_host` |
 | 408 | The request did not arrive in time, and its connection is closed. A faster sender can repeat it. | `request_deadline_exceeded` |
-| 429 | The sender has used up its requests for this minute. | `rate_limited` |
+| 429 | The sender has used up its [requests for this minute](RATE_LIMITS.md). `Retry-After` says when to come back. | `rate_limited` |
 | 500 | A fault in Panestria. The server log says where. | `internal_error` |
 | 503 | The server cannot do this now: the database, a file, a model or a worker is not usable, or it does not offer what was asked. | `database_unavailable`, `server_busy`, `build_review_unavailable`, `profile_not_configured`, `model_not_started` |
 

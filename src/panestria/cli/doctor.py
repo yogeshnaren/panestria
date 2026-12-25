@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
 from typing import Annotated
 
 import typer
@@ -25,7 +24,8 @@ def doctor_command(
     checks = examine()
     ready = ask_can_run(checks)
     if json_output:
-        typer.echo(json.dumps({"schema_version": 1, "ask_can_run": ready, "checks": [asdict(c) for c in checks]}))
+        shown = [{"name": c.name, "status": c.status, "found": c.found, "advice": c.advice} for c in checks]
+        typer.echo(json.dumps({"schema_version": 1, "ask_can_run": ready, "checks": shown}))
     else:
         for check in checks:
             show(check)

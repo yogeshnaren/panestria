@@ -35,8 +35,8 @@ than Panestria. `loginctl disable-linger` takes it back.
 **The database** runs in Docker and is not part of the service. It has to start with the computer, too:
 
 - Docker has to. It does on Debian and Ubuntu. Elsewhere, run `sudo systemctl enable docker` once.
-- The container of the database has to. Run `docker update --restart unless-stopped NAME` once. `docker ps` shows
-  its name.
+- The container of the database has to. The one that `panestria setup` has made does. For another one, run
+  `docker update --restart unless-stopped NAME` once. `docker ps` shows its name.
 
 ## Look after it
 

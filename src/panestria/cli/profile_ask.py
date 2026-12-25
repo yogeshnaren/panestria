@@ -71,6 +71,7 @@ class ProfileAskClient(ProfileClient):
             offline=True,
             retain_response=False,
             context_tokens=4096,
+            max_output_tokens=128,
             profile=self.selection,
         )
         self.status()  # No question disclosed until fixed scope/profile mode is confirmed.

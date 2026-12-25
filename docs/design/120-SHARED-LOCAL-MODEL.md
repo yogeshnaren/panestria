@@ -36,7 +36,7 @@ If Ollama or Panestria is updated while the app runs, its container keeps the ol
 
 ## One context size
 
-Planning and research allow 4,096 tokens for a request, a question by default 2,048. Ollama loads the model again when this number changes. So every request now asks Ollama for 4,096, and the smaller limit of a question is still checked before and after it. This needs about 60 MB more memory while the model is loaded.
+Planning, research and by default a question allow 4,096 tokens for a request, but a client may ask for less. Ollama loads the model again when this number changes. So every request asks Ollama for 4,096, and a smaller limit of a question is still checked before and after it. This needs about 60 MB more memory while the model is loaded.
 
 ## When something stops
 

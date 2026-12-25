@@ -67,7 +67,10 @@ EXPECTED: dict[str, str | set[str]] = {
     "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
     "service": {"install", "logs", "status", "uninstall"},
     "pair-code": "Print a one-use browser code for one session scope; never pr",
+    "setup": "Prepare everything that Ask and the dashboard need: database",
     "doctor": "Check whether Ask can run on this computer, and say how to s",
+    "model": {"pull"},
+    "uninstall": "Remove the container that setup has made. All data stays, un",
     "version": "Print the installed package version",
     "health": "Print bounded readiness of the database and its schema revis",
     "goal": {"cancel", "events", "status", "submit"},
@@ -208,3 +211,9 @@ def test_a_command_that_needs_no_goal_does_not_load_its_types(command: str) -> N
     loaded = set(result.stdout.strip().splitlines()[-1].split()[1:])
     assert f"panestria.cli.{'main' if command == 'version' else command}" in loaded
     assert not loaded & {"panestria.contracts.goal", "panestria.contracts.acceptance"}
+
+
+def test_version_reads_no_package_list_before_it_is_needed() -> None:
+    code = "import sys, panestria.cli.main; print('importlib.metadata' in sys.modules)"
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60, check=True)
+    assert result.stdout == "False\n"

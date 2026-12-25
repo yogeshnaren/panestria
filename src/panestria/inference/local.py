@@ -51,6 +51,8 @@ class LocalProvider:
         if type(json_output) is not bool:
             raise ValueError("invalid_local_output_format")
         self.json_output = json_output
+        # Slower than any computer that we measured. Each longer answer replaces it.
+        self.tokens_per_second, self.reading_seconds = 2.5 * threads, 0.0
         self._manifest: ModelManifest | None = None
         self._require_engine: Callable[[], None] = lambda: None
 
@@ -108,6 +110,13 @@ class LocalProvider:
             timeout=deadline,
         )
 
+    def within_deadline(self, request: InferenceRequest) -> InferenceRequest:
+        """On a slow computer a long answer is cut before the time is over. Otherwise nothing of it would count."""
+        seconds = request.deadline_seconds
+        # The last question may have been a shorter one, so at least a third of the time is for reading the next.
+        possible = int(self.tokens_per_second * min(seconds * 2 / 3, seconds * 0.9 - self.reading_seconds))
+        return request.model_copy(update={"max_output_tokens": min(request.max_output_tokens, max(128, possible))})
+
     def generate(self, request: InferenceRequest) -> InferenceResult:
         return asyncio.run(self.agenerate(request))
 
@@ -162,7 +171,7 @@ class LocalProvider:
         if not self.capacity.acquire(blocking=False):
             raise InferenceUnavailable("model_capacity")
         began, first = time.monotonic(), None
-        text, terminal = "", None
+        text, terminal, pieces = "", None, 0
         try:
             async with self._client(request.deadline_seconds) as client, asyncio.timeout(request.deadline_seconds):
                 # The model may still be at the next word of an answer that was just cancelled.
@@ -215,6 +224,7 @@ class LocalProvider:
                         delta = frame["response"]
                         text += delta
                         if delta:
+                            pieces += 1
                             first = first if first is not None else time.monotonic() - began
                             yield InferenceDelta(delta)
                         if frame["done"]:
@@ -234,6 +244,8 @@ class LocalProvider:
                     raise InferenceUnavailable("model_manifest_mismatch")
                 eval_ns = terminal.get("eval_duration")
                 tps = counts[1] * 1e9 / eval_ns if type(eval_ns) is int and eval_ns > 0 else None
+                if tps is not None and counts[1] >= 16:
+                    self.tokens_per_second, self.reading_seconds = tps, first or 0.0
                 yield InferenceResult(
                     MODEL,
                     text,
@@ -245,6 +257,10 @@ class LocalProvider:
                     model_manifest_sha256=binding,
                 )
         except (TimeoutError, httpx.HTTPError):
+            if first is not None:  # The next answer is shorter, so that it ends in time.
+                self.reading_seconds = first
+                if pieces >= 16:  # Each piece is about a token.
+                    self.tokens_per_second = pieces / max(time.monotonic() - began - first, 0.001)
             raise InferenceUnavailable("model_timeout_or_response_unknown") from None
         except (ValueError, TypeError, KeyError):
             raise InferenceUnavailable("model_stream_invalid") from None
