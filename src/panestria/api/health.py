@@ -29,6 +29,8 @@ Probe policy:
 - A child that misses the deadline is killed with ``SIGKILL`` and reaped. It
   leads its own process group and the whole group is killed, so a command the
   probe started (the Docker check) cannot outlive it.
+  If the server itself is killed, the child ends after its check. It does not
+  keep the server's port or lock meanwhile.
   ``shutdown()`` also finishes within ``PROBE_SHUTDOWN_BUDGET_SECONDS`` (1s),
   which is the extra time a timed-out readiness call may spend after the deadline.
 - PostgreSQL gets the same limit as ``statement_timeout``. Without it, the query
@@ -275,8 +277,7 @@ class _ProbeSupervisor:
         if pid == 0:
             try:
                 _lead_own_group(0)
-                os.close(parent_read)
-                os.close(parent_write)
+                _let_go_of_files({child_read, child_write})
                 _child_loop(child_read, child_write, self._probe)
             finally:
                 os._exit(0)
@@ -395,6 +396,18 @@ def _read_line_blocking(fd: int, limit: int) -> bytes | None:
         chunks.append(chunk)
         total += len(chunk)
     return None
+
+
+def _let_go_of_files(needed: set[int]) -> None:
+    """In the child, close what it has open only because the server has, such as its port and the lock of the model.
+
+    If the server is killed during a check, the next one needs them at once. ``/dev/null`` takes their numbers:
+    objects of the server would otherwise close a new file of the child that has the same number.
+    """
+    nothing = os.open(os.devnull, os.O_RDWR)
+    for number in map(int, os.listdir("/proc/self/fd")):
+        if number > 2 and number not in {nothing, *needed}:
+            os.dup2(nothing, number, inheritable=False)
 
 
 def _lead_own_group(pid: int) -> None:

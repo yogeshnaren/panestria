@@ -33,6 +33,10 @@ def first_run_files(directory: Path, model_cache: Path, port: int) -> Iterator[L
         raise LocalApplicationRejected("dedicated_model_cache_required")
     if directory.is_relative_to(model_cache.resolve()) or model_cache.resolve().is_relative_to(directory):
         raise LocalApplicationRejected("local_path_overlap")
+    # Linux takes at most 107 bytes for the name of a socket, so no question would ever reach the model.
+    model_socket = os.fsencode(directory / "runtime/model/model.sock")
+    if len(model_socket) > 107 and not (directory / "local.json").exists():
+        raise LocalApplicationRejected("local_runtime_path_too_long")
     directory.mkdir(mode=0o700, exist_ok=True)
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
