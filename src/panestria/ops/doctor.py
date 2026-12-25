@@ -321,10 +321,10 @@ def _not_private() -> Check | None:
 
 def _files() -> Check:
     folder = installation.folder()
-    if (problem := _not_private()) is not None:
-        return problem
     if not installation.settings_file().exists():
         return Check("files", "PROBLEM", "Panestria is not set up yet", SETUP)
+    if (problem := _not_private()) is not None:
+        return problem
     try:
         installation.stored_database()
     except ValueError:

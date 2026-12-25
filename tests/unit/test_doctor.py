@@ -297,6 +297,11 @@ def test_without_an_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         assert look(name).status == "PROBLEM" and "`panestria setup`" in look(name).advice
     assert look("model").status == "PROBLEM"
     assert look("disk").status == "OK"  # Measured where the folder will be.
+    # `uv venv` has made the folder, with the umask of Ubuntu. Setup repairs that, so it is no advice of its own.
+    (tmp_path / "nothing").mkdir()
+    (tmp_path / "nothing").chmod(0o775)
+    assert "not set up yet" in look("files").found
+    (tmp_path / "nothing").rmdir()
     assert not (tmp_path / "nothing").exists()
 
 
