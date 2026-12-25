@@ -13,9 +13,11 @@ try {
   const addresses = [];
   page.on('request',request => addresses.push(request.url()));
   const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Offline Ask'});
-  const notice = memory.getByTestId('memory-notice'), rows = memory.getByRole('listitem');
+  // By its role: a screen reader hears what it says.
+  const notice = memory.getByRole('status'), rows = memory.getByRole('listitem');
   const row = text => rows.filter({hasText:text});
   const all = memory.getByRole('button',{name:'Show all memories',exact:true});
+  const field = memory.getByLabel('New memory'), save = memory.getByRole('button',{name:'Save memory',exact:true});
   // Presses a button as somebody without a mouse does.
   async function press(button) {await button.focus();await page.keyboard.press('Enter');}
   async function pair(scope) {
@@ -80,6 +82,187 @@ try {
     await expect(memory.getByLabel('New memory')).toHaveValue('');
     assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
     console.log(JSON.stringify({}));
+  } else if (f.journey==='interruptions') {
+    let csrf, posts = 0;
+    page.on('request',request => {
+      if (request.method()!=='POST') return;
+      csrf = request.headers()['x-panestria-csrf'] ?? csrf;
+      if (new URL(request.url()).pathname==='/v2/memory') posts++;
+    });
+    const list = url => url.pathname==='/v2/memory';
+    // Lists stay unanswered until the returned function is called. Changes go through.
+    async function hold() {
+      let release;const open = new Promise(resolve => {release = resolve;});
+      const wait = async route => {if (route.request().method()==='GET') await open;await route.fallback();};
+      await page.route(list,wait);
+      return async () => {release();await page.unroute(list,wait);};
+    }
+    const answer = (change) => async route => {
+      if (route.request().method()!=='GET') return route.fallback();
+      await change(route);
+    };
+    cli('memory','add','A fact for later.','--from','2070-01-01');
+    await pair('activity');await pair('ask');
+    await expect(rows).toHaveCount(10);
+
+    // Save with a double click, and once more before the list is there. Meanwhile the next text is typed, and then a question.
+    let go = await hold();
+    await field.fill('Saved once.');await save.click({clickCount:2,delay:20});
+    await expect(field).toHaveValue('');
+    await expect(notice).toHaveText('Saving…');
+    await field.fill('Saved once.');await expect(save).toHaveAttribute('aria-disabled','true');await press(save);
+    await field.fill('The next fact, half typed');
+    const asked = ask.getByLabel('Question',{exact:true});
+    await asked.focus();await page.keyboard.type('What do ');
+    await go();
+    await expect(notice).toHaveText('Saved. 10 shown, the newest text first.');
+    await page.keyboard.type('I drink?');
+    await expect(asked).toHaveValue('What do I drink?');
+    await expect(field).toHaveValue('The next fact, half typed');
+    await expect(row('Saved once.')).toHaveCount(1);
+    assert.equal(posts,1);
+    await asked.fill('');await field.fill('');
+    // The same while the server has not answered yet.
+    let answered;const late = new Promise(resolve => {answered = resolve;});
+    const slow = async route => {if (route.request().method()==='POST') await late;await route.fallback();};
+    await page.route(list,slow);
+    await field.fill('Saved second.');await press(save);
+    await field.pressSequentially(' And more');
+    answered();await expect(notice).toContainText('Saved.');
+    await expect(field).toHaveValue('Saved second. And more');
+    await expect(row('Saved second.')).toHaveCount(1);
+    await page.unroute(list,slow);await field.fill('');
+
+    // A second Forget before the list shows the first one is no change by somebody else.
+    go = await hold();
+    const forget = row('Saved once.').getByRole('button',{name:/^Forget memory/});
+    const done = page.waitForResponse(response => response.url().endsWith('/suppress'));
+    await press(forget);await done;await press(forget);await go();
+    await expect(notice).toContainText('Forgotten.');
+    // After a pin the list is in a new order. The second click of a double click would hit another memory.
+    const box = await row('Old fact 27.').getByRole('button',{name:/^Pin memory/}).evaluate(button => {
+      button.scrollIntoView({block:'center'});const {x,y,width,height} = button.getBoundingClientRect();return [x+width/2,y+height/2];});
+    await page.mouse.move(...box);await page.mouse.down();await page.mouse.up();
+    await expect(notice).toContainText('Pinned. It is part of every question.');
+    const under = await page.evaluate(([x,y]) => document.elementFromPoint(x,y).getAttribute('aria-label'),box);
+    await page.mouse.down({clickCount:2});await page.mouse.up({clickCount:2});
+    await page.waitForTimeout(300);
+    await expect(rows.filter({hasText:'· pinned'}),under).toHaveCount(1);
+    // It is not part of any question yet, so the page does not say so.
+    await press(row('A fact for later.').getByRole('button',{name:/^Pin memory/}));
+    await expect(notice).toHaveText('Pinned. 10 shown, the newest text first.');
+
+    // A half-written correction survives another change, another correction, a conflict, and looking at the list again.
+    const draft = memory.getByLabel(/^New text of memory/);
+    await press(row('Old fact 28.').getByRole('button',{name:/^Correct memory/}));
+    await draft.fill('My careful correction');
+    await press(row('A fact for later.').getByRole('button',{name:/^Unpin memory/}));
+    await expect(notice).toContainText('Unpinned.');
+    await press(row('Old fact 26.').getByRole('button',{name:/^Correct memory/}));
+    await press(row('Old fact 26.').getByRole('button',{name:/^Correct memory/}));
+    await expect(draft).toHaveValue('My careful correction');
+    cli('memory','correct',await row('Old fact 28.').getAttribute('data-item'),'Written by somebody else.');
+    const correct = memory.getByRole('button',{name:/^Save correction/});
+    await press(correct);
+    await expect(notice).toHaveText(/^This memory has changed since it was shown here/);
+    // Also after a list without it. When it is there again, it does not take the focus.
+    await memory.getByLabel('Search memories').fill('library');await page.keyboard.press('Enter');
+    await expect(rows.filter({hasText:'library'})).toHaveCount(1);await expect(draft).toHaveCount(0);
+    await press(all);
+    await expect(row('Written by somebody else.').getByLabel(/^New text of memory/)).toHaveValue('My careful correction');
+    await expect(all).toBeFocused();
+    await press(correct);
+    await expect(notice).toContainText('Corrected.');
+    await expect(draft).toHaveCount(0);
+    await expect(row('My careful correction')).toHaveCount(1);
+
+    // What the page does not show about a memory is kept too. The test looks at it in the database.
+    await memory.getByLabel('Search memories').fill('library');await page.keyboard.press('Enter');
+    await press(row('My library card is blue.').getByRole('button',{name:/^Correct memory/}));
+    await draft.fill('My library card is green.');await press(correct);
+    await expect(notice).toContainText('Corrected.');
+
+    // A search shows twenty, and says that there may be more. A long word does not make the page wide.
+    await memory.getByLabel('Search memories').fill('fact');await page.keyboard.press('Enter');
+    await expect(notice).toHaveText('The first 20 in use with one of these words. There may be more.');
+    await memory.getByLabel('Search memories').fill('w'.repeat(200));await page.keyboard.press('Enter');
+    await expect(notice).toContainText('0 in use with one of these words');
+    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
+    await press(all);
+
+    // A long text stays whole, and the page says that it is too long. No field sends its text to a spell checker.
+    await field.fill('');await field.focus();
+    await page.keyboard.insertText('x'.repeat(4090)+' and never without my medicine at night.');
+    await expect(field).toHaveValue(/ at night\.$/);
+    await expect(memory).toContainText('4130 / 4096 UTF-8 bytes. This is too long to save.');
+    await expect(save).toBeDisabled();
+    for (const text of [field,memory.getByLabel('Search memories')]) await expect(text).toHaveAttribute('spellcheck','false');
+
+    // The memory is saved, but the list cannot be read. "Try again" alone would save it twice.
+    const busy = answer(route => route.fulfill({status:429,contentType:'application/json',body:'{"code":"rate_limited"}'}));
+    await page.route(list,busy);
+    await field.fill('Saved without a list.');await press(save);
+    await expect(notice).toHaveText('Saved. The memories cannot be read now. Show them again in a minute.');
+    await expect(field).toHaveValue('');
+    await press(all);
+    await expect(notice).toHaveText('Too many requests in one minute. Wait a minute, then try again.');
+    await page.unroute(list,busy);
+    await press(all);await expect(row('Saved without a list.')).toHaveCount(1);
+    // The button that has the focus goes away with the list.
+    await page.route(list,busy);
+    await press(memory.getByRole('button',{name:'Older memories',exact:true}));
+    await expect(notice).toBeFocused();
+    await page.unroute(list,busy);
+    // Memories of another project are not shown.
+    const other = answer(async route => {
+      const response = await route.fetch();
+      await route.fulfill({response,json:{...await response.json(),project_id:crypto.randomUUID()}});
+    });
+    await page.route(list,other);
+    await press(all);
+    await expect(notice).toHaveText('The memories cannot be read now. Try again.');
+    await expect(rows).toHaveCount(0);
+    await page.unroute(list,other);
+    await press(all);await expect(rows).toHaveCount(10);
+
+    // A pin is no new text, so the answer still used this one.
+    await question('Is my library card green?');
+    await press(ask.getByRole('button',{name:/^Open memory/}).last());
+    await expect(notice).toHaveText('The answer used this text.');
+    await press(rows.getByRole('button',{name:/^(Pin|Unpin) memory/}));
+    await expect(notice).toHaveText(/^(Pinned|Unpinned)\. .*The answer used this text\.$/);
+
+    // When the page is left, the private texts are gone at once: the browser may stop the page right after the event.
+    await field.fill('A half-written thought');
+    assert.deepEqual(await page.evaluate(()=>{
+      window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));
+      return [document.querySelectorAll('.memories li').length,document.querySelector('#memory-text').value];
+    }),[0,'']);
+    await press(all);await expect(rows).toHaveCount(10);
+
+    // The Ask session ends elsewhere. Another tab, which may only read, shows nothing any more once it is looked at again.
+    const second = await context.newPage();await second.goto(f.origin);
+    const there = second.getByRole('region',{name:'Memory',exact:true});
+    await there.getByRole('button',{name:'Show all memories',exact:true}).click();
+    await expect(there.getByRole('listitem')).toHaveCount(10);
+    const left = await context.request.post(`${f.origin}/v1/session/ask/logout`,{data:{},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
+    assert.equal(left.status(),200);
+    await second.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+    await expect(there.getByRole('listitem')).toHaveCount(0);
+    await expect(there.getByRole('status')).toHaveText('The session for Ask is needed to use memories.');
+    await second.close();
+    // In this tab a change is refused. It says so, although the text goes with the session.
+    await field.fill('Too late.');await press(save);
+    await expect(notice).toHaveText('Nothing was saved. The session for Ask is needed to use memories.');
+    await expect(field).toHaveValue('');await expect(rows).toHaveCount(0);
+
+    // Once all sessions have ended, a new one starts with the list, not with the memory that was open before.
+    await page.getByRole('button',{name:'Log out of Activity',exact:true}).click();
+    await expect(memory).toHaveCount(0);
+    await pair('ask');
+    await expect(rows).toHaveCount(10);
+    await expect(memory.getByRole('heading',{name:'Your memories',exact:true})).toBeVisible();
+    console.log(JSON.stringify({}));
   } else {
     await pair('ask');
     // Eleven memories exist. A page has ten, the newest first.
@@ -117,7 +300,7 @@ try {
     await expect(correction).toHaveValue('I drink tea, not coffee.');
     const markup = 'I drink coffee. <img src=x onerror="window.memoryInjected=true"><script>window.memoryInjected=true</script>';
     await correction.fill(markup);
-    await press(memory.getByRole('button',{name:'Save correction',exact:true}));
+    await press(memory.getByRole('button',{name:'Save correction of memory 1',exact:true}));
     await expect(notice).toHaveText('Corrected. The old text stays in the history. This memory was changed after the answer. The answer used an older text.');
     await expect(notice).toBeFocused();
     // Text is text.
@@ -187,7 +370,7 @@ try {
     await press(all);
     await expect(row('Old fact 11.')).toBeVisible();
     cli('memory','correct',f.newest,'New fact 11.');
-    const conflict = 'Somebody changed this memory at the same moment. Nothing was saved. Look at the memory, then decide again.';
+    const conflict = 'This memory has changed since it was shown here, so this change was not saved. Show the memories again, then decide.';
     await press(row('Old fact 11.').getByRole('button',{name:/^Pin memory/}));
     await expect(notice).toHaveText(conflict);
     const refused = page.waitForResponse(response => response.url().endsWith('/suppress'));
