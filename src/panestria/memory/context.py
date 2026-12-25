@@ -134,14 +134,19 @@ class ContextCompiler:
         """
         if not refs:
             return {}
+        # Another memory can expire while this waits for a lock, so the time is read after the last one.
         rows = uow.execute(
-            "SELECT r.id::text,i.id::text,r.sha256,r.body,s.sha256,s.body,s.privacy_label,i.pinned"
+            "WITH held AS MATERIALIZED (SELECT r.id::text revision_id,i.id::text item_id,r.sha256,r.body,"
+            "s.sha256 source_sha256,s.body source_body,s.privacy_label,i.pinned,i.valid_until,i.retain_until"
             " FROM panestria.memory_item i JOIN panestria.memory_revision r"
             " ON r.item_id=i.id AND r.version=i.current_revision"
             " JOIN panestria.memory_source s ON s.id=r.source_id"
             " WHERE i.id=ANY(%s::uuid[]) AND i.owner_id=%s AND i.project_id=%s AND i.status='ACTIVE'"
-            " AND i.valid_from<=clock_timestamp() AND (i.valid_until IS NULL OR i.valid_until>clock_timestamp())"
-            " AND (i.retain_until IS NULL OR i.retain_until>clock_timestamp()) ORDER BY i.id FOR SHARE OF i",
+            " AND i.valid_from<=clock_timestamp() ORDER BY i.id FOR SHARE OF i),"
+            " locked AS MATERIALIZED (SELECT clock_timestamp() at FROM (SELECT count(*) FROM held) every)"
+            " SELECT revision_id,item_id,sha256,body,source_sha256,source_body,privacy_label,pinned"
+            " FROM held WHERE (valid_until IS NULL OR valid_until>(SELECT at FROM locked))"
+            " AND (retain_until IS NULL OR retain_until>(SELECT at FROM locked))",
             ([ref.item_id for ref in refs], actor.owner_id, actor.project_id),
         )
         return {row[0]: row[1:] for row in rows}

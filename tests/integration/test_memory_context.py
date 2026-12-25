@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from dataclasses import replace
 from typing import Any
@@ -200,6 +202,10 @@ _CLASS = "UPDATE panestria.memory_classification SET {} WHERE source_id=%(source
         ("UPDATE panestria.memory_revision SET body='No.' WHERE item_id=%(item)s", ("memory_integrity_failed", None)),
         ("UPDATE panestria.memory_source SET body='No.' WHERE id=%(source)s", ("memory_integrity_failed", None)),
         (
+            "UPDATE panestria.memory_source SET privacy_label='RESTRICTED' WHERE id=%(source)s",
+            ("memory_integrity_failed", None),
+        ),
+        (
             "UPDATE panestria.memory_revision SET sha256=repeat('0',64) WHERE item_id=%(item)s",
             ("memory_integrity_failed", "memory_stale"),
         ),
@@ -289,8 +295,7 @@ def test_uses_are_recorded_together_or_not_at_all(r1_task: dict[str, str]) -> No
         assert len(c.execute(stored, (actor.owner_id,)).fetchall()) == 3
 
 
-def test_two_questions_at_once_lock_the_same_memories_without_a_deadlock(r1_task: dict[str, str]) -> None:
-    """Each question sees them in another order. The owner withdraws some in between, which waits for both."""
+def test_the_owner_waits_for_two_questions_that_use_the_same_memories(r1_task: dict[str, str]) -> None:
     actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
     with psycopg.connect(r1_task["dsn"]) as c, psycopg.connect(r1_task["dsn"]) as other:
         for number in range(5):
@@ -299,14 +304,71 @@ def test_two_questions_at_once_lock_the_same_memories_without_a_deadlock(r1_task
         packs = [
             ContextCompiler().compose(UnitOfWork(x), actor, str(uuid4()), "PostgreSQL?", "PUBLIC") for x in (c, other)
         ]
+        item = packs[0].sources[3].item_id
         with psycopg.connect(r1_task["dsn"]) as owner:
             owner.execute("SET lock_timeout='200ms'")
+            owner.commit()
             with pytest.raises(psycopg.errors.LockNotAvailable):
-                service.suppress(UnitOfWork(owner), actor, packs[0].sources[3].item_id, 0)
+                service.suppress(UnitOfWork(owner), actor, item, 0)
+            owner.rollback()
+            with pytest.raises(psycopg.errors.LockNotAvailable):  # Also a change that takes no lock before it.
+                owner.execute("UPDATE panestria.memory_item SET pinned=true WHERE id=%s", (item,))
             owner.rollback()
             c.commit()
             other.commit()
-            service.suppress(UnitOfWork(owner), actor, packs[0].sources[3].item_id, 0)
+            service.suppress(UnitOfWork(owner), actor, item, 0)
             owner.commit()
         with pytest.raises(KernelDenied, match="^memory_stale$"):
             ContextCompiler().revalidate(UnitOfWork(c), actor, packs[0])
+
+
+def test_a_question_locks_its_memories_in_the_order_of_their_identifiers(r1_task: dict[str, str]) -> None:
+    """Then it cannot end in a deadlock with another transaction that locks several memories in this order."""
+    actor, service, compiler = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), ContextCompiler()
+    with (
+        psycopg.connect(r1_task["dsn"]) as c,
+        psycopg.connect(r1_task["dsn"]) as owner,
+        psycopg.connect(r1_task["dsn"], autocommit=True) as looker,
+    ):
+        for number in range(5):
+            service.add(UnitOfWork(c), actor, MemorySubmission(body=f"PostgreSQL fact {number}.", label="PUBLIC"))
+        pack = compiler.compose(UnitOfWork(c), actor, str(uuid4()), "PostgreSQL?", "PUBLIC")
+        c.commit()
+        items = sorted(source.item_id for source in pack.sources)
+        owner.execute("SELECT 1 FROM panestria.memory_item WHERE id=%s FOR UPDATE", (items[2],))
+        waits = "SELECT cardinality(pg_blocking_pids(%s))"
+        with ThreadPoolExecutor(1) as pool:
+            checked = pool.submit(compiler.revalidate, UnitOfWork(c), actor, pack)
+            until = time.monotonic() + 10
+            while looker.execute(waits, (c.info.backend_pid,)).fetchone() == (0,):
+                assert time.monotonic() < until and not checked.done()
+                time.sleep(0.01)
+            free = looker.execute("SELECT id::text FROM panestria.memory_item ORDER BY id FOR UPDATE SKIP LOCKED")
+            assert [row[0] for row in free if row[0] in items] == items[3:]
+            owner.rollback()
+            checked.result(10)
+
+
+@pytest.mark.parametrize("column", ["valid_until", "retain_until"])
+@pytest.mark.parametrize("held", [0, 4])
+def test_a_memory_that_expires_while_the_check_waits_for_another_is_refused(
+    r1_task: dict[str, str], held: int, column: str
+) -> None:
+    actor, service, compiler = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), ContextCompiler()
+    with psycopg.connect(r1_task["dsn"]) as c, psycopg.connect(r1_task["dsn"]) as owner:
+        for number in range(5):
+            service.add(UnitOfWork(c), actor, MemorySubmission(body=f"PostgreSQL fact {number}.", label="PUBLIC"))
+        pack = compiler.compose(UnitOfWork(c), actor, str(uuid4()), "PostgreSQL?", "PUBLIC")
+        c.execute(
+            f"UPDATE panestria.memory_item SET {column}=clock_timestamp()+interval '1 second' WHERE id=%s",
+            (pack.sources[2].item_id,),
+        )
+        c.commit()
+        service.suppress(UnitOfWork(owner), actor, pack.sources[held].item_id, 0)
+        with ThreadPoolExecutor(1) as pool:
+            checked = pool.submit(compiler.revalidate, UnitOfWork(c), actor, pack)
+            time.sleep(1.2)
+            assert not checked.done()
+            owner.rollback()
+            with pytest.raises(KernelDenied, match="^memory_stale$"):
+                checked.result(10)
