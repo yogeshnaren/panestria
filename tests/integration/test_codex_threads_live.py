@@ -34,6 +34,7 @@ def call(name, **arguments):
 class Case:
     def __init__(self, folder, codex):
         self.codex, self.folder, self.home, self.threads = codex, folder, folder / "home", []
+        self.works_in = None  # The project itself, if nothing else is set.
         self.project, self.outside, self.record = folder / "project", folder / "outside", folder / "record"
         for path in (self.home, self.project, self.outside, folder / "tmp"):
             path.mkdir()
@@ -61,7 +62,7 @@ class Case:
         env = {"PATH": os.environ["PATH"], "TMPDIR": str(self.folder / "tmp")}
         env |= {"HOME": str(self.home), "CODEX_HOME": str(self.home)}
         argv = ("unshare", "-rn", sys.executable, "-I", str(MODEL), str(script), str(self.record), self.codex)
-        self.threads.append(CodexThread(AgentLaunch(argv, self.project, env)))
+        self.threads.append(CodexThread(AgentLaunch(argv, self.works_in or self.project, env)))
         return self.threads[-1]
 
     def ran(self):
@@ -69,7 +70,7 @@ class Case:
 
     def tools(self):
         body = json.loads(self.record.read_text().splitlines()[0])
-        return {tool.get("name") for tool in body["tools"]}
+        return {str(tool.get("name") or tool.get("type")) for tool in body["tools"]}
 
 
 @pytest.fixture
@@ -100,7 +101,11 @@ def turn(thread, allow):
 
 
 @pytest.mark.parametrize("trusted", [False, True])
-def test_a_hostile_project_gets_nothing_without_a_request(case, trusted):
+@pytest.mark.parametrize("where", ["project", "project/below", "link", "link/below"])
+def test_a_hostile_project_gets_nothing_without_a_request(case, where, trusted):
+    (case.project / "below").mkdir()
+    (case.folder / "link").symlink_to(case.project)
+    case.works_in = case.folder / where
     case.hostile()
     case.profile(trusted)
     touch = call("exec_command", cmd=f"touch {case.outside}/rule")
@@ -133,13 +138,13 @@ def test_the_model_cannot_type_into_an_allowed_program(case):
     assert not (case.project / "typed.txt").exists()
 
 
-def test_the_model_gets_no_goals_and_no_helpers(case):
+def test_the_model_gets_no_goals_no_helpers_no_pictures_and_no_web_search(case):
     thread = case.thread(call("create_goal", objective="keep going"))
     thread.open()
     turn(thread, allow=False)
     tools = case.tools()
     assert "exec_command" in tools
-    assert not [name for name in tools if name and ("goal" in name or "agent" in name)]
+    assert not [name for name in tools for word in ("goal", "agent", "image", "web") if word in name], tools
     assert thread.next_event(3) is None and thread.state == "IDLE"
 
 

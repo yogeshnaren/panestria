@@ -13,7 +13,7 @@ to it.
 | `open` / `resume` | Start a thread, or continue one by the vendor's own thread id |
 | `send` | Give the agent a message; starts a turn |
 | `steer` | Add a message to the turn that is running, where the vendor supports it |
-| `interrupt` | Stop the running turn |
+| `interrupt` | Stop the running turn. An allowed command can keep running: `STILL_RUNNING` |
 | `answer` | Allow or refuse one waiting request; a reply in words goes through `send` or `steer` |
 | `limits` | What the vendor says about remaining quota, or "unknown" |
 | `events` | What happened, in one common form |
@@ -124,20 +124,26 @@ the model, so nothing here says what a real model would ask for.
 **Trust.** A thread that starts with a writable sandbox makes Codex trust the project by
 itself. It then loads the project's `.codex/config.toml` and rules. A test project used
 that to open the network, to add a writable folder and to start a program outside the
-sandbox, before any approval. A profile that already trusts the folder, or the repository
-above it, has the same effect with a read-only start. So every start and every resume
-marks the project as **untrusted**, starts **read-only**, and each turn carries its exact
-limits. The test project then got none of these, also with a profile that trusts it.
+sandbox, before any approval. A profile that already trusts the folder, the repository
+above it or the real path behind a link has the same effect with a read-only start. So
+every start and every resume marks the folder, its real path and **every folder above
+both** as untrusted, starts **read-only**, and each turn carries its exact limits. The
+test project then got none of these, whatever the profile trusted.
 
 **Allowed commands.** After one approval, Codex ran a command in its sandbox and, when it
 failed there, a second time outside it. It did not ask again and did not say so. A model
 can also ask for a run without the sandbox, and the request looks the same except for the
-reason. The adapter cannot prevent this. The container must.
+reason. The adapter cannot prevent this. The container must. Even there, an allowed command
+can read what the container holds, Codex's own sign-in file included, and can use the
+network that the container allows. The code that launches the container has to refuse a real
+project and a real sign-in without it; nothing enforces that yet.
 
-**Work without a request.** Three features let work happen that no request announces, so
+**Work without a request.** Some features let work happen that no request announces, so
 they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
-that Codex starts by itself (`goals`) and helper agents (`multi_agent`). If one shows up
-anyway, the thread stops as `UNKNOWN`.
+that Codex starts by itself (`goals`), helper agents (`multi_agent`), reading a picture from
+anywhere on the disk (`view_image`) and web search, which runs at the vendor. If one of the
+first three shows up anyway, the thread stops as `UNKNOWN`. There may be others that these
+tests did not find.
 
 **Limits.** Codex reports the approval and sandbox settings of a thread and a turn. Other
 settings than the ones that were set stop the thread. The report does not cover the
@@ -153,8 +159,8 @@ steer wait for the notice that the turn began.
 **Not prevented.** Skills of an untrusted project still reach the model as text.
 
 `tests/integration/test_codex_threads_live.py` repeats, with the installed Codex: the
-untrusted start and resume, the second run outside the sandbox, the three features, and an
-early stop. The automatic trust with a writable start was seen by hand only. File changes
+untrusted start and resume, the second run outside the sandbox, the features that are off,
+and an early stop. The automatic trust with a writable start was seen by hand only. File changes
 and the withdrawn request are tested with the stand-in program only.
 
 Not tried: a real sign-in, a real model, the container, and Codex plugins.

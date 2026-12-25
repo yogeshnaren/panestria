@@ -62,8 +62,9 @@ _TURN_SANDBOX: dict[str, Any] = {
     "excludeTmpdirEnvVar": True,
 }
 # Each of these lets work happen that no request announces: typing into a program that was allowed earlier, turns that
-# Codex starts by itself, and helper agents.
-_FEATURES = {"unified_exec_tty": False, "goals": False, "multi_agent": False}
+# Codex starts by itself, helper agents, and pictures from anywhere on the disk. A web search runs at the vendor.
+_FEATURES = {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False}
+_NO_WEB_SEARCH = "disabled"
 _COMMAND = "item/commandExecution/requestApproval"
 _FILE_CHANGE = "item/fileChange/requestApproval"
 # Every field that these requests can have. A new one could change their meaning.
@@ -295,10 +296,9 @@ class CodexThread:
             if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
                 raise ThreadProtocolError("version_not_tested")
         self._write({"method": "initialized"})
-        config = {"projects": {self._folder: {"trust_level": "untrusted"}}, "features": _FEATURES}
-        with self._changed:
-            self._opening = (self._next_id + 1, expected)
-        answer = self._ask(method, {"cwd": self._folder, "sandbox": "read-only", "config": config} | _APPROVALS | extra)
+        config = {"projects": _untrusted(self._folder), "features": _FEATURES, "web_search": _NO_WEB_SEARCH}
+        params = {"cwd": self._folder, "sandbox": "read-only", "config": config} | _APPROVALS | extra
+        answer = self._ask(method, params, opening=(expected,))
         if "error" in answer:
             self._stop("thread_refused")
             raise ThreadProtocolError("thread_refused")
@@ -341,10 +341,14 @@ class CodexThread:
     def _guard(self) -> _Guard:
         return _Guard(self)
 
-    def _ask(self, method: str, params: dict[str, Any] | None) -> dict[str, Any]:
+    def _ask(
+        self, method: str, params: dict[str, Any] | None, *, opening: tuple[str | None] | None = None
+    ) -> dict[str, Any]:
         with self._changed:
             self._next_id += 1
             number = self._next_id
+            if opening is not None:
+                self._opening = (number, *opening)
             self._answers[number] = None
         try:
             self._write({"id": number, "method": method, "params": params})
@@ -429,14 +433,16 @@ class CodexThread:
             if self._stop_reason:
                 return
             self._stop_reason = reason
-            if self._thread_id is None:
+            if reason == "unexpected_turn":
+                self._state = "UNKNOWN"
+            elif self._thread_id is None:
                 self._state = "CLOSED" if reason == "closed_by_owner" else "FAILED"
             elif self._state == "IDLE" and reason in ("closed_by_owner", "process_ended"):
                 self._state = "CLOSED"
             else:
                 self._state = "UNKNOWN"
             self._waiting.clear()
-            self._add(kind="STOPPED", turn_id=self._turn_id, text=reason)
+            self._append(kind="STOPPED", turn_id=self._turn_id, text=reason)
         _terminate(self._process)
         assert self._process.stdin is not None
         with self._writing, contextlib.suppress(OSError):
@@ -537,7 +543,12 @@ class CodexThread:
             )
 
     def _rest(self) -> None:
-        self._state = "STILL_RUNNING" if self._commands else "IDLE"
+        self._become("STILL_RUNNING" if self._commands else "IDLE")
+
+    def _become(self, state: ThreadState) -> None:
+        """Call with the lock held. What a stopped program still says does not change how it ended."""
+        if not self._stop_reason:
+            self._state = state
 
     def _announce(self, item_id: str, changes: tuple[FileChange, ...] | None) -> None:
         """Keep the latest change of an item. A change that differs from what the owner sees withdraws the request."""
@@ -574,6 +585,8 @@ class CodexThread:
             with self._changed:
                 if len(self._commands) >= ITEMS:
                     raise ThreadProtocolError("too_many_commands")
+                if item.get("id") in self._commands:  # One notice could then not tell the end of both.
+                    raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
         elif done and kind == "agentMessage":
             text, shortened = _text(item.get("text"))
@@ -603,9 +616,11 @@ class CodexThread:
             if known:
                 request = _read_request(request_id, method, params, changes)
             with self._changed:
+                if self._stop_reason:
+                    return
                 if request is not None and len(self._waiting) < WAITING:
                     self._waiting[request.request_id] = _Waiting(number, request)
-                    self._state = "NEEDS_YOU"
+                    self._become("NEEDS_YOU")
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return
             # Not something the owner can see completely, so it is not something the owner can allow.
@@ -621,7 +636,7 @@ class CodexThread:
             return
         self._add(kind="REQUEST_CLOSED", turn_id=self._turn_id, text=request_id)
         if not self._waiting and self._state == "NEEDS_YOU":
-            self._state = "WORKING"
+            self._become("WORKING")
 
     def _limit(self, name: str, window: dict[str, Any]) -> ThreadLimit:
         used = window.get("usedPercent")
@@ -636,7 +651,11 @@ class CodexThread:
             raise ThreadProtocolError("limit_invalid") from None
 
     def _add(self, **values: Any) -> None:
-        """Call with the lock held."""
+        """Call with the lock held. `STOPPED` is the last event."""
+        if not self._stop_reason:
+            self._append(**values)
+
+    def _append(self, **values: Any) -> None:
         self._seq += 1
         event = ThreadEvent(seq=self._seq, **values)
         self._events.append(event)
@@ -669,6 +688,12 @@ def _result(status: object, error: object) -> TurnResult:
     if info == "unauthorized":
         return "SIGN_IN_NEEDED"
     return "LIMIT_REACHED" if info in ("usageLimitExceeded", "rateLimitExceeded") else "FAILED"
+
+
+def _untrusted(folder: str) -> dict[str, dict[str, str]]:
+    """Codex also takes the trust of the repository above a folder, and of the path behind a link."""
+    paths = {Path(folder), Path(os.path.realpath(folder))}
+    return {str(path): {"trust_level": "untrusted"} for one in paths for path in (one, *one.parents)}
 
 
 def _same(one: object, other: object) -> bool:
