@@ -117,7 +117,7 @@ async function api(path, {body, signal, onText} = {}) {
   const response = await fetch(path, {method: body === undefined ? "GET" : "POST", headers,
     body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin",
     mode: "same-origin", redirect: "error", cache: "no-store", signal: signal || AbortSignal.timeout(8000)});
-  // A wrong code ends no session: there was none yet.
+  // The form itself says what is wrong with a code.
   if ((response.status === 401 || response.status === 403) && path !== "/v1/session/pair" && epoch === sessionEpoch) accessEnded();
   // Without any text, for example after a refusal, the reply is an ordinary one.
   if (onText && response.headers.get("content-type")?.startsWith("text/event-stream")) {
@@ -176,6 +176,7 @@ ui["pair-form"].addEventListener("submit", async (event) => {
   } catch (error) {
     if (epoch === sessionEpoch) {
       forgetSession();
+      ui.status.textContent = "Not connected.";
       ui.connection.textContent = `Connection failed: ${error.help && !error.seconds ? error.help : `${reason(error)}. Issue a fresh terminal code and retry.`}`;
     }
   } finally {
