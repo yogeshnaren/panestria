@@ -2289,6 +2289,381 @@
         }
       }
     },
+    "memory": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "add": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "text",
+              "opts": [
+                "text"
+              ],
+              "kind": "argument",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "file",
+              "opts": [
+                "--file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "file"
+            },
+            {
+              "name": "kind",
+              "opts": [
+                "--kind"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "choice"
+            },
+            {
+              "name": "pin",
+              "opts": [
+                "--pin"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "key",
+              "opts": [
+                "--key"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "begin",
+              "opts": [
+                "--from"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "end",
+              "opts": [
+                "--until"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "correct": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "text",
+              "opts": [
+                "text"
+              ],
+              "kind": "argument",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "file",
+              "opts": [
+                "--file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "file"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "forget": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "list": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "limit",
+              "opts": [
+                "--limit"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "int range"
+            },
+            {
+              "name": "before",
+              "opts": [
+                "--before"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "pin": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "restore": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "search": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "words",
+              "opts": [
+                "words"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "show": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "unpin": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
     "metrics": {
       "hidden": false,
       "params": [],
