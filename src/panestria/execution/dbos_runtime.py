@@ -61,3 +61,14 @@ def open_client(database_url: str) -> tuple[sa.Engine, DBOSClient]:
     )
     client.register_queue(QUEUE_NAME, application_name=APPLICATION_NAME)
     return engine, client
+
+
+def cancel_workflows(database_url: str, workflows: list[str]) -> None:
+    """They stay in the history, and no later launch goes on with them."""
+    url = sqlalchemy_url(database_url)
+    DBOS.migrate(url, schema=DBOS_SCHEMA)  # As every launch does. A restored database may be from an older DBOS.
+    client = DBOSClient(system_database_url=url, dbos_system_schema=DBOS_SCHEMA, application_name=APPLICATION_NAME)
+    try:
+        client.cancel_workflows(workflows)
+    finally:
+        client.destroy()

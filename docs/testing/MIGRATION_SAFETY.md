@@ -2,7 +2,7 @@
 
 Production-readiness plan item 1.19. Release 1 migrations are forward-only
 ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md), decision 5): to roll
-back, restore a backup taken before the upgrade. This page covers what protects
+back, [restore a backup](../user/BACKUP-AND-RESTORE.md) taken before the upgrade. This page covers what protects
 a migration run and what every later migration PR must prove.
 
 ## What protects a migration run
@@ -39,7 +39,9 @@ JSON. Before `upgrade` changes a stored database, it prints a notice with the fo
 directory it already has.
 
 - `panestria db status` prints `current` (null for an empty database), the
-  `head` this package ships and `current_is_head`.
+  `head` this package ships and `current_is_head`. If an upgrade is pending and the
+  database holds data, it also prints the notice `make_a_backup_first` on stderr.
+  `upgrade` prints the same notice and goes on, because scripts use it.
 - `panestria db upgrade` applies every packaged migration through head and
   prints `UPGRADED` with `from` and `to`, or `CURRENT` when nothing was needed.
   `--lock-timeout` and `--statement-timeout` raise the defaults for one run.
