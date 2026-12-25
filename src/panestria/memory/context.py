@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Any
 from uuid import UUID, uuid4
 
 from psycopg.types.json import Jsonb
@@ -51,6 +53,8 @@ DEFAULT_ASK_BUDGET = (
 )
 QUESTION_RESERVE = 256
 PINNED_CONTEXT_BUDGET = DEFAULT_ASK_BUDGET - QUESTION_RESERVE
+_RETRIEVED = MemoryObservation(stage="retrieved", observer_kind="application", observer_id="ask")
+_INCLUDED = MemoryObservation(stage="included", observer_kind="application", observer_id="ask")
 
 
 def _sha256(value: object) -> str:
@@ -122,35 +126,55 @@ class ContextCompiler:
         }
         return json.dumps(body, ensure_ascii=False, separators=(",", ":"))
 
-    def _classification(self, uow: UnitOfWork, actor: Actor, ref: MemoryRef) -> SourceClassification:
+    @staticmethod
+    def _current(uow: UnitOfWork, actor: Actor, refs: Sequence[MemoryRef]) -> dict[str, tuple[Any, ...]]:
+        """What the database holds now for each of these revisions, if it may still be used.
+
+        The items stay locked until the transaction ends, always in the same order.
+        """
+        if not refs:
+            return {}
+        # Another memory can expire while this waits for a lock, so the time is read after the last one.
+        rows = uow.execute(
+            "WITH held AS MATERIALIZED (SELECT r.id::text revision_id,i.id::text item_id,r.sha256,r.body,"
+            "s.sha256 source_sha256,s.body source_body,s.privacy_label,i.pinned,i.valid_until,i.retain_until"
+            " FROM panestria.memory_item i JOIN panestria.memory_revision r"
+            " ON r.item_id=i.id AND r.version=i.current_revision"
+            " JOIN panestria.memory_source s ON s.id=r.source_id"
+            " WHERE i.id=ANY(%s::uuid[]) AND i.owner_id=%s AND i.project_id=%s AND i.status='ACTIVE'"
+            " AND i.valid_from<=clock_timestamp() ORDER BY i.id FOR SHARE OF i),"
+            " locked AS MATERIALIZED (SELECT clock_timestamp() at FROM (SELECT count(*) FROM held) every)"
+            " SELECT revision_id,item_id,sha256,body,source_sha256,source_body,privacy_label,pinned"
+            " FROM held WHERE (valid_until IS NULL OR valid_until>(SELECT at FROM locked))"
+            " AND (retain_until IS NULL OR retain_until>(SELECT at FROM locked))",
+            ([ref.item_id for ref in refs], actor.owner_id, actor.project_id),
+        )
+        return {row[0]: row[1:] for row in rows}
+
+    @staticmethod
+    def _classification(ref: MemoryRef, rows: dict[str, tuple[Any, ...]]) -> SourceClassification:
         try:
-            record = MemoryClassificationService().get(uow, actor, ref.source_id)
+            record = MemoryClassificationService.check(rows.get(ref.source_id))
         except KernelDenied:
             raise KernelDenied("memory_classification_invalid") from None
         if record.source_sha256 != ref.sha256:
             raise KernelDenied("memory_classification_invalid")
         return record
 
-    def _verify(self, uow: UnitOfWork, actor: Actor, hit: MemoryHit) -> None:
-        # Lock the current item through compilation/commit. Later admissions revalidate
+    def _verify(self, uow: UnitOfWork, actor: Actor, hits: list[MemoryHit]) -> None:
+        # Lock the current items through compilation/commit. Later admissions revalidate
         # before dispatch; suppression cannot erase text already sent to a running model.
-        row = uow.execute(
-            "SELECT r.sha256,r.body,s.sha256,s.body,s.privacy_label,i.pinned"
-            " FROM panestria.memory_item i JOIN panestria.memory_revision r"
-            " ON r.item_id=i.id AND r.version=i.current_revision"
-            " JOIN panestria.memory_source s ON s.id=r.source_id"
-            " WHERE i.id=%s AND r.id=%s AND i.owner_id=%s AND i.project_id=%s AND i.status='ACTIVE'"
-            " AND i.valid_from<=clock_timestamp() AND (i.valid_until IS NULL OR i.valid_until>clock_timestamp())"
-            " AND (i.retain_until IS NULL OR i.retain_until>clock_timestamp()) FOR SHARE OF i",
-            (hit.ref.item_id, hit.ref.revision_id, actor.owner_id, actor.project_id),
-        ).fetchone()
-        if row is None:
-            raise KernelDenied("memory_stale")
-        digest = hashlib.sha256(hit.body.encode()).hexdigest()
-        if row[:5] != (digest, hit.body, digest, hit.body, hit.label) or row[5] != hit.pinned:
-            raise KernelDenied("memory_integrity_failed")
-        if self._classification(uow, actor, hit.ref).original_label != hit.label:
-            raise KernelDenied("memory_classification_invalid")
+        current = self._current(uow, actor, [hit.ref for hit in hits])
+        classified = MemoryClassificationService.rows(uow, actor, [hit.ref.source_id for hit in hits])
+        for hit in hits:
+            row = current.get(hit.ref.revision_id)
+            if row is None or row[0] != hit.ref.item_id:
+                raise KernelDenied("memory_stale")
+            digest = hashlib.sha256(hit.body.encode()).hexdigest()
+            if row[1:6] != (digest, hit.body, digest, hit.body, hit.label) or row[6] != hit.pinned:
+                raise KernelDenied("memory_integrity_failed")
+            if self._classification(hit.ref, classified).original_label != hit.label:
+                raise KernelDenied("memory_classification_invalid")
 
     def compose(
         self,
@@ -179,8 +203,7 @@ class ContextCompiler:
         if len(render().encode()) > token_budget:
             raise KernelDenied("context_budget_exceeded")
         hits = self.memory.search(uow, actor, question, limit=20)
-        for hit in hits:
-            self._verify(uow, actor, hit)
+        self._verify(uow, actor, hits)
         superseded = self._superseded(uow, actor, hits)
         included: list[MemoryHit] = []
         for hit in hits:
@@ -229,17 +252,12 @@ class ContextCompiler:
             " VALUES (%s,%s,%s,%s,%s,%s,%s)",
             (pack_id, actor.owner_id, actor.project_id, request_id, digest, label, Jsonb(metadata)),
         )
+        uses: list[tuple[MemoryRef, MemoryObservation]] = []
         for hit in hits:
-            for stage in ["retrieved", "included"] if hit in included else ["retrieved"]:
-                self.memory.record_usage(
-                    uow,
-                    actor,
-                    hit.ref,
-                    MemoryObservation.model_validate(
-                        {"stage": stage, "observer_kind": "application", "observer_id": "ask"}
-                    ),
-                    context_pack_id=pack_id,
-                )
+            uses.append((hit.ref, _RETRIEVED))
+            if hit in included:
+                uses.append((hit.ref, _INCLUDED))
+        self.memory.record_uses(uow, actor, uses, context_pack_id=pack_id)
         return ContextPack(pack_id, digest, label, prompt, tuple(h.ref for h in included), len(prompt.encode()))
 
     @staticmethod
@@ -312,18 +330,13 @@ class ContextCompiler:
         if persisted_refs != [(s.item_id, s.revision_id, s.source_id, s.sha256) for s in pack.sources]:
             raise KernelDenied("context_integrity_failed")
         labels: list[object] = [row[2].get("question_label")]
+        current = self._current(uow, actor, pack.sources)
+        classified = MemoryClassificationService.rows(uow, actor, [ref.source_id for ref in pack.sources])
         for ref in pack.sources:
-            current = uow.execute(
-                "SELECT r.sha256 FROM panestria.memory_item i JOIN panestria.memory_revision r"
-                " ON r.item_id=i.id AND r.version=i.current_revision"
-                " WHERE i.id=%s AND r.id=%s AND i.owner_id=%s AND i.project_id=%s AND i.status='ACTIVE'"
-                " AND i.valid_from<=clock_timestamp() AND (i.valid_until IS NULL OR i.valid_until>clock_timestamp())"
-                " AND (i.retain_until IS NULL OR i.retain_until>clock_timestamp()) FOR SHARE OF i",
-                (ref.item_id, ref.revision_id, actor.owner_id, actor.project_id),
-            ).fetchone()
-            if current is None or current[0] != ref.sha256:
+            row = current.get(ref.revision_id)
+            if row is None or row[:2] != (ref.item_id, ref.sha256):
                 raise KernelDenied("memory_stale")
-            labels.append(self._classification(uow, actor, ref).effective_label)
+            labels.append(self._classification(ref, classified).effective_label)
         expected = derive_classification(labels).effective
         if expected is None or resolve_classification(pack.label).effective != expected:
             raise KernelDenied("context_classification_invalid")
