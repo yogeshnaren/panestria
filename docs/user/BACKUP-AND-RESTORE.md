@@ -103,6 +103,8 @@ panestria db upgrade
 | `database_unavailable` | Start the database |
 | `backup_disk_full` | There is no space for the backup. No file was left. Use `--output` on another disk |
 | `backup_file_exists` | Choose another name |
+| `database_of_another_installation`, `database_address_required_for_these_settings`, `build_of_another_installation` | The settings, the database and the Build configuration do not belong together. Often `PANESTRIA_DATABASE_URL` of the terminal names another database |
+| `stored_database_address_differs` | `PANESTRIA_DATABASE_URL` and `database.url` name two databases. Unset the first, or restore into another folder with `PANESTRIA_HOME` |
 | `build_repository_changed` | Git tidied the repository meanwhile. Make the backup again |
 | `backup_damaged` | The file is not complete or was changed. Use another backup |
 | `backup_schema_newer_than_package` | Install the version of Panestria that made the backup |

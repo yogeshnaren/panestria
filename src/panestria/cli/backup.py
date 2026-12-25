@@ -36,7 +36,7 @@ def _run(command: Callable[[], dict[str, Any]]) -> None:
         typer.echo(json.dumps({"code": error.code, **error.details}), err=True)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied) as error:
         typer.echo(json.dumps({"code": error.code}), err=True)
-    except AssetUnavailable as error:
+    except (AssetUnavailable, installation.NoFolder) as error:
         typer.echo(json.dumps({"code": str(error)}), err=True)
     else:
         return
@@ -62,7 +62,11 @@ def backup_command(
 ) -> None:
     if context.invoked_subcommand is not None:
         return
-    _run(lambda: backup.create(output or _new_file(), db._database_url(), chosen_settings(config), build_config))
+    _run(
+        lambda: backup.create(
+            output or _new_file(), db._database_url(), chosen_settings(config, with_database=True), build_config
+        )
+    )
 
 
 @backup_app.command("verify")
@@ -83,6 +87,20 @@ def _upgrade(url: str) -> None:
         os.environ[installation.DATABASE_URL] = named
 
 
+def _empty_database() -> str:
+    """The one of the environment or of the installation. If both name one, it has to be the same: the restored files
+    go into the installation, and its next command would use them with the other database."""
+    url = db._database_url()
+    try:
+        stored = installation.stored_database()
+    except ValueError as error:
+        raise BackupRejected(str(error)) from None
+    if stored not in {None, os.environ[installation.DATABASE_URL].strip()}:
+        raise BackupRejected("stored_database_address_differs", file=str(installation.database_file()))
+    db.say_which_database()
+    return url
+
+
 def restore_command(
     file: Path,
     build_config: Annotated[
@@ -95,6 +113,6 @@ def restore_command(
     """Bring a backup back, into an empty database only. Use only a backup that you made yourself."""
     _run(
         lambda: restore.restore(
-            file, db._database_url(), upgrade=_upgrade, build_file=build_config, build_root=build_root
+            file, _empty_database(), upgrade=_upgrade, build_file=build_config, build_root=build_root
         )
     )

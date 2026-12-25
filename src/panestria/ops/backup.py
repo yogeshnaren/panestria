@@ -37,10 +37,12 @@ def create(target: Path, database_url: str, settings_file: Path, build_file: Pat
     settings_body, settings = _local_settings(settings_file)
     token = _private(settings.token_file, 256)
     build = None if build_file is None else _build_settings(build_file)
+    if build is not None and (build[1].owner_id, build[1].project_id) != (settings.owner_id, settings.project_id):
+        raise BackupRejected("build_of_another_installation")
     postgres_client.require_image()
     writer = BackupWriter(target)
     try:
-        revision, rows = _add_database(writer, database_url)
+        revision, rows = _add_database(writer, database_url, settings)
         writer.add(LOCAL_SETTINGS, [settings_body])
         writer.add(LOCAL_TOKEN, [token])
         if build is not None:
@@ -111,12 +113,20 @@ def count_rows(connection: psycopg.Connection[Any]) -> dict[str, int]:
     return counted
 
 
-def _add_database(writer: BackupWriter, database_url: str) -> tuple[str, dict[str, int]]:
+def _add_database(
+    writer: BackupWriter, database_url: str, settings: LocalApplicationSettings
+) -> tuple[str, dict[str, int]]:
     try:
         with psycopg.connect(database_url, connect_timeout=5) as connection:
             connection.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
             connection.read_only = True
             revision, rows = schema_revision(connection), count_rows(connection)
+            # An address in the environment can belong to another installation than the settings.
+            project = (settings.project_id, settings.owner_id)
+            if not connection.execute(
+                "SELECT 1 FROM panestria.project WHERE id=%s AND owner_id=%s", project
+            ).fetchone():
+                raise BackupRejected("database_of_another_installation")
             row = connection.execute("SELECT pg_export_snapshot()").fetchone()
             assert row is not None
             server = postgres_client.Server.of(connection)

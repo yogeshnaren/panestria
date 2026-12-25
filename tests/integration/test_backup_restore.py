@@ -93,7 +93,8 @@ class Installation:
     def environment(self) -> dict[str, str]:
         clean = {key: value for key, value in os.environ.items() if not key.startswith(("PANESTRIA_", "XDG_"))}
         home = str(self.home)
-        return {**clean, "HOME": home, "PANESTRIA_HOME": home + "/data", "PANESTRIA_DATABASE_URL": self.dsn}
+        address = {"PANESTRIA_DATABASE_URL": self.dsn} if self.dsn else {}
+        return {**clean, "HOME": home, "PANESTRIA_HOME": home + "/data", **address}
 
     def command(self, *arguments: object) -> list[str]:
         return [sys.executable, "-m", "panestria.cli.main", *map(str, arguments)]
@@ -143,17 +144,19 @@ class WithBuild(Installation):
         return found
 
 
-def new_installation(dsn: str, folder: Path) -> Installation:
+def new_installation(dsn: str, folder: Path, owner_id: str, project_id: str) -> Installation:
     home = folder / "home"
     for path in (home, home / "data", home / "data/local"):
         path.mkdir(mode=0o700)
-    return Installation(dsn, home, configuration(home / "data/local")[0])
+    settings, body = configuration(home / "data/local")
+    settings.write_text(json.dumps({**body, "owner_id": owner_id, "project_id": project_id}))
+    return Installation(dsn, home, settings)
 
 
 @pytest.fixture
 def installed(build: BuildFixture, tmp_path: Path) -> WithBuild:
     """Something in every kind of table that the other restore tests know, and work that is not finished."""
-    plain = new_installation(build.task["dsn"], tmp_path)
+    plain = new_installation(build.task["dsn"], tmp_path, build.actor.owner_id, build.actor.project_id)
     home, root = plain.home, plain.home / "build"
     root.mkdir(mode=0o700)
     # The Build folder as the product has it.
@@ -418,7 +421,7 @@ def small(r1_database: str, tmp_path: Path) -> Iterator[Installation]:
         with database.connect() as c:
             request = LocalSetupIntent(owner_id=str(uuid4()), project_id=str(uuid4()), intent="OFFLINE_ASK")
             LocalSetupService().initialize(UnitOfWork(c), request)
-        yield new_installation(database.dsn, tmp_path)
+        yield new_installation(database.dsn, tmp_path, str(request.owner_id), str(request.project_id))
 
 
 def owners(installed: Installation) -> int:
@@ -588,6 +591,37 @@ def test_restore_never_replaces_anything(small: Installation, tmp_path: Path) ->
     assert small.databases() == databases  # Nothing is left of the ones that were refused.
 
 
+def test_two_installations_are_never_mixed(small: Installation, tmp_path: Path) -> None:
+    file, elsewhere = tmp_path / "panestria.zip", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    other, body = configuration(elsewhere)
+    # The address of the terminal comes first, but these are the settings of another database.
+    assert small.refused("backup", "--output", file, "--config", other) == {"code": "database_of_another_installation"}
+    build = elsewhere / "build.json"
+    paths = ("root", "certificates", "native_binary", "native_config", "skills_archive")
+    checks = [{"ref": "required", "script": "required_check.py", "sha256": "cd" * 32}]
+    rest = {"schema_version": 1, "certificate_sha256": "ab" * 32, "checks": checks}
+    ids = {name: body[name] for name in ("owner_id", "project_id")}
+    build.write_text(json.dumps({**rest, **ids, **dict.fromkeys(paths, str(elsewhere))}))
+    build.chmod(0o600)
+    refused = small.refused("backup", "--output", file, "--build-config", build)
+    assert refused == {"code": "build_of_another_installation"}
+
+    stored = small.home / "data/database.url"
+    stored.write_text(small.dsn)
+    stored.chmod(0o600)
+    exported, small.dsn = small.dsn, ""  # This terminal has no address, so the stored one is used.
+    code = "database_address_required_for_these_settings"
+    assert small.refused("backup", "--output", file, "--config", other) == {"code": code}
+    assert not file.exists()
+    small.backup(file)
+    assert small.refused("restore", file) == {"code": "restore_database_not_empty"}
+    small.dsn = exported + "_other"
+    differs = {"code": "stored_database_address_differs", "file": str(stored)}
+    assert small.refused("restore", file) == differs
+    small.dsn = exported
+
+
 def test_a_killed_restore_changes_nothing_and_can_be_repeated(small: Installation, tmp_path: Path) -> None:
     file = tmp_path / "panestria.zip"
     small.backup(file)
@@ -608,8 +642,8 @@ def test_a_killed_restore_changes_nothing_and_can_be_repeated(small: Installatio
 def test_an_older_backup_is_upgraded_and_a_newer_one_refused(r1_database: str, tmp_path: Path) -> None:
     file = tmp_path / "panestria.zip"
     with disposable_database(r1_database, previous_head(), dbos=True, label="backup") as database:
-        old = new_installation(database.dsn, tmp_path)
         created = seed_representative_rows(database)
+        old = new_installation(database.dsn, tmp_path, created["owner"], created["project"])
         assert old.backup(file)["schema_revision"] == previous_head()
         # The upgrade does what it did before, and now also says what cannot be made up for later.
         upgraded = old.run("db", "upgrade")
