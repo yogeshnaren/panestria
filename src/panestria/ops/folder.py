@@ -31,6 +31,9 @@ NO_FOLDER = {
         "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`, in each terminal."
     ),
 }  # fmt: skip
+# ``uninstall`` deletes these with everything in them: Panestria's own files while it runs, and what a restore puts into
+# the folder. When setup is ready, the folders of a restore are the owner's; see panestria.cli.setup_restore.
+WHOLE = frozenset(["local/runtime", "build", "research", ".build.restoring", ".research.restoring"])
 ROOT = "You are root", "Log in as a normal user and run the command without `sudo`."
 _BY = "with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in `~/.profile`"
 OWN_FOLDER = f"See `ls -ld '{{}}'`, or choose another folder {_BY}."
@@ -99,7 +102,12 @@ class Folder:
         """What setup has made and still exists. It never makes links, so they and what is behind them are not its."""
         inside = [name for name in self._record.made if not Path(name).is_absolute() and ".." not in Path(name).parts]
         paths = [self.path / name for name in inside if name]
+        # An interruption can leave a file under the name that it has first.
+        paths += [new for path in paths if path != self.path and (new := staged(path)) not in paths and new.is_file()]
         return [path for path in paths if os.path.lexists(path) and path.resolve() == path]
+
+    def goes_whole(self, path: Path) -> bool:
+        return path.is_dir() and str(path.relative_to(self.path)) in WHOLE
 
     def leave_to_owner(self, path: Path) -> None:
         """The owner has replaced this file of setup by another one."""
@@ -119,14 +127,13 @@ class Folder:
     def delete_made(self) -> list[Path]:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
         for path in sorted(self.made(), key=lambda path: len(path.parts), reverse=True):
-            if path == self.path / "local/runtime":
-                shutil.rmtree(path)  # Panestria's own files while it runs.
+            if self.goes_whole(path):
+                shutil.rmtree(path)
             elif path.is_dir():
                 with suppress(OSError):
                     path.rmdir()
             else:
                 path.unlink()
-                staged(path).unlink(missing_ok=True)
         left = [path for path in self.made() if path.is_dir()]
         if not left:
             (self.path / RECORD).unlink(missing_ok=True)

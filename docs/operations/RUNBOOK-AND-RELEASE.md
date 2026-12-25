@@ -198,7 +198,16 @@ the project of another installation, the new one uses that project too. For a ne
 **What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
 or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
 `uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
-database. It shows the command for a backup of the database that setup has made.
+database. It names everything that it is going to delete. The files of the model have one line, with their size.
+
+The command for a backup that it shows, and `setup` before an upgrade, is `panestria backup`. That needs the settings, the
+token and the address of this database, but not the server, and it can read the tables of an older version. If one of them is
+missing, the command is `pg_dump`; `setup --restore` cannot read its file.
+
+After an interrupted `setup --restore`, `uninstall --delete-data` also deletes what that has left: files of Build and
+research, hidden files and folders, and an unfinished database on your own server. When a restore has ended, its files of
+Build and research are yours, and stay.
+
 `uninstall` also removes the model's container that a killed server of this installation has left. It has to be certain that
 this server has ended; otherwise the container stays.
 

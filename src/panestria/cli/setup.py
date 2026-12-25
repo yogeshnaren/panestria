@@ -42,7 +42,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database, doctor, model_files, service
-from panestria.ops.folder import AGAIN, Folder, Restoring, SetupStopped, chosen_folder, open_folder
+from panestria.ops.folder import AGAIN, LOCK, RECORD, Folder, Restoring, SetupStopped, chosen_folder, open_folder
 from panestria.resources.primary import state_directory
 from panestria.sandbox.compiled import CompiledLibraryUnavailable, prepare_compiled_library
 from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
@@ -190,10 +190,21 @@ def _pull(image: str) -> None:
         raise SetupStopped("image_pull_failed", "Docker could not download an image", advice)
 
 
-def _backup_command(folder: Folder) -> str:
-    """How to save the database in the container that setup has made."""
+def _backup_command(folder: Folder, *, is_stored: bool = True) -> str:
+    """How to save the database that setup has made. ``is_stored``: ``database.url`` names it.
+
+    `panestria backup` saves only that one, with the settings and the token. Without all of them, there is PostgreSQL's
+    own program, but `panestria setup --restore` cannot read its file.
+    """
+    if is_stored and _can_back_up():
+        return "`panestria backup`"
     program = f"docker exec {database.name(folder.path)} pg_dump -U {database.USER} -Fc {database.DATABASE}"
     return f"`{program} > panestria-backup.dump`"
+
+
+def _can_back_up() -> bool:
+    settings = doctor.own_settings()
+    return settings is not None and settings.token_file.is_file()
 
 
 def _migrate(folder: Folder, url: str) -> None:
@@ -202,7 +213,9 @@ def _migrate(folder: Folder, url: str) -> None:
         if current == head:
             return
         if current is not None:
-            command = _backup_command(folder) if database.belongs_to_setup(folder, url) else "`pg_dump`"
+            command = "`panestria backup`" if _can_back_up() else "`pg_dump`"
+            if database.belongs_to_setup(folder, url):
+                command = _backup_command(folder)
             found = "The database belongs to an older version of Panestria"
             advice = f"Make a backup of it with {command}, then run `panestria db upgrade`."
             raise SetupStopped("database_schema_behind", found, advice)
@@ -363,7 +376,7 @@ def _set_up(
     _bring_model(folder, models, parts)
     _say("Preparing the settings.")
     settings = _prepare_owner(folder, url, models, port or doctor.PORT, new)
-    folder.restoring = None
+    setup_restore.finish(folder)
     return settings, restored
 
 
@@ -517,24 +530,44 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
     return [str(container["Name"]).removeprefix("/") for container in found]
 
 
+def _files_to_delete(folder: Folder) -> list[str]:
+    """Everything that ``Folder.delete_made`` deletes. The files of the model are one line."""
+    made, models = folder.made(), folder.path / "models"
+    model = [path for path in made if path.is_relative_to(models)]
+    lines = [f"file      {path}" for path in made if path not in model and not path.is_dir()]
+    if model:
+        size = sum(path.stat().st_size for path in model if path.is_file())
+        lines.append(f"model     {models}: what setup has put there of {MODEL}, {round(size / MB)} MB")
+    for path in made:
+        if path.is_dir() and path not in model:
+            lines.append(f"folder    {path}" + (", with everything in it" if folder.goes_whole(path) else ""))
+    return lines
+
+
 def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     ours, address = database.name(folder.path), _address()
     _require_unused(folder)
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
-    other_database = _other_database(folder, address)
+    other_database, copies = _other_database(folder, address), list[str]()
     if delete_data:
         if other_database is not None:
             folder.leave_to_owner(folder.path / installation.database_file().name)
         # The database never holds the text of a question or an answer; see kernel/ask.py.
         kept = "what you have saved (memory, corrections, goals), and the records of your questions"
         doomed += [f"volume    {ours}: {kept}"] if volume else []
-        doomed += [f"file      {path}" for path in folder.made() if not path.is_dir()]
-        doomed += [f"folder    {path}" for path in folder.made() if path.is_dir()]
+        if address is not None and other_database is not None:
+            copies = setup_restore.unfinished_databases(folder, address)
+        doomed += [f"database  {copy}: what an interrupted restore has left on your server" for copy in copies]
+        doomed += _files_to_delete(folder)
+        if doomed:
+            doomed.append(f"notes     {RECORD} and {LOCK} in {folder.path}, and then this folder, if it is empty")
     _say("\n  ".join(["This is removed:", *doomed]) if doomed else "There is nothing to remove.")
     if not delete_data:
         _say(f"This stays: {f'the data in the volume {ours}, and ' if volume else ''}{folder.path}.")
+    elif (backups := folder.path / "backups").is_dir():
+        _say(f"The backups in {backups} stay.")
     _say("The program stays, and so do the Docker images and ~/.local/state/panestria.")
     if other_database is not None:
         _say(other_database)
@@ -542,13 +575,15 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         if delete_data:
             folder.restoring = None  # An interrupted restore into a database of the owner has made no file yet.
         return
-    if delete_data and volume:
+    if folder.restoring is not None and volume and delete_data:
+        _say(f"What is in the volume comes from the backup {folder.restoring.file}.")
+    elif delete_data and volume:
         file = installation.database_file()
         before = "" if other_database is None else f"`mv '{file}' '{file}.old'` and "
         how = f"after {before}`panestria setup`, which starts the database again"
         if (found := database.container(folder.path)) is not None:
             start = "" if found["State"]["Running"] else f"after `docker start {ours}` "
-            how = f"{start}with {_backup_command(folder)}"
+            how = f"{start}with {_backup_command(folder, is_stored=other_database is None)}"
         _say(f"If you may need the data later, first make a backup {how}.")
     if (delete_data or not yes) and not _somebody_is_here():
         advice = "Run the command in a terminal" + (" to delete data." if delete_data else ", or with `--yes`.")
@@ -566,15 +601,18 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     database.remove_container(folder.path)
     if delete_data:
         # From here on, an interrupted uninstall leaves a database that setup would make anew.
-        folder.database_unfinished, folder.restoring = True, None
+        folder.database_unfinished = True
         if folder.has_made(installation.database_file().resolve()):
             installation.database_file().unlink(missing_ok=True)
         database.remove_volume(folder.path)
+        if address is not None and copies:
+            setup_restore.unfinished_databases(folder, address, remove=True)
+        folder.restoring = None
         if left := folder.delete_made():
             _say("\n  ".join(["These folders stay, because there are other files in them:", *map(str, left)]))
     done = "The container was removed. The data is still here."
     if delete_data:
         done = "Panestria's data was deleted" + (", but not what is in the other database." if other_database else ".")
-        if not volume:
+        if not volume and not copies:
             done = "The files of this installation were deleted. No database was."
     typer.echo(done)

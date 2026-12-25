@@ -73,6 +73,9 @@ def main() -> None:
     elif place != "-":
         module, name = place.split(":")
         found = import_module(module)
+        if "." in name:  # A method.
+            kind, name = name.split(".")
+            found = getattr(found, kind)
         setattr(found, name, _then_die(getattr(found, name)))
     app()
 

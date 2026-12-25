@@ -84,6 +84,12 @@ def _refused(error: Exception, file: Path) -> SetupStopped:
         advice = f"Run `mv {shlex.quote(path)} {shlex.quote(path + '.old')}`, then the same command again."
     elif code == "restore_database_not_empty":
         found, advice = "The database has other data, and a restore never replaces it", _another_database()
+    elif code == "restore_already_running":
+        found, advice = "Another restore uses this database or this folder", f"Wait until it has ended. {AGAIN}"
+    elif code == "restore_database_of_another_role":
+        other = error.details.get("database") if isinstance(error, BackupRejected) else None
+        found = f"The database {other}, which a killed restore has left," if other else "The empty database"
+        found, advice = f"{found} belongs to another database user", _another_database()
     elif code == "restore_disk_full":
         found, advice = "There is not enough space for the backup", f"`df -H` shows which disk is full. {AGAIN}"
     return SetupStopped(code, found, advice)
@@ -171,6 +177,37 @@ def require_finished(folder: Folder, address: str | None) -> None:
         raise _not_finished(folder.restoring)
 
 
+def finish(folder: Folder) -> None:
+    """The backup is back, and the owner works with it. The files of Build and research are theirs from now on."""
+    if folder.restoring is not None:
+        _leave_to_owner(folder)
+        folder.restoring = None
+
+
+def _leave_to_owner(folder: Folder, *, only_missing: bool = False) -> None:
+    for name in ("build", "research"):
+        config = folder.path / f"{name}.json"
+        for path in (folder.path / name, folder.path / f".{name}.restoring", config, restore._unfinished(config)):
+            if not (only_missing and os.path.lexists(path)):
+                folder.leave_to_owner(path)
+
+
+def unfinished_databases(folder: Folder, address: str, *, remove: bool = False) -> list[str]:
+    """What an interrupted restore has left on the server of the owner. In setup's own, it goes with the volume."""
+    if folder.restoring is None:
+        return []
+    try:
+        return restore.unfinished(address, remove=remove)
+    except BackupRejected as error:
+        if error.code != "database_unavailable":
+            raise _refused(error, Path(folder.restoring.file)) from None
+        file = installation.database_file()
+        raise SetupStopped(
+            error.code, f"An interrupted restore can have left a copy of your data on the server that {file} names, but"
+            " that server does not answer", f"Start it. If it is gone, run `mv '{file}' '{file}.old'`. {AGAIN}",
+        ) from None  # fmt: skip
+
+
 def models_folder(folder: Folder, saved: Saved) -> Path:
     """The one of the settings, if it is outside of the old installation and has the model. Otherwise setup's own."""
     named = saved.settings.model_cache
@@ -235,11 +272,17 @@ def _restore(folder: Folder, saved: Saved, address: str) -> list[str]:
         folders.append(folder.path / runtime.relative_to(old))
     if token.is_relative_to(old):
         files.append(folder.path / token.relative_to(old))
+    places = _places(folder, saved)
+    files += [place.config for place in places.values() if place.config is not None]
+    folders += [folder.path / name for name, place in places.items() if place.config is not None]
+    folders += [folder.path / f".{name}.restoring" for name, place in places.items() if place.config is not None]
     # A killed restore can leave a file under another name. One of them is a copy of the token.
     folder.will_make(*dict.fromkeys([*folders, *files, *map(restore._unfinished, files)]))
     try:
-        done = restore.restore(saved.file, address, upgrade=_upgrade, **_places(folder, saved))
+        done = restore.restore(saved.file, address, upgrade=_upgrade, **places)
     except (BackupRejected, KernelDenied, AssetUnavailable, ProfileRejected, LocalApplicationRejected) as error:
+        # Nothing was made. So whatever is at these places later is not from setup.
+        _leave_to_owner(folder, only_missing=True)
         raise _refused(error, saved.file) from None
     # Setup brings the model in a moment.
     return [notice for notice in done["notices"] if not notice.startswith("The local model is not in a backup.")]

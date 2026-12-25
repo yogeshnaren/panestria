@@ -138,11 +138,11 @@ data too:
 panestria uninstall --delete-data
 ```
 
-It lists everything that it is going to delete, shows the command for a backup, and asks you to type a name before it
-deletes anything. This deletes the database with what you have saved (memory, corrections, goals) and the records of your
-questions, the settings and the model. Backups that you have made stay in `~/.local/share/panestria/backups`, and
-`panestria setup --restore` can begin with one of them. After it, these commands remove the program and what is left. If
-there are backups, the third one refuses:
+It lists everything that it is going to delete, shows the command for a [backup](BACKUP-AND-RESTORE.md), and asks you to
+type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals)
+and the records of your questions, the settings and the model. Backups that you have made stay in
+`~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one of them. After it, these commands
+remove the program and what is left. If there are backups, the third one refuses:
 
 ```sh
 rm ~/.local/bin/panestria

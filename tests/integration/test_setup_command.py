@@ -18,9 +18,11 @@ import psycopg
 import pytest
 import typer
 from test_ask_policy import apply, build_policy, current, offline
+from test_local_server import configuration
 from typer.testing import CliRunner, Result
 
 import setup_support
+from migration_harness import MigrationDatabase, current_head, previous_head, seed_representative_rows
 from panestria import installation
 from panestria.api.db import open_database
 from panestria.cli import setup
@@ -324,10 +326,12 @@ def test_a_database_that_was_removed_with_docker(home: Path, monkeypatch: pytest
     assert "It stays" not in removed.stderr and "No database was." in removed.stdout and not home.exists()
 
 
-def test_the_backup_is_of_the_database_that_is_deleted(home: Path) -> None:
+def test_the_backup_is_of_the_database_that_is_deleted(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     address, name, file = provide(), database.name(home), home / "database.url"
     query(address, "CREATE TABLE kept AS SELECT 1 AS one")
     write_private(file, b"postgresql://someone@127.0.0.1:1/theirs")
+    # `panestria backup` would save the other database, also with settings.
+    monkeypatch.setattr(setup, "_can_back_up", lambda: True)
 
     def advice() -> str:
         with pytest.MonkeyPatch.context() as patch:
@@ -459,9 +463,31 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     wrong = CliRunner().invoke(app, ["uninstall", "--delete-data", "--yes"], input="something\n")
     assert wrong.exit_code == 2 and exists("container", name) and {path for path in home.rglob("*")} == kept
     assert f"file      {home / 'database.url'}" in wrong.stderr
-    # The command for a backup, which it shows before it asks, works.
+    # Every file and folder has a line, and the model has one for all of its files.
+    shown = wrong.stderr.split("This is removed:")[1].split("The program stays")[0]
+    with open_folder() as folder:
+        made = folder.made()
+    models = [path for path in made if path.is_relative_to(home / "models")]
+    size = sum(path.stat().st_size for path in models if path.is_file())
+    assert len(models) > 8 and shown.count("models") == 1 and size > 0
+    assert f"model     {home}/models: what setup has put there of {setup.MODEL}, {round(size / 1e6)} MB" in shown
+    for path in set(made) - set(models):
+        assert f" {path}\n" in shown or f" {path}, with everything in it\n" in shown, path
+    assert len(shown.strip().splitlines()) == len(made) - len(models) + 4  # Container, volume, model and notes.
+    # The command for a backup, which it shows before it asks, works while the server is stopped.
+    assert "first make a backup with `panestria backup`" in wrong.stderr
+    saved = subprocess.run([*command, "-", "backup"], capture_output=True, text=True, timeout=100)
+    assert saved.returncode == 0, saved.stderr
+    # Without the token it does not, so there is another one.
+    token = home / "local/local.token"
+    token.rename(token.with_name("away"))
+    refused = subprocess.run([*command, "-", "backup"], capture_output=True, text=True, timeout=100)
+    assert refused.returncode == 2
+    wrong = CliRunner().invoke(app, ["uninstall", "--delete-data"], input="something\n")
     program = wrong.stderr.split("first make a backup with `docker ")[1].split(" >")[0]
     assert docker(*program.replace("-Fc", "-Fp").split()).startswith("--")
+    token.with_name("away").rename(token)
+    assert f"The backups in {home}/backups stay" in wrong.stderr
 
     def interrupted(_: Path) -> None:
         raise RuntimeError
@@ -477,7 +503,8 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     assert CliRunner().invoke(app, ["uninstall", "--delete-data"], input="home\n").exit_code == 0
     assert not exists("container", name) and not exists("volume", name)
     left = {str(path.relative_to(home)) for path in home.rglob("*") if path.name[0] != "."}
-    assert left == {"venv", "local", "local/note.txt"}
+    kept = "backups/" + Path(json.loads(saved.stdout)["file"]).name
+    assert left == {"venv", "local", "local/note.txt", "backups", kept}
 
 
 def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[str]) -> None:
@@ -654,6 +681,28 @@ def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.Monke
     with open_folder() as folder, pytest.raises(SetupStopped, match="database_schema_behind") as stopped:
         setup._migrate(folder, theirs)
     assert "with `pg_dump`" in stopped.value.advice and "docker" not in stopped.value.advice
+
+
+def test_a_backup_and_an_upgrade_of_an_older_database(home: Path, command: list[str]) -> None:
+    """The way that the advice shows, with the real tables of the version before this one."""
+    old = MigrationDatabase(provide())
+    old.migrate("upgrade", previous_head())
+    created = seed_representative_rows(old, workflow=False)
+    (home / "local").mkdir(mode=0o700)
+    settings, body = configuration(home / "local")
+    settings.write_text(json.dumps({**body, "owner_id": created["owner"], "project_id": created["project"]}))
+    with open_folder() as folder, pytest.raises(SetupStopped, match="database_schema_behind") as stopped:
+        setup._migrate(folder, old.dsn)
+    commands = stopped.value.advice.split("`")[1::2]
+    assert commands == ["panestria backup", "panestria db upgrade"]
+    for shown in commands:
+        done = subprocess.run([*command, "-", *shown.split()[1:]], capture_output=True, text=True, timeout=100)
+        assert done.returncode == 0, done.stderr
+        if shown == "panestria backup":
+            assert json.loads(done.stdout)["schema_revision"] == previous_head()
+    with open_folder() as folder:
+        setup._migrate(folder, old.dsn)
+    assert old.revision() == current_head()
 
 
 def test_another_role_in_the_stopped_database_of_setup(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

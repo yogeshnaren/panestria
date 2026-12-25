@@ -31,7 +31,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.memory.service import MemoryService
 from panestria.ops import database, model_files
 from panestria.ops.backup_file import BackupFile, BackupWriter
-from panestria.ops.folder import Folder, SetupStopped, open_folder
+from panestria.ops.folder import LOCK, RECORD, Folder, SetupStopped, open_folder
 
 MEMORY = "The spare key is with the neighbours."
 
@@ -271,7 +271,15 @@ def test_the_database_of_the_owner(home: Path, command: list[str], saved: Path, 
     # Nothing has been made for an interrupted restore, but the way out that the advice names is open too.
     killed = run(command, "panestria.ops.postgres_client:load", "--restore", saved, *port)
     assert killed.returncode == -signal.SIGKILL and stopped(run(command, "-"))["code"] == "database_unavailable"
-    assert uninstall("--delete-data").exit_code == 0 and Folder(home).restoring is None
+    copies = [found for found in old.databases() if found.startswith(name[:30]) and "_restore_" in found]
+    assert query(f"{server}/{copies[0]}", "SELECT body FROM panestria.memory_revision") == [(MEMORY,)]
+    write_private(home / "database.url", b"postgresql://panestria:placeholder@127.0.0.1:1/new")
+    refused = uninstall("--delete-data")
+    assert refused.exit_code == 2 and "does not answer" in refused.stderr and Folder(home).restoring is not None
+    write_private(home / "database.url", old.dsn.encode())
+    result = uninstall("--delete-data")
+    assert result.exit_code == 0 and f"database  {copies[0]}" in result.stderr and len(copies) == 1, result.stderr
+    assert copies[0] not in old.databases() and Folder(home).restoring is None
 
     assert name not in old.databases()  # The restore makes it.
     done = run(command, "-", "--restore", saved, *port)
@@ -286,7 +294,7 @@ def test_the_database_of_the_owner(home: Path, command: list[str], saved: Path, 
     assert not (home / "local").exists()
 
 
-def test_files_of_build_and_of_the_owner(home: Path, command: list[str], old: Installation, tmp_path: Path) -> None:
+def with_build(old: Installation, file: Path) -> Path:
     root, checks = old.home / "build", [{"ref": "required", "script": "check.py", "sha256": "cd" * 32}]
     (root / "reports").mkdir(parents=True, mode=0o700)
     (root / "reports/one.json").write_text("{}")
@@ -294,9 +302,63 @@ def test_files_of_build_and_of_the_owner(home: Path, command: list[str], old: In
     others = dict.fromkeys(("certificates", "native_binary", "native_config", "skills_archive"), "/nowhere")
     build = {"schema_version": 1, "certificate_sha256": "ab" * 32, "checks": checks, "root": str(root), **ids, **others}
     write_private(old.home / "build.json", json.dumps(build).encode())
-    file = tmp_path / "with-build.zip"
     old.backup(file, "--build-config", old.home / "build.json")
+    return file
 
+
+# Where a restore with files of Build can be killed, and what it leaves outside of ``local``.
+LEFT = {
+    "panestria.ops.restore:make_private_folders": set(),
+    "panestria.ops.restore:_Files._unpack": {".build.restoring"},
+    "os:rename": {"build"},
+    "os:link": {"build", ".build.json.panestria-restoring", "build.json"},
+    "panestria.ops.restore:_write_private": {"build", "build.json"},
+}
+
+
+@pytest.mark.parametrize("place", LEFT)
+def test_uninstall_finds_everything_that_a_killed_restore_leaves(
+    home: Path, command: list[str], old: Installation, tmp_path: Path, place: str
+) -> None:
+    file, port = with_build(old, tmp_path / "with-build.zip"), ("--port", free_port())
+    killed = run(command, place, "--restore", file, *port)
+    assert killed.returncode == -signal.SIGKILL, killed.stderr
+    there = {path.name for path in home.iterdir()} - {"local", "database.url", RECORD, LOCK}
+    assert there == LEFT[place]
+    result = uninstall("--delete-data")
+    assert result.exit_code == 0 and not home.exists(), result.stderr
+    assert f"comes from the backup {file}" in result.stderr
+    for name in there:
+        assert f"{home}/{name}" in result.stderr.split("The program stays")[0]
+
+
+def test_files_of_build_belong_to_the_owner_when_setup_is_ready(
+    home: Path, command: list[str], old: Installation, tmp_path: Path
+) -> None:
+    file, port = with_build(old, tmp_path / "with-build.zip"), ("--port", free_port())
+    for place in ("panestria.ops.restore:make_private_folders", "os:rename", "panestria.cli.setup_restore:bring_back"):
+        assert run(command, place, "--restore", file, *port).returncode == -signal.SIGKILL
+    assert run(command, "-").returncode == 0  # It ends what the restore has begun.
+    (home / "build/reports/two.json").write_text("made later")
+    result = uninstall("--delete-data")
+    assert result.exit_code == 0 and f"{home}/build" not in result.stderr
+    assert {path.name for path in (home / "build/reports").iterdir()} == {"one.json", "two.json"}
+
+
+def test_a_refused_restore_claims_nothing(home: Path, command: list[str], old: Installation, tmp_path: Path) -> None:
+    """What the owner puts at these places afterwards is theirs."""
+    file, port = with_build(old, tmp_path / "with-build.zip"), ("--port", free_port())
+    (home / "local").mkdir(parents=True, mode=0o700)
+    (home / "local/local-token").write_text("something else")
+    assert stopped(run(command, "-", "--restore", file, *port))["code"] == "restore_file_exists"
+    assert not (home / "build").exists()
+    (home / "build").mkdir()
+    (home / "build/mine").write_text("of the owner")
+    assert uninstall("--delete-data").exit_code == 0 and (home / "build/mine").exists()
+
+
+def test_files_of_build_and_of_the_owner(home: Path, command: list[str], old: Installation, tmp_path: Path) -> None:
+    file = with_build(old, tmp_path / "with-build.zip")
     (home / "build").mkdir(parents=True)
     (home / "build/mine").write_text("of the owner")
     port = ("--port", free_port())

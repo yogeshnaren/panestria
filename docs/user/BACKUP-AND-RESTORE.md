@@ -80,7 +80,8 @@ It never replaces an installation that is already there. Then, or if the file is
 it stops before it makes or downloads anything.
 
 If the backup has files of Build or research, they go into the installation folder: to `build` with `build.json`, and to
-`research` with `research.json`. `panestria uninstall --delete-data` leaves them there.
+`research` with `research.json`. `panestria uninstall --delete-data` leaves them there. Only what an interrupted
+restore has left is deleted, and it is named before that.
 
 If another program uses the port of the old installation, add `--port` with another number.
 

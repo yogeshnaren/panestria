@@ -199,13 +199,40 @@ def _connect(url: str, *, autocommit: bool = False) -> psycopg.Connection[Any]:
 
 
 @contextmanager
+def _alone(url: str) -> Iterator[tuple[psycopg.Connection[Any], str]]:
+    """The server while no other restore into this database runs, and the mark of the unfinished ones."""
+    mark = f"panestria: unfinished restore of {urlsplit(url).path.removeprefix('/')}"
+    with _connect(_at(url, "postgres"), autocommit=True) as admin:
+        if admin.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))", (mark,)).fetchone() != (True,):
+            raise BackupRejected("restore_already_running")
+        yield admin, mark
+
+
+def _left(admin: psycopg.Connection[Any], mark: str) -> list[tuple[str, bool]]:
+    """What a killed restore left, and whether this user may delete it. The lock proves that none is running."""
+    return admin.execute(
+        "SELECT datname,pg_has_role(datdba,'USAGE') FROM pg_database WHERE shobj_description(oid,'pg_database')=%s",
+        (mark,),
+    ).fetchall()
+
+
+def unfinished(url: str, *, remove: bool = False) -> list[str]:
+    """The databases that killed restores into this one have left. Each can have all data of the backup."""
+    try:
+        with _alone(url) as (admin, mark):
+            names = [name for name, is_mine in _left(admin, mark) if is_mine]
+            for name in names if remove else []:
+                admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            return names
+    except psycopg.Error:
+        raise BackupRejected("database_unavailable") from None
+
+
+@contextmanager
 def _new_database(url: str) -> Iterator[_Database]:
     final_name = urlsplit(url).path.removeprefix("/")
-    mark = f"panestria: unfinished restore of {final_name}"
     try:
-        with _connect(_at(url, "postgres"), autocommit=True) as admin:
-            if admin.execute("SELECT pg_try_advisory_lock(hashtextextended(%s,0))", (mark,)).fetchone() != (True,):
-                raise BackupRejected("restore_already_running")
+        with _alone(url) as (admin, mark):
             mine = admin.execute(
                 "SELECT pg_has_role(datdba,'USAGE') FROM pg_database WHERE datname=%s", (final_name,)
             ).fetchone()
@@ -213,12 +240,7 @@ def _new_database(url: str) -> Iterator[_Database]:
                 raise BackupRejected("restore_database_of_another_role")
             if mine is not None:
                 _require_empty(url)
-            # What a killed restore left. The lock proves that none is running.
-            for left, is_mine in admin.execute(
-                "SELECT datname,pg_has_role(datdba,'USAGE') FROM pg_database"
-                " WHERE shobj_description(oid,'pg_database')=%s",
-                (mark,),
-            ).fetchall():
+            for left, is_mine in _left(admin, mark):
                 if not is_mine:
                     raise BackupRejected("restore_database_of_another_role", database=left)
                 admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(left)))

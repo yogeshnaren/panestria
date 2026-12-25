@@ -442,9 +442,32 @@ def test_only_what_setup_has_made_is_deleted(home: Path, tmp_path: Path) -> None
         (home / "models/b").symlink_to(precious)
         staged(home / "models/a").write_text("left over")
     with open_folder() as folder:
-        assert folder.made() == [home / "models", home / "models/a"]
+        assert folder.made() == [home / "models", home / "models/a", staged(home / "models/a")]
         assert folder.delete_made() == [home / "models"]  # Setup makes no links, so this one is the owner's.
     assert files(home) == {"database.url", "b"} and (home / "local").is_dir() and precious.read_text() == "keep"
+
+
+def test_a_file_that_got_no_name_is_deleted_too(home: Path) -> None:
+    """It can be a token. Setup was killed before it could give the file its name."""
+    token = home / "local.token"
+    with open_folder() as folder:
+        folder.will_make(token)
+        staged(token).write_text("a token")
+        assert setup._files_to_delete(folder) == [f"file      {staged(token)}"]
+        assert folder.delete_made() == []
+    assert not home.exists()
+
+
+def test_only_the_folders_of_a_restore_are_deleted_with_everything_in_them(home: Path) -> None:
+    with open_folder() as folder:
+        folder.will_make(home / "build", home / "local")
+        for name in ("build/reports", "local", "research"):
+            (home / name).mkdir(parents=True)
+            (home / name / "file").write_text("text")
+        lines = setup._files_to_delete(folder)
+        assert lines == [f"folder    {home}/build, with everything in it", f"folder    {home}/local"]
+        assert folder.delete_made() == [home / "local"]  # The file in it is not from setup.
+    assert files(home) == {"file"} and not (home / "build").exists() and (home / "research/file").exists()
 
 
 def test_nothing_is_deleted_through_a_link(home: Path, tmp_path: Path) -> None:
