@@ -288,6 +288,7 @@ def server(installed: LocalApplicationSettings) -> Iterator[type[_Health]]:
         thread.start()
         yield _Health
         listening.shutdown()
+        _Health.body = b"{}"
 
 
 def test_the_port(installed: LocalApplicationSettings, server: type[_Health], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -300,6 +301,16 @@ def test_the_port(installed: LocalApplicationSettings, server: type[_Health], mo
     assert look("port").status == "PROBLEM"
     # The other program has not got the token.
     assert server.seen and installed.token_file.read_text() not in "".join(server.seen)
+
+
+def test_the_memory_of_the_running_model_is_not_missing(
+    installed: LocalApplicationSettings, server: type[_Health], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    little = HostCapacity(logical_cores=8, ram_available_gib=3.0, on_ac_power=True)
+    monkeypatch.setattr(doctor, "read_host_capacity", lambda: little)
+    assert look("memory").status == "PROBLEM"  # Something else is on the port.
+    server.body = json.dumps({"schema_version": 1, "status": "live", "version": "1", "profile": "x"}).encode()
+    assert look("memory").status == "OK"
 
 
 def test_a_free_port_and_one_that_never_answers(installed: LocalApplicationSettings) -> None:

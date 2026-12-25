@@ -64,6 +64,7 @@ OLDEST_DOCKER = 25
 # Docker and the database get less than the whole, so that their own line can say what is wrong.
 ANSWER_SECONDS, ALL_SECONDS = 5.0, 8.0
 
+RUNNING = "Panestria is running"  # The beginning of what the port check finds then.
 SETUP = "Run `panestria setup`."
 INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
@@ -256,6 +257,9 @@ def _memory() -> Check:
     found = f"{free} GiB of {whole:.1f} GiB of memory available"
     if _allowed(ram_available_gib=free):
         return Check("memory", "OK", found)
+    # A model that runs already has its memory.
+    if (settings := own_settings()) is not None and port_check(settings).found.startswith(RUNNING):
+        return Check("memory", "OK", f"{found}, and Panestria is running")
     if whole < 6:
         return Check("memory", "PROBLEM", found, "Use a computer with 8 GiB of memory or more.")
     return Check("memory", "PROBLEM", found, "Close other programs until 4.5 GiB are available; see `free -h`.")
@@ -409,7 +413,7 @@ def port_check(settings: LocalApplicationSettings | None, wanted: int = PORT) ->
             return Check("port", "OK", f"Port {port} is free for `panestria serve`")
     # This question needs no token, so no other program can get it.
     if os.getuid() in _users_listening(port) and _is_panestria(host, port):
-        return Check("port", "OK", f"Panestria is running on port {port}")
+        return Check("port", "OK", f"{RUNNING} on port {port}")
     advice = f"End the program that uses it; `ss -ltnp 'sport = :{port}'` shows its name."
     if settings is None:
         advice = f"Choose another one with `panestria setup --port {port + 1}`."

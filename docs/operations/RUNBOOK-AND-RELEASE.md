@@ -78,7 +78,7 @@ address of the database, so you can show it to others. It does contain the names
 | `system`, `user`, `python` | Linux on x86-64, a normal user, Python 3.12 or newer |
 | `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
 | `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them |
-| `processor`, `memory`, `disk`, `power` | The same rules by which Ask starts: 4 processor threads, 4.5 GiB of memory available, 2 GiB of disk space, not on battery |
+| `processor`, `memory`, `disk`, `power` | The same rules by which Ask starts: 4 processor threads, 4.5 GiB of memory available, 2 GiB of disk space, not on battery. While Panestria runs, its model has its memory already |
 | `images` | The pinned images for the model, the workers and the database are here |
 | `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |
 | `files` | Only you can use the settings, the token and the stored address, and they belong together |
