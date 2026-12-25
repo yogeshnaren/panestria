@@ -5,8 +5,9 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, TypeVar
 
 import psycopg
@@ -215,6 +216,19 @@ async def profile_ask_question(request: Request) -> JSONResponse:
     return response
 
 
+async def _to_its_end(work: Coroutine[Any, Any, None]) -> None:
+    """Wait for this also while someone cancels the waiting task, and let the cancellation go on afterwards."""
+    task, cancelled = asyncio.ensure_future(work), False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError()
+
+
 async def _execute_ask(
     request: Request, service: AskService, submission_type: type[AskSubmission], live: LiveText | None = None
 ) -> JSONResponse:
@@ -228,6 +242,23 @@ async def _execute_ask(
         if await request.is_disconnected():
             client_disconnected = True
             raise asyncio.CancelledError()
+
+    async def record_end(code: str, *, cancelled: bool = False) -> None:
+        """Stop the model, then record why there is no answer."""
+
+        async def end() -> None:
+            if model_task:
+                if not model_task.cancelling():  # A second time would interrupt its own cleaning up.
+                    model_task.cancel()
+                await asyncio.gather(model_task, return_exceptions=True)
+            if prepared:
+                request_id = prepared.submission.request_id
+                stop = partial(service.stop, actor=actor, request_id=request_id, cancelled=cancelled, code=code)
+                await asyncio.to_thread(_transaction, request, api, stop, auth=False)
+
+        # Both this function and the response look for a client that has gone, and the second one to notice it cancels
+        # while the first one cleans up. Without its end, the question would count as running for good.
+        await _to_its_end(end())
 
     try:
         api, ask, actor = await _configured(request)
@@ -318,77 +349,20 @@ async def _execute_ask(
             )
             version = {"schema_version": 2} if isinstance(submission, ProfileAskSubmission) else {}
             return JSONResponse(status_code=200, content={**receipt, **version, "replayed_receipt": True})
-        if prepared:
-            await asyncio.to_thread(
-                _transaction,
-                request,
-                api,
-                lambda u: service.stop(
-                    u,
-                    actor,
-                    prepared.submission.request_id,
-                    cancelled=False,
-                    code=code,
-                ),
-                auth=False,
-            )
+        await record_end(code)
         return JSONResponse(status_code=_status(exc.code), content=error_body(exc.code))
     except InferenceUnavailable as exc:
-        code = exc.code
-        if prepared:
-            await asyncio.to_thread(
-                _transaction,
-                request,
-                api,
-                lambda u: service.stop(
-                    u,
-                    actor,
-                    prepared.submission.request_id,
-                    cancelled=False,
-                    code=code,
-                ),
-                auth=False,
-            )
+        await record_end(exc.code)
         return JSONResponse(status_code=503, content=error_body(exc.code))
     except (DatabaseUnavailable, ProbeUnavailable, OSError) as exc:
-        if prepared is not None and isinstance(exc, ProbeUnavailable):
+        if isinstance(exc, ProbeUnavailable):
             try:
-                await asyncio.to_thread(
-                    _transaction,
-                    request,
-                    api,
-                    lambda u: service.stop(
-                        u,
-                        actor,
-                        prepared.submission.request_id,
-                        cancelled=False,
-                        code="database_or_resource_unavailable",
-                    ),
-                    auth=False,
-                )
+                await record_end("database_or_resource_unavailable")
             except DatabaseUnavailable:
                 pass  # Retain the durable admission for deadline reconciliation.
         return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable"))
     except asyncio.CancelledError:
-        if model_task:
-            model_task.cancel()
-            await asyncio.gather(model_task, return_exceptions=True)
-        if prepared:
-            await asyncio.shield(
-                asyncio.to_thread(
-                    _transaction,
-                    request,
-                    api,
-                    lambda u: service.stop(
-                        u,
-                        actor,
-                        prepared.submission.request_id,
-                        cancelled=True,
-                        code="request_cancelled",
-                    ),
-                    auth=False,
-                )
-            )
+        await record_end("request_cancelled", cancelled=True)
         current = asyncio.current_task()
         if not client_disconnected and current is not None and current.cancelling() == 0:
             return JSONResponse(status_code=409, content=error_body("ask_cancelled"))

@@ -392,6 +392,8 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
 def test_terminal_text_is_inert_and_headless_cli_does_not_start_or_disclose():
     text = "中文\x1b]52;c;clipboard\x07\r\u202e literal\nnext"
     assert "\x1b" not in literal(text) and "\u202e" not in literal(text) and "中文" in literal(text)
+    # Every kind of space and line end stays one, so that words and numbers stay apart.
+    assert literal("10\u202f000 km, 5\xa0kg\u3000and\u2028a line\x85\tmore") == "10 000 km, 5 kg and\na line\n    more"
     assert "".join(wrapped("中文café", 4)) == "中文café"
     result = CliRunner().invoke(cli, ["tui", "--config", "/SYNTHETIC_PRIVATE_PATH"])
     assert result.exit_code == 1 and "interactive_terminal_required" in result.output

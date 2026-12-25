@@ -19,9 +19,11 @@ import psycopg
 import pytest
 import uvicorn
 from fastapi import Request, Response
+from fastapi.responses import JSONResponse
 from test_owner_serve import Owner, _pair, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 
+import slow_model_support
 from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
 from panestria.api.routes import ask as ask_routes
 from slow_model_support import SlowModel, until
@@ -395,6 +397,83 @@ def test_characters_of_several_bytes_arrive_whole_wherever_the_model_splits_them
     page.model.finish()
     shown, _, answer = asked.rest()
     assert answer["text"] == text and text.startswith(text[0] + shown) and len(shown) > 5
+
+
+def test_if_both_watchers_notice_that_the_client_has_gone_the_end_is_recorded(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The question looks for its client, and so does the response, which cancels while the question cleans up."""
+    asked, gone, closed = begin(page), [], slow_model_support._Writing.aclose
+
+    async def slowly(writing: slow_model_support._Writing) -> None:
+        gone.append("stopping")
+        await asyncio.sleep(0.2)
+        await closed(writing)
+
+    async def disconnected(_: Request) -> bool:
+        return bool(gone)
+
+    monkeypatch.setattr(slow_model_support._Writing, "aclose", slowly)
+    monkeypatch.setattr(Request, "is_disconnected", disconnected)
+    gone.append("client")
+    until(lambda: "stopping" in gone)
+    asked.response.close()
+    asked.connection.close()
+    until(page.nothing_is_left)
+    assert page.model.stopped == 1, "the place in the queue is free only after the model has stopped"
+    assert page.receipt(asked)["state"] == "CANCELLED"
+
+
+def test_if_the_client_leaves_before_the_first_text_the_model_stops_too(page: Page) -> None:
+    asked = page.ask()
+    until(lambda: page.model.asked)
+    asked.connection.close()
+    until(lambda: page.model.stopped == 1)
+    until(lambda: page.receipt(asked)["state"] == "CANCELLED")
+
+
+@pytest.mark.parametrize("status", [200, 401])
+def test_a_client_that_reads_late_gets_every_part_and_nothing_after_an_error(
+    status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def allowed(request: Any, api: Any) -> None:
+        return None
+
+    monkeypatch.setattr("panestria.api.answer_stream.authorized", allowed)
+
+    async def check() -> list[str]:
+        live, reads, sent = LiveText(), asyncio.Event(), []
+        unused: Any = None
+
+        async def write(*parts: str) -> None:
+            for part in parts:
+                live.add(part)
+                await live.allow(unused, unused)
+
+        async def question() -> Response:
+            await write("a")
+            await asyncio.sleep(0.01)
+            await write("b", "c")  # The client does not read now.
+            if status == 200:
+                reads.set()
+                await asyncio.sleep(0.01)
+            return JSONResponse({"code": "unauthorized"}, status_code=status)
+
+        async def send(message: Any) -> None:
+            if message.get("body"):
+                sent.append(message["body"].decode())
+                if len(sent) == 1:
+                    await reads.wait() if status == 200 else await asyncio.sleep(0.05)
+
+        async def receive() -> Any:
+            await asyncio.Event().wait()
+
+        await AnswerStream(live, question)({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send)
+        return sent
+
+    sent = asyncio.run(check())
+    text = "".join(json.loads(s.split("data: ")[1])["text"] for s in sent if s.startswith("event: text"))
+    assert text == ("abc" if status == 200 else "a") and len([s for s in sent if "event: text" not in s]) == 1
 
 
 @pytest.mark.parametrize("begun", [False, True])

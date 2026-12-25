@@ -14,7 +14,17 @@ def literal(value: str) -> str:
     # Curses is a terminal, so never send source/model escape, OSC, bidi or
     # control characters to it. Newlines are layout, not terminal commands.
     # Each character counts alone, so a sequence that is split over two pieces of text is harmless too.
-    return "".join(c for c in value if c == "\n" or (c.isprintable() and unicodedata.category(c) != "Cf"))
+    return "".join(_literal(c) for c in value)
+
+
+def _literal(c: str) -> str:
+    if c in "\n\x85\u2028\u2029":
+        return "\n"
+    if c == "\t":
+        return "    "
+    if unicodedata.category(c) == "Zs":  # Any space, as in "10\u202f000 km". Without it, two words or numbers are one.
+        return " "
+    return c if c.isprintable() and unicodedata.category(c) != "Cf" else ""
 
 
 def was_cut(receipt: dict[str, Any]) -> bool:

@@ -67,7 +67,8 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
     } catch(error) {
       if(generation !== epoch.current) return;
       setAnswer(null);
-      if(error instanceof Denied) {setPartial('');denyRef.current(error);return;}
+      // The server refused the question or ended it, so nothing runs. Without this the form would wait for good.
+      if(error instanceof Denied) {setPartial('');active.current=false;setPhase('TERMINAL');denyRef.current(error);return;}
       setPhase('UNKNOWN');setNotice('UNCONFIRMED. Inspect this request ID before starting another question. No automatic retry was sent.');
     } finally {if(generation===epoch.current) post.current=null;}
   }
