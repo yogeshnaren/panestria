@@ -2534,6 +2534,47 @@
             }
           ]
         },
+        "purge": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "yes",
+              "opts": [
+                "--yes"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
         "restore": {
           "hidden": false,
           "params": [

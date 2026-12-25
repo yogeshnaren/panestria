@@ -20,9 +20,9 @@ from panestria.cli.tui import literal, wrapped
 from panestria.cli.tui_client import TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.classification import CanonicalClass
-from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2
+from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2, PurgedMemory
 
-memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct and forget what Ask knows about you.")
+memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct, forget and delete what Ask knows about you.")
 
 TEXT_LIMIT = 4096  # As for a question. Ask could not use more: a whole prompt is smaller.
 _KEY_LIMIT = 128
@@ -65,6 +65,12 @@ _SENTENCES = {
     "panestria memory list",
     "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
     "shown by: panestria memory list --json",
+    "memory_purged": "This memory is deleted for good; what is left of it shows: panestria memory show",
+    "memory_purge_needs_yes": "Nobody can answer a question here; look at the memory first, then repeat the command "
+    "with --yes.",
+    "memory_purge_declined": "Nothing is deleted; the memory is as it was.",
+    "memory_purge_unconfirmed": "Panestria did not confirm that the memory is deleted; wait a minute, then run the "
+    "same command again.",
     "memory_unknown": "No memory has this id; look at the ids with: panestria memory list",
     "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with: panestria memory list",
     "not_found": "This memory or page does not exist; look again with: panestria memory list",
@@ -78,8 +84,10 @@ _SENTENCES = {
     "the pinned one, or forget the newer one.",
     "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
 }
-# The memory is saved, but no question will use it.
+# It is done, but not all of it is as its owner expects.
 _WARNINGS = {
+    "memory_old_copies": "But the files of the database still have old copies of it, because the database is busy; run "
+    "the same command again later.",
     "memory_too_long_for_ask": "But it is too long to fit beside a question, so answers will miss it; correct it to a "
     "shorter text.",
     "memory_no_room_beside_pins": "But it does not fit beside a question and the pinned memories, so answers will miss "
@@ -103,6 +111,8 @@ _NOT_ASKED = {
     "memory_time_order",
     "memory_words_invalid",
     "memory_id_invalid",
+    "memory_purge_needs_yes",
+    "memory_purge_unconfirmed",
 }
 
 
@@ -372,7 +382,14 @@ def search(
 def show(memory_id: Id, config: Config = None, as_json: Json = False) -> None:
     """Show one memory with every text it ever had."""
     with _server(config, as_json) as server:
-        memory = server.find(memory_id)
+        memory = server.find_any(memory_id)
+        if isinstance(memory, PurgedMemory):
+            if as_json:
+                typer.echo(json.dumps(memory.model_dump(mode="json")))
+                return
+            typer.echo(f"Memory {memory.item_id}: deleted for good, {_when(memory.purged_at)}")
+            typer.echo("With it went: " + "; ".join(_parts(memory.model_dump())))
+            return
         revisions = server.revisions(memory)
         if as_json:
             typer.echo(json.dumps({**memory.model_dump(mode="json"), "revisions": revisions}))
@@ -416,8 +433,8 @@ def forget(memory_id: Id, config: Config = None, as_json: Json = False) -> None:
         short = memory.item_id[:8]
         _saved(
             server.use(memory, wanted=False),
-            f"Forgotten: answers no longer use {short}. Its text is not deleted; it stays in the history and in "
-            f"backups. Undo this with: panestria memory restore {short}",
+            f"Forgotten: answers no longer use {short}. Its text is not deleted; only panestria memory purge does "
+            f"that. Undo this with: panestria memory restore {short}",
             as_json,
         )
 
@@ -429,6 +446,57 @@ def restore(memory_id: Id, config: Config = None, as_json: Json = False) -> None
         memory = server.find(memory_id)
         result = server.use(memory, wanted=True)
         _changed(server, "Restored", result, memory.model_copy(update={"state": "ACTIVE"}), as_json)
+
+
+def _many(number: int, thing: str) -> str:
+    return f"{number} {thing}" + ("" if number == 1 else "s")
+
+
+def _parts(counts: dict[str, Any]) -> list[str]:
+    """What a purge deletes, from the numbers that Panestria gives before and after it."""
+    parts = [
+        ("texts", "text", "{} of this memory"),
+        ("answers", "answer", "the digests of {} that used it"),
+        ("corrections", "correction", "{} that you wrote to such an answer, or with the same words"),
+        ("examples", "reviewed example", "{} with the same words"),
+    ]
+    return [sentence.format(_many(counts[name], thing)) for name, thing, sentence in parts if counts[name]]
+
+
+def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
+    lines = [f"Memory {memory.item_id[:8]}: {_line(memory.body)}", "This deletes for good:"]
+    lines += ["- " + part for part in _parts(counts)]
+    others = [item_id[:8] for item_id in counts["other_memories"]]
+    if others:
+        more = f" and {len(others) - 5} more" if len(others) > 5 else ""
+        lines.append(f"Other memories with the same words stay: {', '.join(others[:5])}{more}")
+    # Not typer.confirm: a part of its question goes to standard output, where only the result belongs.
+    typer.echo("\n".join([*lines, "It cannot be undone.", "Delete this memory for good? [y/N]: "]), nl=False, err=True)
+    if sys.stdin.buffer.readline().strip().lower() not in {b"y", b"yes"}:
+        raise TerminalUnavailable("memory_purge_declined")
+
+
+@memory_app.command()
+def purge(
+    memory_id: Id,
+    yes: Annotated[bool, typer.Option("--yes", help="Delete it without a question, as a script needs it.")] = False,
+    config: Config = None,
+    as_json: Json = False,
+) -> None:
+    """Delete a memory for good, with every text it ever had. This cannot be undone."""
+    with _server(config, as_json) as server:
+        memory = server.find_any(memory_id)
+        if isinstance(memory, MemoryRecord) and not yes:
+            if sys.stdin is None or not sys.stdin.isatty():
+                raise TerminalUnavailable("memory_purge_needs_yes")
+            _confirm_purge(memory, server.purge_preview(memory))
+        result = server.purge(memory)
+        _saved(
+            result,
+            f"Deleted for good: {memory.item_id[:8]}. Copies outside of the database stay, for example in backups.",
+            as_json,
+            None if result.get("old_copies_removed") is True else "memory_old_copies",
+        )
 
 
 def _pin(memory_id: str, pinned: bool, config: Path | None, as_json: bool) -> None:

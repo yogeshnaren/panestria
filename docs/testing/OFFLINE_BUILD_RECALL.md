@@ -57,7 +57,8 @@ root containing the complete `offline-results/` archive.
    omits it. Reimport cannot resurrect or overwrite a suppressed/corrected item.
    Withdrawal requires no model or current read/edit permission. It deletes no
    archive, historical database row or storage. Changing/removing an archive alone
-   does not withdraw the separately copied memory.
+   does not withdraw the separately copied memory. `panestria memory purge` deletes
+the note for good; the archive stays, and the same note cannot be imported again.
 
 The note is ordinary untrusted memory about a historical verified change. It
 establishes neither fresh task acceptance nor rights to train/export.30-day

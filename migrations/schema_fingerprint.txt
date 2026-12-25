@@ -395,6 +395,17 @@ column memory_source project_id uuid NO
 column memory_source review_id uuid YES
 column memory_source sha256 bpchar NO
 column memory_source source_uri text NO
+column memory_tombstone answers int4 NO
+column memory_tombstone build_note text YES
+column memory_tombstone corrections int4 NO
+column memory_tombstone examples int4 NO
+column memory_tombstone item_id uuid NO
+column memory_tombstone owner_id uuid NO
+column memory_tombstone project_id uuid NO
+column memory_tombstone purged_at timestamptz NO
+column memory_tombstone purged_by uuid NO
+column memory_tombstone source_ids _uuid NO
+column memory_tombstone texts int4 NO
 column memory_use_event confidence float8 YES
 column memory_use_event context_pack_id uuid YES
 column memory_use_event created_at timestamptz NO
@@ -730,10 +741,10 @@ constraint panestria.ask_profile_context f FOREIGN KEY (request_id, owner_id, pr
 constraint panestria.ask_profile_context f FOREIGN KEY (source_revision_id, profile_id, owner_id, project_id, profile_version, key_id, ciphertext_sha256) REFERENCES panestria.profile_revision(id, profile_id, owner_id, project_id, version, key_id, ciphertext_sha256)
 constraint panestria.ask_profile_context p PRIMARY KEY (request_id, owner_id, project_id)
 constraint panestria.ask_profile_context t TRIGGER DEFERRABLE INITIALLY DEFERRED
-constraint panestria.ask_request c CHECK ((((response_digest_mode = 'SHA256'::text) AND ((state = 'COMPLETED'::text) = (response_sha256 IS NOT NULL))) OR ((response_digest_mode = 'OMITTED_RESTRICTED_PROFILE'::text) AND (response_sha256 IS NULL))))
+constraint panestria.ask_request c CHECK ((((response_digest_mode = 'SHA256'::text) AND ((state = 'COMPLETED'::text) = (response_sha256 IS NOT NULL))) OR ((response_digest_mode = ANY (ARRAY['OMITTED_RESTRICTED_PROFILE'::text, 'OMITTED_PURGED_MEMORY'::text])) AND (response_sha256 IS NULL))))
 constraint panestria.ask_request c CHECK (((response_sha256 IS NULL) OR (response_sha256 ~ '^[0-9a-f]{64}$'::text)))
 constraint panestria.ask_request c CHECK ((request_sha256 ~ '^[0-9a-f]{64}$'::text))
-constraint panestria.ask_request c CHECK ((response_digest_mode = ANY (ARRAY['SHA256'::text, 'OMITTED_RESTRICTED_PROFILE'::text])))
+constraint panestria.ask_request c CHECK ((response_digest_mode = ANY (ARRAY['SHA256'::text, 'OMITTED_RESTRICTED_PROFILE'::text, 'OMITTED_PURGED_MEMORY'::text])))
 constraint panestria.ask_request c CHECK ((state = ANY (ARRAY['PREPARED'::text, 'RUNNING'::text, 'COMPLETED'::text, 'UNAVAILABLE'::text, 'CANCELLED'::text])))
 constraint panestria.ask_request c CHECK ((trace_id ~ '^[0-9a-f]{32}$'::text))
 constraint panestria.ask_request f FOREIGN KEY (context_pack_id, owner_id, project_id) REFERENCES panestria.context_pack(id, owner_id, project_id)
@@ -1019,6 +1030,17 @@ constraint panestria.memory_source f FOREIGN KEY (review_id, owner_id, project_i
 constraint panestria.memory_source p PRIMARY KEY (id)
 constraint panestria.memory_source u UNIQUE (id, owner_id, project_id)
 constraint panestria.memory_source u UNIQUE (id, owner_id, project_id, sha256, privacy_label, consented_by)
+constraint panestria.memory_tombstone c CHECK ((answers >= 0))
+constraint panestria.memory_tombstone c CHECK ((build_note ~ '^panestria:offline-build-recall:v1:[0-9a-f]{64}$'::text))
+constraint panestria.memory_tombstone c CHECK ((cardinality(source_ids) > 0))
+constraint panestria.memory_tombstone c CHECK ((corrections >= 0))
+constraint panestria.memory_tombstone c CHECK ((examples >= 0))
+constraint panestria.memory_tombstone c CHECK ((purged_by = owner_id))
+constraint panestria.memory_tombstone c CHECK ((texts > 0))
+constraint panestria.memory_tombstone f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
+constraint panestria.memory_tombstone f FOREIGN KEY (purged_by) REFERENCES panestria.principal(id)
+constraint panestria.memory_tombstone p PRIMARY KEY (item_id)
+constraint panestria.memory_tombstone t TRIGGER DEFERRABLE INITIALLY DEFERRED
 constraint panestria.memory_use_event c CHECK (((confidence >= (0)::double precision) AND (confidence <= (1)::double precision)))
 constraint panestria.memory_use_event c CHECK (((observer_kind <> 'worker_report'::text) OR (confidence IS NULL) OR (confidence <= (0.5)::double precision)))
 constraint panestria.memory_use_event c CHECK (((stage <> 'candidate_helped'::text) OR ((observer_kind = ANY (ARRAY['human'::text, 'verifier'::text])) AND (evidence_ref IS NOT NULL))))
@@ -1326,6 +1348,8 @@ index CREATE INDEX ix_goal_project_newest ON panestria.goal USING btree (owner_i
 index CREATE INDEX ix_learning_scope ON panestria.learning_record USING btree (owner_id, project_id, request_id)
 index CREATE INDEX ix_memory_fts ON panestria.memory_revision USING gin (search_document) WHERE (search_document IS NOT NULL)
 index CREATE INDEX ix_memory_scope ON panestria.memory_item USING btree (owner_id, project_id, status)
+index CREATE INDEX ix_memory_tombstone_time ON panestria.memory_tombstone USING btree (owner_id, project_id, purged_at DESC)
+index CREATE INDEX ix_memory_use_item ON panestria.memory_use_event USING btree (item_id, revision_id)
 index CREATE INDEX ix_outbox_due ON panestria.effect_outbox USING btree (due_at) WHERE (state = 'PENDING'::text)
 index CREATE INDEX ix_task_event_kind_goal ON panestria.task_event USING btree (kind, goal_id, seq)
 index CREATE INDEX ix_task_event_task_kind ON panestria.task_event USING btree (task_id, kind, seq)
@@ -1421,6 +1445,7 @@ index CREATE UNIQUE INDEX memory_revision_pkey ON panestria.memory_revision USIN
 index CREATE UNIQUE INDEX memory_source_classification_identity ON panestria.memory_source USING btree (id, owner_id, project_id, sha256, privacy_label, consented_by)
 index CREATE UNIQUE INDEX memory_source_id_owner_id_project_id_key ON panestria.memory_source USING btree (id, owner_id, project_id)
 index CREATE UNIQUE INDEX memory_source_pkey ON panestria.memory_source USING btree (id)
+index CREATE UNIQUE INDEX memory_tombstone_pkey ON panestria.memory_tombstone USING btree (item_id)
 index CREATE UNIQUE INDEX memory_use_event_pkey ON panestria.memory_use_event USING btree (id)
 index CREATE UNIQUE INDEX pairing_challenge_pkey ON panestria.pairing_challenge USING btree (code_hash)
 index CREATE UNIQUE INDEX phone_device_pkey ON panestria.phone_device USING btree (session_id)

@@ -6,6 +6,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 from panestria.contracts.classification import classification_rank
@@ -14,6 +15,7 @@ from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.purge import find_purged
 from panestria.memory.reclassification import consume_review, guard_review_policy
 
 _LABELS = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "PRIVATE")
@@ -439,6 +441,7 @@ class MemoryService:
             project_id=actor.project_id,
             memories=memories[:limit],
             next_cursor=memories[limit - 1].revision_id if len(memories) > limit else None,
+            purged=find_purged(uow, actor, item_id, limit=limit) if item_id else (),
         )
 
     def record_usage(
@@ -496,7 +499,10 @@ class MemoryService:
         )
         return event_ids
 
-    def history(self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0) -> dict[str, object]:
+    def history(
+        self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0, include_text: bool = False
+    ) -> dict[str, object]:
+        """Every text that the memory had. Those of a forgotten one only for ``include_text``."""
         if after_revision < 0:
             raise KernelDenied("invalid_revision")
         row = uow.execute(
@@ -505,6 +511,9 @@ class MemoryService:
             (item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
+            for memory in find_purged(uow, actor, item_id, limit=1):
+                if memory.item_id == item_id:
+                    return {**memory.model_dump(mode="json"), "revisions": []}
             raise KernelDenied("not_found")
         revisions = uow.execute(
             "SELECT r.id::text,r.version,r.source_id::text,r.body,r.sha256,s.privacy_label,"
@@ -513,7 +522,7 @@ class MemoryService:
             " WHERE r.item_id=%s AND r.owner_id=%s AND r.project_id=%s AND r.version>%s ORDER BY r.version LIMIT 100",
             (item_id, actor.owner_id, actor.project_id, after_revision),
         ).fetchall()
-        return {
+        history: dict[str, object] = {
             "item_id": item_id,
             "state": row[0],
             "row_version": row[1],
@@ -532,3 +541,24 @@ class MemoryService:
                 for r in revisions
             ],
         }
+        return history if include_text else without_forgotten_text(history)
+
+
+def without_forgotten_text(history: dict[str, Any]) -> dict[str, object]:
+    """Leaves out the texts if the memory is forgotten, and their digests: a short text can be guessed from one."""
+    if history["state"] != "SUPPRESSED":
+        return history
+    revisions = [
+        {
+            **revision,
+            "body": None,
+            "sha256": None,
+            **(
+                {"classification": {**revision["classification"], "source_sha256": None}}
+                if "classification" in revision
+                else {}
+            ),
+        }
+        for revision in history["revisions"]
+    ]
+    return {**history, "revisions": revisions, "text_omitted": True}

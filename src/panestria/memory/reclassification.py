@@ -74,11 +74,17 @@ class ReclassificationService:
         if ref is None:
             raise KernelDenied("policy_unconfigured")
         require_current_policy(uow, actor, ref)
+        # In a statement of its own, as MemoryService does it: after waiting for another change, one that also
+        # reads the revision would not find the memory at all.
+        uow.execute(
+            "SELECT 1 FROM panestria.memory_item WHERE id=%s AND owner_id=%s AND project_id=%s FOR SHARE",
+            (item_id, actor.owner_id, actor.project_id),
+        )
         row = uow.execute(
             "SELECT i.row_version,r.sha256,s.privacy_label FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " JOIN panestria.memory_source s ON s.id=r.source_id"
-            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s FOR SHARE OF i",
+            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
             (item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:

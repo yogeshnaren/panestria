@@ -78,12 +78,27 @@ class MemoryRecord(BaseModel):
     written_at: datetime
 
 
+class PurgedMemory(BaseModel):
+    """What stays of a memory that its owner deleted for good: that it existed, and how much went with it."""
+
+    model_config = ConfigDict(frozen=True)
+    item_id: str
+    state: Literal["PURGED"] = "PURGED"
+    texts: int
+    answers: int
+    corrections: int
+    examples: int
+    purged_by: str
+    purged_at: datetime
+
+
 class MemoryPage(BaseModel):
     model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
     owner_id: str
     project_id: str
     memories: tuple[MemoryRecord, ...]
     next_cursor: str | None
+    purged: tuple[PurgedMemory, ...] = ()  # Only for a search by id.
 
 
 MemoryStage = Literal["retrieved", "included", "used_by_worker", "judged_unused", "candidate_helped"]

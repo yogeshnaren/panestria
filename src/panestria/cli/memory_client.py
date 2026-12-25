@@ -13,11 +13,17 @@ from pydantic import ValidationError
 
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationSettings
-from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2
+from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2, PurgedMemory
+
+# The server ends a purge after 60 seconds at most, and the removal of old copies after 15 more.
+PURGE_SECONDS = 90.0
 
 
 class MemoryClient(LocalAskClient):
     config: LocalApplicationSettings
+
+    def _seconds(self, method: str, route: str) -> float:
+        return PURGE_SECONDS if method == "POST" and route.endswith("/purge") else super()._seconds(method, route)
 
     def _request(
         self,
@@ -58,14 +64,26 @@ class MemoryClient(LocalAskClient):
             raise TerminalUnavailable("server_scope_mismatch")
         return page
 
-    def find(self, given: str) -> MemoryRecord:
-        """The one memory whose id begins like this."""
+    def _named(self, given: str) -> MemoryPage:
         beginning = given.strip().lower()
         if re.fullmatch(r"[0-9a-f-]{4,36}", beginning) is None:
             raise TerminalUnavailable("memory_id_invalid")
-        found = self.page(item_id=beginning, limit=2).memories
+        return self.page(item_id=beginning, limit=2)
+
+    def find(self, given: str) -> MemoryRecord:
+        """The one memory whose id begins like this."""
+        page = self._named(given)
+        if len(page.memories) != 1:
+            unknown = "memory_purged" if page.purged else "memory_unknown"
+            raise TerminalUnavailable("memory_id_ambiguous" if page.memories else unknown)
+        return page.memories[0]
+
+    def find_any(self, given: str) -> MemoryRecord | PurgedMemory:
+        """The one that ever had an id like this. If it is deleted, no other memory with such an id takes its place."""
+        page = self._named(given)
+        found: tuple[MemoryRecord | PurgedMemory, ...] = (*page.memories, *page.purged)
         if len(found) != 1:
-            raise TerminalUnavailable("memory_id_ambiguous") if found else TerminalUnavailable("memory_unknown")
+            raise TerminalUnavailable("memory_id_ambiguous" if found else "memory_unknown")
         return found[0]
 
     def _list(self, route: str, name: str) -> list[dict[str, Any]]:
@@ -81,7 +99,9 @@ class MemoryClient(LocalAskClient):
         """Every text this memory ever had, the oldest first."""
         found: list[dict[str, Any]] = []
         while len(found) < memory.revision:
-            page = self._list(f"/v2/memory/{memory.item_id}?after_revision={len(found)}", "revisions")
+            # The owner named this memory, so also if it is forgotten.
+            query = urlencode({"after_revision": len(found), "include_text": "true"})
+            page = self._list(f"/v2/memory/{memory.item_id}?{query}", "revisions")
             if not page:
                 break
             found += page
@@ -109,6 +129,20 @@ class MemoryClient(LocalAskClient):
         }
         body = {"expected_version": memory.row_version, "document": document}
         return self._request("POST", f"/v2/memory/{memory.item_id}/correct", body)
+
+    def purge_preview(self, memory: MemoryRecord) -> dict[str, Any]:
+        """What would be deleted, in numbers."""
+        return self._request("GET", f"/v2/memory/{memory.item_id}/purge")
+
+    def purge(self, memory: MemoryRecord | PurgedMemory) -> dict[str, Any]:
+        """Irreversible. For a deleted memory it only tries again to remove old copies."""
+        version = memory.row_version if isinstance(memory, MemoryRecord) else 0
+        try:
+            return self._request("POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version})
+        except TerminalUnavailable as exc:
+            if exc.code != "memory_change_unconfirmed":
+                raise
+            raise TerminalUnavailable("memory_purge_unconfirmed") from None
 
     def use(self, memory: MemoryRecord, *, wanted: bool) -> dict[str, Any]:
         route = f"/v2/memory/{memory.item_id}/" + ("unsuppress" if wanted else "suppress")
