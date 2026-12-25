@@ -98,11 +98,17 @@ class LocalAskClient:
             # A failed POST can already exist durably. Never replay it here.
             raise TerminalUnavailable("connection_unconfirmed_check_receipt") from None
 
+    def _seconds(self, method: str, route: str) -> float:
+        return ASK_SECONDS if route == "/v1/ask" else CONTROL_SECONDS
+
     async def _bounded(
         self, method: str, route: str, body: dict[str, Any] | None, on_text: Callable[[str], None] | None = None
     ) -> dict[str, Any]:
-        async with asyncio.timeout(ASK_SECONDS if route == "/v1/ask" else CONTROL_SECONDS):
-            async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=ASK_SECONDS) as c:
+        seconds = self._seconds(method, route)
+        async with asyncio.timeout(seconds):
+            async with httpx.AsyncClient(
+                trust_env=False, follow_redirects=False, timeout=max(ASK_SECONDS, seconds)
+            ) as c:
                 async with c.stream(
                     method,
                     self.config.origin + route,

@@ -56,6 +56,7 @@ next page. Notes that you saved with `panestria build remember-reference` are in
 |---|---|
 | `active` | Answers can use it. |
 | `forgotten` | You told Panestria to forget it. Answers do not use it. |
+| `deleting` | You began to [delete it](#delete-for-good), but that is not finished. Answers do not use it. |
 | `later` | It counts from a day in the future. |
 | `ended` | Its last day is over. Answers do not use it. |
 | `not used` | It has the label RESTRICTED and is not pinned, so no question finds it. |
@@ -87,7 +88,7 @@ then decide again.
 
 ```console
 $ panestria memory forget 5b1f0c2e
-Forgotten: answers no longer use 5b1f0c2e. Its text is not deleted; it stays in the history and in backups. Undo this with: panestria memory restore 5b1f0c2e
+Forgotten: answers no longer use 5b1f0c2e. Its text is not deleted; only panestria memory purge does that. Undo this with: panestria memory restore 5b1f0c2e
 $ panestria memory restore 5b1f0c2e
 Restored 5b1f0c2e. Ask uses it for questions that share a word with it.
 ```
@@ -95,8 +96,86 @@ Restored 5b1f0c2e. Ask uses it for questions that share a word with it.
 From the next question on, answers do not use the memory. An answer that is being written at that moment may still
 use it.
 
-**Forgetting is not deleting.** The text stays in the database, in its history and in every backup. Panestria has
-no command yet that deletes a text. So do not save a password or another secret.
+**Forgetting is not deleting.** The text stays in the database, in its history and in every backup. The next section
+explains how to delete it.
+
+## Delete for good
+
+```console
+$ panestria memory purge 5b1f0c2e
+Memory 5b1f0c2e: I drink coffee, but no tea.
+This deletes for good:
+- 2 texts of this memory
+- the digests of 1 answer that used it
+It cannot be undone.
+Delete this memory for good? [y/N]: y
+Deleted for good: 5b1f0c2e. Copies outside of the database stay, for example in backups.
+```
+
+Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The command takes some seconds. If
+thousands of answers used the memory, it takes a minute or more and says how far it is. You can ask questions meanwhile.
+
+If you stop the command, or the computer goes off, the memory is forgotten, but its text can still be there. You can no
+longer restore it. `panestria memory list` and `show` tell you that its deletion is not finished. Run the same command
+again, and it goes on where it stopped. It is done when it says "Deleted for good".
+
+**This leaves the database:**
+
+- every text that the memory ever had, with its key and its words in the search index;
+- each correction that you wrote to an answer that used the memory, or that has the same words;
+- each reviewed [training example](../testing/CURATED_EXAMPLES.md) with the same words;
+- the digests of answers that used the memory. A digest is a number that is computed from a text. Panestria never
+  saved the answers themselves. But whoever has the digest of a short text can guess the text and check the guess;
+- the digests of a question or an answer that is exactly a text of the memory, letter by letter.
+
+**This stays:**
+
+- the id, the time, the owner who deleted it, and how much went with it. `panestria memory show` prints that;
+- the receipt of an old answer. It still names the memory. You can no longer correct such an answer;
+- the digests of all other questions, also of one that says nearly the same as the memory. Panestria cannot find it,
+  because it never saved the question. Somebody who guesses such a question exactly can check the guess.
+
+"The same words" means exactly these words. Capital letters, punctuation and line breaks make no difference. Panestria
+does not find a text that says the same in other words. A few words have two spellings that Panestria does not take for
+the same: German "Straße" and "STRASSE", Turkish words with "ı" or "İ" in small and capital letters, and Arabic words
+with and without vowel marks. Search for the other spelling yourself.
+
+These stay too, and the command names them before it asks you:
+
+- another memory with the same words. It is a memory of its own, so you can delete it too;
+- a correction, an example or a memory that has the words only as a part of longer words. "Tea" is a part of "steam",
+  which means something else. Look at them yourself.
+
+Chinese, Japanese, Thai and some other languages have no spaces between words. There Panestria cannot see where a word
+ends, so it deletes wherever the same signs are.
+
+Be careful with a memory of a single word, such as "tea". Every correction and every example with that word goes,
+whatever it is about. The command warns you.
+
+**No command of Panestria reaches these copies:**
+
+| Where | What you can do |
+|---|---|
+| Backups of the database | Delete the old ones. If you restore one, the memory is back. Then delete it again. |
+| The log of PostgreSQL (`pg_wal`), and files that it has deleted | PostgreSQL writes each change into a log first. The text stays there until other changes overwrite it. If you change little, that can take weeks. Against somebody who has your disk, only an encrypted disk helps. |
+| Freed space in the files of the database | The files with texts are written anew. In the others, the digests of old answers can stay as bytes until a new record overwrites them. No question and no search reads them. Against somebody who has your disk, only an encrypted disk helps. |
+| Answers that you copied or saved | Delete them where you saved them. |
+| Files with exported training examples | Delete the files. |
+| The history of your shell, and the window of your terminal | Delete the lines there. |
+| The archive of a Build, if the memory is a note from it | The archive stays. Panestria does not save the same note again. |
+| The model that is running | It can keep the last questions in its working memory. Stop Panestria and start it again. |
+
+So do not save a password or another secret, although you can delete a memory.
+
+Sometimes the command says that the files of the database still have old copies. PostgreSQL only marks a deleted text at
+first. So the command also writes the tables with texts anew. The memory is deleted all the same, and no question and no
+search finds it. But the old copies stay until you do what the command says:
+
+| The command says | What to do |
+|---|---|
+| Another program reads the database | Run the same command again later, when the program is done. A backup is such a program. |
+| A table is too large | Nobody can use a table while it is written anew. So the command stops after 1.5 seconds for each table. Choose a time when nobody asks anything, and run `panestria memory purge 5b1f0c2e --rewrite`. It takes up to a minute, and questions can fail during that time. |
+| It could not write them anew | Look if the disk is full. A table that is written anew needs room for a second copy of itself. |
 
 ## Pin a memory
 
@@ -178,7 +257,7 @@ control your terminal. If Ask cannot use a text that you just saved, the output 
 | Exit code | Meaning |
 |---|---|
 | 0 | It worked. |
-| 1 | Panestria refused it. The message says why. After a change it can also mean that it may or may not be saved: Panestria did not confirm it, and the message says so, or the result could not be written, as in `panestria memory add … \| true`. Look at `panestria memory list` before you repeat it. |
+| 1 | Panestria refused it, or you answered a question with no. The message says why. After a change it can also mean that it may or may not be saved: Panestria did not confirm it, and the message says so, or the result could not be written, as in `panestria memory add … \| true`. Look at `panestria memory list` before you repeat it. |
 | 2 | The input or the settings are wrong, or Panestria did not answer. Nothing was changed. |
 | 130 | You stopped the command with Ctrl+C. If a change may already be saved, a sentence says so. |
 
@@ -189,6 +268,7 @@ The [exit codes of all commands](../testing/CLI_EXIT_CODES.md) follow the same r
 - The text, every older text, the times and the key are in the PostgreSQL database of your Panestria. They are not
   encrypted there.
 - For each answer the database also keeps which memories it used, but not their text again.
+- [Deleting for good](#delete-for-good) removes the texts. [Forgetting](#forget-a-memory) does not.
 - A new memory gets the label CONFIDENTIAL. The model on your computer may read it. Panestria does
   not send it to a model on the internet.
 - A memory belongs to one owner and one project. Others do not see it.

@@ -95,13 +95,18 @@
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_purge_begun]",
+      "reason": "A memory whose purge has begun cannot be restored, because some of what belonged to it is already deleted. Repeating the purge finishes it. Existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.22"
     },
     {
       "match": "added denial_codes[KernelDenied:memory_suppressed]",
@@ -360,7 +365,7 @@
     },
     {
       "match": "added cli/commands/memory/",
-      "reason": "New command group. An owner can save, list, search, read, correct, forget, restore and pin memories; until now only the HTTP API could. The commands talk to the running app.",
+      "reason": "New command group. An owner can save, list, search, read, correct, forget, restore, pin and purge (delete for good) memories; until now only the HTTP API could. The commands talk to the running app.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     },
     {
@@ -387,6 +392,11 @@
       "match": "added denial_codes[TerminalUnavailable:server_not_running]",
       "reason": "The memory commands tell an app that does not run from one that does not answer in time. After the first nothing can have been saved.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge; while a purge is not done, its state is PURGING, and the same request goes on. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.22"
     },
     {
       "match": "changed cli/commands/approvals/params#1",
