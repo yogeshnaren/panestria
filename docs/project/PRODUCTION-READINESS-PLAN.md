@@ -310,7 +310,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 
 Also merged since 2026-11-27, outside the numbered items:
 
-- #302 to #331, #335, #336, #338 and #339 finish the [efficiency plan](EFFICIENCY-PLAN.md) as far as it needs no further decision of the owner. It also says [what waits](EFFICIENCY-PLAN.md#what-waits-for-the-owner), and which targets are narrowly missed.
+- #302 to #331, #335, #336, #338 and #339 finish the [efficiency plan](EFFICIENCY-PLAN.md) as far as it needs no further decision of the owner. It also says [what waits](EFFICIENCY-PLAN.md#what-waits-for-the-owner), and which targets are missed.
 - #332 gives every private state folder private folders above it. #333 and #337 belong to 1.11.
 - #334 and #340: a failed Build keeps the reason of its failure, and a failing test shows it. #344 repairs two tests that depended on luck.
 - #347: Ask shows its answer while the model writes it. #353 and #354: Ask can answer on battery if the owner allows it, and Builds start on a computer without a battery. #364: longer questions and answers.

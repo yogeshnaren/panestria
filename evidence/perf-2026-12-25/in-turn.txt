@@ -1,5 +1,5 @@
 make perf server sandbox, three versions in turn on 2026-12-25 (UTC), four rounds.
-ask = 7c4130f1 (the version of #339 that met the target for each Ask), sandbox = 6043a529 (the version of #328 that met the target for a sandbox), final = 9b95c682's files (measured at 12d64c84)
+ask = 7c4130f1 (the reviewed version of #339), sandbox = 6043a529 (the version of #328 that met the target for a sandbox), final = 9b95c682's files (measured at 12d64c84)
 
 == round 1, ask
 Start of the server until its first reply                          615.5 ms               612.9 to 658.3

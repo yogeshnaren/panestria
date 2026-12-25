@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. Four targets are narrowly missed in the final run: the work on each Ask, a check in a worker's sandbox, the idle memory and the dashboard's download. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
+**Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. Four targets are missed in the final run: the work on each Ask, a check in a worker's sandbox, the idle memory and the dashboard's download. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -89,7 +89,7 @@ Each phase fills in the last column with values measured on the same machine as 
 | `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | 0.075 and 0.073 s (#295) |
 | `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | 0.24 s, twice (#295) |
 | Loading the server's code at its start | 860 ms | 650 ms or less | 1 | 588 and 543 ms (#294) |
-| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out. Final run: 95.4 MB, twice, **missed**. Since #327 the server loads its client for the model at the start, and not at the first question |
+| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out. Final run: 95.4 MB, twice, **missed**. One reason: since #327 the server loads its client for the model at the start, and not at the first question |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | 0.24 and 0.26% (#297) |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | 0, apart from the shared one (#315) |
 | Dashboard download | 285 KB | 90 KB or less | 5 | 87 KB, and once per version instead of at every page load (#311). 95 KB in the final version, **missed**, because it has more pages (#358, #381) |
@@ -375,14 +375,14 @@ Three questions side by side. The first two show the gain. In the third, the new
 
 Finished on 2026-12-24. Every target was met when #339 was measured. In the final run on 2026-12-25, one is **missed**: the work on each Ask took 28 and 31 ms instead of at most 25.
 
-The final version is not measurably slower than the versions that met the targets. They ran in turn on 2026-12-25, four rounds:
+The final version is not measurably slower than the version of each change that was reviewed. They ran in turn on 2026-12-25, four rounds:
 
-| Measure | Target | The version that met it | Then | On 2026-12-25 | The final version |
+| Measure | Target | Reviewed version | First measured | On 2026-12-25 | The final version |
 |---|---|---|---|---|---|
 | Work the server adds to each Ask | 25 ms | `7c4130f1` (#339) | 24.9, 23.7 ms | 29.5, 28.6, 25.8, 29.9 ms | 28.8, 31.6, 28.1, 30.6 ms |
 | One trivial check in a worker's sandbox | 350 ms | `6043a529` (#328) | 309, 311 ms | 358, 367, 388, 376 ms | 371, 381, 370, 369 ms |
 
-So the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
+The 24.9 and 23.7 ms are from `72cb8eda`, before a correction in the review of #339 that adds about 0.3 ms. The sandbox numbers are from the same commit, so the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
 
 **Before and after.** `make perf`, twice each. "Before" is `main` right before the first change.
 
@@ -442,7 +442,7 @@ The sandbox protects the owner's machine, so this phase moves more carefully tha
 
 ### Results of phase 4
 
-Finished on 2026-12-25. The owner approved E13 and E16, which the plan reserved for them. The targets were met when E13 was measured. In the final run, one is **missed**: the check in a worker's sandbox took 373 and 385 ms instead of at most 350. [Phase 3](#results-of-phase-3) shows that the version that had met the target was as slow on that day.
+Finished on 2026-12-25. The owner approved E13 and E16, which the plan reserved for them. The targets were met when E13 was measured. In the final run, one is **missed**: the check in a worker's sandbox took 373 and 385 ms instead of at most 350. [Phase 3](#results-of-phase-3) shows that the same version of #328 that had met the target was as slow on that day.
 
 **Before and after.** `make perf`, twice each. "Before" is the baseline of phase 0.
 
