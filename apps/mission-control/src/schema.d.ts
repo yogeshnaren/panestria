@@ -2582,17 +2582,17 @@ export interface operations {
                 "application/json": {
                     /**
                      * Context Tokens
-                     * @default 2048
+                     * @default 4096
                      */
                     context_tokens?: number;
                     /**
                      * Deadline Seconds
-                     * @default 30
+                     * @default 60
                      */
                     deadline_seconds?: number;
                     /**
                      * Max Output Tokens
-                     * @default 128
+                     * @default 512
                      */
                     max_output_tokens?: number;
                     /**

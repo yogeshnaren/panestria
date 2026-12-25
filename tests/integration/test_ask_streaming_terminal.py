@@ -20,6 +20,7 @@ from test_ask_streaming import owner_setup as owner_setup  # noqa: F401
 from test_ask_streaming import page as page  # noqa: F401
 from test_ask_tui import terminal
 
+from panestria.api import security
 from panestria.cli.ask import _LiveText
 from panestria.cli.live_answer import CUT, AnswerEvents, literal
 from panestria.cli.tui import AskTerminal
@@ -273,3 +274,18 @@ def test_the_client_of_the_terminal_app_reports_a_broken_stream(page: Page) -> N
     with pytest.raises(TerminalUnavailable, match="connection_unconfirmed_check_receipt") as error:
         LocalAskClient(page.owner.path).ask("7f1d3b52-54a5-4a53-8a43-5b7d2f0d9f11", "Say READY", show)
     assert error.value.uncertain and seen == ["Half"]
+
+
+def test_the_terminal_app_says_that_a_refused_question_was_not_sent(
+    page: Page,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = AskTerminal(LocalAskClient(page.owner.path))
+    app.view.connected, app.view.question = True, "Say READY"
+    monkeypatch.setattr(security, "OWNER_REQUESTS", 1)  # The check of the server's scope uses it.
+    app.submit()
+    until(lambda: app.drain() or "ask" not in app.busy)
+    assert (app.view.request_id, app.view.state) == (None, "Not submitted")
+    assert app.view.state == "Not submitted"
+    assert app.view.notice.startswith("No answer. Too many requests came within one minute.")
+    app.close()

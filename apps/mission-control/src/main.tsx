@@ -1,9 +1,10 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Denied, json, mergeEvents, noticeChange, poll, validateTimeline, waitForChange, whenVisible, type Activity, type Timeline, type Event, type Scope } from './client';
+import { Busy, Denied, json, mergeEvents, noticeChange, pause, poll, quietSeconds, validateTimeline, waitForChange, whenReadable, type Activity, type Timeline, type Event, type Scope } from './client';
 import './style.css';
 import {BuildEvidence} from './BuildEvidence';
 import {BuildReview} from './BuildReview';
+import {Memory,type Used} from './Memory';
 import {OfflineAsk} from './OfflineAsk';
 import {ResearchIntake} from './ResearchIntake';
 import {BuildIntake} from './BuildIntake';
@@ -21,7 +22,7 @@ const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && 
 const scopeName: Record<Scope,string> = {activity:'Activity', ask:'Ask', build:'Build'};
 const scopeReach: Record<Scope,string> = {
   activity:'Observes project activity and Build progress only.',
-  ask:'Asks offline questions and reads their receipts.',
+  ask:'Asks offline questions, reads their receipts, and reads and changes your memories.',
   build:'Reads Build diffs, records decisions, accepts plans and starts runs.'};
 type Paired = {csrf:string, expires:number};
 // The page and the authenticated capabilities name different scopes or features.
@@ -40,7 +41,8 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
     let after = '0', backoff = 1000;
     void (async () => {
       while (!controller.signal.aborted) {
-        await whenVisible(controller.signal); if (controller.signal.aborted) return;
+        await whenReadable(controller.signal); if (controller.signal.aborted) return;
+        const began = performance.now();
         try {
           const page = validateTimeline(await json<Timeline>(`${path}?after=${after}`, controller.signal), goal, scope);
           if (controller.signal.aborted) return;
@@ -48,7 +50,10 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
             notice:page.resync ? 'History resynchronized. Older retained events are unavailable.' : 'Canonical snapshot confirmed.'}));
           const previous = after; after = page.next_cursor; backoff = 1000;
           if (!page.resync && page.events.length === 50 && after !== previous) continue;
-          if (await waitForChange(path, after, controller.signal)) noticeChange();
+          if (await waitForChange(path, after, controller.signal)) {
+            noticeChange();
+            await pause(1000 - (performance.now() - began), controller.signal);  // A busy Build changes many times a second.
+          }
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof Denied) { setView({page:null,events:[],notice:'Access ended. Pair again.',fresh:false,observedAt:0}); denied(); return; }
@@ -95,11 +100,12 @@ function Dashboard() {
   const [buildRunMode,setBuildRunMode] = useState(false);
   const [storageMode,setStorageMode] = useState(false);
   const [planSelection,setPlanSelection]=useState<{id:string,version:number}|null>(null);
+  const [usedMemory,setUsedMemory]=useState<Used|null>(null);
   // Owner app: one memory-only CSRF token and expiry per scope paired in this tab.
   const [sessions,setSessions] = useState<Partial<Record<Scope,Paired>>>({});
   const [codes,setCodes] = useState<Partial<Record<Scope,string>>>({});
   const [scopeNotice,setScopeNotice] = useState<Partial<Record<Scope,string>>>({});
-  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setLastObserved(null);
+  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setUsedMemory(null);setLastObserved(null);
     setNotice(prior => prior === confirmed ? unconfirmed : prior);};  // Whichever read is refused first.
   const live = (scope: Scope) => {const session = sessions[scope]; return session && session.expires > now ? session : undefined;};
   const csrfFor = (scope: Scope) => owner ? live(scope)?.csrf ?? null : csrf;
@@ -162,7 +168,7 @@ function Dashboard() {
       if (error instanceof Denied) denied();
       setListFresh(false); setNotice(error instanceof OwnerModeMismatch
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
-        : unconfirmed);
+        : error instanceof Busy ? 'Project unconfirmed while the server is busy.' : unconfirmed);
     }};
     void poll(read,controller.signal);
     return () => controller.abort();
@@ -171,10 +177,13 @@ function Dashboard() {
     event.preventDefault(); if (busy) return; setBusy(true);
     try {
       const data = await json<{csrf_token:string}>('/v1/session/pair',AbortSignal.timeout(5000),{code});
-      setCode(''); setCsrf(data.csrf_token); setBefore(null);
-      await load(null,AbortSignal.timeout(5000));
-    } catch {setCode('');denied();setNotice('Pairing failed. Request a new one-use code in your terminal.');}
-    finally {setBusy(false);}
+      setCsrf(data.csrf_token); setNotice('Paired. Reading the project…');
+    } catch (error) {
+      if (error instanceof Busy) {setNotice(`Not paired. ${error.message}`);return;}  // An earlier session still reads.
+      denied();setNotice('Pairing failed. Request a new one-use code in your terminal.');return;
+    } finally {setCode('');setBusy(false);}
+    // The code is used now. If this read is refused, the page reads again like any other time.
+    setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
   }
   async function pairScope(scope: Scope, event: FormEvent) {
     event.preventDefault(); if (busy) return; setBusy(true);
@@ -185,8 +194,9 @@ function Dashboard() {
       if (typeof data.csrf_token !== 'string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
       setSessions(prior => ({...prior, [scope]: {csrf:data.csrf_token, expires}}));
       setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} paired in this tab.`}));
-    } catch {
-      setScopeNotice(prior => ({...prior, [scope]: `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
+    } catch (error) {
+      setScopeNotice(prior => ({...prior, [scope]: error instanceof Busy ? `Not paired. ${error.message}`
+        : `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
       return;
     } finally {setBusy(false);}
     setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);
@@ -216,6 +226,8 @@ function Dashboard() {
     <header><p className="eyebrow">PANESTRIA · {owner?(ownerScopes.includes('build')?'OWNER · ASK AND BUILD':'OWNER · ASK'):phoneMode?'PRIVATE PHONE OBSERVER':storageMode?'OWNER HOST STORAGE':buildRunMode?'EXPLICIT PUBLIC BUILD':askMode?'OFFLINE ASK':researchMode?'PUBLIC DELEGATE STAGING':planAcceptanceMode?'PUBLIC PLAN REVIEW':buildIntakeMode?'PUBLIC BUILD PLAN STAGING':'LOCAL OBSERVER'}</p><h1>Mission Control</h1>
       <p>Canonical project activity and goal timelines. {owner?(ownerScopes.includes('build')?'Offline Ask, and explicit PUBLIC Build review, plan acceptance and finite runs, each behind its own paired session':'Offline Ask behind its own paired session'):buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</p></header>
     <section aria-label="Connection"><p role="status">{notice===confirmed && !listCurrent ? 'Checking the project again…' : notice}</p>
+      {/* Not a status: a screen reader would read it out every second. */}
+      {quietSeconds()>0 && <p data-testid="server-wait">The server is busy. This page waits {quietSeconds()} seconds before it reads again.</p>}
       {phoneMode && <p className="muted" data-testid="last-observed">Workstation last confirmed: {lastObserved??'not yet observed'}. This time describes the last successful read, not current availability.</p>}
       {phoneMode && <p className="muted">Swipe tables sideways to inspect all columns. Decisions and work stay on the workstation.</p>}
       {owner && <div className="scopes">{ownerScopes.map(scope => {
@@ -235,11 +247,13 @@ function Dashboard() {
           className={phoneMode?'phone-code':undefined} pattern={phoneMode?'[0-9A-F]{32}':'[0-9A-F]{8}'} maxLength={phoneMode?32:8} minLength={phoneMode?32:8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
           <button disabled={busy}>Pair</button></div></form>}
       {!owner && csrf && <button onClick={()=>void logout()} disabled={busy}>Log out</button>}
-      <p className="muted">{askMode?'Enter questions only in Offline Ask below. Never enter credentials or bearer tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
+      <p className="muted">{askMode?'Enter questions only in Offline Ask and facts only in Memory below. Never enter credentials or bearer tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
     </section>
     {authenticated && activity && <>
       {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
-      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}/>}
+      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
+        openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
+      {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
       <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} paused={leaving} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>

@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Denied,NotCommitted,json} from './client';
+import {Busy,Denied,NotCommitted,json} from './client';
 import type {components,operations} from './schema';
 import {PlanRun} from './PlanRun';
 type Receipt=components['schemas']['BuildPlanStagingView'];
@@ -50,6 +50,7 @@ export function BuildIntake({owner,project,csrf,deny,allowAcceptance=false,allow
       const value=validate(await json<Receipt>('/v1/mission/build/plans',controller.current.signal,body,csrf),id);
       if(controller.current.signal.aborted)return;setReceipt(value);setUncertain(false);setNotice('STAGED_NO_EXECUTION. Inspect the canonical contract, proposal, validation and consent below.');
     }catch(error){if(controller.current.signal.aborted)return;if(error instanceof Denied)denyRef.current(error);
+      else if(error instanceof Busy){setUncertain(false);setNotice(`Not submitted. ${error.message}`);}
       else if(error instanceof NotCommitted){setUncertain(false);setConfirmed(false);setNotice('REJECTED BEFORE COMMIT. This request created no change. Correct and review the bundle, then explicitly submit again. No automatic retry was sent.');}
       else setNotice('UNCONFIRMED. Inspect this plan ID before another submission. No automatic POST retry was sent.');}
     finally{busy.current=false;setPending(false);}
@@ -71,6 +72,7 @@ export function BuildIntake({owner,project,csrf,deny,allowAcceptance=false,allow
       if(value.plan.state!=='ACCEPTED' || value.operation!=='PLAN_ACCEPTED_NO_EXECUTION' || value.plan.effect_digest!==body.effect_digest)throw new Error('Unconfirmed acceptance');
       if(controller.current.signal.aborted)return;setReceipt(value);setUncertain(false);setNotice('Plan ACCEPTED. Canonical tasks created; no attempt, worker or merge started.');
     }catch(error){if(controller.current.signal.aborted)return;if(error instanceof Denied)denyRef.current(error);
+      else if(error instanceof Busy){setUncertain(false);setNotice(`Not accepted. ${error.message} Then inspect the same plan again.`);}
       else if(error instanceof NotCommitted){setUncertain(false);setNotice('ACCEPTANCE REJECTED BEFORE COMMIT. Inspect the same plan for a fresh review before deciding again. No automatic retry was sent.');}
       else setNotice('UNCONFIRMED acceptance. Inspect the same plan ID. No automatic acceptance retry was sent.');}
     finally{busy.current=false;setPending(false);}
