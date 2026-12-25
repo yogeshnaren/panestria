@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
@@ -61,7 +62,10 @@ def pair_code_command(
     scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: activity, ask or build.")],
     config: Annotated[Path | None, _CONFIG] = None,
 ) -> None:
-    """Print a one-use browser code for one session scope; never print the bearer token."""
+    """Print a one-use browser code for one session scope; never print the bearer token.
+
+    In a terminal it says where to enter the code. In a script it prints one JSON object.
+    """
     try:
         settings, token = load_local_settings(chosen_settings(config))
         with httpx.Client(trust_env=False, follow_redirects=False, timeout=5) as client:
@@ -83,11 +87,14 @@ def pair_code_command(
             or re.fullmatch(r"[0-9A-F]{8}", str(body.get("code"))) is None
         ):
             raise LocalApplicationRejected("local_pairing_unavailable")
-        typer.echo(
-            json.dumps(
-                {"code": body["code"], "scope": scope.value, "expires_in_seconds": 120, "origin": settings.origin}
+        if sys.stdout.isatty():
+            typer.echo(
+                f'{body["code"]}\n\nEnter this code at {settings.origin} under "{scope.value.capitalize()} session".'
             )
-        )
+            typer.echo("It works once, and for two minutes.")
+        else:
+            result = {"code": body["code"], "scope": scope.value, "expires_in_seconds": 120, "origin": settings.origin}
+            typer.echo(json.dumps(result))
         return
     except LocalApplicationRejected as exc:
         code = exc.code

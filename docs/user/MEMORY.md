@@ -21,8 +21,7 @@ $ panestria ask "Do I drink coffee?"
 
 `5b1f0c2e` is the beginning of the id of this memory. You use it to change the memory later.
 
-Below the answer, `Context source 1:` names the text that the answer used, with two ids. `panestria memory show`
-accepts both of them too.
+Below the answer, `Memory 1: 5b1f0c2e` names a memory that the answer used, and the command that shows its text.
 
 ## Write a good memory
 
