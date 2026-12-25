@@ -26,7 +26,8 @@ then starts the model, as `local serve` does. Ctrl+C stops the server and its
 model. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2.
 What a running server refuses, and what it writes to stderr when something fails,
-is in [errors of the HTTP servers](API_ERRORS.md).
+is in [errors of the HTTP servers](API_ERRORS.md). How many requests it takes per
+minute is in [limits on requests](RATE_LIMITS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of

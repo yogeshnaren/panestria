@@ -13,7 +13,7 @@ own](READINESS.md).
 
 | Status | Meaning | Codes, among others |
 |---|---|---|
-| 400–431 | The request is refused. The same request would be refused again. | below |
+| 400–431, except 429 | The request is refused. The same request would be refused again. | below |
 | 500 | A fault in Panestria. The server log says where. | `internal_error` |
 | 503, `retryable: true` | The database is stopped, full, or did not answer within 2 seconds, or the server has too many connections. The same request may succeed later. | `database_unavailable`, `activity_unavailable`, `server_busy` |
 | 503, `retryable: false` | This server does not offer what was asked, or a model or a worker is not ready. | `profile_not_configured`, `model_not_started` |
@@ -31,6 +31,10 @@ What is refused, before anything is written:
 | Any other body that is not JSON or does not fit the contract, or a value in the address or the query that does not fit | 404, 409 or 422 | the code of the route, `invalid_request` or `not_found` |
 | A body for a route that needs none, unless it is `{}` | 422 | `invalid_request` |
 | Headers over 32 KiB together, or one over 8 KiB | 431 | `headers_too_large` |
+
+One refusal is not about the request itself: `429` with `rate_limited` and
+`"retryable": true` says that its sender has used up its [requests for this
+minute](RATE_LIMITS.md).
 
 ## The server log
 
