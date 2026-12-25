@@ -4,8 +4,9 @@ Status: proposed (2026-11-23) for owner confirmation in PR review. The scope cho
 below were made by the owner on 2026-11-23. Accepting this record is the owner decision
 that AGENTS.md requires before R7 distribution work is pulled ahead of the R3 gate.
 
-The Release 1 scope and its order are replaced by [ADR 0017](0017-agent-fleet-first.md)
-(owner decision, 2026-12-25).
+[ADR 0017](0017-agent-fleet-first.md) (owner decision, 2026-12-25) puts the agent fleet
+first. It overrides decision 2 below only where that puts Codex, multi-agent work, the
+phone or background work behind flags until Release 2. The rest of this record is unchanged.
 
 ## Context
 
