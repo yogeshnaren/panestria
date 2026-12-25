@@ -53,6 +53,7 @@ _KNOWN_ENV = frozenset(
         "PANESTRIA_BIND_PORT",
         "PANESTRIA_READINESS_BUDGET_MS",
         "PANESTRIA_DATABASE_URL",
+        "PANESTRIA_HOME",  # Not a setting: panestria.installation reads it.
     }
 )
 PUBLIC_HEALTH_REASONS = frozenset(
