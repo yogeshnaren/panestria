@@ -42,7 +42,7 @@ async def _database(request: Request, exc: Exception) -> JSONResponse:
     if isinstance(exc, psycopg.DataError):
         report_repeated("database_refused_value", exc)
         return JSONResponse(status_code=422, content=error_body("invalid_request"))
-    return await _unexpected(request, exc)
+    return await unexpected(request, exc)
 
 
 def _route(request: Request) -> str | None:
@@ -55,7 +55,7 @@ def _route(request: Request) -> str | None:
     return path
 
 
-async def _unexpected(request: Request, exc: Exception) -> JSONResponse:
+async def unexpected(request: Request, exc: Exception) -> JSONResponse:
     body = error_body("internal_error")
     report("internal_error", exc, correlation_id=body["correlation_id"], method=request.method, route=_route(request))
     # This answer is given outside every middleware, so it brings the headers that they add to all others.
@@ -67,4 +67,4 @@ def answer_errors(app: FastAPI) -> None:
     app.add_exception_handler(ClientDisconnect, _gone)
     app.add_exception_handler(DatabaseUnavailable, _database)
     app.add_exception_handler(psycopg.Error, _database)
-    app.add_exception_handler(Exception, _unexpected)
+    app.add_exception_handler(Exception, unexpected)

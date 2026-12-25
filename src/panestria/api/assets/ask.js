@@ -1,6 +1,6 @@
 "use strict";
 const byId = (id) => document.getElementById(id);
-const ui = Object.fromEntries(["pair-form", "pair-code", "pair-button", "logout", "connection", "scope", "ask-form", "question", "send", "cancel", "status", "result", "answer", "receipt", "sources"].map((id) => [id, byId(id)]));
+const ui = Object.fromEntries(["pair-form", "pair-code", "pair-button", "logout", "connection", "scope", "ask-form", "question", "send", "cancel", "status", "draft", "draft-title", "draft-text", "result", "answer", "receipt", "sources"].map((id) => [id, byId(id)]));
 let csrf = null;
 let project = null;
 let active = null;
@@ -13,7 +13,22 @@ function controls() {
   ui.cancel.disabled = !active;
   ui.logout.disabled = !csrf;
 }
+// What the model has written of an answer that is not there yet, or that never came.
+function clearDraft() {
+  ui["draft-title"].textContent = "";
+  ui["draft-text"].textContent = "";
+  ui.draft.hidden = true;
+}
+function addToDraft(text) {
+  ui.draft.hidden = false;
+  ui["draft-title"].textContent = "Answer, still being written";
+  ui["draft-text"].textContent += text;
+}
+function markDraft() {
+  if (!ui.draft.hidden) ui["draft-title"].textContent = "Incomplete answer, not confirmed";
+}
 function clearAnswer() {
+  clearDraft();
   ui.answer.textContent = "";
   ui.receipt.textContent = "";
   ui.sources.replaceChildren();
@@ -57,17 +72,51 @@ function monitorSession(epoch) {
 function safeCode(body) {
   return typeof body?.code === "string" && /^[a-z0-9_]{1,80}$/.test(body.code) ? body.code : "local_api_unavailable";
 }
-async function api(path, {body, signal} = {}) {
+function accessEnded() {
+  forgetSession();
+  ui.connection.textContent = "Session access ended. Current text cleared; pair again.";
+  ui.status.textContent = "Disconnected. Check any previous request receipt before retrying.";
+}
+// The complete answer at the end of a stream of events. `onText` gets every new part of the text before.
+async function streamed(response, onText) {
+  const reader = response.body.getReader(), decoder = new TextDecoder();
+  let pending = "", size = 0;
+  try {
+    for (;;) {
+      const {value, done} = await reader.read();
+      if (done) throw new Error("answer_stream_incomplete");
+      size += value.length;
+      if (size > 1024 * 1024) throw new Error("response_size_limit");
+      const events = (pending + decoder.decode(value, {stream: true})).split("\n\n");
+      pending = events.pop();
+      for (const event of events) {
+        const [name, data] = event.split("\ndata: ");
+        if (name === "event: text") onText(JSON.parse(data).text);
+        else if (name === "event: answer") return JSON.parse(data);
+        else if (name === "event: error") throw new Error(safeCode(JSON.parse(data)));
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+}
+async function api(path, {body, signal, onText} = {}) {
   const epoch = sessionEpoch;
   const headers = body === undefined ? {} : {"Content-Type": "application/json"};
   if (csrf) headers["X-Panestria-CSRF"] = csrf;
+  if (onText) headers.Accept = "text/event-stream";
   const response = await fetch(path, {method: body === undefined ? "GET" : "POST", headers,
     body: body === undefined ? undefined : JSON.stringify(body), credentials: "same-origin",
     mode: "same-origin", redirect: "error", cache: "no-store", signal: signal || AbortSignal.timeout(8000)});
-  if (!response.ok && (response.status === 401 || response.status === 403) && epoch === sessionEpoch) {
-    forgetSession();
-    ui.connection.textContent = "Session access ended. Current text cleared; pair again.";
-    ui.status.textContent = "Disconnected. Check any previous request receipt before retrying.";
+  if (!response.ok && (response.status === 401 || response.status === 403) && epoch === sessionEpoch) accessEnded();
+  // Without any text, for example after a refusal, the reply is an ordinary one.
+  if (onText && response.headers.get("content-type")?.startsWith("text/event-stream")) {
+    try {
+      return await streamed(response, onText);
+    } catch (error) {
+      if (["unauthorized", "csrf_denied"].includes(error.message) && epoch === sessionEpoch) accessEnded();
+      throw error;
+    }
   }
   const text = await response.text();
   if (text.length > 1024 * 1024) throw new Error("response_size_limit");
@@ -136,8 +185,10 @@ ui["ask-form"].addEventListener("submit", async (event) => {
   ui.status.textContent = "Working locally… You can cancel this request.";
   try {
     const answer = await api("/v1/ask", {body: {request_id: request.id, project_id: project, question,
-      privacy_label: "RESTRICTED", offline: true, retain_response: false, deadline_seconds: 60.0}, signal: request.controller.signal});
+      privacy_label: "RESTRICTED", offline: true, retain_response: false, deadline_seconds: 60.0}, signal: request.controller.signal,
+      onText: (text) => { if (!request.cancelled && request.epoch === sessionEpoch && active === request) addToDraft(text); }});
     if (request.cancelled || request.epoch !== sessionEpoch || active !== request || !project) return;
+    clearDraft();
     ui.result.hidden = false;
     ui.answer.textContent = answer.text || "No answer text retained. Only the receipt is available.";
     ui.receipt.textContent = `Request ${request.id} · ${answer.state} · ${answer.privacy_label} · offline · response not retained`;
@@ -149,9 +200,13 @@ ui["ask-form"].addEventListener("submit", async (event) => {
     if (!ui.sources.children.length) {
       const item = document.createElement("li"); item.textContent = "No stored project sources used."; ui.sources.append(item);
     }
-    ui.status.textContent = `${answer.state}. This is the current response; no conversation history is saved by this page.`;
+    const cut = answer.usage?.finish_reason === "length" ? " The answer was cut because it reached its maximum length." : "";
+    ui.status.textContent = `${answer.state}.${cut} This is the current response; no conversation history is saved by this page.`;
   } catch (error) {
-    if (!request.cancelled && request.epoch === sessionEpoch) ui.status.textContent = `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
+    if (!request.cancelled && request.epoch === sessionEpoch) {
+      markDraft();
+      ui.status.textContent = `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
+    }
   } finally {
     clearTimeout(deadline);
     if (active === request) active = null;
@@ -164,9 +219,13 @@ async function cancel() {
   if (!request) return;
   request.cancelled = true;
   ui.cancel.disabled = true;
+  markDraft();
   try {
     const receipt = await api(`/v1/ask/${request.id}/cancel`, {body: {}});
-    if (request.epoch === sessionEpoch && (active === request || !active)) ui.status.textContent = `Request ${request.id} · ${receipt.state}. Its durable receipt is authoritative.`;
+    if (request.epoch === sessionEpoch && (active === request || !active)) {
+      if (receipt.state === "CANCELLED" || receipt.state === "UNAVAILABLE") clearDraft();  // It never became an answer.
+      ui.status.textContent = `Request ${request.id} · ${receipt.state}. Its durable receipt is authoritative.`;
+    }
   } catch (error) {
     if (request.epoch === sessionEpoch && (active === request || !active)) ui.status.textContent = `Cancellation could not be confirmed: ${reason(error)}. Request ${request.id}; check its receipt before retrying.`;
   } finally {

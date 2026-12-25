@@ -25,7 +25,9 @@ from panestria.kernel.policy import PolicyService
 from panestria.kernel.repositories.tasks import EVENT_LOCK
 from panestria.kernel.sandbox_launches import SandboxLaunchService
 from panestria.kernel.uow import UnitOfWork
+from panestria.sandbox import runner
 from panestria.sandbox.native_tool_gateway import NativeToolGateway, ToolReceipt
+from panestria.sandbox.runner import SandboxReceipt
 from panestria.verification.candidate import capture_candidate
 from panestria.verification.git_snapshot import SnapshotRejected
 from panestria.verification.registry import CommandRegistry, RegisteredCommand
@@ -294,6 +296,46 @@ def test_gateway_stop_is_named_in_the_stop_reason(build, monkeypatch, outcome):
     monkeypatch.setattr(NativeToolGateway, "execute", stopped)
     assert execute(controller, "true").outcome == "UNKNOWN"
     assert controller.last_failure_code == "scoped_gateway_" + outcome
+
+
+@pytest.mark.parametrize(
+    "outcome,unconfirmed,sandbox_reason,named",
+    [
+        ("failed", None, "disk_space_low", "disk_space_low"),
+        ("failed", None, "workspace_quota_exceeded", "workspace_quota_exceeded"),
+        # The gateway's own stop came while the sandbox was already ending.
+        ("deadline_exceeded", None, "disk_space_low", "disk_space_low"),
+        ("unknown", "authority_observation_deadline", "workspace_quota_exceeded", "workspace_quota_exceeded"),
+        # Here the gateway stopped the sandbox.
+        ("deadline_exceeded", None, "cancelled", "deadline_exceeded"),
+        ("unknown", "authority_observation_deadline", "cancelled", "authority_observation_deadline"),
+        ("failed", None, "attachment_failed", "receipt_unconfirmed"),
+    ],
+)
+def test_a_stop_for_lack_of_space_is_named_in_the_stop_reason(
+    build, monkeypatch, outcome, unconfirmed, sandbox_reason, named
+):
+    task, args, _cid, _policy = build
+    controller = ScopedBashController(*args)
+    sandbox = SandboxReceipt("ab" * 32, "cd" * 32, "ef" * 32, 137, sandbox_reason, b"", 1.0, False)
+
+    def stopped(gateway, request, permit, *, cancel=None):
+        hashes = request.sha256(), permit.scope.sha256(), gateway.registry.sha256()
+        return ToolReceipt(*hashes, outcome, sandbox, unconfirmed)
+
+    monkeypatch.setattr(NativeToolGateway, "execute", stopped)
+    assert execute(controller, "true").outcome == "UNKNOWN"
+    assert controller.last_failure_code == "scoped_gateway_" + named
+
+
+def test_a_script_does_not_run_while_the_disk_is_nearly_full(build, monkeypatch):
+    task, args, _cid, _policy = build
+    controller = ScopedBashController(*args)
+    monkeypatch.setattr(runner, "FREE_DISK_BYTES", 1 << 60)
+    assert execute(controller, "printf 'value = 44\n' > calculator.py").outcome == "UNKNOWN"
+    assert controller.last_failure_code == "scoped_gateway_disk_space_low"
+    assert rows(task) == [("UNKNOWN", None)]
+    assert (controller.workspace / "calculator.py").read_text() == "value = 42\n"
 
 
 @pytest.mark.parametrize("revoke", ["lease", "policy", "cancel"])

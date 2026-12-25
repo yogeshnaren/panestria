@@ -16,16 +16,12 @@ from uuid import uuid4
 
 import typer
 
+from panestria.cli.live_answer import CUT, was_cut
+from panestria.cli.live_answer import literal as literal  # Re-exported for the other terminal views.
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
 from panestria.contracts.storage_status import StorageStatus
-
-
-def literal(value: str) -> str:
-    # Curses is a terminal, so never send source/model escape, OSC, bidi or
-    # control characters to it. Newlines are layout, not terminal commands.
-    return "".join(c for c in value if c == "\n" or (c.isprintable() and unicodedata.category(c) != "Cf"))
 
 
 def wrapped(value: str, width: int) -> list[str]:
@@ -46,6 +42,8 @@ class TerminalView:
     connected: bool = False
     question: str = field(default="", repr=False)
     answer: str = field(default="", repr=False)
+    confirmed: bool = True  # False while ``answer`` is text that the model writes, or that never became an answer.
+    cut: bool = False
     sources: list[str] = field(default_factory=list, repr=False)
     request_id: str | None = None
     state: str = "No request submitted"
@@ -115,6 +113,10 @@ class AskTerminal:
                 v.storage_notice = result.code + "; storage unconfirmed. No action performed."
                 v.storage_next_check = time.monotonic() + 60
                 continue
+            if kind == "text" and not isinstance(result, TerminalUnavailable):
+                if v.state not in {"COMPLETED", "CANCELLED", "FAILED", "UNAVAILABLE"}:
+                    v.answer, v.confirmed = v.answer + literal(result["text"]), False
+                continue
             if isinstance(result, TerminalUnavailable):
                 if result.clear:
                     self.generation += 1
@@ -177,7 +179,7 @@ class AskTerminal:
                 continue  # An older receipt cannot regress an already confirmed terminal state.
             v.state = observed
             if v.state == "COMPLETED" and kind == "ask" and "text" in result:
-                v.answer = literal(result["text"])
+                v.answer, v.confirmed, v.cut = literal(result["text"]), True, was_cut(result)
                 v.sources = [
                     f"{number}: {literal(str(source.get('source_id', 'unknown')))[:128]}"  # The answer cites it.
                     for number, source in enumerate(result.get("sources", []), 1)
@@ -185,7 +187,7 @@ class AskTerminal:
                 ]
                 v.notice = "Answer shown only in this terminal; it is not automatically saved."
             elif v.state in {"CANCELLED", "FAILED", "UNAVAILABLE"}:
-                v.answer = ""
+                v.answer, v.confirmed = "", True
                 v.notice = "Server confirmed " + v.state + "."
             elif kind == "cancel":
                 v.notice = "Server confirmed " + v.state + "; cancellation cannot undo completed work."
@@ -205,7 +207,7 @@ class AskTerminal:
         identity, question = str(uuid4()), v.question
         self.generation += 1
         self.busy.clear()
-        v.sources = []
+        v.sources, v.confirmed, v.cut = [], True, False
         v.request_id, v.answer, v.state, v.editing, v.scroll = (
             identity,
             "",
@@ -214,7 +216,13 @@ class AskTerminal:
             0,
         )
         v.notice = "Waiting for local inference. F6/c requests cancellation; no cloud fallback."
-        self.start("ask", lambda: self.client.ask(identity, question))
+        generation = self.generation
+
+        def show(text: str) -> None:
+            if not self.closed:
+                self.events.put((generation, "text", {"text": text}))
+
+        self.start("ask", lambda: self.client.ask(identity, question, show))
 
     def close(self) -> None:
         self.closed = True
@@ -245,6 +253,12 @@ class AskTerminal:
     def may_still_run(self) -> bool:
         """The server confirms the end of a request before the connection that waits for its answer has ended."""
         return "ask" in self.busy and self.view.state not in {"CANCELLED", "FAILED", "UNAVAILABLE"}
+
+    def unconfirmed(self) -> str:
+        """What to say about text that is not an answer, or not yet."""
+        if self.view.confirmed:
+            return ""
+        return ", still being written" if self.may_still_run() else ", INCOMPLETE OR UNCONFIRMED: do not rely on it"
 
     def cancel(self) -> None:
         if self.view.activity_active:
@@ -466,10 +480,12 @@ class AskTerminal:
                     line(8, "Request: " + (v.request_id or "none"))
                     line(9, f"Context sources: {len(v.sources) or 'none included'}" + (", below" if v.sources else ""))
                     answer = wrapped(v.answer or "No answer received.", max(1, cols - 3))
+                    if v.cut:
+                        answer += ["", *wrapped(CUT, max(1, cols - 3))]
                     if v.sources:
                         answer += ["", "Context source IDs:", *v.sources]
                     v.scroll = min(v.scroll, max(0, len(answer) - (rows - 15)))
-                    line(10, "Answer [PgUp/PgDn scroll]")
+                    line(10, f"Answer{self.unconfirmed()} [PgUp/PgDn scroll]")
                     for row, value in enumerate(answer[v.scroll : v.scroll + rows - 15], 11):
                         line(row, value)
                     line(rows - 3, v.notice)

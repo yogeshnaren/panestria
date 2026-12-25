@@ -33,6 +33,10 @@ values:
 | Another program uses the research folder | This server does not offer what was asked, or a model or a worker is not ready |
 | Git needed more than 3 seconds for a change (Build review) | Every other refusal |
 
+A question that fails while its answer is already being streamed has the status
+200. The same JSON then comes as the event `error`, and the text before it does
+not count.
+
 What is refused, before anything is written:
 
 | Request | Status | Code |
