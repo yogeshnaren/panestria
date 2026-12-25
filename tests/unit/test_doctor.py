@@ -249,6 +249,40 @@ def test_damaged_files(installed: LocalApplicationSettings) -> None:
     assert "invalid_local_configuration" in look("files").found
 
 
+def test_a_damaged_address(installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(installation.DATABASE_URL, raising=False)
+    for content in ("", "x" * 5000, "\0"):
+        installation.database_file().write_text(content)
+        result = CliRunner().invoke(app, ["doctor", "--json"])
+        checks = {check["name"]: check for check in json.loads(result.stdout)["checks"]}
+        assert "no address" in checks["files"]["found"] and f"mv '{installation.database_file()}'" in str(checks)
+        assert "refused" in checks["database"]["found"] and "repair the files" in checks["database"]["advice"]
+
+
+def test_an_empty_address_means_no_database(
+    installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(installation.DATABASE_URL, "")
+    assert "is empty" in look("database").found and "unset PANESTRIA_DATABASE_URL" in look("database").advice
+
+
+@pytest.mark.parametrize(
+    ("home", "found"), [("a/folder", "does not begin with /"), ("", "has no home folder")], ids=["relative", "none"]
+)
+def test_no_place_for_an_installation(monkeypatch: pytest.MonkeyPatch, home: str, found: str) -> None:
+    def no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    monkeypatch.setenv("PANESTRIA_HOME", home)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.setattr(Path, "home", no_home)
+    for name in ("files", "model", "disk", "database"):
+        monkeypatch.delenv(installation.DATABASE_URL, raising=False)
+        check = look(name)
+        assert check.status == "PROBLEM" and found in check.found and "PANESTRIA_HOME" in check.advice, name
+    assert look("memory").status == look("power").status == "OK"  # They need no folder.
+
+
 def test_a_folder_with_a_name_that_is_too_long(installed: LocalApplicationSettings) -> None:
     deep = installed.model_copy(update={"runtime_directory": installed.runtime_directory / ("x" * 100)})
     installation.settings_file().write_text(deep.model_dump_json())
