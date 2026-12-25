@@ -24,7 +24,7 @@ from panestria.contracts.native_model import NativeModel
 from panestria.contracts.native_tools import ToolScope
 from panestria.contracts.plan import HandoffSubmission, ProjectInventory, StoredPlan, WorkerInventory
 from panestria.contracts.policy import PolicyRequest
-from panestria.execution.build_files import attempt_folder, base_copies, build_files
+from panestria.execution.build_files import attempt_folder, base_copies, begin_attempt, build_files
 from panestria.execution.build_plan import BuildIntegrator
 from panestria.execution.build_storage import build_storage_admission
 from panestria.execution.native_build import AdmittedNativeBuild, NativeBuildOutcome, runtime_versions
@@ -91,9 +91,12 @@ class NativePlanRunner:
 
     def _claim(self, plan: StoredPlan, capacity: Any) -> Any:
         with self.owner.connect() as c:
-            return Scheduler().claim_ready(
+            job = Scheduler().claim_ready(
                 UnitOfWork(c), self.owner.actor, plan.proposal.plan_id, capacity, self.evidence
             )
+            if isinstance(job, Scheduled):
+                begin_attempt(self.owner.settings.root, job.lease.attempt_id)
+            return job
 
     def _worker_authority(self, job: Scheduled, scope: ToolScope) -> WorkerAuthority | None:
         return None
@@ -273,6 +276,7 @@ class NativePlanRunner:
         adapter = ClaudeScopedBashAdapter(
             ClaudeProposalAdapter(BinaryPin(s.native_binary, PINNED_BINARY_SHA256), s.native_config, s.skills_archive),
             native_model=s.native_model,
+            files_lock=s.root / "files.lock",
         )
         admitted = AdmittedNativeBuild(controller, selected, native_model=s.native_model)
         try:

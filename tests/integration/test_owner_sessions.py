@@ -40,6 +40,9 @@ class _StubRun:
         self.settings = SimpleNamespace(root=_StubRun.root)
         self.configuration = hashlib.sha256(b"owner-sessions").hexdigest()
 
+    def start(self) -> None:
+        pass
+
     def close(self) -> None:
         pass
 

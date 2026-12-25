@@ -193,7 +193,11 @@ def test_lost_commit_ack_never_dispatches_or_adopts_a_claim(native_plan, owner_c
             assert state["launches"] == 0
             assert restarted.post(route, json=intent(plan), headers=again).status_code == 409
             if expected == "CLAIMED_UNCONFIRMED":
-                assert restarted.post(route, json=body, headers=again).json()["state"] == expected
+                # Nobody holds the lock of the Build folder, so nobody runs this claim. It is returned, never adopted.
+                assert wait_return(restarted, route)["result"]["runner_status"] == "INTERRUPTED"
+                assert restarted.post(route, json=body, headers=again).json()["state"] == "RETURN_RECORDED"
+                assert restarted.post(route, json=intent(plan), headers=again).status_code == 409
+                assert state["launches"] == 0
             else:
                 assert restarted.post(route, json=body, headers=again).json()["record"] == observed["record"]
                 recovered.state.mission_run.active[1].join(5)

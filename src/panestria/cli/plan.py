@@ -312,15 +312,16 @@ def integrate_plan(
     from uuid import uuid4
 
     from panestria.cli.build import _finish, _service
-    from panestria.execution.build_files import attempt_folder, base_copies, build_files
+    from panestria.execution.build_files import base_copies, begin_attempt, build_files
     from panestria.execution.build_plan import BuildIntegrator
+    from panestria.execution.interrupted_builds import CONTROLLER
     from panestria.kernel.build import BuildEvidenceService
 
     def run() -> dict[str, Any]:
         owner = _service(config)
         result = BuildIntegrator(owner.connect, owner.actor, BuildEvidenceService(owner.reports), owner.certificates)
         with build_files(owner.settings, owner.connect):
-            folder = attempt_folder(owner.settings.root, attempt_id)
+            folder = begin_attempt(owner.settings.root, attempt_id)
             try:
                 outcome = result.verify_for_review(
                     plan_id,
@@ -333,6 +334,8 @@ def integrate_plan(
                     bases=base_copies(owner.settings.root),
                 )
             finally:
+                # Nobody works on the attempt now, but the owner can start this command again.
+                (folder / CONTROLLER).unlink(missing_ok=True)
                 with suppress(OSError):
                     folder.rmdir()  # Only if it is empty: this attempt was refused, and perhaps does not even exist.
         payload: dict[str, Any] = {"status": outcome.status, "report_sha256": outcome.report_sha256}

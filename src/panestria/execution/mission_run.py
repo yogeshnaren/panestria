@@ -1,4 +1,4 @@
-"""One explicit finite foreground handoff; no startup scan or background queue."""
+"""One explicit finite foreground handoff; no background queue. A start only ends what was interrupted."""
 
 import json
 import re
@@ -12,6 +12,8 @@ from panestria.config_build import load_build_settings
 from panestria.connection_pool import Answering
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.plan_run import PlanRunReturn, PlanRunStorage, PlanRunView
+from panestria.execution.build_files import build_files
+from panestria.execution.interrupted_builds import end_interrupted_builds, run_record
 from panestria.execution.native_plan import NativePlanRunner
 from panestria.execution.owner_build import OwnerBuild
 from panestria.kernel.errors import KernelDenied
@@ -40,6 +42,19 @@ class MissionRunService:
             options="-c statement_timeout=2000 -c lock_timeout=1000 -c idle_in_transaction_session_timeout=10000",
         )
 
+    def start(self) -> None:
+        """End what a server that was killed has left. The new server does not wait for it.
+
+        A process that the old server had started may keep the lock for a moment longer.
+        """
+        threading.Thread(
+            target=end_interrupted_builds,
+            args=(self.settings, self.connect),
+            kwargs={"patience": 5},
+            daemon=True,
+            name="panestria-interrupted-builds",
+        ).start()
+
     def observe(self, view: PlanRunView) -> PlanRunView:
         with self.lock:
             running = self.active is not None and self.active[0] == view.plan_id and self.active[1].is_alive()
@@ -60,6 +75,15 @@ class MissionRunService:
             worker.start()
 
     def _drive(self, plan_id: str, request_id: str, stop: threading.Event) -> None:
+        try:
+            # From before the claim until the return, so that nobody takes this run for an interrupted one.
+            with build_files(self.settings, self.connect):
+                self._run(plan_id, request_id, stop)
+        except Exception:
+            return
+
+    def _run(self, plan_id: str, request_id: str, stop: threading.Event) -> None:
+        here = run_record(self.settings.root, plan_id)
         try:
             with self.connect() as c:
                 record = self.store.claim(UnitOfWork(c), self.actor, plan_id, request_id, self.configuration)
@@ -116,9 +140,10 @@ class MissionRunService:
             )
             with self.connect() as c:
                 self.store.finish(UnitOfWork(c), self.actor, plan_id, result, self.configuration)
+            here.unlink()
         except Exception:
-            # A missing return stays CLAIMED_UNCONFIRMED. It grants no redispatch
-            # or claim release even when this Python thread has physically ended.
+            # A missing return stays CLAIMED_UNCONFIRMED until the next start of a server or a Build. It grants no
+            # redispatch or claim release even when this Python thread has physically ended.
             pass
 
     def signal_cancel(self, plan_id: str) -> None:

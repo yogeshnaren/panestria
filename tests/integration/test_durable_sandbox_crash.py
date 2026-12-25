@@ -141,7 +141,7 @@ def test_reconstructed_controller_recovers_exact_resource_after_actual_process_d
         }
         with stopped_container(name="panestria-unrelated-crash-" + uuid4().hex, labels=labels) as unrelated:
             authority = DurableToolAuthority(connect, actor, identity)
-            observed = authority.reconcile_launch(permit, root)
+            observed = authority.reconcile_launch(binding, root)
             assert observed.status == ("NOT_OBSERVED" if phase == "intent" else "REMOVED")
             assert exists(unrelated) and all(not exists(identifier) for identifier in matches)
             with connect() as c:
