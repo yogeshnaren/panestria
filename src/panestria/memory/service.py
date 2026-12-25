@@ -181,6 +181,14 @@ class MemoryService:
         )
         return self._revision(uow, actor, item_id, 1, document)
 
+    def _lock_item(self, uow: UnitOfWork, actor: Actor, item_id: str) -> None:
+        # In a statement of its own. A statement that also reads the revision would, after waiting here for another
+        # change, join the new revision number to the revisions of before, and not find the memory at all.
+        uow.execute(
+            "SELECT 1 FROM panestria.memory_item WHERE id=%s AND owner_id=%s AND project_id=%s FOR UPDATE",
+            (item_id, actor.owner_id, actor.project_id),
+        )
+
     def correct(
         self,
         uow: UnitOfWork,
@@ -193,12 +201,13 @@ class MemoryService:
     ) -> MemoryRef:
         if review_id is not None:
             guard_review_policy(uow, actor, review_id)
+        self._lock_item(uow, actor, item_id)
         row = uow.execute(
             "SELECT i.current_revision,i.row_version,s.privacy_label,i.kind,r.sha256,i.status"
             " FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " JOIN panestria.memory_source s ON s.id=r.source_id"
-            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s FOR UPDATE OF i",
+            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
             (item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
@@ -243,10 +252,11 @@ class MemoryService:
         return self._set_status(uow, actor, item_id, expected_version, "ACTIVE")
 
     def _set_status(self, uow: UnitOfWork, actor: Actor, item_id: str, expected_version: int, status: str) -> int:
+        self._lock_item(uow, actor, item_id)
         row = uow.execute(
             "SELECT i.row_version,i.status,i.pinned,r.body,i.conflict_key FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
-            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s FOR UPDATE OF i",
+            " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
             (item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
