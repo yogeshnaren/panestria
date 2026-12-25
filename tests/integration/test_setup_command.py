@@ -30,7 +30,7 @@ from panestria.fsutil import write_private
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
-from panestria.ops.folder import SetupStopped, open_folder
+from panestria.ops.folder import Folder, SetupStopped, open_folder
 from panestria.resources.primary import PrimaryLease
 
 SUPPORT = Path(setup_support.__file__)
@@ -358,6 +358,26 @@ def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[s
     chosen, _ = load_local_settings(file)
     assert (chosen.owner_id, chosen.project_id) == (other.owner_id, other.project_id)
     assert len(query(address, "SELECT 1 FROM panestria.local_project_setup")) == 2
+
+
+def test_an_interrupted_deletion_does_not_block_setup(
+    home: Path, command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    arguments = [*command, "-", "setup", "--yes", "--json", "--port", free_port()]
+    subprocess.run(arguments, check=True, capture_output=True)
+
+    def interrupted(_: Folder) -> list[Path]:
+        (home / "local/local.token").unlink()
+        raise RuntimeError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(setup, "_somebody_is_here", lambda: True)
+        patch.setattr(Folder, "delete_made", interrupted)
+        assert CliRunner().invoke(app, ["uninstall", "--delete-data"], input="home\n").exit_code == 1
+    assert (home / "local/local.json").exists() and not exists("volume", database.name(home))
+    os.environ.pop(installation.DATABASE_URL, None)  # The command has taken it from the file, in this process.
+    done = subprocess.run(arguments, capture_output=True, text=True, timeout=200)
+    assert done.returncode == 0 and json.loads(done.stdout)["status"] == "READY", done.stderr
 
 
 def test_uninstall_waits_for_the_end_of_panestria(home: Path, command: list[str]) -> None:
