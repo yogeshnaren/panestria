@@ -15,6 +15,8 @@ from fastapi.responses import JSONResponse
 from panestria import package_version
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
 from panestria.api.db import reuse_connections
+from panestria.api.errors import answer_errors
+from panestria.api.failure_log import write_in_background
 from panestria.api.health import (
     ErrorBody,
     HealthService,
@@ -46,7 +48,7 @@ def create_app(settings: Settings | ValidatedSettings, readiness_probe: Readines
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         del app
-        with reuse_connections(validated.database_url.get_secret_value()):
+        with write_in_background(), reuse_connections(validated.database_url.get_secret_value()):
             yield
         service.shutdown()
 
@@ -59,11 +61,14 @@ def create_app(settings: Settings | ValidatedSettings, readiness_probe: Readines
         # The schema is published as docs/api/openapi.json; serving it would
         # describe every route to any local caller before authentication.
         openapi_url=None,
+        # An address that does not exist is refused, not guessed.
+        redirect_slashes=False,
         lifespan=lifespan,
     )
     app.state.settings = validated
     app.state.health = service
     app.state.goal_api = None
+    answer_errors(app)
 
     @app.exception_handler(RequestValidationError)
     def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:

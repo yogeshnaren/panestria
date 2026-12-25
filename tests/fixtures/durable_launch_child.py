@@ -34,6 +34,7 @@ def main():
     runner = authority.runner_factory(permit)(
         Path(data["root"]), (ReadOnlyMount(Path(data["script"]), "/runtime/crash-check.py"),)
     )
+    Path(data["ready"]).with_name("docker-way").write_text("program" if runner._socket is None else "socket")
 
     def barrier():
         Path(data["ready"]).write_text(data["phase"])

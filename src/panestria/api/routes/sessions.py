@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import json
 
-import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from panestria.api.auth import LoopbackDenied, authorize, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable, open_database, run_database
+from panestria.api.auth import LoopbackDenied, authorize, error_body, no_input, read_capped_body
+from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.api.sessions import BrowserAccess, selected_access
 from panestria.kernel.errors import KernelDenied
@@ -32,7 +31,7 @@ def _access(request: Request) -> BrowserAccess:
     return access
 
 
-@router.post("/v1/session/code")
+@router.post("/v1/session/code", dependencies=[Depends(no_input)])
 def issue_code(request: Request) -> JSONResponse:
     try:
         api, access = _api(request), _access(request)
@@ -44,7 +43,8 @@ def issue_code(request: Request) -> JSONResponse:
         return JSONResponse(content={"code": code, "expires_in_seconds": 120})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
-    except (DatabaseUnavailable, psycopg.Error):
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
     except KernelDenied as exc:
         return JSONResponse(status_code=403, content=error_body(exc.code))
@@ -74,7 +74,8 @@ def _pair(access: BrowserAccess, actor: Actor, code: str) -> JSONResponse:
             tokens = access.service.pair(UnitOfWork(connection), actor, code, session_seconds=access.session_seconds)
     except KernelDenied as exc:
         return JSONResponse(status_code=401, content=error_body(exc.code))
-    except (DatabaseUnavailable, psycopg.Error):
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
     response = JSONResponse(
         content={
@@ -97,7 +98,7 @@ def _pair(access: BrowserAccess, actor: Actor, code: str) -> JSONResponse:
     return response
 
 
-@router.post("/v1/session/logout")
+@router.post("/v1/session/logout", dependencies=[Depends(no_input)])
 def logout(request: Request) -> JSONResponse:
     try:
         api, access = _api(request), _access(request)
@@ -113,7 +114,8 @@ def logout(request: Request) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=403, content=error_body(exc.code))
-    except (DatabaseUnavailable, psycopg.Error):
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
     response = JSONResponse(content={"state": "REVOKED"})
     response.delete_cookie(access.cookie_name, path="/", httponly=True, secure=access.secure, samesite="strict")
@@ -124,6 +126,6 @@ def logout(request: Request) -> JSONResponse:
 # The same three routes under /v1/session/{scope} on an app with several session
 # scopes; each copy is mounted with that scope's AcceptScopes dependency.
 scoped_router = APIRouter()
-scoped_router.add_api_route("/code", issue_code, methods=["POST"])
+scoped_router.add_api_route("/code", issue_code, methods=["POST"], dependencies=[Depends(no_input)])
 scoped_router.add_api_route("/pair", pair, methods=["POST"])
-scoped_router.add_api_route("/logout", logout, methods=["POST"])
+scoped_router.add_api_route("/logout", logout, methods=["POST"], dependencies=[Depends(no_input)])

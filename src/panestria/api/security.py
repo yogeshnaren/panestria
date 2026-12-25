@@ -11,7 +11,7 @@ from urllib.parse import parse_qsl
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from panestria.api.auth import error_body
+from panestria.api.auth import error_body, unseen
 from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.sessions import SESSION_SCOPES, BrowserAccess
 
@@ -31,6 +31,7 @@ _SECURITY_HEADERS = {
 KEPT_FILES = frozenset({"/ui/mission.js", "/ui/mission.css"})
 KEEP_FILE = "private, max-age=31536000, immutable"
 
+_BODY_SECONDS = 10  # For the whole body, however small its pieces are.
 _PAIRING_PATHS = frozenset({"/v1/session/pair", *(f"/v1/session/{scope}/pair" for scope in SESSION_SCOPES)})
 
 
@@ -78,8 +79,10 @@ class BrowserSecurity:
                 message["headers"] += [(key.encode(), value.encode()) for key, value in ours.items()]
             await send(message)
 
-        async def deny(code: str, status: int) -> None:
-            await JSONResponse(status_code=status, content=error_body(code))(scope, receive, secured)
+        async def deny(code: str, status: int, more: dict[str, str] | None = None) -> None:
+            known = {**unseen(scope), **(more or {})}
+            answer = JSONResponse(status_code=status, content=error_body(code), headers=known)
+            await answer(scope, receive, secured)
 
         headers = scope.get("headers", [])
         if sum(len(k) + len(v) + 4 for k, v in headers) > MAX_HEADER_BYTES or any(
@@ -128,9 +131,10 @@ class BrowserSecurity:
                 await deny("unsupported_media_type", 415)
                 return
         body = bytearray()
+        until = time.monotonic() + _BODY_SECONDS
         try:
             while True:
-                message = await asyncio.wait_for(receive(), timeout=5)
+                message = await asyncio.wait_for(receive(), timeout=min(5, until - time.monotonic()))
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")
@@ -142,7 +146,8 @@ class BrowserSecurity:
                     break
             body.decode("utf-8")
         except TimeoutError:
-            await deny("request_deadline_exceeded", 408)
+            # The rest of the body would keep the connection until the headers of the next request are overdue.
+            await deny("request_deadline_exceeded", 408, {"connection": "close"})
             return
         except UnicodeDecodeError:
             await deny("invalid_body", 422)

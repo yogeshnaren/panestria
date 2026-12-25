@@ -27,7 +27,9 @@ model, and so does closing the terminal. [`panestria service install`](../user/R
 starts it at every login instead. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
 server was killed, just start it again; see
-[after a crash](LOCAL_ASK_SERVER.md#after-a-crash).
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash). What a running server
+refuses, and what it writes to stderr when something fails, is in
+[errors of the HTTP servers](API_ERRORS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
@@ -41,7 +43,8 @@ panestria ask "Name three prime numbers below 10." \
 
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
 the `STARTING` line. The answer appears while the model writes it. Add `--json`
-for the receipt and usage; then everything comes at the end.
+for the receipt and usage; then everything comes at the end. Every command follows
+the same [exit codes and form of errors](CLI_EXIT_CODES.md).
 
 ## One installation, no paths
 

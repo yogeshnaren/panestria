@@ -1,5 +1,6 @@
 """Real local PUBLIC intake browser/HTTP/PG/CAS; no model, search or qualification."""
 
+import fcntl
 import json
 import os
 import subprocess
@@ -17,6 +18,7 @@ from test_research_submission import QUESTION  # noqa: F401
 from test_research_submission import staged as staged
 
 from browser_support import browser_node
+from panestria.api import failure_log
 from panestria.api.activity_server import build_activity_app
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.mission_web import mount_mission_control
@@ -25,6 +27,7 @@ from panestria.config import Settings
 from panestria.config_local import LocalApplicationRejected
 from panestria.contracts.research import ResearchLimits
 from panestria.execution.research_intake import ResearchIntakeService
+from panestria.kernel import research_blobs
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -144,6 +147,48 @@ def test_public_staging_replay_scope_and_final_session_fence(staged, tmp_path, m
         assert default.get("/v1/mission/capabilities", headers=bearer).json()["research_intake_enabled"] is False
     with pytest.raises(LocalApplicationRejected, match="mission_research_select_one_mode"):
         mount_mission_control(no_intake, config, token, ASSETS, research_intake=intake, build_review_root=tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("damage", "cause", "may_pass"),
+    [
+        ("another program uses the folder", {"code": "research_store_busy"}, True),
+        ("the question file is gone", {"errno": "ENOENT"}, False),
+        ("the question file has another mode", {"code": "unsafe_research_blob"}, False),
+        ("the folder has another mode", {"code": "unsafe_research_directory"}, False),
+    ],
+)
+def test_a_folder_that_cannot_be_used_is_not_a_fault_of_the_program(
+    staged, tmp_path, monkeypatch, caplog, damage, cause, may_pass
+):
+    app, _, config, token, _ = application(staged, tmp_path)
+    monkeypatch.setattr(failure_log, "_written", {})
+    monkeypatch.setattr(research_blobs, "_LOCK_SECONDS", 0.1)
+    route = "/v1/mission/research/questions"
+    client = TestClient(app, base_url=config.origin, raise_server_exceptions=False)
+    client.headers["authorization"] = "Bearer " + token
+    question = body(app)
+    assert client.post(route, json=question).status_code == 200
+    folder = staged[2] / staged[1].owner_id / staged[1].project_id
+    other = os.open(folder, os.O_RDONLY)
+    try:
+        if damage.startswith("another program"):
+            fcntl.flock(other, fcntl.LOCK_EX)
+        elif damage.startswith("the folder"):
+            folder.chmod(0o755)
+        for file in folder.iterdir() if damage.startswith("the question") else ():
+            file.unlink() if damage.endswith("gone") else file.chmod(0o644)
+        answers = [client.get(f"{route}/{question['goal_id']}")]
+        if not damage.startswith("the question"):  # Another question needs the folder, but not that file.
+            answers.append(client.post(route, json=body(app, question="Another PUBLIC question?")))
+    finally:
+        os.close(other)
+    for answer in answers:
+        assert (answer.status_code, answer.json()["code"]) == (503, "research_intake_unavailable"), answer.text
+        assert answer.json()["retryable"] is may_pass
+    lines = [json.loads(line) for line in caplog.messages]
+    assert len(lines) == 1 and lines[0].items() >= cause.items(), lines
+    assert QUESTION not in caplog.text and str(staged[2]) not in caplog.text
 
 
 @pytest.mark.requires_browser

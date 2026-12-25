@@ -88,7 +88,8 @@ def test_commands_without_a_usable_folder(tmp_path: Path) -> None:
         "from panestria.cli.main import app; app(sys.argv[1:])"
     )
     environment = {**os.environ, "PANESTRIA_HOME": str(tmp_path)}
-    for arguments, status, text in ((["version"], 0, ""), (["ask", "Say READY"], 2, "home_folder_unknown\n")):
+    refused = '{"code": "home_folder_unknown"}\n'
+    for arguments, status, text in ((["version"], 0, ""), (["ask", "Say READY"], 2, refused)):
         command = [sys.executable, "-c", code, *arguments]
         result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60, check=False)
         assert (result.returncode, result.stderr) == (status, text)
@@ -275,7 +276,7 @@ def test_ask_never_mixes_an_explicit_target_with_the_installation(
         "no address": ["--base-url", ""],
     }
     result = CliRunner().invoke(app, ["ask", "Say READY", *(part for name in given for part in values[name])])
-    assert (result.exit_code, result.output) == (2, code + "\n")
+    assert (result.exit_code, result.output) == (2, json.dumps({"code": code}) + "\n")
     assert requests == []
 
 

@@ -19,11 +19,14 @@ from test_native_plan_execution import prepared_plan as prepared_plan  # noqa: F
 from test_registered_check_authority import git
 
 from browser_support import browser_node
+from panestria.api import failure_log
 from panestria.api.activity_server import build_activity_app
 from panestria.api.mission_web import mount_mission_control
 from panestria.config import Settings
+from panestria.execution import build_review
 from panestria.kernel.goals import GoalService
 from panestria.kernel.uow import UnitOfWork
+from panestria.verification.git_snapshot import protected_git
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "apps/mission-control/dist"
@@ -150,6 +153,41 @@ def test_scoped_exact_preview_fences_and_denial_have_no_dispatch(native_plan, tm
             assert db.execute(
                 "SELECT count(*) FROM panestria.side_effect WHERE task_id=%s", (view["preview"]["task_id"],)
             ).fetchone() == (0,)
+
+
+def test_a_change_that_cannot_be_shown_says_whether_to_come_back(native_plan, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(failure_log, "_written", {})
+    owner, plan, _, config, token = evidence_case(native_plan, tmp_path)
+    app = app_for(owner, config, token, True)
+    client = TestClient(app, base_url=config.origin, raise_server_exceptions=False)
+    client.headers["authorization"] = "Bearer " + token
+    route = f"/v1/mission/goals/{plan.goal_id}/build-review"
+    assert client.get(route).status_code == 200
+
+    def change(raw: bytes | None = None, *, seconds: float = 3):
+        """Git as it is, but with ``raw`` as the change, and with less time."""
+
+        def answer(repository, arguments, *, limit, deadline):
+            if arguments[0] == "diff" and raw is not None:
+                blob = protected_git(repository, ("hash-object", "-w", "--stdin"), input_data=raw)
+                arguments = ("cat-file", "blob", blob.decode().strip())
+            return protected_git(repository, arguments, limit=limit, deadline=deadline - 3 + seconds)
+
+        return answer
+
+    for reason, may_pass, fake in (
+        ("git_output_limit", False, change(b"x" * 70_000)),
+        ("UnicodeDecodeError", False, change("ä".encode("latin-1"))),
+        ("git_timeout", True, change(seconds=-1)),
+    ):
+        caplog.clear()
+        with monkeypatch.context() as patched:
+            patched.setattr(build_review, "protected_git", fake)
+            answer = client.get(route)
+        assert (answer.status_code, answer.json()["code"]) == (503, "build_review_unavailable"), answer.text
+        assert answer.json()["retryable"] is may_pass, reason
+        assert len(caplog.messages) == 1 and reason in caplog.messages[0], caplog.messages
+    app.state.health.shutdown()
 
 
 @pytest.mark.parametrize(
