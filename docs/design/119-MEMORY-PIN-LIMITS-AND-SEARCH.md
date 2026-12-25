@@ -32,6 +32,11 @@ With the charter counted, the pins' bodies and metadata share about 2,250 bytes:
 one pin of up to about 2,000 bytes, or several short ones. A memory item that does
 not fit can stay unpinned; search can still retrieve it when it matches.
 
+A client that asks for a smaller context or a longer answer than the defaults has
+less room. Beside large pins its question is refused with
+`pinned_context_budget_exceeded`. That includes a dashboard page that stayed open
+across an update, with 2,048 tokens; reloading the page helps.
+
 A project holds at most 10 pins, the default memory search page, so default
 searches and Ask (20 hits) never refuse with `pinned_memory_limit`. With the
 current byte budget, that is reached only if the budget is raised.

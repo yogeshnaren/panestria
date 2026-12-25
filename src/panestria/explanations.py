@@ -141,8 +141,8 @@ EXPLANATIONS: dict[str, str] = {
     "then repeat your change.",
     "server_not_running": "Panestria is not running. Start it in another terminal with `panestria serve`.",
     "api_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
-    "ask_input_or_api_unavailable": "The server does not answer, or the question cannot be read. Is `panestria serve` "
-    "running?",
+    "ask_input_or_api_unavailable": "The server does not answer, or the question cannot be read. Check that "
+    "`panestria serve` runs.",
     "interactive_terminal_required": "This command asks you something, so it needs a terminal and not a pipe or a "
     "file.",
     "invalid_database_url": "PANESTRIA_DATABASE_URL is missing or is no address of a PostgreSQL database. "

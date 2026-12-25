@@ -57,8 +57,12 @@ try {
       if (route.request().method()!=='POST') return route.fallback();
       sent++;await route.fetch();await route.abort();
     };
-    await page.route('**/v2/memory',lose);
     await memory.getByLabel('New memory').fill('My train leaves at eight.');
+    // A busy server took nothing.
+    await page.route('**/v2/memory',r => r.fulfill({status:429,headers:{'Retry-After':'1'},json:{code:'rate_limited'}}),{times:1});
+    await press(memory.getByRole('button',{name:'Save memory',exact:true}));
+    await expect(notice).toHaveText('Nothing was saved. The server is busy. Try again in 1 seconds.');
+    await page.route('**/v2/memory',lose);
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
     await expect(notice).toHaveText(/^UNCONFIRMED\./);
     await expect(memory.getByLabel('New memory')).toHaveValue('My train leaves at eight.');
@@ -76,7 +80,17 @@ try {
     session = await pair('ask');
     await expect(row('My train leaves at eight.').getByRole('button',{name:/^Forget memory/})).toBeEnabled();
     await memory.getByLabel('New memory').fill('A half-written thought');
+    // The server refuses a read that was still open at the logout. That must not replace the notice.
+    let refuse;const refused = new Promise(resolve => {refuse = resolve;});
+    await page.route(/\/v2\/memory\?/,async route => {await refused;await route.fulfill({status:401,json:{code:'unauthorized'}}).catch(()=>{});},{times:1});
+    await page.route('**/v1/session/ask/logout',async route => {
+      const response = await route.fetch();
+      refuse();await route.fulfill({response});
+    },{times:1});
+    await press(all);
     await session.getByRole('button',{name:'Log out of Ask',exact:true}).click();
+    await expect(page.getByTestId('session-ask-notice')).toHaveText('Ask session revoked.');
+    await page.waitForTimeout(100);
     await expect(page.getByTestId('session-ask-notice')).toHaveText('Ask session revoked.');
     await expect(rows).toHaveCount(0);
     await expect(memory.getByLabel('New memory')).toHaveValue('');
@@ -405,7 +419,7 @@ try {
     await expect(rows.first()).toContainText('forgotten · pinned');
 
     // A refusal is a sentence, and what was written stays.
-    const long = 'All my answers. '.repeat(250);
+    const long = 'All my answers. '.repeat(150);
     await memory.getByLabel('New memory').fill(long);
     await memory.getByLabel(/^Pin:/).check();
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));

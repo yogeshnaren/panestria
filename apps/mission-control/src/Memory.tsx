@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {flushSync} from 'react-dom';
-import {Denied,Refused,json} from './client';
+import {Busy,Denied,Refused,json} from './client';
 // One entry of GET /v2/memory. A correction replaces a whole memory, so it sends all of this again.
 type Entry = {item_id:string,sha256:string,row_version:number,body:string,label:string,kind:string,pinned:boolean,
   conflict_key:string|null,source_uri:string,state:'ACTIVE'|'SUPPRESSED',validity:'LATER'|'CURRENT'|'ENDED',
@@ -56,6 +56,7 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
   const list=(query:string,signal:AbortSignal)=>readMemories(owner,project,query,signal);
   function explain(error:unknown,otherwise:string,said='') {
     if(error instanceof Denied) {denyRef.current(error);setNotice(`${said}${SESSION}`);}
+    else if(error instanceof Busy) setNotice(`${said}${error.message}`);
     else setNotice(error instanceof Refused ? sentences[error.code] ?? `${said}${error.message}` : otherwise);
   }
   // Tells whether the memories are shown. `said` is what happened before, for example "Saved."

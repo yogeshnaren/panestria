@@ -23,8 +23,8 @@ ASK_SECONDS = 65.0
 
 
 class TerminalUnavailable(Exception):
-    def __init__(self, code: str, *, clear: bool = False, uncertain: bool = False):
-        self.code, self.clear, self.uncertain = code, clear, uncertain
+    def __init__(self, code: str, *, clear: bool = False, uncertain: bool = False, not_committed: bool = False):
+        self.code, self.clear, self.uncertain, self.not_committed = code, clear, uncertain, not_committed
         super().__init__(code)
 
 
@@ -134,7 +134,8 @@ class LocalAskClient:
                         raise TerminalUnavailable(
                             code
                             if isinstance(code, str) and re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code)
-                            else "request_unavailable"
+                            else "request_unavailable",
+                            not_committed=response.headers.get("x-panestria-mutation") == "NOT_COMMITTED",
                         )
                     return result
 
@@ -165,7 +166,8 @@ class LocalAskClient:
             result = self._request("POST", "/v1/ask", submission.model_dump(), on_text)
             return self._receipt(result, request_id)
         except TerminalUnavailable as error:
-            error.uncertain = True  # Inspect durable receipt; never assume that a POST did not commit.
+            # Inspect durable receipt; never assume that a POST did not commit, unless the server says so.
+            error.uncertain = not error.not_committed
             raise
 
     def load_model(self) -> dict[str, Any]:

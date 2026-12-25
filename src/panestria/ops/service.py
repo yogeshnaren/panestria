@@ -146,6 +146,14 @@ def unit_file() -> Path:
     return (config if config.is_absolute() else Path.home() / ".config") / "systemd/user" / UNIT
 
 
+def is_installed_for(*homes: Path) -> bool:
+    """Whether the unit starts the installation in one of these folders, also if the owner has changed the unit."""
+    with suppress(OSError):
+        text = os.fsdecode(unit_file().read_bytes())
+        return any(f"Environment={_quoted(f'PANESTRIA_HOME={home}')}\n" in text for home in homes)
+    return False
+
+
 def _own_unit() -> str | None:
     """What this module wrote, or None if there is nothing. Anything else belongs to somebody else."""
     path = unit_file()

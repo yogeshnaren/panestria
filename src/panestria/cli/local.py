@@ -19,7 +19,13 @@ from panestria.cli.db import say_which_database
 from panestria.cli.local_init import configured_message, first_run_files
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config import ProfileRejected, Settings
-from panestria.config_local import LocalApplicationRejected, chosen_settings, create_local_token, load_local_settings
+from panestria.config_local import (
+    LocalApplicationRejected,
+    chosen_settings,
+    create_local_token,
+    load_local_settings,
+    require_database_for,
+)
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import ModelManifest
 from panestria.kernel.errors import KernelDenied
@@ -87,6 +93,7 @@ def initialize(
         if not offline_ask:
             raise KernelDenied("offline_ask_intent_required")
         url = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile().database_url
+        require_database_for(directory / "local.json")  # Else `local serve` would refuse what is made here.
         say_which_database()
         with first_run_files(directory, model_cache, port) as config:
             from panestria.api.local_server import SCHEMA_HEAD

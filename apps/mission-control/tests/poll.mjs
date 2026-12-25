@@ -5,10 +5,11 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 const source = readFileSync(new URL('../src/client.ts',import.meta.url),'utf8');
 const {outputText} = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2023}});
-globalThis.document = Object.assign(new EventTarget(),{visibilityState:'visible'});
-const {poll,pollEvidence,noticeChange,json} = await import('data:text/javascript,'+encodeURIComponent(outputText));
-mock.timers.enable({apis:['setTimeout']});
 let now = 0;
+globalThis.performance = {now:() => now};
+globalThis.document = Object.assign(new EventTarget(),{visibilityState:'visible'});
+const {poll,pollEvidence,noticeChange,json,waitForChange,quietSeconds} = await import('data:text/javascript,'+encodeURIComponent(outputText));
+mock.timers.enable({apis:['setTimeout']});
 const settle = () => new Promise(resolve => setImmediate(resolve));
 // `each` runs every 100 ms, as a page does where something happens all the time.
 async function wait(ms, each = () => {}) {
@@ -54,5 +55,31 @@ for (const [path,body,answer,expected] of [['/v1/ask',{},'ok',1],['/v1/ask',{},'
     await wait(1000);
   });
   assert.equal(at.length,1+expected,`${path} ${answer}`);
+}
+// The server says when to come back. No view reads earlier, whichever of them was told, and all of them read then.
+for (const status of [429,503]) {
+  globalThis.fetch = async () => new Response('{}',{status,headers:{'Retry-After':'30'}});
+  const other = [], stop = new AbortController(), start = now;
+  const second = poll(async () => {other.push(now-start);},stop.signal);
+  const at = await reads(async at => {
+    await wait(3000);
+    // The event stream of an open goal is one of the views, too.
+    await assert.rejects(status===429 ? json('/v1/activity',new AbortController().signal)
+      : waitForChange('/v1/activity/goals/x/events','0',new AbortController().signal),{message:'The server is busy. Try again in 30 seconds.',seconds:30});
+    assert.equal(quietSeconds(),30);
+    await wait(29000,noticeChange); assert.deepEqual([at.length,quietSeconds()],[1,1]);
+    await wait(2000);
+  });
+  assert.deepEqual([at,other.slice(0,2)],[[0,33000],[0,33000]]);
+  stop.abort(); await second;
+}
+// Attempts to pair have a budget of their own. A refused one does not stop the views that still have theirs.
+for (const path of ['/v1/session/pair','/v1/session/build/pair']) for (const [status,expected] of [[429,[0,10000,20000]],[503,[0,33000]]]) {
+  globalThis.fetch = async () => new Response('{}',{status,headers:{'Retry-After':'30'}});
+  const at = await reads(async () => {
+    await wait(3000); await assert.rejects(json(path,new AbortController().signal,{code:'00000000'}),{seconds:30});
+    await wait(status===429 ? 18000 : 31000);
+  });
+  assert.deepEqual(at,expected,`${path} ${status}`);
 }
 console.log('OK');

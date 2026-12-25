@@ -65,10 +65,10 @@ async def pair(request: Request) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=403, content=error_body(exc.code))
-    return await run_database(_pair, access, Actor(api.owner_id, api.project_id), document.code)
+    return await run_database(_pair, request, access, Actor(api.owner_id, api.project_id), document.code)
 
 
-def _pair(access: BrowserAccess, actor: Actor, code: str) -> JSONResponse:
+def _pair(request: Request, access: BrowserAccess, actor: Actor, code: str) -> JSONResponse:
     try:
         with open_database(access.database_url) as connection:
             tokens = access.service.pair(UnitOfWork(connection), actor, code, session_seconds=access.session_seconds)
@@ -77,6 +77,7 @@ def _pair(access: BrowserAccess, actor: Actor, code: str) -> JSONResponse:
     except UNAVAILABLE as exc:
         unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
+    request.state.session = tokens.token  # ``BrowserSecurity`` gives it its own budget from its first request on.
     response = JSONResponse(
         content={
             "session_id": tokens.session_id,

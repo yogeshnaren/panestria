@@ -7,7 +7,9 @@ commands still work unchanged. This is Release 1 plan item 1.9.
 
 ## Start it
 
-First complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
+After [`panestria setup`](../user/GETTING-STARTED.md), `panestria serve` needs
+no options; see [below](#one-installation-no-paths). For a scope of your own,
+first complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
 names the owner, the project, the one bearer token and the one port. Then,
 with the same private `PANESTRIA_DATABASE_URL`:
 
@@ -23,12 +25,14 @@ serves another production build instead.
 The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model. [`panestria service install`](../user/RUN-AS-A-SERVICE.md) starts it at every login instead. A startup failure prints one fixed code, such as
+model, and so does closing the terminal. [`panestria service install`](../user/RUN-AS-A-SERVICE.md)
+starts it at every login instead. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
 server was killed, just start it again; see
 [after a crash](LOCAL_ASK_SERVER.md#after-a-crash). What a running server
 refuses, and what it writes to stderr when something fails, is in
-[errors of the HTTP servers](API_ERRORS.md).
+[errors of the HTTP servers](API_ERRORS.md). How many requests it takes per minute
+is in [limits on requests](RATE_LIMITS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
@@ -56,7 +60,7 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
 
-With these files, the commands need no options and no exported address:
+`panestria setup` makes these files. With them, the commands need no options and no exported address:
 
 ```sh
 panestria serve
@@ -73,7 +77,8 @@ What you give explicitly comes first:
 - `PANESTRIA_DATABASE_URL` in the environment replaces the stored address. An empty value means no database.
 - `--config` names other settings. It does not choose the database. If the settings are not those of the
   installation, `panestria serve` needs `PANESTRIA_DATABASE_URL` too, or it answers
-  `database_address_required_for_these_settings`.
+  `database_address_required_for_these_settings`. So do `local serve`, `profile serve`, and `local init` with another
+  folder than the `local` of the installation.
 - `panestria ask` uses the installation only without `--project`, `--base-url` and `--token-file`, so a
   question never goes to a mixture of two servers.
 

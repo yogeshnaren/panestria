@@ -1,6 +1,6 @@
 import {useEffect, useRef, useState, type FormEvent, type KeyboardEvent} from 'react';
 import {flushSync} from 'react-dom';
-import {Denied, Refused, ask, json} from './client';
+import {Busy, Denied, Refused, ask, json} from './client';
 import {readMemories} from './Memory';
 import type {components, operations} from './schema';
 
@@ -109,6 +109,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
       if(generation !== epoch.current) return;
       // The server refused the question or ended it, so nothing runs. Without this the form would wait for good.
       if(error instanceof Denied) {setPartial('');settle(ENDED);denyRef.current(error);}
+      else if(error instanceof Busy) {setId('');settle(`Question not submitted. ${error.message}`);}  // It was never there.
       else if(error instanceof Refused && error.code==='ask_cancelled') {setPartial('');settle(STOPPED);}
       else if(error instanceof Refused) settle(`No answer. ${error.message}`);
       else {post.current=null;void follow(requestId);}
@@ -130,7 +131,8 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
         // The first time it may be on its way. Without a connection the server does not begin to answer it later.
         if(error instanceof Refused && error.code==='not_found' && ++missing<2) continue;
         if(missing===2) {setPartial('');settle('The question did not reach Panestria. Ask it again.');return;}
-        setPhase('UNKNOWN');setNotice('Panestria does not answer, so it is not known what became of this question. Nothing was sent again.');
+        setPhase('UNKNOWN');setNotice(error instanceof Busy ? `It is not known yet what became of this question. ${error.message}` :
+          'Panestria does not answer, so it is not known what became of this question. Nothing was sent again.');
         if(error instanceof Denied) denyRef.current(error);
         return;
       }
@@ -169,7 +171,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
       if(!terminal(value.state) && !active.current) {active.current=true;setId(requestId);setAnswer(null);setAsked('');setPartial('');void follow(requestId);}
     } catch(error) {
       if(generation!==epoch.current) return;
-      setFound(null);setLookupNotice(error instanceof Refused ? error.message : 'The record cannot be read now.');
+      setFound(null);setLookupNotice(error instanceof Refused || error instanceof Busy ? error.message : 'The record cannot be read now.');
       if(error instanceof Denied) denyRef.current(error);
     }
   }

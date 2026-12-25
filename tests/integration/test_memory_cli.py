@@ -392,6 +392,9 @@ def test_the_warning_about_a_long_text_is_true(
         pin = here.saved("Answer me in short sentences. " * 60, "--pin")
         restored = here.run("memory", "restore", saved[9:17]).stdout
         assert "But it does not fit beside a question and the pinned memories" in restored and not used(text)
+        short = here.run("memory", "add", text_of(300)).stdout
+        assert "But" not in short and used(text_of(300))  # A short one has room beside any pin.
+        here.run("memory", "forget", short[9:17])
         here.run("memory", "forget", pin)
         assert "But" not in here.run("memory", "restore", saved[9:17]).stdout and used(text)
         long = text_of(1200)

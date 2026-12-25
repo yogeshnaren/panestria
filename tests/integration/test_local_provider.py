@@ -222,19 +222,44 @@ def test_a_slow_computer_gets_shorter_answers_that_end_in_time() -> None:
     assert allowed(few_words) == 512  # Two words say nothing about the speed.
 
 
-def test_an_answer_that_ran_out_of_time_makes_the_next_one_shorter() -> None:
-    class Endless(httpx.AsyncByteStream):
-        async def __aiter__(self) -> AsyncIterator[bytes]:
-            yield (json.dumps(valid_frames()[0]) + "\n").encode()
-            await asyncio.sleep(5)
+def slow_model(reads: float, writes: float) -> httpx.MockTransport:
+    """It needs `reads` seconds until its first word, and then writes so many words a second for as long as it may."""
 
     async def handle(r: httpx.Request) -> httpx.Response:
         if r.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": MODEL, "digest": MODEL_DIGEST}]})
-        return httpx.Response(200, stream=Endless())
+        words, (first, last) = json.loads(r.content)["options"]["num_predict"], valid_frames()
 
-    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=6)
-    before = provider.tokens_per_second
+        class Words(httpx.AsyncByteStream):
+            async def __aiter__(self) -> AsyncIterator[bytes]:
+                await asyncio.sleep(reads)
+                for _ in range(words):
+                    await asyncio.sleep(1 / writes)
+                    yield (json.dumps(first) + "\n").encode()
+                end = {**last, "done_reason": "length", "eval_count": words, "eval_duration": int(words / writes * 1e9)}
+                yield (json.dumps(end) + "\n").encode()
+
+        return httpx.Response(200, stream=Words())
+
+    return httpx.MockTransport(handle)
+
+
+def test_a_computer_that_reads_slowly_loses_at_most_its_first_long_answer() -> None:
+    # Everything is 20 times faster than on the computer that is meant: 60 s are 3 s here, and 24 s until the first
+    # word are 1.2 s. The estimate counts in the same time, so it needs no change.
+    local = LocalProvider(Path("/synthetic"), transport=slow_model(1.2, 100), threads=6)
+    local.tokens_per_second = 300.0
+    wanted = request(context_tokens=4096, max_output_tokens=512, deadline_seconds=3.0)
     with pytest.raises(InferenceUnavailable, match="model_timeout_or_response_unknown"):
-        provider.generate(request(deadline_seconds=0.3))
-    assert provider.tokens_per_second == before / 2
+        local.generate(local.within_deadline(wanted))
+    for _ in range(3):
+        assert local.generate(local.within_deadline(wanted)).usage.output_tokens >= 128
+
+
+def test_a_client_with_little_time_does_not_make_the_answers_of_others_short() -> None:
+    local = LocalProvider(Path("/synthetic"), transport=slow_model(0.05, 200), threads=6)
+    for _ in range(4):
+        with pytest.raises(InferenceUnavailable, match="model_timeout_or_response_unknown"):
+            local.generate(request(context_tokens=4096, max_output_tokens=512, deadline_seconds=0.4))
+    wanted = request(context_tokens=4096, max_output_tokens=512, deadline_seconds=60.0)
+    assert local.within_deadline(wanted).max_output_tokens == 512
