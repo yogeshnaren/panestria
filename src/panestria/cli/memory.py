@@ -229,22 +229,22 @@ def _use_of(memory: MemoryRecord) -> str:
 
 def _warning(server: MemoryClient, item_id: str, text: str, *, counts_now: bool) -> str | None:
     """Why no question will use this saved text, if that is so. Whoever saves it wants to know it now."""
-    from panestria.memory.context import DEFAULT_ASK_BUDGET, ContextCompiler, reference_entry
+    from panestria.memory.context import ContextCompiler, reference_entry, size_with_memories
 
-    def fits(*texts: str) -> bool:
+    def size(*texts: str) -> int:
         entries = [reference_entry("0" * 36, "0" * 36, "0" * 64, body, None) for body in texts]
         question = "?" * 200  # A short one. A longer one leaves less room.
-        prompt = ContextCompiler(include_charter=server.config.assistant_charter).render(question, entries)
-        return len(prompt.encode()) <= DEFAULT_ASK_BUDGET
+        return len(ContextCompiler(include_charter=server.config.assistant_charter).render(question, entries).encode())
 
-    if not fits(text):
+    if size(text) > size_with_memories(size()):
         return "memory_too_long_for_ask"
     try:
         # A question with the words of the text itself. Every search also returns all pins.
         hits = server.search(text.encode()[:_WORDS_LIMIT].decode(errors="ignore"))
     except (TerminalUnavailable, KeyboardInterrupt):
         return None  # The text is saved, so this must not look like a refusal.
-    if not fits(*(hit["body"] for hit in hits if hit["pinned"]), text):
+    pins = [hit["body"] for hit in hits if hit["pinned"]]
+    if size(*pins, text) > size_with_memories(size(*pins)):
         return "memory_no_room_beside_pins"
     found = len(hits) == 20 or any(hit["ref"]["item_id"] == item_id for hit in hits)
     return None if found or not counts_now else "memory_without_words"

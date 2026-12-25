@@ -73,11 +73,14 @@ def _admit(request: Request, api: GoalApi) -> BrowserAccess | None:
         raise LoopbackDenied("session_scope_denied", 403)
     if "origin" in request.headers:
         raise LoopbackDenied("origin_denied", 403)
-    header = request.headers.get("authorization", "")
-    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-    if len(supplied) != len(api.token) or not hmac.compare_digest(supplied.encode(), api.token.encode()):
+    if not holds_token(request.headers.get("authorization", ""), api):
         raise LoopbackDenied("unauthorized", 401)
     return None
+
+
+def holds_token(header: str, api: GoalApi) -> bool:
+    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+    return len(supplied) == len(api.token) and hmac.compare_digest(supplied.encode(), api.token.encode())
 
 
 def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any] | None = None) -> Actor:
