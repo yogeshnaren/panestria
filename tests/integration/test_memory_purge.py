@@ -767,6 +767,7 @@ def test_the_routes_refuse_what_they_must_and_then_change_nothing(api, task):
     before = MigrationDatabase(task.dsn).data_snapshot()
     for path, body, status, code in (
         (route, {"expected_version": 1}, 422, "version_conflict"),
+        (route, {"expected_version": 2**63}, 422, "version_conflict"),
         (route, {}, 422, "invalid_memory_v2"),
         (route, {"expected_version": 0, "force": True}, 422, "invalid_memory_v2"),
         (f"/v2/memory/{uuid4()}/purge", {"expected_version": 0}, 404, "not_found"),
@@ -1015,19 +1016,20 @@ def test_the_files_of_the_tables_keep_no_text_but_the_log_does(task):
         c.execute("ANALYZE")
         (written,) = c.execute("SELECT pg_walfile_name(pg_current_wal_lsn())").fetchone()
         purge(task, lost.item_id)
-        assert in_table_files(c, "Zwiebelfisch") >= {"panestria.memory_source", "panestria.memory_revision"}
-        assert "panestria.ix_memory_fts" in in_table_files(c, "zwiebelfisch")
-        with psycopg.connect(task.dsn) as other:
-            assert remove_old_copies(other) is None
-        assert in_table_files(c, "wiebelfisch") == set()
-        assert in_table_files(c, "drink") >= {"panestria.memory_source", "panestria.memory_revision"}
         # The guide says that this copy stays for a while. If it ever does not, the guide has to change.
+        # A checkpoint can remove it, and other tests that use this server make many changes. So this comes first.
         (logged,) = c.execute(
             "SELECT bool_or(position('wiebelfisch'::bytea IN pg_read_binary_file('pg_wal/'||name))>0)"
             " FROM pg_ls_waldir() WHERE name ~ '^[0-9A-F]{24}$' AND name<=%s",
             (written,),
         ).fetchone()
         assert logged is True
+        assert in_table_files(c, "Zwiebelfisch") >= {"panestria.memory_source", "panestria.memory_revision"}
+        assert "panestria.ix_memory_fts" in in_table_files(c, "zwiebelfisch")
+        with psycopg.connect(task.dsn) as other:
+            assert remove_old_copies(other) is None
+        assert in_table_files(c, "wiebelfisch") == set()
+        assert in_table_files(c, "drink") >= {"panestria.memory_source", "panestria.memory_revision"}
 
 
 def test_a_table_that_seems_empty_can_have_the_text_in_its_indexes(task):

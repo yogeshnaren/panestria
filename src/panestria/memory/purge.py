@@ -147,7 +147,8 @@ class MemoryPurge:
         try:
             row = uow.execute(
                 "SELECT purged_at IS NOT NULL,answers,corrections,texts FROM panestria.purge_memory(%s,%s,%s,%s,%s)",
-                (item_id, actor.owner_id, actor.project_id, version, answers),
+                # No memory has a version as high as the highest number that the database knows.
+                (item_id, actor.owner_id, actor.project_id, min(version, 2**63 - 1), answers),
             ).fetchone()
         except psycopg.errors.NoDataFound:
             raise KernelDenied("not_found") from None
