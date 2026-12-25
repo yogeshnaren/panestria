@@ -47,7 +47,7 @@ def request_for(owner, plan, **policy_changes):
 def cli(f, *args, expected=0):
     result = CliRunner().invoke(app, ["background", args[0], "--config", str(f.config), *args[1:]])
     assert result.exit_code == expected, (result.stdout, result.exception)
-    return json.loads(result.stdout)
+    return json.loads(result.stdout or result.stderr)  # A result, or the one line of an error.
 
 
 def record(owner, task, scope, **changes):

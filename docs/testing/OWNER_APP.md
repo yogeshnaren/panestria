@@ -40,7 +40,8 @@ panestria ask "Name three prime numbers below 10." \
 
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
 the `STARTING` line. The answer appears while the model writes it. Add `--json`
-for the receipt and usage; then everything comes at the end.
+for the receipt and usage; then everything comes at the end. Every command follows
+the same [exit codes and form of errors](CLI_EXIT_CODES.md).
 
 ## One installation, no paths
 

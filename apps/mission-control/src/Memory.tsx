@@ -41,15 +41,17 @@ export async function readMemories(owner:string,project:string,query:string,sign
 export function Memory({owner,project,csrf,used,deny}:{owner:string,project:string,csrf:string|null,used:Used|null,deny:(reason:Denied)=>void}) {
   const [view,setView]=useState<View>({name:'all'}),[memories,setMemories]=useState<Shown[]|null>(null),[next,setNext]=useState<string|null>(null);
   const [text,setText]=useState(''),[pin,setPin]=useState(false),[words,setWords]=useState('');
-  // The corrections that are being written, by memory. Only saving one, or its own button, closes it.
-  const [drafts,setDrafts]=useState<Record<string,string|undefined>>({});
+  // The corrections that are being written, by memory, each with the text that it started from. Only saving one, or its
+  // own button, closes it.
+  const [drafts,setDrafts]=useState<Record<string,{text:string,from:string}|undefined>>({});
   const [notice,setNotice]=useState(EMPTY),[saving,setSaving]=useState(false);
   const busy=useRef(false),reads=useRef(new AbortController()),status=useRef<HTMLParagraphElement>(null),
     heading=useRef<HTMLHeadingElement>(null),field=useRef<HTMLTextAreaElement>(null),results=useRef<HTMLDivElement>(null);
   const denyRef=useRef(deny);denyRef.current=deny;
+  const holds=useRef(false);holds.current=!!(memories || text || words || Object.values(drafts).some(Boolean));  // Private text.
   // Private text does not stay on the page after its session, or in a page that the browser keeps for "back".
   function clear() {
-    reads.current.abort();setMemories(null);setNext(null);setText('');setWords('');setPin(false);setDrafts({});
+    reads.current.abort();reads.current=new AbortController();setMemories(null);setNext(null);setText('');setWords('');setPin(false);setDrafts({});
     setView({name:'all'});setNotice(now=>now.endsWith(SESSION) ? now : EMPTY);  // Why it ended is still worth knowing.
   }
   async function find(item:string,signal:AbortSignal):Promise<Entry|undefined> {
@@ -80,14 +82,16 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
           wanted.before ? 'Nothing older is saved.' : 'Nothing is saved here.';
       }
       if(signal.aborted) return false;
-      setView(wanted);setMemories(found);setNext(more);setNotice(`${said}${summary}`);return true;
+      setView(wanted);setMemories(found);setNext(more);
+      if(said || !busy.current) setNotice(`${said}${summary}`);  // Otherwise "Saving…" is still true.
+      return true;
     } catch(error) {
       if(signal.aborted) return false;
       if(results.current?.contains(document.activeElement)) status.current?.focus();  // The button that has it goes away.
       setMemories(null);setNext(null);
       // "Try again" alone would sound as if the change before was not saved.
       if(said && !(error instanceof Denied)) setNotice(`${said}The memories cannot be read now. Show them again in a minute.`);
-      else explain(error,'The memories cannot be read now. Try again.',said);
+      else if(said || !busy.current || error instanceof Denied) explain(error,'The memories cannot be read now. Try again.',said);
       return false;
     }
   }
@@ -95,7 +99,7 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
   useEffect(()=>{
     const hide=()=>flushSync(clear);  // At once: the browser may stop the page right after the event.
     // The session may have ended in another tab in the meantime. Only the server knows.
-    const check=()=>{if(!document.hidden && heading.current) list('limit=1',reads.current.signal).catch(error=>{
+    const check=()=>{if(!document.hidden && holds.current) list('limit=1',reads.current.signal).catch(error=>{
       if(error instanceof Denied) {explain(error,'');clear();}});};
     window.addEventListener('pagehide',hide);document.addEventListener('visibilitychange',check);
     return()=>{window.removeEventListener('pagehide',hide);document.removeEventListener('visibilitychange',check);};
@@ -143,8 +147,15 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
     if(await change('/v2/memory',async()=>document,'Saved. ',{name:'all'},saved) && still()) field.current?.focus();
   }
   async function correct(event:FormEvent,memory:Shown) {
-    event.preventDefault();const item=memory.item_id,draft=drafts[item] ?? '',body=draft.trim();if(!body || size(body)>LIMIT) return;
-    const still=stayed(),saved=()=>setDrafts(now=>now[item]===draft ? {...now,[item]:undefined} : now);
+    event.preventDefault();const item=memory.item_id,draft=drafts[item],body=draft?.text.trim();
+    if(!draft || !body || size(body)>LIMIT || busy.current) return;
+    // The list may have brought the text of somebody else in the meantime. The server cannot know whether it was noticed.
+    if(draft.from!==memory.body) {
+      setDrafts({...drafts,[item]:{...draft,from:memory.body}});
+      setNotice('The text of this memory has changed since you began. Nothing was saved. Compare both texts, then save again.');return;
+    }
+    const still=stayed(),saved=()=>setDrafts(now=>{
+      const left=now[item];return {...now,[item]:left && left.text!==draft.text ? {...left,from:body} : undefined};});
     if(await change(route(memory,'correct'),()=>whole(memory,{body}),'Corrected. The old text stays in the history. ',newest(),saved) && still())
       status.current?.focus();
   }
@@ -157,12 +168,14 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
       view.name==='search' ? {name:'one',item:memory.item_id} : view);  // A search would hide it now, and the way back.
   function edit(memory:Shown) {
     const item=memory.item_id,opens=drafts[item]===undefined;
-    flushSync(()=>setDrafts({...drafts,[item]:opens ? memory.body : undefined}));
+    flushSync(()=>setDrafts({...drafts,[item]:opens ? {text:memory.body,from:memory.body} : undefined}));
     if(opens) document.getElementById(`correct-${item}`)?.focus();
   }
   const title=view.name==='search' ? `Memories for “${view.words}”` : view.name==='one' ? 'One memory' : 'Your memories';
   const bytes=size(text.trim()),long=(size:number)=>size>LIMIT && ' This is too long to save.';
-  return <section aria-label="Memory"><h2>Memory</h2>
+  return <section aria-label="Memory" onKeyDown={event=>{
+    // A key that is held down presses a button once, not again and again.
+    if(event.repeat && event.key==='Enter' && event.target instanceof HTMLButtonElement) event.preventDefault();}}><h2>Memory</h2>
     <p>Ask answers with the facts that you save here. Save one fact at a time, in a whole sentence.</p>
     <p className="muted">A memory is text that the model reads. Do not save text from strangers, and no passwords.</p>
     <p role="status" tabIndex={-1} ref={status} data-testid="memory-notice">{notice}</p>
@@ -184,7 +197,7 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
         const button=(label:string,act:()=>unknown,more={})=><button type="button" aria-label={`${label} memory ${i+1}`} disabled={!csrf} aria-disabled={saving}
           // The second click of a double click would hit what the first one has brought here, such as another memory.
           onClick={event=>{if(event.detail<2) void act();}} {...more}>{label}</button>;
-        const draft=drafts[memory.item_id],corrected=size((draft ?? '').trim());
+        const draft=drafts[memory.item_id],corrected=size((draft?.text ?? '').trim());
         return <li key={memory.item_id} data-item={memory.item_id}>
           <pre dir="auto">{memory.body}</pre>
           <p className="muted">{i+1} · {state(memory)}{memory.pinned && ' · pinned'} · <code>{memory.item_id.slice(0,8)}</code></p>
@@ -192,9 +205,11 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
             {memory.state!=='SUPPRESSED' && button(memory.pinned ? 'Unpin' : 'Pin',()=>togglePin(memory))}
             {button(memory.state==='SUPPRESSED' ? 'Restore' : 'Forget',()=>toggleUse(memory))}</div>
           {draft!==undefined && memory.state!=='SUPPRESSED' && <form onSubmit={event=>void correct(event,memory)}><label htmlFor={`correct-${memory.item_id}`}>New text of memory {i+1}</label>
-            <textarea id={`correct-${memory.item_id}`} rows={3} value={draft} onChange={e=>setDrafts({...drafts,[memory.item_id]:e.target.value})} autoComplete="off" spellCheck={false}/>
+            <textarea id={`correct-${memory.item_id}`} rows={3} value={draft.text} onChange={e=>setDrafts({...drafts,[memory.item_id]:{...draft,text:e.target.value}})} autoComplete="off" spellCheck={false}/>
             <p className="muted">{corrected} / {LIMIT} UTF-8 bytes.{long(corrected)} The old text stays in the history.</p>
-            <div className="actions"><button aria-label={`Save correction of memory ${i+1}`} aria-disabled={saving} disabled={!csrf || !corrected || corrected>LIMIT}>Save correction</button></div></form>}
+            <div className="actions"><button aria-label={`Save correction of memory ${i+1}`}
+              // The second click of a double click would save at once what the first one has warned about.
+              onClick={event=>{if(event.detail>1) event.preventDefault();}} aria-disabled={saving} disabled={!csrf || !corrected || corrected>LIMIT}>Save correction</button></div></form>}
         </li>;})}</ul>
       {view.name==='all' && <div className="actions">
         <button onClick={()=>void open({name:'all'})} disabled={!view.before}>Newest memories</button>
