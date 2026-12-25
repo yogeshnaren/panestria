@@ -16,7 +16,7 @@ import psycopg
 from panestria.config_build import BuildSettings, _directory
 from panestria.contracts.build import canonical_sha256
 from panestria.contracts.goal import load_contract
-from panestria.contracts.memory import MemorySubmission
+from panestria.contracts.memory import DERIVED_SOURCE, MemorySubmission
 from panestria.contracts.policy import PolicyRequest
 from panestria.execution.offline_build import read_reference
 from panestria.kernel.build import BuildEvidenceStore
@@ -31,7 +31,7 @@ from panestria.policy.engine import PolicyEngine
 def _uri(digest: str) -> str:
     if type(digest) is not str or re.fullmatch(r"[a-f0-9]{64}", digest) is None:
         raise KernelDenied("offline_recall_reference_invalid")
-    return "panestria:offline-build-recall:v1:" + digest
+    return DERIVED_SOURCE + "offline-build-recall:v1:" + digest
 
 
 def _excerpt(raw: bytes, limit: int) -> dict[str, object]:
