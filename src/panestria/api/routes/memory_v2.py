@@ -8,12 +8,13 @@ from dataclasses import asdict
 from typing import TypeVar
 from uuid import UUID
 
+import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 from panestria.api.auth import LoopbackDenied, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable
+from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.api.routes.ask import _configured, _status, _transaction
 from panestria.api.routes.memory import Correction, ReviewDecision, Suppression
 from panestria.contracts.classification import resolve_classification
@@ -22,11 +23,12 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.canonical import CanonicalMemoryView
+from panestria.memory.purge import MemoryPurge, find_purged, remove_old_copies
 from panestria.memory.reclassification import ReclassificationService
 from panestria.memory.service import MemoryService
 
 router = APIRouter(prefix="/v2")
-_SERVICE, _VIEW, _REVIEWS = MemoryService(), CanonicalMemoryView(), ReclassificationService()
+_SERVICE, _VIEW, _REVIEWS, _PURGE = MemoryService(), CanonicalMemoryView(), ReclassificationService(), MemoryPurge()
 M = TypeVar("M", bound=BaseModel)
 
 
@@ -53,7 +55,9 @@ async def _write(
     operation: Callable[[UnitOfWork, Actor, M], dict[str, object]],
     *,
     status: int = 201,
+    afterwards: Callable[[str, Actor, dict[str, object]], dict[str, object]] | None = None,
 ) -> JSONResponse:
+    """``afterwards`` gets the address of the database and the result when that is saved, and gives the answer."""
     try:
         api, _ask, actor = await _configured(request)
         raw = await read_capped_body(request)
@@ -61,6 +65,8 @@ async def _write(
             return raw
         document = model.model_validate_json(raw)
         result = await asyncio.to_thread(_transaction, request, api, lambda u: operation(u, actor, document))
+        if afterwards is not None:
+            result = await asyncio.to_thread(afterwards, api.database_url, actor, result)
         return JSONResponse(status_code=status, content={"schema_version": 2, **result})
     except ValidationError:
         return JSONResponse(status_code=422, content=error_body("invalid_memory_v2"))
@@ -167,3 +173,41 @@ async def unsuppress_memory(item_id: UUID, request: Request) -> JSONResponse:
         },
         status=200,
     )
+
+
+@router.get("/memory/{item_id}/purge")
+async def preview_purge(item_id: UUID, request: Request) -> JSONResponse:
+    """What a purge would delete with this memory. For one that is purged, what it has deleted."""
+    return await _read(request, lambda u, a: _PURGE.preview(u, a, str(item_id)))
+
+
+@router.post("/memory/{item_id}/purge")
+async def purge_memory(item_id: UUID, request: Request) -> JSONResponse:
+    """Irreversible. A repetition deletes nothing more, but tries again to remove old copies."""
+    return await _write(
+        request,
+        Suppression,
+        lambda u, a, d: _forget(u, a, str(item_id), d.expected_version),
+        status=200,
+        afterwards=lambda url, actor, forgotten: _purge(url, actor, str(item_id), forgotten),
+    )
+
+
+def _forget(uow: UnitOfWork, actor: Actor, item_id: str, version: int) -> dict[str, object]:
+    """The first step, saved on its own. From then on no question uses the memory, so none waits for the second."""
+    if not find_purged(uow, actor, item_id, limit=1):
+        version = _SERVICE.suppress(uow, actor, item_id, version)
+    return {"row_version": version}
+
+
+def _purge(database_url: str, actor: Actor, item_id: str, forgotten: dict[str, object]) -> dict[str, object]:
+    try:
+        with open_database(database_url) as connection:
+            result = _PURGE.purge(UnitOfWork(connection), actor, item_id, int(str(forgotten["row_version"])))
+    except psycopg.Error:
+        raise DatabaseUnavailable from None
+    try:
+        with open_database(database_url) as connection:
+            return {**result, "old_copies_removed": remove_old_copies(connection)}
+    except (DatabaseUnavailable, psycopg.Error):
+        return {**result, "old_copies_removed": False}  # The purge itself is saved, and has to be reported.

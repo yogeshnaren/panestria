@@ -25,7 +25,8 @@ a migration run and what every later migration PR must prove.
   Migrations 0018–0041 predate the shared guard and carry equivalent inline
   guards: each checks a root table, and every child table it drops has a
   NOT NULL foreign key chain to that root. 0042, 0043 and 0044 drop no
-  table or column, so they have no guard.
+  table or column, so they have no guard. 0045 uses the shared one: it refuses
+  once a memory is purged.
 - **No product downgrade.** The `panestria` CLI has no downgrade or rollback
   command or option. No product module calls an alembic downgrade.
   `tests/contract/test_forward_only_migrations.py` enforces both.

@@ -40,6 +40,10 @@ The history of a suppressed memory comes without its texts, in both versions:
 asks for them. A digest goes with its text, because a short text can be guessed
 from it. `panestria memory show` asks for them: its user named that memory.
 
+A purged memory has no texts at all. Its history has the state `PURGED`, no
+revisions, and who purged it and when. In the list it appears only under
+`purged`, for an `item_id` that names it.
+
 Correction and review routes:
 
 - POST `/v2/memory/{item_id}/correct`: `expected_version`, version-2 `document`,
@@ -52,8 +56,44 @@ Correction and review routes:
 - POST `/v2/memory/{item_id}/suppress` and `/unsuppress`: the exact
   `expected_version`.
 
+- GET `/v2/memory/{item_id}/purge`: what a purge would delete now, in numbers,
+  and the ids of other memories with the same words. It changes nothing.
+- POST `/v2/memory/{item_id}/purge`: the exact `expected_version`. Irreversible.
+  The answer has the numbers of what was deleted and `old_copies_removed`.
+
 A change that waited for another one of the same item is refused with
 `version_conflict`, and nothing is written.
+
+## Purge
+
+[The guide](../user/MEMORY.md#delete-for-good) says what an owner gets. This is
+how it works.
+
+- One function in the database, `panestria.purge_memory` (migration 0045), does
+  all of it. It is SECURITY DEFINER with a fixed search path, takes the owner and
+  the project with the item, and only its owner may call it, unless it is granted. The
+  triggers that keep rows immutable stay in force. They let a change through only
+  while the transaction has written a tombstone, and only for rows of that memory
+  or for digests.
+- `memory_tombstone` has the item id, the ids of the sources, the counts, the
+  owner and the time. It has no text, no key and no digest of a text. For a note
+  from a Build it keeps the address of the Build, so that the same note is not
+  imported again.
+- Digests go too: of the texts, of the prompts that had them, of the answers to
+  those prompts, and of records that contain one of these digests. A short text
+  can be guessed, and its digest confirms the guess. A receipt then has zeros or
+  null in their place, and `response_digest_mode` is `OMITTED_PURGED_MEMORY`.
+- The route works in two transactions. The first suppresses the memory. From then
+  on no question uses it, so no question waits for the second, which deletes. If
+  the second fails, the memory stays suppressed, and the request can be repeated.
+  An answer that is being written with the memory ends normally, without a digest.
+- A repeated request deletes nothing more and gives the same answer. It is also
+  the way to try the last step again: `VACUUM FULL` of the tables with texts, on a
+  connection of its own. `old_copies_removed` is false if another transaction can
+  still read the deleted rows, or if there was no time. Rows with digests get a
+  plain `VACUUM`.
+- PostgreSQL also keeps samples of column values for its planner. Migration 0045
+  turns that off for columns with texts or digests.
 
 Lowering an effective class requires that exact one-use owner review. A v2
 review cannot be consumed by a similar v1 document. Old PRIVATE is effectively

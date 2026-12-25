@@ -152,6 +152,12 @@ class OfflineBuildRecall:
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
                 (f"offline-recall:{self.actor.owner_id}:{self.actor.project_id}:{digest}",),
             )
+            if connection.execute(
+                "SELECT 1 FROM panestria.memory_tombstone"
+                " WHERE owner_id=%s AND project_id=%s AND build_note=%s LIMIT 1",
+                (self.actor.owner_id, self.actor.project_id, document.source_uri),
+            ).fetchone():
+                raise KernelDenied("offline_recall_suppressed_or_expired")  # Purged. It must not return by itself.
             # Include all historical revisions so corrections/suppression/expiry
             # cannot be bypassed by creating a fresh item for the same archive.
             rows = connection.execute(

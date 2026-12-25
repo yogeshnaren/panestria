@@ -15,6 +15,7 @@ from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.purge import find_purged
 from panestria.memory.reclassification import consume_review, guard_review_policy
 
 _LABELS = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "PRIVATE")
@@ -440,6 +441,7 @@ class MemoryService:
             project_id=actor.project_id,
             memories=memories[:limit],
             next_cursor=memories[limit - 1].revision_id if len(memories) > limit else None,
+            purged=find_purged(uow, actor, item_id, limit=limit) if item_id else (),
         )
 
     def record_usage(
@@ -509,6 +511,9 @@ class MemoryService:
             (item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
+            for memory in find_purged(uow, actor, item_id, limit=1):
+                if memory.item_id == item_id:
+                    return {**memory.model_dump(mode="json"), "revisions": []}
             raise KernelDenied("not_found")
         revisions = uow.execute(
             "SELECT r.id::text,r.version,r.source_id::text,r.body,r.sha256,s.privacy_label,"

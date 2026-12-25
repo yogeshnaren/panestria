@@ -50,7 +50,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
-SCHEMA_HEAD = "0044_activity_page_indexes"
+SCHEMA_HEAD = "0045_memory_purge"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
 
 
