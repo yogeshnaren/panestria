@@ -50,6 +50,7 @@ class AskApi:
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
     require_ac_power: bool = False
+    allow_battery: bool = False
     loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
@@ -61,7 +62,7 @@ class AskApi:
             raise TypeError("invalid_presentation_setting")
         if type(self.pin_model_manifest) is not bool:
             raise TypeError("invalid_model_manifest_setting")
-        if type(self.require_ac_power) is not bool:
+        if type(self.require_ac_power) is not bool or type(self.allow_battery) is not bool:
             raise TypeError("invalid_power_setting")
 
     def load_early(self) -> bool:
@@ -102,7 +103,11 @@ class AskApi:
         while True:
             snapshot = await asyncio.to_thread(self.probe)
             admission = admit(
-                snapshot, gpu=self.provider.gpu, require_ac_power=self.require_ac_power, spare_gib=spare_gib
+                snapshot,
+                gpu=self.provider.gpu,
+                require_ac_power=self.require_ac_power,
+                allow_battery=self.allow_battery,
+                spare_gib=spare_gib,
             )
             if admission.decision == "PERMIT":
                 return
