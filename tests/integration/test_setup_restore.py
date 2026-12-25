@@ -228,6 +228,14 @@ def test_other_commands_after_an_interrupted_restore(
     assert run(command, "-", "--port", port).returncode == 0 and memories(home) == []
 
 
+def test_uninstall_leaves_no_copy_of_the_token(home: Path, command: list[str], saved: Path) -> None:
+    """The restore writes a file under a hidden name first. A kill right then leaves both names."""
+    assert run(command, "os:link", "--restore", saved).returncode == -signal.SIGKILL
+    assert {path.name for path in (home / "local").iterdir()} == {"local-token", ".local-token.panestria-restoring"}
+    result = uninstall("--delete-data")
+    assert result.exit_code == 0 and not home.exists(), result.stderr
+
+
 def test_an_interruption_before_the_settings_leaves_the_choice(
     home: Path, command: list[str], saved: Path, tmp_path: Path
 ) -> None:

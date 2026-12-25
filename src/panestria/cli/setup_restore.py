@@ -228,10 +228,15 @@ def bring_back(folder: Folder, saved: Saved, address: str, models: Path, port: i
 
 def _restore(folder: Folder, saved: Saved, address: str) -> list[str]:
     local, old = folder.path / "local", Path(saved.manifest.installation)
-    # The restore puts them at the same place as in the old installation, if they were in it.
-    named = (saved.settings.token_file, saved.settings.runtime_directory)
-    moved = [folder.path / path.relative_to(old) for path in named if path.is_relative_to(old)]
-    folder.will_make(*dict.fromkeys((*(local / name for name in ("", "local.json", "local.token", "runtime")), *moved)))
+    token, runtime = saved.settings.token_file, saved.settings.runtime_directory
+    folders, files = [local, local / "runtime"], [local / "local.json", local / "local.token"]
+    # The restore puts these at the same place as in the old installation, if they were in it.
+    if runtime.is_relative_to(old):
+        folders.append(folder.path / runtime.relative_to(old))
+    if token.is_relative_to(old):
+        files.append(folder.path / token.relative_to(old))
+    # A killed restore can leave a file under another name. One of them is a copy of the token.
+    folder.will_make(*dict.fromkeys([*folders, *files, *map(restore._unfinished, files)]))
     try:
         done = restore.restore(saved.file, address, upgrade=_upgrade, **_places(folder, saved))
     except (BackupRejected, KernelDenied, AssetUnavailable, ProfileRejected, LocalApplicationRejected) as error:
