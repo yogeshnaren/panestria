@@ -6,7 +6,6 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
@@ -24,6 +23,7 @@ from panestria.api.auth import (
     reauthorize_mutation,
 )
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
+from panestria.api.failure_log import report
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
@@ -221,6 +221,24 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             client_disconnected = True
             raise asyncio.CancelledError()
 
+    async def close_after_failure(code: str) -> None:
+        """An accepted question must not stay open. The answer is about the failure, whatever happens here."""
+        if (accepted := prepared) is None:
+            return
+        request_id = accepted.submission.request_id
+        try:
+            await asyncio.to_thread(
+                _transaction,
+                request,
+                api,
+                lambda u: service.stop(u, actor, request_id, cancelled=False, code=code),
+                auth=False,
+            )
+        except DatabaseUnavailable:
+            pass  # Retain the durable admission for deadline reconciliation.
+        except Exception as exc:
+            report("ask_not_closed", exc)
+
     try:
         api, ask, actor = await _configured(request)
         if ask.pin_model_manifest:
@@ -331,40 +349,15 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         return JSONResponse(status_code=503, content=error_body(exc.code))
     except (DatabaseUnavailable, ProbeUnavailable, OSError) as exc:
         unavailable(exc, "ask_resource_unavailable")
-        if prepared is not None and isinstance(exc, ProbeUnavailable):
-            try:
-                await asyncio.to_thread(
-                    _transaction,
-                    request,
-                    api,
-                    lambda u: service.stop(
-                        u,
-                        actor,
-                        prepared.submission.request_id,
-                        cancelled=False,
-                        code="database_or_resource_unavailable",
-                    ),
-                    auth=False,
-                )
-            except DatabaseUnavailable:
-                pass  # Retain the durable admission for deadline reconciliation.
+        if not isinstance(exc, DatabaseUnavailable):
+            await close_after_failure("database_or_resource_unavailable")
         # Once the question is accepted, the same request only gets its receipt.
         again = prepared is None and may_pass(exc)
         return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable", retryable=again))
     except Exception as exc:
         if prepared is None:
             raise
-        # The question was accepted, so this fault is not the client's. The question must not stay open for it.
-        with suppress(DatabaseUnavailable):
-            await asyncio.to_thread(
-                _transaction,
-                request,
-                api,
-                lambda u: service.stop(
-                    u, actor, prepared.submission.request_id, cancelled=False, code="internal_error"
-                ),
-                auth=False,
-            )
+        await close_after_failure("internal_error")  # Whatever the kind of ``exc``, this fault is not the client's.
         raise RuntimeError("ask_failed") from exc
     except asyncio.CancelledError:
         if model_task:
