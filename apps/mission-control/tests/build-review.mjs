@@ -37,8 +37,8 @@ try {
  await expect(section.getByLabel('Protected diff')).toContainText('+value = 43');
  // Parent reconciliation must preserve the one open review and its evidence
  // sibling across a canonical activity refresh (previously their keys collided).
- const observed=await page.getByRole('region',{name:'Project activity'}).getByText(/^Observed /).textContent();
- await expect.poll(()=>page.getByRole('region',{name:'Project activity'}).getByText(/^Observed /).textContent(),{timeout:15000}).not.toBe(observed);
+ const observed=await page.getByRole('region',{name:'Project activity'}).getByText(/^Read at /).textContent();
+ await expect.poll(()=>page.getByRole('region',{name:'Project activity'}).getByText(/^Read at /).textContent(),{timeout:15000}).not.toBe(observed);
  await expect(section).toHaveCount(1);
  await expect(page.getByRole('region',{name:'Verified Build progress'})).toHaveCount(1);
  await expect(section.getByLabel('Protected diff')).toContainText('+value = 43');
