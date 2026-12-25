@@ -140,7 +140,7 @@ def test_a_whole_conversation(case: Case) -> None:
 def test_the_owner_answers_a_request(case: Case, allow: bool) -> None:
     thread_id = case.running(*TURN_STARTS, command(), ["expect", None], ended())
     case.say(thread_id)
-    (request,) = soon(case.stored.waiting_requests)
+    (request,) = soon(case.stored.waiting)
     assert request.thread_id == thread_id and case.state(thread_id) == "NEEDS_YOU"
     case.stored.decide(request.id, sha256=request.sha256, allow=allow)
     case.fleet.wake(thread_id)
