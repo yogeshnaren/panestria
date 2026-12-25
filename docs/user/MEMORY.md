@@ -5,7 +5,10 @@ gives them to the model together with your question.
 
 Panestria saves nothing by itself. It knows only what you save.
 
-The commands below need a running Panestria. [The owner app](../testing/OWNER_APP.md) explains how to start it.
+You can use the commands on this page, or the [Memory view in the browser](#in-the-browser). Both change the same
+memories.
+
+The commands need a running Panestria. [The owner app](../testing/OWNER_APP.md) explains how to start it.
 If it does not run, a command tells you so, and nothing is saved.
 
 ## Save a fact and ask about it
@@ -129,6 +132,17 @@ Saved as d2705b88. Ask uses it for questions that share a word with it.
 
 A question that finds only the older fact still uses it. The key of a pinned memory cannot be used again.
 
+## In the browser
+
+Mission Control has a view **Memory** below **Offline Ask**. Pair an Ask session first, as
+[the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
+restore and pin memories. A key, a first day and a last day need the commands.
+
+After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
+view says that the answer used an older text.
+
+The view keeps nothing in the browser. When you log out or close the page, the texts are gone from it.
+
 ## Text from a file, and output for programs
 
 ```console
@@ -154,7 +168,7 @@ control your terminal.
 - The text, every older text, the times and the key are in the PostgreSQL database of your Panestria. They are not
   encrypted there.
 - For each answer the database also keeps which memories it used, but not their text again.
-- These commands save a memory with the label CONFIDENTIAL. The model on your computer may read it. Panestria does
+- A new memory gets the label CONFIDENTIAL. The model on your computer may read it. Panestria does
   not send it to a model on the internet.
 - A memory belongs to one owner and one project. Others do not see it.
 
@@ -163,7 +177,7 @@ control your terminal.
 | What | Limit |
 |---|---|
 | Text of one memory | 4096 bytes. English letters take one byte, other characters two to four. |
-| Text that Ask can use | About 1000 bytes, less for a long question. Longer ones are left out, and `add` tells you so. |
+| Text that Ask can use | About 1000 bytes, less for a long question. Longer ones are left out. `panestria memory add` tells you so. |
 | Memories for one question | 20, if they fit. |
 | Pinned memories | 10, but the space ends earlier: one text of about 440 bytes, or two of about 110 bytes each. |
 | Key | 128 characters. |

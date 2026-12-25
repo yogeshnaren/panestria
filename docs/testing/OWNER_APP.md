@@ -95,7 +95,8 @@ mounted scope (Build only with `--build-config`), each with its own pairing
 form and **Log out** button:
 
 1. Run `panestria pair-code --scope ask` and enter the code under **Ask
-   session**. The project activity and Offline Ask appear.
+   session**. The project activity, Offline Ask and
+   [Memory](../user/MEMORY.md#in-the-browser) appear.
 2. To review, accept or run a Build, pair **Build session** the same way. It
    shows when it expires, one hour later.
 3. Pair **Activity session** only for a tab that should observe without Ask or
@@ -108,9 +109,9 @@ browser holds no Build session (for example, after the hour), or `Build session
 ended or was refused` otherwise. The other sessions stay paired.
 
 CSRF tokens are never stored, so after a reload every scope shows **Not paired
-in this tab**. A session cookie that is still valid keeps reading activity and
-receipts; pair the scope again to submit, decide or log out. The page shows
-nothing and asks to be reloaded if it names different scopes from the server's
+in this tab**. A session cookie that is still valid keeps reading activity,
+receipts and memories; pair the scope again to submit, change, decide or log out.
+The page shows nothing and asks to be reloaded if it names different scopes from the server's
 capabilities, or if the server reports Build features that differ from whether
 the `build` scope is named.
 
