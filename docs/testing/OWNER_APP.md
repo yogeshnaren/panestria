@@ -7,7 +7,9 @@ commands still work unchanged. This is Release 1 plan item 1.9.
 
 ## Start it
 
-First complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
+After [`panestria setup`](../user/GETTING-STARTED.md), `panestria serve` needs
+no options; see [below](#one-installation-no-paths). For a scope of your own,
+first complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
 names the owner, the project, the one bearer token and the one port. Then,
 with the same private `PANESTRIA_DATABASE_URL`:
 
@@ -57,7 +59,7 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
 
-With these files, the commands need no options and no exported address:
+`panestria setup` makes these files. With them, the commands need no options and no exported address:
 
 ```sh
 panestria serve

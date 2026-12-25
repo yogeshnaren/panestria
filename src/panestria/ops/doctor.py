@@ -48,6 +48,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
+from panestria.ops.folder import NO_FOLDER, OWN_FOLDER, RECORD, ROOT
 from panestria.resources.admission import admit
 from panestria.resources.hardware import read_host_capacity
 from panestria.resources.primary import lease_holder, state_directory
@@ -69,10 +70,6 @@ ANSWER_SECONDS, ALL_SECONDS = 5.0, 8.0
 
 RUNNING = "Panestria is running"  # The beginning of what the port check finds then.
 SETUP = "Run `panestria setup`."
-OWN_FOLDER = (
-    "See `ls -ld '{}'`, or choose another folder with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in "
-    "`~/.profile`."
-)
 INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'
@@ -81,15 +78,6 @@ DOCKER_FIRST = "Not known, because Docker does not answer", "First repair Docker
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
 OLLAMA_VERSION = "0.7.1"
 INSTALL_OLLAMA = f"Install Ollama with `curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION={OLLAMA_VERSION} sh`."
-# What to say and to do if there is no place for an installation, for each code of installation.NoFolder.
-NO_FOLDER = {
-    "panestria_home_must_be_absolute": (
-        "PANESTRIA_HOME does not begin with /", "Run `unset PANESTRIA_HOME`, or give it the whole path of the folder."
-    ),
-    "home_folder_unknown": (
-        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`."
-    ),
-}  # fmt: skip
 INSTALL_CLAUDE = f"Only for Builds: `curl -fsSL https://claude.ai/install.sh | bash -s {CLAUDE_VERSION}`."
 
 
@@ -99,6 +87,7 @@ class Check:
     status: Status
     found: str
     advice: str = ""  # One sentence that says what to do, with the exact command.
+    stops_setup: bool = True  # As a problem. False: setup repairs it, or only questions have to wait for its end.
 
 
 def _run(*command: str, **environment: str) -> subprocess.CompletedProcess[str]:
@@ -169,7 +158,7 @@ def _system() -> Check:
 
 def _user() -> Check:
     if os.geteuid() == 0:
-        return Check("user", "PROBLEM", "You are root", "Log in as a normal user and run the command without `sudo`.")
+        return Check("user", "PROBLEM", *ROOT)
     return Check("user", "OK", "A normal user, not root")
 
 
@@ -320,7 +309,8 @@ def _memory() -> Check:
     if whole < 6:
         return Check("memory", "PROBLEM", found, "Use a computer with 8 GiB of memory or more.")
     found += ". Until there is more, Ask refuses each question"
-    return Check("memory", "PROBLEM", found, "Close other programs until 4.5 GiB are available; see `free -h`.")
+    advice = "Close other programs until 4.5 GiB are available; see `free -h`."
+    return Check("memory", "PROBLEM", found, advice, stops_setup=False)
 
 
 def image_folder() -> Path:
@@ -361,7 +351,8 @@ def _disk() -> Check:
     try:
         runtime.model_files(models)
     except (InferenceUnavailable, OSError, ValueError, KeyError, TypeError):
-        needs.append((models, MODEL_BYTES))
+        here = sum(path.stat().st_size for path in (models / "blobs").glob("sha256-*"))  # Also of a download.
+        needs.append((models, max(0, MODEL_BYTES - here)))
     with contextlib.suppress(OSError, TimeoutError, ValueError, KeyError):  # The line of Docker says this.
         if missing := missing_images():
             needs.append((image_folder(), sum(IMAGE_BYTES[image] for image in missing)))
@@ -387,7 +378,8 @@ def _power() -> Check:
     if settings is not None and not required:
         file = installation.settings_file()
         advice += f' Or let Ask answer on battery: add `"allow_battery": true` to `{file}`, and restart Panestria.'
-    return Check("power", "PROBLEM", "On battery. Until you connect the charger, Ask refuses each question", advice)
+    found = "On battery. Until you connect the charger, Ask refuses each question"
+    return Check("power", "PROBLEM", found, advice, stops_setup=False)
 
 
 def _not_private() -> Check | None:
@@ -398,7 +390,7 @@ def _not_private() -> Check | None:
     # exist with only the program in it, and setup repairs its mode.
     folders = {folder: 0o022 if is_set_up else 0}
     folders |= {folder / "local": 0o077, state_directory(): 0o077}
-    files = [folder / name for name in ("database.url", "local/local.json", "local/local.token")]
+    files = [folder / name for name in ("database.url", RECORD, "local/local.json", "local/local.token")]
     if settings is not None:
         folders |= {settings.runtime_directory: 0o077, settings.runtime_directory / "model": 0o077}
         files.append(settings.token_file)
@@ -443,7 +435,8 @@ def _files() -> Check:
         advice = f"Move it away with `mv '{address}' '{address}.old'`, then run `panestria setup`."
         return Check("files", "PROBLEM", f"There is no address of a database in {address}", advice)
     if not file.exists():
-        return Check("files", "PROBLEM", f"There is no {file}" if stored else "Panestria is not set up yet", SETUP)
+        found = f"There is no {file}" if stored else "Panestria is not set up yet"
+        return Check("files", "PROBLEM", found, SETUP, stops_setup=False)
     settings = own_settings()
     if settings is None:
         advice = (
@@ -456,7 +449,8 @@ def _files() -> Check:
         load_local_settings(file)
     except LocalApplicationRejected as error:
         if error.code != "dedicated_model_cache_required":  # The line of the model says this.
-            return Check("files", "PROBLEM", *_refused_settings(settings, error.code))
+            found, advice = _refused_settings(settings, error.code)
+            return Check("files", "PROBLEM", found, advice, stops_setup=not advice.startswith(SETUP))
     if len(os.fsencode(settings.runtime_directory / "model/model.sock")) > 107:  # Linux allows no longer one.
         found = "The name of `runtime_directory` is too long for the model"
         return Check("files", "PROBLEM", found, f"Choose a shorter one in `{file}`.")
@@ -536,7 +530,7 @@ def _database() -> Check:
     return Check("database", "OK", "Reachable, with the tables of this version")
 
 
-def _users_listening(port: int) -> set[int]:
+def users_listening(port: int) -> set[int]:
     """Whose programs listen on this port of this computer."""
     users = set()
     for table in (Path("/proc/net/tcp"), Path("/proc/net/tcp6")):
@@ -552,7 +546,7 @@ def port_check(settings: LocalApplicationSettings | None, wanted: int = PORT) ->
     host, port = ("127.0.0.1", wanted) if settings is None else (settings.bind_host, settings.bind_port)
     if is_running():
         # For a moment after its start, it does not listen yet.
-        return Check("port", "OK", RUNNING + (f" on port {port}" if os.getuid() in _users_listening(port) else ""))
+        return Check("port", "OK", RUNNING + (f" on port {port}" if os.getuid() in users_listening(port) else ""))
     with socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # As the server does.
         with contextlib.suppress(OSError):
@@ -571,7 +565,7 @@ def _start() -> Check:
     if (process := lease_holder(state_directory())) is not None:
         found = f"Another Panestria program of yours uses the model, and only one can (process {process})"
         advice = f"`ps -fp {process}` shows it. If you do not need it, end it with Ctrl+C or with `kill {process}`."
-        return Check("start", "PROBLEM", found, advice)
+        return Check("start", "PROBLEM", found, advice, stops_setup=False)
     folder = _runtime_folder() / "model"
     model = runtime.ModelRuntime(models_folder(), folder, preserve_existing=True, threads=runtime.threads_for())
     try:
@@ -579,7 +573,7 @@ def _start() -> Check:
         containers = json.loads(_run("docker", "inspect", *left.stdout.split()).stdout) if left.stdout else []
         left.check_returncode()
     except (OSError, TimeoutError, ValueError, subprocess.CalledProcessError):
-        return Check("start", "PROBLEM", *DOCKER_FIRST)
+        return Check("start", "PROBLEM", *DOCKER_FIRST, stops_setup=False)
     for container in containers:
         try:
             model.require_orphan(container)
@@ -587,11 +581,11 @@ def _start() -> Check:
             name = str(container["Name"]).lstrip("/")
             found = f"The container {name} has a model that another program, user or computer may use"
             advice = f"If nobody uses it any more, remove it with `docker rm --force {name}`."
-            return Check("start", "PROBLEM", found, advice)
+            return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if os.path.lexists(model.socket_path) and not stat.S_ISSOCK(model.socket_path.lstat().st_mode):
         found = f"Something else is at the place of the model's socket {model.socket_path}"
         advice = f"Move it away with `mv '{model.socket_path}' '{model.socket_path}.old'`."
-        return Check("start", "PROBLEM", found, advice)
+        return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if containers:
         return Check("start", "OK", "The last server was killed. The next start removes its model's container")
     return Check("start", "OK", "Nothing keeps `panestria serve` from starting the model")

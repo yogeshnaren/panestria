@@ -3,24 +3,30 @@
 import fcntl
 import json
 import os
+import secrets
 import shlex
 import stat
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from panestria.config_local import (
     LocalApplicationRejected,
     LocalApplicationSettings,
-    create_local_token,
     load_local_settings,
 )
+from panestria.fsutil import staged, write_private
 
 
 @contextmanager
-def first_run_files(directory: Path, model_cache: Path, port: int) -> Iterator[LocalApplicationSettings]:
-    """Hold one initialization lock through DB commit; never replace existing files."""
+def first_run_files(
+    directory: Path, model_cache: Path, port: int, owner_and_project: tuple[UUID, UUID] | None = None
+) -> Iterator[LocalApplicationSettings]:
+    """Hold one initialization lock through DB commit; never replace existing files.
+
+    With ``owner_and_project``, the folder is one of an installation, and only its settings are lost.
+    """
     if (
         not directory.is_absolute()
         or directory.resolve() != directory
@@ -50,32 +56,27 @@ def first_run_files(directory: Path, model_cache: Path, port: int) -> Iterator[L
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise LocalApplicationRejected("local_initialization_busy") from None
-        path = directory / "local.json"
+        path, token = directory / "local.json", directory / "local.token"
         if not path.exists():
-            if {p.name for p in directory.iterdir()} != {".init.lock"}:
+            # An interrupted first run leaves only these. Nothing knows its token yet, so it can be used.
+            left = {".init.lock", token.name, staged(token).name, staged(path).name}
+            if owner_and_project is None and not {p.name for p in directory.iterdir()} <= left:
                 raise LocalApplicationRejected("local_initialization_directory_not_empty")
+            owner_id, project_id = owner_and_project or (uuid4(), uuid4())
             config = LocalApplicationSettings(
                 schema_version=1,
-                owner_id=uuid4(),
-                project_id=uuid4(),
+                owner_id=owner_id,
+                project_id=project_id,
                 bind_port=port,
-                token_file=directory / "local.token",
+                token_file=token,
                 model_cache=model_cache,
                 runtime_directory=directory / "runtime",
             )
-            # Record identities before any token or DB effect. Partial files are
-            # preserved on error and never replaced by another random identity.
-            config_fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            with os.fdopen(config_fd, "w") as stream:
-                stream.write(config.model_dump_json(indent=2) + "\n")
-                stream.flush()
-                os.fsync(stream.fileno())
-            create_local_token(config.token_file)
-            parent_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(parent_fd)
-            finally:
-                os.close(parent_fd)
+            if not os.path.lexists(token):
+                write_private(token, secrets.token_urlsafe(32).encode() + b"\n")
+            # The settings come last, and before any effect in the database. So they are complete once they exist,
+            # and are never replaced by another random identity.
+            write_private(path, config.model_dump_json(indent=2).encode() + b"\n")
         config, _ = load_local_settings(path)
         if (
             config.model_cache != model_cache
