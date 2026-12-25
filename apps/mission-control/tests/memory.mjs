@@ -731,9 +731,13 @@ try {
     // The answer still names it, and the page says what happened to it.
     const opened = ask.getByRole('button',{name:/^Open memory/});
     for (let i = 0, gone = false; !gone; i++) {  // It is one of several that the answer used.
-      const response = page.waitForResponse(response => response.url().includes('/v2/memory?item_id='));
+      let purged;  // Read here, because the browser may forget the content of a response at any time.
+      await page.route(/\/v2\/memory\?item_id=/,async route=>{
+        const response = await route.fetch(), body = await response.json();
+        await route.fulfill({response});({purged} = body);},{times:1});
       await press(opened.nth(i));
-      gone = (await (await response).json()).purged.length===1;
+      await expect.poll(()=>purged,{timeout:15000}).toBeDefined();
+      gone = purged.length===1;
     }
     await expect(notice).toHaveText(/^This memory was deleted for good: .*\d.*\.$/);
     await expect(rows).toHaveCount(0);
