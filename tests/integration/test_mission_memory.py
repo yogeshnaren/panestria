@@ -21,16 +21,24 @@ from test_local_provider import transport, valid_frames
 from test_owner_serve import Owner, owner_setup, running  # noqa: F401  (a fixture)
 
 from browser_support import browser_node
+from panestria.api.routes import memory_v2
 from panestria.contracts.memory import MemorySubmission
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory import purge
 from panestria.memory.service import MemoryService
 
+WORDS = ("rivers", "lamps", "stamps", "clouds", "bricks")
 APP = Path(__file__).resolve().parents[2] / "apps/mission-control"
 
 
 def journey(
-    owner: Owner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, name: str, facts: int = 11
+    owner: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    name: str,
+    facts: int = 11,
+    items: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], list[str]]:
     """What ``tests/memory.mjs`` reports, and the prompts that reached the model."""
     owner.assets = APP / "dist"
@@ -41,7 +49,7 @@ def journey(
             newest = MemoryService().add(UnitOfWork(c), actor, document)
     fixture, picture = tmp_path / "browser.json", tmp_path / "memory.png"
     settings = {"origin": owner.config.origin, "python": sys.executable, "config": str(owner.path)}
-    fixture.write_text(json.dumps({**settings, "journey": name, "newest": newest.item_id}))
+    fixture.write_text(json.dumps({**settings, "journey": name, "newest": newest.item_id, "items": items}))
     fixture.chmod(0o600)
     with running(owner, monkeypatch) as server:
         model, calls = transport(valid_frames())
@@ -85,7 +93,7 @@ def test_browser_saves_corrects_forgets_and_pins_what_answers_use(
         purged = MemoryService().page(UnitOfWork(c), actor, item_id=outcome["purged"]).purged
         texts = c.execute("SELECT body FROM panestria.memory_source WHERE body LIKE '%bike%'").fetchall()
     assert [(memory.texts, memory.answers) for memory in purged] == [(2, 1)]
-    assert texts == []
+    assert texts == [("Ana says: my bike is green!",)]  # Another memory, which only has the same words in it.
     # Two texts; a pin repeats the text. The browser saved it with the label that Ask can search.
     assert [(m.revision, m.state, m.pinned, m.label) for m in memories] == [(3, "ACTIVE", True, "CONFIDENTIAL")]
 
@@ -125,6 +133,31 @@ def test_browser_loses_no_text_and_says_what_was_saved(
     )
     assert (memory.valid_until, memory.retain_until) == (ends, kept)
     assert memory.valid_from > before
+
+
+@pytest.mark.requires_browser
+def test_browser_deletes_in_parts_and_only_after_a_second_step(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Each request deletes the digests of one answer, as if there were very many of them."""
+    whole = memory_v2._PURGE.purge
+    monkeypatch.setattr(purge, "_ANSWERS_AT_ONCE", 1)
+    monkeypatch.setattr(memory_v2._PURGE, "purge", lambda *request: whole(*request, seconds=0))
+    actor = Actor(owner_setup.task["owner"], owner_setup.task["project"])
+    texts = ["Onionsoup", "onionsoup!", "Onionsoups are a fact.", *(f"This fact is about {word}." for word in WORDS)]
+    items = []
+    for text in texts:
+        with psycopg.connect(owner_setup.task["dsn"]) as c:
+            items.append(
+                MemoryService().add(UnitOfWork(c), actor, MemorySubmission(body=text, label="CONFIDENTIAL")).item_id
+            )
+    journey(owner_setup, monkeypatch, tmp_path, "deletion", facts=1, items=tuple(items))
+    with psycopg.connect(owner_setup.task["dsn"]) as c:
+        rows = c.execute("SELECT body FROM panestria.memory_source WHERE body = ANY(%s)", (texts,)).fetchall()
+    # The fourth and the fifth one were not deleted to the end.
+    assert {body for (body,) in rows} == {"onionsoup!", *texts[2:5]}
 
 
 @pytest.mark.requires_browser

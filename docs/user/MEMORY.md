@@ -227,7 +227,14 @@ Mission Control has a view **Memory** below **Ask**. Pair an Ask session first, 
 [the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
 restore, pin and [delete](#delete-for-good) memories. A key, a first day and a last day need the commands.
 
-**Delete** says first what goes and what stays. Only **Delete for good** below that deletes the memory.
+**Delete** deletes nothing yet. It says what would go and what stays, as the command does. Only **Delete for good**
+below that deletes the memory. If very many answers used it, the page says how far it is. Leave the page open until it
+says "Deleted for good". If you leave it or log out, the deletion stops after the part that is running. The memory is
+forgotten then, but its text can still be there. The next time, the page tells you that a deletion is not finished.
+Choose **Show** and then **Go on deleting**.
+
+If the files of the database still have old copies, the page says why, and which command to run. The page cannot do
+that itself.
 
 Below each answer is a list of the memories that it used, each with its first line. **Open** shows the memory. If
 you have changed it since then, the view says that the answer used an older text.
