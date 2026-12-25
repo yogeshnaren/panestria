@@ -386,8 +386,10 @@ async def _execute_ask(
     except Exception as exc:
         if prepared is None:
             raise
-        await close_after_failure("internal_error")  # Whatever the kind of ``exc``, this fault is not the client's.
-        raise RuntimeError("ask_failed") from exc
+        try:
+            await close_after_failure("internal_error")  # Whatever the kind of ``exc``, this fault is not the client's.
+        finally:  # Also if the client leaves meanwhile.
+            raise RuntimeError("ask_failed") from exc
     except asyncio.CancelledError:
         await record_end("request_cancelled", cancelled=True)
         current = asyncio.current_task()
