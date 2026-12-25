@@ -22,6 +22,7 @@ _COMMANDS = (
     ("approvals", "approvals", "list_command"),
     ("ask", "ask", "ask_command"),
     ("tui", "tui", "tui_command"),
+    ("memory", "memory", "memory_app"),
     ("serve", "owner", "serve_command"),
     ("pair-code", "owner", "pair_code_command"),
     ("version", "main", "version_command"),
