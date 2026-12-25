@@ -15,11 +15,15 @@ export class Busy extends Error {
 }
 let quietUntil = -Infinity;
 const quiet = () => Math.max(0, quietUntil - performance.now());
-// Every view of this page waits as long: the server counts their requests together.
-function busy(response: Response): Busy | undefined {
+// For how long no view of this page reads anything.
+export const quietSeconds = () => Math.ceil(quiet() / 1000);
+// Every view of this page waits as long: the server counts their requests together. Only attempts to pair have a budget
+// of their own, so a refused one says nothing about the others.
+function busy(response: Response, path: string): Busy | undefined {
   const seconds = Number(response.headers.get('Retry-After'));
   if (![429,503].includes(response.status) || !(seconds >= 1 && seconds <= 3600)) return undefined;
-  quietUntil = Math.max(quietUntil, performance.now() + seconds * 1000);
+  if (response.status === 503 || !/^\/v1\/session\/(?:[a-z]+\/)?pair$/.test(path))
+    quietUntil = Math.max(quietUntil, performance.now() + seconds * 1000);
   return new Busy(Math.ceil(seconds));
 }
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
@@ -66,7 +70,7 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]), headers: {
       ...(body ? {'Content-Type': 'application/json', ...(csrf ? {'X-Panestria-CSRF': csrf} : {})} : {}), ...(accept ? {Accept: accept} : {})},
     body: body ? JSON.stringify(body) : undefined});
-  const wait = busy(response); if (wait) throw wait;
+  const wait = busy(response, path); if (wait) throw wait;
   if (response.status === 401 || response.status === 403) throw await denial(response);
   if (!response.ok) {
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
@@ -178,7 +182,7 @@ export async function waitForChange(path: string, after: string, signal: AbortSi
   try {
     const response = await fetch(`${path}?after=${after}`, {credentials: 'same-origin', cache: 'no-store',
       headers: {Accept: 'text/event-stream'}, signal: AbortSignal.any([signal, timeout.signal])});
-    const wait = busy(response); if (wait) throw wait;
+    const wait = busy(response, path); if (wait) throw wait;
     if (response.status === 401 || response.status === 403) throw await denial(response);
     if (!response.ok || !streams(response)) throw new Error('Event connection unavailable.');
     for await (const frame of frames(response, 131072)) {
