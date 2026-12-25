@@ -28,7 +28,7 @@ from panestria.kernel.policy import PolicyService
 from panestria.kernel.repositories.tasks import EVENT_LOCK
 from panestria.kernel.sandbox_launches import SandboxLaunchService
 from panestria.kernel.uow import UnitOfWork
-from panestria.policy.profiles import CertificateStore
+from panestria.policy.profiles import CertificateRejected, CertificateStore
 from panestria.sandbox.native_tool_gateway import ReviewedCommand
 from panestria.verification.git_snapshot import materialize
 
@@ -467,7 +467,7 @@ def test_actual_output_limit_cannot_complete(configured):
     assert run(controller).outcome == "UNKNOWN" and rows(task) == [("UNKNOWN", None)]
 
 
-@pytest.mark.parametrize("revoke", ["lease", "cancel"])
+@pytest.mark.parametrize("revoke", ["lease", "certificate", "cancel"])
 def test_actual_running_container_stops_after_authority_loss(configured, monkeypatch, revoke):
     import time
 
@@ -512,6 +512,12 @@ def test_actual_running_container_stops_after_authority_loss(configured, monkeyp
                     str(controller.scope.attempt_id),
                     controller.scope.lease_epoch,
                 )
+        elif revoke == "certificate":
+
+            def withdrawn(trust):
+                raise CertificateRejected("certificate_withdrawn")
+
+            monkeypatch.setattr(controller.certificates, "validate", withdrawn)
         else:
             cancel.set()
         worker.join(timeout=5)
