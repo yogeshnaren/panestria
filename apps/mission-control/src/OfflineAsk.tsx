@@ -26,6 +26,8 @@ function firstLine(text: string): string {
   const line = [...text.trim().split('\n')[0]];
   return line.length>90 ? `${line.slice(0,90).join('')}…` : line.join('');
 }
+// A table or a program needs letters of one width. Everything else is easier to read without.
+const letters = (text: string) => /```|~~~|^[ \t]*\||^[ \t]*:?-+:?[ \t]*\||^(?: {4}|\t)[ \t]*[^\s*+\d-]/m.test(text) ? undefined : 'prose';
 const STOPPED = 'Stopped. This question has no answer.';
 const ENDED = 'The session has ended, so the question and the answer were removed from this page.';
 
@@ -231,10 +233,10 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     {(phase==='POSTING' || phase==='ACTIVE') && <progress aria-label="Panestria is working"/>}
     <p role="status" data-testid="ask-notice">{notice}</p>
     {partial && <><h3>{phase==='POSTING' ? 'Answer, still being written' : 'Incomplete answer: the rest did not come'}</h3>
-      <pre data-testid="ask-partial" dir="auto">{partial}</pre></>}
-    {asked && <><h3>{receipt?.request_id===id ? 'Your question' : 'Earlier question'}</h3><pre className="asked" data-testid="ask-asked" dir="auto">{asked}</pre></>}
+      <pre className={letters(partial)} data-testid="ask-partial" dir="auto">{partial}</pre></>}
+    {asked && <><h3>{receipt?.request_id===id ? 'Your question' : 'Earlier question'}</h3><pre className="asked prose" data-testid="ask-asked" dir="auto">{asked}</pre></>}
     {/* Screen readers read what is added here: the finished answer, once. */}
-    <div aria-live="polite">{answer!==null && <><h3>Answer</h3><pre data-testid="ask-answer" dir="auto">{answer}</pre>
+    <div aria-live="polite">{answer!==null && <><h3>Answer</h3><pre className={letters(answer)} data-testid="ask-answer" dir="auto">{answer}</pre>
       {receipt?.usage?.finish_reason==='length' && <p data-testid="ask-cut">The answer was cut because it reached its maximum length.</p>}</>}</div>
     {receipt?.state==='COMPLETED' && (used.length ? <><h3>Memories used for this answer</h3>
       <ol className="used" ref={memories} data-testid="ask-memories">{used.map(({item,sha256},i)=>(allTexts || i<TEXTS) && <li key={item}>
