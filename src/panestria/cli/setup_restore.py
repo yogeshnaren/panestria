@@ -218,21 +218,6 @@ def require_finished(folder: Folder, address: str | None = None) -> None:
         raise _not_finished(restoring)
 
 
-def finish(folder: Folder) -> None:
-    """The backup is back, and the owner works with it. The files of Build and research are theirs from now on."""
-    if folder.restoring is not None:
-        _leave_to_owner(folder)
-        folder.restoring = None
-
-
-def _leave_to_owner(folder: Folder, *, only_missing: bool = False) -> None:
-    for name in ("build", "research"):
-        config = folder.path / f"{name}.json"
-        for path in (folder.path / name, folder.path / f".{name}.restoring", config, restore._unfinished(config)):
-            if not (only_missing and os.path.lexists(path)):
-                folder.leave_to_owner(path)
-
-
 def is_still_empty(folder: Folder, address: str | None) -> bool:
     """An interrupted restore has not filled the database yet, so nobody needs a backup of it."""
     return folder.restoring is not None and address is not None and _holds_data(address) is False
@@ -251,6 +236,13 @@ def unfinished_databases(folder: Folder, address: str, *, remove: bool = False) 
         if folder.restoring is None and not remove:
             return []  # Nothing says that there is one, and the server can be gone for good.
         raise _no_connection(address, ", and an interrupted restore can have left a copy of your data there") from None
+
+
+def remove_left(paths: list[Path]) -> None:
+    try:
+        restore.remove_left(paths)
+    except BackupRejected as error:
+        raise _refused(error, installation.database_file()) from None
 
 
 def models_folder(folder: Folder, saved: Saved) -> Path:
@@ -326,17 +318,12 @@ def _restore(folder: Folder, saved: Saved, address: str) -> list[str]:
         folders.append(folder.path / runtime.relative_to(old))
     if token.is_relative_to(old):
         files.append(folder.path / token.relative_to(old))
-    places = _places(folder, saved)
-    files += [place.config for place in places.values() if place.config is not None]
-    folders += [folder.path / name for name, place in places.items() if place.config is not None]
-    folders += [folder.path / f".{name}.restoring" for name, place in places.items() if place.config is not None]
     # A killed restore can leave a file under another name. One of them is a copy of the token.
+    # The files of Build and research are not noted: as soon as they have their names, the owner can work in them.
     folder.will_make(*dict.fromkeys([*folders, *files, *map(restore._unfinished, files)]))
     try:
-        done = restore.restore(saved.file, address, upgrade=_upgrade, **places)
+        done = restore.restore(saved.file, address, upgrade=_upgrade, **_places(folder, saved))
     except (BackupRejected, KernelDenied, AssetUnavailable, ProfileRejected, LocalApplicationRejected) as error:
-        # Nothing was made. So whatever is at these places later is not from setup.
-        _leave_to_owner(folder, only_missing=True)
         if isinstance(error, BackupRejected) and error.code == "restore_database_not_empty":
             raise _other_data(folder, address) from None
         raise _refused(error, saved.file) from None

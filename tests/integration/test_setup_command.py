@@ -196,13 +196,13 @@ def test_an_address_of_the_owner_is_not_replaced_after_a_setup(home: Path, monke
     assert theirs not in removed.output and not exists("volume", database.name(home))
 
 
-def uninstall(*options: str) -> Result:
+def uninstall(*options: str, answer: str | None = None) -> Result:
     """Somebody is there and agrees."""
     os.environ.pop(installation.DATABASE_URL, None)  # A command takes it from the file, in this process.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(setup, "_somebody_is_here", lambda: True)
         name = Path(os.environ["PANESTRIA_HOME"]).name
-        return CliRunner().invoke(app, ["uninstall", *options], input=f"{name}\n" if options else "y\n")
+        return CliRunner().invoke(app, ["uninstall", *options], input=f"{answer or (name if options else 'y')}\n")
 
 
 def test_the_database_of_setup_is_known_without_the_record(home: Path) -> None:

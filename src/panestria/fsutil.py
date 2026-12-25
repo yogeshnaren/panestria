@@ -13,7 +13,7 @@ import os
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from itertools import chain, count
 from pathlib import Path
 from typing import IO
@@ -45,7 +45,8 @@ def make_removable(folder: Path) -> None:
     for inside, names, _ in os.walk(folder):
         for name in names:
             if not (found := Path(inside, name)).is_symlink():
-                found.chmod(0o700)  # Before ``walk`` looks into it.
+                with suppress(PermissionError):  # Of another user. Whoever deletes it says so, if that fails.
+                    found.chmod(0o700)  # Before ``walk`` looks into it.
 
 
 def private_dir(path: Path) -> Path:

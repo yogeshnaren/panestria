@@ -470,22 +470,26 @@ def test_a_file_that_got_no_name_is_deleted_too(home: Path) -> None:
     with open_folder() as folder:
         folder.will_make(token)
         staged(token).write_text("a token")
-        assert setup._files_to_delete(folder) == [f"file      {staged(token)}"]
+        assert setup._files_to_delete(folder, []) == [f"file      {staged(token)}"]
         assert folder.delete_made() == []
     assert not home.exists()
 
 
-def test_only_the_folders_of_a_restore_are_deleted_with_everything_in_them(home: Path) -> None:
+def test_what_cannot_be_deleted_is_found_first(home: Path) -> None:
+    """The database goes before the files, and it does not come back."""
     with open_folder() as folder:
-        folder.will_make(home / "build", home / "local")
-        for name in ("build/reports", "local", "research"):
-            (home / name).mkdir(parents=True)
-            (home / name / "file").write_text("text")
-        (home / "build/reports").chmod(0o500)  # As it was in the backup.
-        lines = setup._files_to_delete(folder)
-        assert lines == [f"folder    {home}/build, with everything in it", f"folder    {home}/local"]
-        assert folder.delete_made() == [home / "local"]  # The file in it is not from setup.
-    assert files(home) == {"file"} and not (home / "build").exists() and (home / "research/file").exists()
+        folder.will_make(home / "local", home / "local/token", home / "local/runtime")
+        (home / "local/runtime/model").mkdir(parents=True)
+        (home / "local/token").write_text("text")
+        folder.require_deletable()
+        for closed in ("local", "local/runtime", "local/runtime/model"):
+            (home / closed).chmod(0o500)
+            with pytest.raises(SetupStopped, match="file_not_usable") as stopped:
+                folder.require_deletable()
+            assert f"what is in {home / closed}, so nothing" in stopped.value.found
+            (home / closed).chmod(0o700)
+        assert folder.delete_made() == []
+    assert not home.exists()
 
 
 def test_nothing_is_deleted_through_a_link(home: Path, tmp_path: Path) -> None:

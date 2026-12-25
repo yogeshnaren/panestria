@@ -82,8 +82,8 @@ it stops before it makes or downloads anything.
 
 If the backup has files of Build or research, they go into the installation folder: to `build` with `build.json`, and to
 `research` with `research.json`. If something else is there, it says so before it makes or downloads anything.
-`panestria uninstall --delete-data` leaves these files there, and names them. Only what an interrupted restore has left is
-deleted, and it is named before that.
+`panestria uninstall --delete-data` leaves these files there, and names them, because your later work can be in them. If you
+do not need them, delete them yourself.
 
 If another program uses the port of the old installation, add `--port` with another number.
 

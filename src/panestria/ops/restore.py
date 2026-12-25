@@ -236,9 +236,26 @@ def restored_from(url: str) -> str | None:
 
 def left_in(folder: Path) -> list[Path]:
     """What killed restores have left in the folder of an installation. Nobody else uses these names or the mark."""
-    unpacked = [path for path in folder.glob(".*.restoring") if not path.is_symlink() and (path / _MARK).is_file()]
+
+    def is_left(path: Path) -> bool:
+        try:
+            return _is_left(path)
+        except (BackupRejected, OSError):  # Of the owner, or of another user.
+            return False
+
+    unpacked = [path for path in folder.glob(".*.restoring") if is_left(path)]
     files = [path for place in (folder, folder / "local") for path in place.glob(f".*{_UNFINISHED}") if path.is_file()]
     return unpacked + files
+
+
+def remove_left(paths: list[Path]) -> None:
+    """These, while no restore runs that could still use them."""
+    with _only_restore_in({path.parent for path in paths}):
+        for path in paths:
+            if path.is_dir():
+                _remove(path)
+            else:
+                path.unlink(missing_ok=True)
 
 
 def _left(admin: psycopg.Connection[Any], mark: str) -> list[tuple[str, bool]]:
@@ -437,8 +454,8 @@ class _Files:
         self.small.append((file, body))
         mode = next((folder.mode for folder in self.saved.manifest.folders if folder.name == root_part), 0o700)
         self.trees.append(_Tree(root_part, root, mode))
-        for name in backup.NOT_IN_A_BACKUP:
-            needed = getattr(settings, name, None)
+        # Several settings can name the same path.
+        for needed in dict.fromkeys(getattr(settings, name, None) for name in backup.NOT_IN_A_BACKUP):
             if needed is not None and not os.path.exists(needed):
                 self.notices.append(f"{file} also needs {needed}. It is not in a backup.")
 

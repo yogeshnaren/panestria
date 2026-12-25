@@ -30,7 +30,7 @@ from panestria.fsutil import write_private
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.service import MemoryService
-from panestria.ops import database, doctor, model_files
+from panestria.ops import database, doctor, model_files, restore
 from panestria.ops.backup_file import BackupFile, BackupWriter
 from panestria.ops.folder import LOCK, RECORD, Folder, SetupStopped, open_folder
 
@@ -334,33 +334,130 @@ def test_uninstall_finds_everything_that_a_killed_restore_leaves(
     there = {path.name for path in home.iterdir()} - {"local", "database.url", RECORD, LOCK}
     assert there == LEFT[place]
     result = uninstall("--delete-data")
-    assert result.exit_code == 0 and not home.exists(), result.stderr
+    assert result.exit_code == 0, result.stderr
     assert "first make a backup" not in result.stderr  # The database is still empty.
+    # Everything is named. What has its final name can have work of the owner in it, so it stays.
     for name in there:
         assert f"{home}/{name}" in result.stderr.split("The program stays")[0]
+    stays = {name for name in there if not name.startswith(".")}
+    assert stays == ({path.name for path in home.iterdir()} if home.exists() else set())
+    assert ("The files of Build and research stay" in result.stderr) == bool(stays)
 
 
-def test_files_of_build_belong_to_the_owner_when_setup_is_ready(
-    home: Path, command: list[str], old: Installation, tmp_path: Path
+def with_research(old: Installation, file: Path) -> Path:
+    root = old.home / "research"
+    (root / "reports").mkdir(parents=True, mode=0o700)
+    (root / "reports/one.json").write_text("{}")
+    ids = {key: json.loads(old.settings.read_text())[key] for key in ("owner_id", "project_id")}
+    paths = {"root": str(root), "model_cache": str(old.home), "runtime_directory": str(old.home)}
+    write_private(old.home / "research.json", json.dumps({"schema_version": 1, **ids, **paths}).encode())
+    old.backup(file, "--research-config", old.home / "research.json")
+    return file
+
+
+@pytest.mark.parametrize(
+    ("name", "place"),
+    [("build", "after the restore"), ("research", "after the restore"), ("build", "during the restore")],
+)
+def test_the_work_of_the_owner_stays_after_an_interrupted_setup(
+    home: Path, command: list[str], old: Installation, tmp_path: Path, name: str, place: str
 ) -> None:
-    file, port = with_build(old, tmp_path / "with-build.zip"), ("--port", free_port())
-    for place in ("panestria.ops.restore:make_private_folders", "os:rename", "panestria.cli.setup_restore:bring_back"):
-        assert run(command, place, "--restore", file, *port).returncode == -signal.SIGKILL
-    assert run(command, "-").returncode == 0  # It ends what the restore has begun.
-    (home / "build/reports/two.json").write_text("made later")
-    # The first is from a killed `panestria restore`, which notes nothing. The other one is not from a restore.
-    for name in (".build.restoring", ".mine.restoring"):
-        (home / name).mkdir()
-        (home / name / "file").write_text("text")
-    (home / ".build.restoring/.pending-restore").touch()
-    (home / ".build.json.panestria-restoring").write_text("{}")
+    """The backup is back, but setup has not come to its end. The owner goes on without it."""
+    file = (with_build if name == "build" else with_research)(old, tmp_path / "backup.zip")
+    port, config, root = ("--port", free_port()), home / f"{name}.json", home / name
+
+    def other(*words: object) -> None:
+        os.environ.pop(installation.DATABASE_URL, None)
+        done = subprocess.run([*command, "-", *map(str, words)], capture_output=True, text=True, timeout=200)
+        assert done.returncode == 0, done.stderr
+
+    if place == "after the restore":
+        killed = run(command, "panestria.cli.setup_restore:bring_back", "--restore", file, *port)
+        other("model", "pull", "--yes")
+    else:
+        killed = run(command, "os:rename", "--restore", file, *port)
+        other("restore", file, f"--{name}-config", config, f"--{name}-root", root)
+    assert killed.returncode == -signal.SIGKILL
+    (root / "reports/new-work.json").write_text("new work")
+    refused = uninstall("--delete-data", answer="no")
+    assert refused.exit_code == 2 and memories(home) == [(MEMORY,)]
     result = uninstall("--delete-data")
-    removed, stays = result.stderr.split("The files of Build and research are yours and stay: ")
-    assert result.exit_code == 0 and f"{home}/build" not in removed
-    assert stays.startswith(f"{home}/build, {home}/build.json.") and "but not your files of Build" in result.stdout
-    assert f"{home}/.build.restoring, with everything in it" in removed and ".mine" not in removed
-    assert {path.name for path in home.iterdir()} == {"build", "build.json", ".mine.restoring"}
-    assert {path.name for path in (home / "build/reports").iterdir()} == {"one.json", "two.json"}
+    assert (root / "reports/new-work.json").read_text() == "new work" and (root / "reports/one.json").exists()
+    removed, stays = result.stderr.split("The files of Build and research stay: ")
+    assert result.exit_code == 0 and f"{root}" not in removed and stays.startswith(f"{root}, {config}.")
+    assert "but not the files of Build and research" in result.stdout
+    assert {path.name for path in home.iterdir()} == {name, config.name}
+
+
+def test_a_later_folder_of_the_owner_stays(home: Path, command: list[str], old: Installation, tmp_path: Path) -> None:
+    """A restore into a database of the owner was killed before it had made anything, and then given up."""
+    file, port = with_build(old, tmp_path / "with-build.zip"), ("--port", free_port())
+    with disposable_database(old.dsn, label="mine") as mine:
+        address = mine.dsn
+    home.mkdir(mode=0o700)
+    write_private(home / "database.url", address.encode())
+    killed = run(command, "panestria.ops.restore:_left", "--restore", file, *port)
+    assert killed.returncode == -signal.SIGKILL and not (home / "build").exists()
+    assert "nothing to remove" in uninstall("--delete-data").stderr
+    (home / "database.url").unlink()
+    assert run(command, "-", *port).returncode == 0
+    (home / "build").mkdir()
+    (home / "build/mine").write_text("by hand")
+    result = uninstall("--delete-data")
+    assert result.exit_code == 0 and (home / "build/mine").read_text() == "by hand"
+
+
+def test_only_what_a_restore_has_marked_is_deleted(home: Path) -> None:
+    """Also what `panestria restore` has left, which notes nothing."""
+    home.mkdir(mode=0o700)
+    for name in (".build.restoring", ".mine.restoring", ".empty.restoring"):
+        (home / name).mkdir()
+    for name in (".build.restoring/file", ".build.restoring/.pending-restore", ".mine.restoring/file"):
+        (home / name).write_text("text")
+    (home / ".build.json.panestria-restoring").write_text("{}")
+    # If the owner says no, nothing is noted either: later, something else can have such a name.
+    refused = uninstall("--delete-data", answer="no")
+    assert refused.exit_code == 2 and (home / ".build.restoring/file").exists() and not (home / RECORD).exists()
+    with restore._only_restore_in({home}):
+        assert "Another restore" in uninstall("--delete-data").stderr and (home / ".build.restoring/file").exists()
+    result = uninstall("--delete-data")
+    assert f"{home}/.build.restoring, with everything in it" in result.stderr and ".mine" not in result.stderr
+    assert result.exit_code == 0 and {path.name for path in home.iterdir()} == {".mine.restoring"}
+
+
+def test_what_cannot_be_deleted_stops_the_uninstall_in_time(home: Path, command: list[str]) -> None:
+    assert run(command, "-", "--port", free_port()).returncode == 0
+    (home / "local").chmod(0o500)
+    refused = uninstall("--delete-data")
+    assert refused.exit_code == 2 and f"what is in {home}/local, so nothing was removed" in refused.stderr
+    assert exists("volume", database.name(home)) and exists("container", database.name(home))
+    (home / "local").chmod(0o700)
+    # A hidden folder with one of another user in it: here it only looks like that.
+    (home / ".build.restoring").mkdir()
+    (home / ".build.restoring/.pending-restore").touch()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(restore, "_remove", _refuse)
+        assert uninstall("--delete-data").exit_code == 2
+    assert exists("volume", database.name(home)) and exists("container", database.name(home))
+    assert uninstall("--delete-data").exit_code == 0 and not home.exists()
+
+
+def test_the_unfinished_database_of_another_installation_stays(
+    home: Path, command: list[str], saved: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    killed = run(command, "panestria.ops.postgres_client:load", "--restore", saved, "--port", free_port())
+    assert killed.returncode == -signal.SIGKILL
+    address, names = (home / "database.url").read_text().strip(), "SELECT datname FROM pg_database ORDER BY 1"
+    before = query(address, names)
+    assert any("_restore_" in str(name) for (name,) in before)
+    first = home.with_name("a")
+    first.mkdir(mode=0o700)
+    write_private(first / "database.url", address.encode())
+    with monkeypatch.context() as patch:
+        patch.setenv("PANESTRIA_HOME", str(first))
+        result = uninstall("--delete-data")
+        assert result.exit_code == 0 and "_restore_" not in result.stderr and str(home) in result.stderr
+    assert query(address, names) == before
 
 
 def test_a_refused_restore_claims_nothing(home: Path, command: list[str], old: Installation, tmp_path: Path) -> None:
@@ -394,7 +491,8 @@ def test_files_of_build_and_of_the_owner(home: Path, command: list[str], old: In
     assert (home / "build.old/mine").read_text() == "of the owner"
     # What is not in a backup is named once, and the model is not a part of that: setup has brought it.
     notices = json.loads(done.stdout)["restored"]["notices"]
-    assert any("/nowhere" in notice for notice in notices) and not any("local model" in notice for notice in notices)
+    assert sum("/nowhere" in notice for notice in notices) == 1  # Four settings name it.
+    assert not any("local model" in notice for notice in notices)
 
 
 def test_an_older_backup(home: Path, r1_database: str, tmp_path: Path) -> None:

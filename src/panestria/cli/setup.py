@@ -389,7 +389,7 @@ def _set_up(
     _bring_model(folder, models, parts)
     _say("Preparing the settings.")
     settings = _prepare_owner(folder, url, models, port or doctor.PORT, new)
-    setup_restore.finish(folder)
+    folder.restoring = None
     return settings, restored
 
 
@@ -543,8 +543,8 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
     return [str(container["Name"]).removeprefix("/") for container in found]
 
 
-def _files_to_delete(folder: Folder) -> list[str]:
-    """Everything that ``Folder.delete_made`` deletes. The files of the model are one line."""
+def _files_to_delete(folder: Folder, left: list[Path]) -> list[str]:
+    """Everything that ``Folder.delete_made`` deletes, and ``left``. The files of the model are one line."""
     made, models = folder.made(), folder.path / "models"
     model = [path for path in made if path.is_relative_to(models)]
     lines = [f"file      {path}" for path in made if path not in model and not path.is_dir()]
@@ -554,6 +554,10 @@ def _files_to_delete(folder: Folder) -> list[str]:
     for path in made:
         if path.is_dir() and path not in model:
             lines.append(f"folder    {path}" + (", with everything in it" if folder.goes_whole(path) else ""))
+    for path in left:
+        if path not in made:
+            what = f"folder    {path}, with everything in it" if path.is_dir() else f"file      {path}"
+            lines.append(f"{what}, from an unfinished restore")
     return lines
 
 
@@ -564,22 +568,24 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     doomed = [f"container {ours}"] if box else []
     doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
     other_database, staying = _other_database(folder, address), list[Path]()
-    copies, copies_of_others = list[str](), list[str]()
+    copies, copies_of_others, left = list[str](), list[str](), list[Path]()
     if delete_data:
         if other_database is not None:
             folder.leave_to_owner(folder.path / installation.database_file().name)
         # The database never holds the text of a question or an answer; see kernel/ask.py.
         kept = "what you have saved (memory, corrections, goals), and the records of your questions"
         doomed += [f"volume    {ours}: {kept}"] if volume else []
-        if address is not None and other_database is not None:
+        # One that setup has made for another installation is not touched at all.
+        if address is not None and other_database is not None and database.folder_at(address) is None:
             unfinished = setup_restore.unfinished_databases(folder, address)
             copies = [copy for copy, is_mine in unfinished if is_mine]
             copies_of_others = [copy for copy, is_mine in unfinished if not is_mine]
         doomed += [f"database  {copy}: what a killed restore has left on your server" for copy in copies]
-        folder.add_left(*left_in(folder.path))
-        doomed += _files_to_delete(folder)
+        left = left_in(folder.path)
+        doomed += _files_to_delete(folder, left)
+        # Also those that an unfinished restore has put there: the owner can have gone on with them in another way.
         of_restore = (folder.path / name for name in ("build", "build.json", "research", "research.json"))
-        staying = [path for path in of_restore if os.path.lexists(path) and not folder.has_made(path)]
+        staying = [path for path in of_restore if os.path.lexists(path)]
         if doomed:
             doomed.append(f"notes     {RECORD} and {LOCK} in {folder.path}, and then this folder, if it is empty")
     _say("\n  ".join(["This is removed:", *doomed]) if doomed else "There is nothing to remove.")
@@ -588,7 +594,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     elif (backups := folder.path / "backups").is_dir():
         _say(f"The backups in {backups} stay.")
     if staying:
-        _say(f"The files of Build and research are yours and stay: {', '.join(map(str, staying))}.")
+        _say(f"The files of Build and research stay: {', '.join(map(str, staying))}. Your work can be in them.")
     for copy in copies_of_others:
         _say(f"The database {copy}, which a killed restore has left on your server, belongs to another user. It stays.")
     _say("The program stays, and so do the Docker images and ~/.local/state/panestria.")
@@ -605,6 +611,8 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
             start = "" if found["State"]["Running"] else f"after `docker start {ours}` "
             how = f"{start}with {_backup_command(folder, is_stored=other_database is None)}"
         _say(f"If you may need the data later, first make a backup {how}.")
+    if delete_data:
+        folder.require_deletable()
     if (delete_data or not yes) and not _somebody_is_here():
         advice = "Run the command in a terminal" + (" to delete data." if delete_data else ", or with `--yes`.")
         raise SetupStopped("consent_required", "Nobody can be asked for a yes here", advice)
@@ -615,6 +623,8 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     elif not yes and not typer.confirm("Remove it?", err=True):
         raise SetupStopped("consent_required", "Nothing was removed", "Run the command again when you want to.")
     _require_unused(folder)  # It can have been started while the question was open.
+    if left:
+        setup_restore.remove_left(left)  # First, because it can fail, and the backup still has all of it.
     if address is not None and other_database is None:
         folder.note_address(address)  # Without the container, this alone says whose it is.
     _dead_model_containers(remove=True)
@@ -628,12 +638,12 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         if address is not None and copies:
             setup_restore.unfinished_databases(folder, address, remove=True)
         folder.restoring = None
-        if left := folder.delete_made():
-            _say("\n  ".join(["These folders stay, because there are other files in them:", *map(str, left)]))
+        if kept_folders := folder.delete_made():
+            _say("\n  ".join(["These folders stay, because there are other files in them:", *map(str, kept_folders)]))
     done = "The container was removed. The data is still here."
     if delete_data:
         rest = ["what is in the other database"] if other_database else []
-        rest += ["your files of Build and research"] if staying else []
+        rest += ["the files of Build and research"] if staying else []
         done = "Panestria's data was deleted" + (f", but not {' and '.join(rest)}." if rest else ".")
         if not volume and not copies:
             done = "The files of this installation were deleted. No database was."

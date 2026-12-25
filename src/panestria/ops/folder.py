@@ -22,7 +22,6 @@ from panestria.fsutil import (
     LocalStateUnavailable,
     exclusive_lock,
     make_private_folders,
-    make_removable,
     move_away,
     staged,
     write_private,
@@ -39,9 +38,6 @@ NO_FOLDER = {
         "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`, in each terminal."
     ),
 }  # fmt: skip
-# ``uninstall`` deletes these with everything in them: Panestria's own files while it runs, and what a restore puts into
-# the folder. When setup is ready, the folders of a restore are the owner's; see panestria.cli.setup_restore.
-WHOLE = frozenset(["local/runtime", "build", "research"])
 ROOT = "You are root", "Log in as a normal user and run the command without `sudo`."
 _BY = "with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in `~/.profile`"
 OWN_FOLDER = f"See `ls -ld '{{}}'`, or choose another folder {_BY}."
@@ -105,12 +101,6 @@ class Folder:
             self._record.made += added
             self._save()
 
-    def add_left(self, *paths: Path) -> None:
-        """What a killed restore has left, as its mark or its name proves."""
-        if added := [name for path in paths if (name := str(path.relative_to(self.path))) not in self._record.made]:
-            self._record.made += added
-            self._save()
-
     def has_made(self, path: Path) -> bool:
         return path.is_relative_to(self.path) and str(path.relative_to(self.path)) in self._record.made
 
@@ -123,8 +113,8 @@ class Folder:
         return [path for path in paths if os.path.lexists(path) and path.resolve() == path]
 
     def goes_whole(self, path: Path) -> bool:
-        is_unpacked = path.name.startswith(".") and path.name.endswith(".restoring")
-        return path.is_dir() and (is_unpacked or str(path.relative_to(self.path)) in WHOLE)
+        """Panestria's own files while it runs."""
+        return path == self.path / "local/runtime" and path.is_dir()
 
     def leave_to_owner(self, path: Path) -> None:
         """The owner has replaced this file of setup by another one."""
@@ -141,11 +131,20 @@ class Folder:
         """Whether this address of a database is from setup, and not from the owner."""
         return _sha256(address) in self._record.addresses
 
+    def require_deletable(self) -> None:
+        """For ``uninstall``, before it deletes the database. After that, it is too late to stop."""
+        for path in self.made():
+            whole = [Path(inside, name) for inside, names, _ in os.walk(path) for name in names]
+            folders = [path, *whole] if self.goes_whole(path) else []
+            for folder in folders if path.is_dir() else [path.parent]:
+                if not folder.is_symlink() and not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+                    found = f"You may not delete what is in {folder}, so nothing was removed"
+                    raise SetupStopped("file_not_usable", found, f"See whose it is with `ls -ld '{folder}'`. {AGAIN}")
+
     def delete_made(self) -> list[Path]:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
         for path in sorted(self.made(), key=lambda path: len(path.parts), reverse=True):
             if self.goes_whole(path):
-                make_removable(path)
                 shutil.rmtree(path)
             elif path.is_dir():
                 with suppress(OSError):

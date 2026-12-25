@@ -217,9 +217,9 @@ The command for a backup that it shows, and `setup` before an upgrade, is `panes
 token and the address of this database, but not the server, and it can read the tables of an older version. If one of them is
 missing, the command is `pg_dump`; `setup --restore` cannot read its file.
 
-After an interrupted `setup --restore`, `uninstall --delete-data` also deletes what that has left: files of Build and
-research, hidden files and folders, and an unfinished database on your own server. When a restore has ended, its files of
-Build and research are yours, and stay.
+After an interrupted restore, `uninstall --delete-data` also deletes the hidden files and folders that it has left, and an
+unfinished database on your own server. It never deletes `build`, `build.json`, `research` and `research.json`, also after an
+interrupted restore: you can have gone on with them in another way. It names them.
 
 A restore writes a comment to the database in the same step in which the database gets its name: `panestria: restored from
 the backup with the SHA-256 …`. Only by this comment does `setup --restore` know that the backup is back.

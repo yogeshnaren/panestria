@@ -418,6 +418,22 @@ def test_a_read_only_folder_does_not_block_the_next_restore(
         make_removable(small.home)
 
 
+def test_a_folder_of_another_user_does_not_hide_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "one/two").mkdir(parents=True)
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "one/two").chmod(0o500)
+    real = Path.chmod
+
+    def chmod(path: Path, mode: int) -> None:
+        if path.name == "theirs":
+            raise PermissionError
+        real(path, mode)
+
+    monkeypatch.setattr(Path, "chmod", chmod)
+    make_removable(tmp_path)
+    assert (tmp_path / "one/two").stat().st_mode & 0o777 == 0o700
+
+
 def test_only_real_folders_become_writable(tmp_path: Path) -> None:
     elsewhere, folder = tmp_path / "elsewhere", tmp_path / "folder"
     (folder / "one/two").mkdir(parents=True)
@@ -699,6 +715,8 @@ def test_the_owner_is_told_which_right_is_missing(saved: SimpleNamespace, role: 
         mark = sql.Literal(f"panestria: unfinished restore of {final}")
         c.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(left), mark))
     assert installed.refused(*arguments) == {"code": "restore_database_of_another_role", "database": left}
+    # An uninstall names it, and goes on without it.
+    assert restoring.unfinished(dsn, remove=True) == [(left, False)] and left in installed.databases()
     installed_as(saved, superuser.rsplit("/", 1)[0] + "/" + left).drop_database()
     assert installed.run(*arguments).returncode == 0
     installed.dsn = superuser
