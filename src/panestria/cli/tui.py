@@ -22,6 +22,7 @@ from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
 from panestria.contracts.storage_status import StorageStatus
+from panestria.explanations import explain
 
 
 def wrapped(value: str, width: int) -> list[str]:
@@ -135,7 +136,12 @@ class AskTerminal:
                         v.notice = result.code + "; snapshot unconfirmed. Refresh explicitly; no work was started."
                     if kind == "ask" and not result.uncertain:
                         v.request_id, v.state = None, "Not submitted"
-                        v.notice = result.code + "; question was not sent. Check the server, then submit explicitly."
+                        why = explain(result.code)
+                        v.notice = (
+                            f"No answer. {why}"  # The line may be cut, so the reason comes first.
+                            if why
+                            else result.code + "; question was not sent. Check the server, then submit explicitly."
+                        )
                 continue
             if kind == "load":
                 continue  # Only a head start for the question.

@@ -287,6 +287,11 @@
       "match": "changed openapi_sha256",
       "reason": "POST /v1/ask describes a second media type. With `Accept: text/event-stream` the reply is a stream that carries the text while the model writes it and ends with the same JSON as before, or with the usual error body. Without that header the status, headers and bytes of every reply are unchanged.",
       "finding": "EFFICIENCY-REVIEW-2026-12-22 E8"
+    },
+    {
+      "match": "added cli/commands/explain",
+      "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.8"
     }
   ]
 }

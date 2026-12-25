@@ -9,6 +9,10 @@ export class Denied extends Error {
   constructor(readonly code = 'denied') {super('Pairing required or access denied.');}
 }
 export class NotCommitted extends Error {}
+// The server says why there is no answer, and has recorded it. Without its database it cannot, so that end is unknown.
+export class Refused extends Error {}
+const refusal = ({code, message}: {code?: unknown, message?: unknown}) =>
+  typeof message === 'string' && code !== 'database_or_resource_unavailable' ? new Refused(message.slice(0, 500)) : null;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {
   return typeof value === 'string' && decimal.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -36,9 +40,9 @@ export async function ask<T>(signal: AbortSignal, body: object, csrf: string, ti
       const [name, data] = frame.split('\ndata: ');
       if (name === 'event: answer') return JSON.parse(data) as T;
       if (name === 'event: error') {
-        const {code} = JSON.parse(data) as {code?: unknown};
+        const body = JSON.parse(data) as {code?: unknown}, {code} = body;
         if (code === 'unauthorized' || code === 'csrf_denied') throw new Denied(code);
-        throw new Error('Server unavailable or request denied.');
+        throw refusal(body) ?? new Error('Server unavailable or request denied.');
       }
       if (name !== 'event: text') continue;
       const {text} = JSON.parse(data) as {text: string};
@@ -58,6 +62,8 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
        [409,422].includes(response.status) && response.headers.get('X-Panestria-Mutation')==='NOT_COMMITTED')
       throw new NotCommitted('This request was rejected before commit.');
+    const refused = path === '/v1/ask' ? refusal(JSON.parse(await bounded(response, 4096))) : null;
+    if (refused) throw refused;
     throw new Error('Server unavailable or request denied.');
   }
   return response;
