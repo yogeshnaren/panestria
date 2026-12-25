@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import json
 import os
@@ -28,32 +29,43 @@ class ProbeUnavailable(Exception):
     pass
 
 
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return ""
+
+
+def _runs_on_battery(root: Path = Path("/")) -> bool:
+    """For a laptop without a supply of type Mains, such as one that is charged only through USB-C."""
+    for supply in glob.iglob(f"{glob.escape(str(root))}/sys/class/power_supply/*"):  # Nothing, if it may not look.
+        kind, status, scope = (_read(Path(supply, name)).strip() for name in ("type", "status", "scope"))
+        if (kind, status) == ("Battery", "Discharging") and scope != "Device":  # As the battery of a mouse has.
+            return True
+    return False
+
+
 def read_host_capacity(root: Path = Path("/")) -> HostCapacity:
-    """Memory, cores and mains power, by the same rules as the pinned probe but without a new process.
+    """Memory, cores and mains power, by the same rules as ``HardwareProbe`` but without a new process.
 
     A value that cannot be read stays unknown. Free disk space also stays unknown here:
     ``resources.admission.on_volumes`` measures it. No accelerator is looked for.
     """
 
-    def read(path: Path) -> str:
-        try:
-            return path.read_text(encoding="utf-8", errors="ignore")
-        except OSError:
-            return ""
-
-    available = re.search(r"^MemAvailable:\s+(\d+)", read(root / "proc/meminfo"), re.MULTILINE)
+    available = re.search(r"^MemAvailable:\s+(\d+)", _read(root / "proc/meminfo"), re.MULTILINE)
     kib = int(available.group(1)) if available else 0
     supplies = root / "sys/class/power_supply"
     try:
         # Not Path.is_dir: it raises if a folder above may not be opened. The power is then only unknown.
         found = supplies.iterdir() if os.path.isdir(supplies) else iter(())
-        mains = next((supply for supply in found if read(supply / "type").strip() == "Mains"), None)
+        mains = next((supply for supply in found if _read(supply / "type").strip() == "Mains"), None)
+        on_ac_power = _read(mains / "online").strip() == "1" if mains else False if _runs_on_battery(root) else None
     except OSError:
         raise ProbeUnavailable("probe_failed") from None
     return HostCapacity(
         logical_cores=os.cpu_count(),
         ram_available_gib=round(kib / 1024 / 1024, 1) if kib else None,
-        on_ac_power=None if mains is None else read(mains / "online").strip() == "1",
+        on_ac_power=on_ac_power,
     )
 
 
@@ -140,7 +152,10 @@ class HardwareProbe:
             ram_available_gib=raw["ram_available_gb"],
             disk_free_gib=raw["disk_free_gb"],
             accelerators=gpus,
-            on_ac_power=raw["on_ac_power"],
+            # The pinned program knows only supplies of type Mains.
+            on_ac_power=False
+            if raw["on_ac_power"] is None and preset is None and _runs_on_battery()
+            else raw["on_ac_power"],
             gpu_status="OBSERVED" if gpus else "NONE_OR_UNSUPPORTED",
             probe_sha256=PROBE_SHA256,
             catalog_version=self.catalog_version,

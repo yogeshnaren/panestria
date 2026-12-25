@@ -9,9 +9,10 @@ import json
 import os
 import resource
 import socket
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -212,13 +213,18 @@ class LocalAskRuntime:
                     require_ac_power=config.require_ac_power,
                     allow_battery=config.allow_battery,
                 )
-                if admission.decision != "PERMIT" and admission.reasons[0] not in PASSING_REASONS:
-                    raise InferenceUnavailable(admission.reasons[0])
+                if admission.decision != "PERMIT":
+                    if admission.reasons[0] not in PASSING_REASONS:
+                        raise InferenceUnavailable(admission.reasons[0])
+                    print(
+                        json.dumps({"notice": "ask_waits", "code": admission.reasons[0]}), file=sys.stderr, flush=True
+                    )
                 await asyncio.to_thread(model.start)
                 if config.pin_model_manifest:
                     descriptor = await asyncio.to_thread(model.describe_manifest)
                     provider.bind_manifest(descriptor, model.require_first_engine)
-                share = ModelShare(model, ask.governor, ask.require_capacity)
+                # Plans and research ask through here too, and they never run on battery.
+                share = ModelShare(model, ask.governor, replace(ask, allow_battery=False).require_capacity)
                 async with base_lifespan(application), share.open():
                     ask.load_early()
                     yield
