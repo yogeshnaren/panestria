@@ -522,16 +522,38 @@ def test_a_change_without_an_answer_is_reported_as_uncertain(
         return answer
 
     monkeypatch.setattr(memory_client.MemoryClient, "_bounded", silent)
-    result = panestria.run("memory", "add", "I drink tea.", status=2)
+    result = panestria.run("memory", "add", "I drink tea.", status=1)
     assert "may or may not be saved" in result.stderr and "panestria memory list" in result.stderr
     assert [memory["body"] for memory in panestria.listed()] == ["I drink tea."]  # Sent once, and it was saved.
+
+
+def test_ctrl_c_after_the_text_was_sent_says_that_it_may_be_saved(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bounded = memory_client.MemoryClient._bounded
+
+    async def stopped(self: Any, method: str, route: str, *request: Any) -> dict[str, Any]:
+        answer = await bounded(self, method, route, *request)
+        if method == at or route.startswith(at):
+            raise KeyboardInterrupt
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(memory_client.MemoryClient, "_bounded", stopped)
+        at = "POST"
+        assert "may or may not be saved" in panestria.run("memory", "add", "I drink tea.", status=130).stderr
+        at = "GET"
+        assert "saved" not in panestria.run("memory", "list", status=130).stderr
+        at = "/v2/memory/search"  # That is only for a warning, after the text was saved.
+        assert "Saved as" in panestria.run("memory", "add", "I like blue.").stdout
+    assert {memory["body"] for memory in panestria.listed()} == {"I drink tea.", "I like blue."}
 
 
 def test_a_change_that_waits_too_long_for_another_one_is_uncertain(panestria: Installed) -> None:
     item_id = panestria.saved("I drink tea.")
     with psycopg.connect(panestria.owner.task["dsn"]) as c:
         c.execute("SELECT 1 FROM panestria.memory_item WHERE id=%s FOR UPDATE", (item_id,))
-        stderr = panestria.run("memory", "forget", item_id, status=2).stderr
+        stderr = panestria.run("memory", "forget", item_id, status=1).stderr
     assert "may or may not be saved" in stderr
     assert panestria.listed()[0]["state"] == "ACTIVE"
 
@@ -566,9 +588,10 @@ def test_in_a_real_shell_closed_input_and_output_are_no_accident(panestria: Inst
         environment = {**os.environ, "PANESTRIA_HOME": str(home)}
         return subprocess.run(given, env=environment, capture_output=True, text=True, timeout=60, check=False)
 
-    # The reader ends before the command writes, so the write fails, but the memory is saved.
+    # The reader ends before the command writes, so the write fails. The command says nothing, and the memory is saved:
+    # for every command, 1 can mean that (docs/testing/CLI_EXIT_CODES.md).
     done = shell("memory add 'I drink tea.' | true")
-    assert (done.returncode, done.stderr) == (0, "")
+    assert (done.returncode, done.stderr) == (1, "")
     assert [memory["body"] for memory in panestria.listed()] == ["I drink tea."]
     done = shell("memory add <&-")
     assert done.returncode == 2 and done.stderr.startswith("There is no text to save;")
