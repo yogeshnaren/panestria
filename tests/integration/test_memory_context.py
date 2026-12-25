@@ -408,4 +408,5 @@ def test_more_room_does_not_mean_more_memories_than_the_model_reads_quickly(r1_t
         beside = compose("Which release note?")
         assert beside.sources[0] == pinned and len(beside.sources) >= 3  # The others have room beside it.
         assert MEMORY_BUDGET < beside.token_upper_bound <= 3456
+        assert len(beside.sources) < len(compose("Which release note?", None).sources)
         c.rollback()
