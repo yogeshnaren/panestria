@@ -70,6 +70,15 @@ def _current(url: str) -> str | None:
     return None if row is None else str(row[0])
 
 
+def _holds_data(url: str) -> bool:
+    """Everything that Panestria stores belongs to an owner."""
+    try:
+        with open_database(url) as connection:
+            return connection.execute("SELECT 1 FROM panestria.principal LIMIT 1").fetchone() is not None
+    except psycopg.Error:
+        return False
+
+
 def _state(url: str) -> tuple[str | None, str]:
     packaged = packaged_revisions(migrations())
     current = _current(url)
@@ -143,6 +152,9 @@ def upgrade_command(
         if before == head:
             typer.echo(json.dumps({"status": "CURRENT", "revision": head}))
             return
+        if _holds_data(url):
+            # Only a restore leads back, and only from a backup that is older than the upgrade.
+            typer.echo(json.dumps({"notice": "make_a_backup_first", "command": "panestria backup"}), err=True)
         _upgrade(_alembic(lock_timeout=lock_timeout, statement_timeout=statement_timeout))
         after = _current(url)
     except (

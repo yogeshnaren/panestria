@@ -80,6 +80,8 @@ EXPECTED: dict[str, str | set[str]] = {
         "show",
     },
     "db": {"status", "upgrade"},
+    "backup": {"verify"},
+    "restore": "Bring a backup back, into an empty database only. Use only ",
     "examples": {"export", "inspect", "prepare", "record", "validate-export", "withdraw"},
     "background": {
         "account",

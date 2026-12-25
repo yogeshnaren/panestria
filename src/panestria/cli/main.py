@@ -30,6 +30,8 @@ _COMMANDS = (
     ("build", "build", "build_app"),
     ("connections", "connections", "connections_app"),
     ("db", "db", "db_app"),
+    ("backup", "backup", "backup_app"),
+    ("restore", "backup", "restore_command"),
     ("examples", "examples", "examples_app"),
     ("background", "background", "background_app"),
     ("profile", "profile", "profile_app"),

@@ -2,7 +2,7 @@
 
 Production-readiness plan item 1.19. Release 1 migrations are forward-only
 ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md), decision 5): to roll
-back, restore a backup taken before the upgrade. This page covers what protects
+back, [restore a backup](../user/BACKUP-AND-RESTORE.md) taken before the upgrade. This page covers what protects
 a migration run and what every later migration PR must prove.
 
 ## What protects a migration run
