@@ -118,7 +118,8 @@ def load_contract(data: object) -> GoalContract:
             for check in acceptance:
                 if isinstance(check, dict):
                     verifier = check.get("verifier")
-                    if isinstance(verifier, dict) and verifier.get("type") in LEGACY_VERIFIERS:
+                    kind = verifier.get("type") if isinstance(verifier, dict) else None
+                    if isinstance(kind, str) and kind in LEGACY_VERIFIERS:
                         raise ContractRejected("legacy_verifier")
                     if isinstance(verifier, dict) and ("run" in verifier or "command" in verifier):
                         raise ContractRejected("legacy_verifier")

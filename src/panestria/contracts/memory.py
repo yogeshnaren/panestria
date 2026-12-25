@@ -14,6 +14,8 @@ from panestria.contracts.policy import DataLabel
 # 10000, which Python does not have, and then nobody could read the stored memory again.
 EARLIEST = datetime.min.replace(tzinfo=UTC) + timedelta(days=1)
 LATEST = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
+# The source of a note that Panestria itself wrote begins with this.
+DERIVED_SOURCE = "panestria:"
 
 
 class MemorySubmission(BaseModel):

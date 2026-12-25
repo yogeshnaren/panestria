@@ -45,11 +45,7 @@ def _explain(reasons: Iterable[object]) -> None:
 
 
 def _unavailable(reason: str, exit_code: int = 1) -> NoReturn:
-    # An error is one line. So what the reason means is a part of it.
-    sentence = explain(reason)
-    typer.echo(
-        json.dumps({"status": "UNAVAILABLE", "reason": reason, **({"message": sentence} if sentence else {})}), err=True
-    )
+    typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": reason}), err=True)
     raise typer.Exit(exit_code)
 
 

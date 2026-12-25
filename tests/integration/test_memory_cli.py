@@ -498,6 +498,16 @@ def test_limits_of_pins_and_a_forgotten_memory_are_explained(panestria: Installe
     assert [memory["state"] for memory in panestria.listed()] == ["SUPPRESSED"]
 
 
+def test_a_corrected_note_from_a_build_is_not_pinned_and_the_command_says_why(panestria: Installed) -> None:
+    source = "panestria:offline-build-recall:v1:" + "0" * 64
+    note = {"schema_version": 2, "body": "The parser is done.", "label": "CONFIDENTIAL", "source_uri": source}
+    item_id = panestria.post("/v2/memory", note)["item_id"]
+    panestria.run("memory", "correct", item_id, "The parser needs a test, I think.")
+    assert panestria.refused("memory", "pin", item_id) == "memory_pin_needs_own_text"
+    assert "began as a note from a Build" in panestria.run("memory", "pin", item_id, status=1).stderr
+    panestria.saved("The parser needs a test, I think.", "--pin")
+
+
 @pytest.mark.usefixtures("home")
 def test_without_a_server_nothing_is_saved_and_the_command_says_so(owner_setup: Owner) -> None:  # noqa: F811
     here = Installed(owner_setup)
@@ -508,7 +518,12 @@ def test_without_a_server_nothing_is_saved_and_the_command_says_so(owner_setup: 
 @pytest.mark.parametrize(
     "lost",
     # The database can also be lost after it has saved the change, and then the server knows no more than that.
-    [httpx.ReadTimeout("synthetic"), TerminalUnavailable("database_unavailable"), json.JSONDecodeError("", "", 0)],
+    [
+        httpx.ReadTimeout("synthetic"),
+        TerminalUnavailable("database_unavailable"),
+        TerminalUnavailable("internal_error"),
+        json.JSONDecodeError("", "", 0),
+    ],
 )
 def test_a_change_without_an_answer_is_reported_as_uncertain(
     panestria: Installed, monkeypatch: pytest.MonkeyPatch, lost: Exception

@@ -104,7 +104,6 @@ COMMANDS = {
     "examples record": f"--config {{file}} {{file}} {SHA}",
     "examples validate-export": "--config {file} {file}",
     "examples withdraw": f"--config {{file}} {SHA}",
-    "explain": "",
     "goal cancel": f"{ID} --expected-version 1 --reason reason {SERVER}",
     "goal events": f"{ID} {SERVER}",
     "goal status": f"{ID} {SERVER}",
@@ -201,7 +200,7 @@ COMMANDS = {
     "version": "",
 }
 # These need nothing that a row takes away.
-WORK_WITHOUT = {"explain", "version"}
+WORK_WITHOUT = {"version"}
 # These print a report that says what is not ready, on stdout, and exit with 1.
 REPORTS = {"native qualify-build"}
 

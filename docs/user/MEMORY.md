@@ -139,6 +139,9 @@ A pinned memory is part of every question, so it has to be the newest one with i
 older one, and to save a newer fact beside a pinned one. Correct the pinned memory instead. Pinning and unpinning
 do not make a fact newer.
 
+A memory that began as a note from a Build cannot be pinned, also not after you have corrected it. Its text was not
+yours, and it would be part of every question. Save what matters in your own words as a new memory, and pin that.
+
 ## In the browser
 
 Mission Control has a view **Memory** below **Ask**. Pair an Ask session first, as

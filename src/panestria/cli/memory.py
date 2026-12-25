@@ -20,6 +20,7 @@ from panestria.cli.tui_client import TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.classification import CanonicalClass
 from panestria.contracts.memory import EARLIEST, LATEST, MemoryRecord, MemorySubmissionV2
+from panestria.explanations import explain
 
 memory_app = typer.Typer(no_args_is_help=True, help="Save, find, correct and forget what Ask knows about you.")
 
@@ -30,52 +31,21 @@ _WORDS_LIMIT = 1000  # They are part of the address of the request.
 # this is the strictest: nothing but the local model may read it.
 _LABEL: CanonicalClass = "CONFIDENTIAL"
 
+# The other codes have the same sentence in every command.
 _SENTENCES = {
     "setup_required": "Panestria is not set up on this computer; set it up, or name its local.json with --config.",
-    "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
-    "/home/you/panestria.",
-    "home_folder_unknown": "This user has no home folder; set PANESTRIA_HOME, or name local.json with --config.",
-    "server_not_running": "Panestria is not running; start it in another terminal with: panestria serve",
+    "server_not_running": "Panestria is not running; start it in another terminal with `panestria serve`.",
     "server_scope_mismatch": "The running Panestria belongs to another installation; restart it, or name the right "
     "local.json with --config.",
-    "authentication_lost": "The running Panestria does not accept the token of this installation; restart it with: "
-    "panestria serve",
-    "memory_unanswered": "Panestria did not answer in time; try again.",
-    "memory_answer_unusable": "Another program answers at the address of Panestria; stop it, or choose another "
-    "bind_port in local.json.",
-    "memory_change_unconfirmed": "Panestria did not confirm the change, so it may or may not be saved; look at it "
-    "with: panestria memory list",
-    "request_unavailable": "The running Panestria does not know this request; restart it with the installed version: "
-    "panestria serve",
-    "ask_not_configured": "The running Panestria has no Ask and so no memories; start it with: panestria serve",
+    "authentication_lost": "The running Panestria does not accept the token of this installation; restart it with "
+    "`panestria serve`.",
+    "request_unavailable": "The running Panestria does not know this request; restart it with the installed version "
+    "`panestria serve`.",
     "database_unavailable": "The database of Panestria does not answer; start it, then try again.",
     "rate_limited": "Panestria got too many requests in one minute; wait a minute, then try again.",
-    "memory_text_missing": "There is no text to save; write it after the command, for example: panestria memory add "
-    '"I drink tea, not coffee."',
-    "memory_text_twice": "The text is given twice; use either the argument or --file.",
-    "memory_text_too_long": f"The text is longer than {TEXT_LIMIT} bytes; save one fact at a time.",
-    "memory_text_invalid": "The text is not plain UTF-8 text; save it as UTF-8 and try again.",
-    "memory_file_unreadable": "The file cannot be read; check its name and its permissions.",
-    "memory_key_invalid": f"A key needs 1 to {_KEY_LIMIT} characters; choose a short word such as: drink",
-    "memory_time_invalid": "This is not a day or a time; write it like 2027-01-31 or 2027-01-31T18:00.",
-    "memory_time_order": "The end has to be later than now and later than the start; choose another --until or --from.",
-    "memory_words_invalid": f"Search needs some words, at most {_WORDS_LIMIT} bytes; write words from the memory.",
-    "memory_id_invalid": "This is not the id of a memory; write at least its first 4 characters, as shown by: "
-    "panestria memory list",
-    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
-    "shown by: panestria memory list --json",
-    "memory_unknown": "No memory has this id; look at the ids with: panestria memory list",
-    "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with: panestria memory list",
-    "not_found": "This memory or page does not exist; look again with: panestria memory list",
+    "not_found": "This memory or page does not exist; look again with `panestria memory list`.",
     "version_conflict": "Somebody changed this memory at the same moment, so nothing was saved; look at it with "
-    "panestria memory show, then try again.",
-    "memory_suppressed": "This memory is forgotten; restore it first with: panestria memory restore",
-    "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
-    "unpin another one.",
-    "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
-    "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
-    "the pinned one, or forget the newer one.",
-    "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
+    "`panestria memory show`, then try again.",
 }
 # The memory is saved, but no question will use it.
 _WARNINGS = {
@@ -137,7 +107,7 @@ def _server(config: Path | None, as_json: bool) -> Iterator[MemoryClient]:
         if not stopped.args:
             raise
         code, status, sentence = stopped.args[0], 130, ""
-    sentence = _SENTENCES.get(code, sentence)
+    sentence = _SENTENCES.get(code) or explain(code) or sentence
     typer.echo(json.dumps({"code": code, "message": sentence}) if as_json else sentence, err=True)
     raise typer.Exit(status)
 

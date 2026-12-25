@@ -112,7 +112,10 @@ class _Output:
 
 
 class _Errors:
-    """stderr of a command. If it is full or closed, the command still ends with its own code."""
+    """stderr of a command. If it is full or closed, the command still ends with its own code.
+
+    On a terminal, a sentence for people follows a line with a code. A program that reads stderr gets the line alone.
+    """
 
     def __init__(self, stream: TextIO) -> None:
         self._stream = stream
@@ -122,10 +125,26 @@ class _Errors:
 
     def write(self, text: str) -> int:
         try:
-            return self._stream.write(text)
+            self._stream.write(text)
+            if text.startswith("{") and self._stream.isatty() and (sentence := self._sentence(text)):
+                self._stream.write(sentence + "\n")
         except OSError:
             self._stream = open(os.devnull, "w")
-            return len(text)
+        return len(text)
+
+    @staticmethod
+    def _sentence(line: str) -> str | None:
+        """What the code in a line means, unless the line has a sentence already."""
+        from panestria.explanations import explain
+
+        try:
+            values = json.loads(line)
+        except ValueError:
+            return None
+        code = values.get("code", values.get("reason", values.get("notice")))
+        if not isinstance(code, str) or any(isinstance(value, str) and " " in value for value in values.values()):
+            return None
+        return explain(code)
 
     def flush(self) -> None:
         try:

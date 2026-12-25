@@ -10,14 +10,22 @@ from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, TypeVar
 
-import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
 from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
-from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.auth import (
+    GoalApi,
+    LoopbackDenied,
+    authorized,
+    error_body,
+    no_input,
+    read_capped_body,
+    reauthorize_mutation,
+)
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
+from panestria.api.failure_log import report
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
@@ -131,8 +139,8 @@ def _transaction(request: Request, api: GoalApi, operation: Callable[[UnitOfWork
             if auth:
                 reauthorize_mutation(request, api, connection)
             return operation(UnitOfWork(connection))
-    except psycopg.Error:
-        raise DatabaseUnavailable from None
+    except UNAVAILABLE as exc:
+        raise unavailable(exc) from None
 
 
 def _status(code: str) -> int:
@@ -265,6 +273,15 @@ async def _execute_ask(
         # while the first one cleans up. Without its end, the question would count as running for good.
         await _to_its_end(end())
 
+    async def close_after_failure(code: str) -> None:
+        """An accepted question must not stay open. The answer is about the failure, whatever happens here."""
+        try:
+            await record_end(code)
+        except DatabaseUnavailable:
+            pass  # Retain the durable admission for deadline reconciliation.
+        except Exception as exc:
+            report("ask_not_closed", exc)
+
     try:
         api, ask, actor = await _configured(request)
         if ask.pin_model_manifest:
@@ -361,12 +378,19 @@ async def _execute_ask(
         await record_end(exc.code)
         return JSONResponse(status_code=503, content=error_body(exc.code))
     except (DatabaseUnavailable, ProbeUnavailable, OSError) as exc:
-        if isinstance(exc, ProbeUnavailable):
-            try:
-                await record_end("database_or_resource_unavailable")
-            except DatabaseUnavailable:
-                pass  # Retain the durable admission for deadline reconciliation.
-        return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable"))
+        unavailable(exc, "ask_resource_unavailable")
+        if not isinstance(exc, DatabaseUnavailable):
+            await close_after_failure("database_or_resource_unavailable")
+        # Once the question is accepted, the same request only gets its receipt.
+        again = prepared is None and may_pass(exc)
+        return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable", retryable=again))
+    except Exception as exc:
+        if prepared is None:
+            raise
+        try:
+            await close_after_failure("internal_error")  # Whatever the kind of ``exc``, this fault is not the client's.
+        finally:  # Also if the client leaves meanwhile.
+            raise RuntimeError("ask_failed") from exc
     except asyncio.CancelledError:
         await record_end("request_cancelled", cancelled=True)
         current = asyncio.current_task()
@@ -394,7 +418,7 @@ async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
 
 
-@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}})
+@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}}, dependencies=[Depends(no_input)])
 async def load_model(request: Request) -> JSONResponse:
     """The owner begins to write a question. Load the model now, so that the answer comes sooner."""
     try:

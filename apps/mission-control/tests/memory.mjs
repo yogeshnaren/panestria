@@ -190,6 +190,13 @@ try {
     await expect(draft).toHaveValue('My second correction, and more');
     await press(correct);await expect(notice).toHaveText(/^Corrected\./);await expect(draft).toHaveCount(0);
 
+    // After a fault in the server nobody knows whether the change is saved.
+    const fault = route => route.fulfill({status:500,contentType:'application/json',body:'{"code":"internal_error","message":"A mistake."}'});
+    await page.route('**/suppress',fault);
+    await press(row('My second correction, and more').getByRole('button',{name:/^Forget memory/}));
+    await expect(notice).toHaveText(/^UNCONFIRMED\. /);
+    await page.unroute('**/suppress',fault);await press(all);
+
     // A key that is held down changes something once.
     let changes = 0;
     const counted = request => {if (/\/(un)?suppress$/.test(request.url())) changes++;};
@@ -374,7 +381,7 @@ try {
     cli('memory','add','My car is red.',...key,'--from','2020-01-01');cli('memory','add','My car is blue.',...key);
     await press(all);
     await press(row('My car is red.').getByRole('button',{name:/^Pin memory/}));
-    await expect(notice).toHaveText('Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.');
+    await expect(notice).toHaveText('Nothing was saved. Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin the pinned one, or forget the newer one.');
     for (const [name,said] of [['Pin','Pinned.'],['Unpin','Unpinned.'],['Forget','Forgotten.']]) {
       await press(row('My car is blue.').getByRole('button',{name:new RegExp(`^${name} memory`)}));
       await expect(notice).toContainText(said);
@@ -402,7 +409,7 @@ try {
     await memory.getByLabel('New memory').fill(long);
     await memory.getByLabel(/^Pin:/).check();
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
-    await expect(notice).toHaveText('The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.');
+    await expect(notice).toHaveText('Nothing was saved. The pinned memories would not fit beside a question any more; shorten this one, or unpin another one.');
     await expect(memory.getByLabel('New memory')).toHaveValue(long);
     await memory.getByLabel('New memory').fill('é'.repeat(2049));
     await expect(memory.getByRole('button',{name:'Save memory',exact:true})).toBeDisabled();

@@ -139,7 +139,7 @@ try {
   await page.waitForTimeout(200);assert.equal(posts,held+1);
   await page.unroute(question);
   // Without its database the server cannot say what it has recorded, so the page does not call this a refusal.
-  await page.route(question,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"database_or_resource_unavailable","message":"No."}'}));
+  await page.route(question,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"internal_error","message":"No."}'}));
   await page.route(receipt,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"database_unavailable","message":"No."}'}));
   delete states[await submit('Is this known?')];
   await expect(notice).toHaveText('Panestria does not answer, so it is not known what became of this question. Nothing was sent again.');

@@ -21,10 +21,6 @@ const sentences: Record<string,string> = {
   version_conflict:'This memory has changed since it was shown here, so this change was not saved. Show the memories again, then decide.',
   not_found:'This memory or page does not exist. Show the memories again.',
   memory_suppressed:'This memory is forgotten. Restore it first.',
-  memory_pin_budget_exceeded:'The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.',
-  memory_pin_limit_exceeded:'Too many memories are pinned. Unpin one first.',
-  memory_key_pinned:'Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.',
-  pinned_memory_limit:'Too many memories are pinned to search. Unpin some of them first.',
   invalid_memory_query:'These words cannot be searched. Use fewer or other words.'};
 const size = (text:string) => new TextEncoder().encode(text).length;
 const state = (memory:Shown) => memory.state==='SUPPRESSED' ? 'forgotten' : memory.validity==='ENDED' ? 'ended' : memory.validity==='LATER' ? 'later' :

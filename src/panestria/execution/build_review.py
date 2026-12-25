@@ -6,6 +6,7 @@ No worker, certificate, native profile or effect executor is loaded here.
 import json
 import os
 import re
+import subprocess
 import time
 from functools import partial
 from pathlib import Path
@@ -20,7 +21,17 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.plan_scope import require_final_task, task_plan_scope
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.uow import UnitOfWork
-from panestria.verification.git_snapshot import protected_git
+from panestria.verification.git_snapshot import SnapshotRejected, protected_git
+
+
+def _git(repository: Path, arguments: tuple[str, ...], *, deadline: float) -> str:
+    try:
+        return protected_git(repository, arguments, limit=65536, deadline=deadline).decode()
+    except (SnapshotRejected, subprocess.SubprocessError, UnicodeDecodeError) as exc:
+        if isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "code", None) == "git_timeout":
+            raise TimeoutError("build_review_git_timeout") from exc
+        # Too long, not text, or something that is not in the repository.
+        raise OSError("build_review_git_unavailable") from exc
 
 
 class BuildReviewService:
@@ -93,21 +104,18 @@ class BuildReviewService:
         repository = self.root / "protected" / actor.owner_id / actor.project_id / "destination.git"
         if repository.resolve() != repository or not repository.is_dir():
             raise KernelDenied("build_review_repository_unavailable")
-        git = partial(protected_git, repository, limit=65536, deadline=time.monotonic() + 3)
-        if git(("rev-parse", "--is-bare-repository")).strip() != b"true":
+        git = partial(_git, repository, deadline=time.monotonic() + 3)
+        if git(("rev-parse", "--is-bare-repository")).strip() != "true":
             raise KernelDenied("build_review_repository_unavailable")
-        if (
-            git(("rev-parse", "--verify", bundle.candidate_commit + "^{tree}")).decode().strip()
-            != bundle.candidate_tree
-        ):
+        if git(("rev-parse", "--verify", bundle.candidate_commit + "^{tree}")).strip() != bundle.candidate_tree:
             raise KernelDenied("build_review_tree_mismatch")
         destination = preview.destination.rsplit("@", 1)[0]
         # Existing protected-merge CAS remains the final authority. This current
         # observation is an additional UI fence, never authorization to dispatch.
-        base_current = git(("rev-parse", "--verify", destination)).decode().strip() == bundle.base_commit
+        base_current = git(("rev-parse", "--verify", destination)).strip() == bundle.base_commit
         diff = git(
             ("diff", "--no-ext-diff", "--no-textconv", "--no-renames", bundle.base_commit, bundle.candidate_commit)
-        ).decode()
+        )
         checks = tuple(
             ReviewCheck(check=c, report=self.evidence.store.read_blob(c.report_sha256).decode()) for c in bundle.checks
         )

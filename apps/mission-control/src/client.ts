@@ -15,9 +15,9 @@ export class Refused extends Error {
     super(sentence === code ? `The server refused this (${code}).` : sentence.slice(0, 500));
   }
 }
-// Null without its database: then the server cannot say what it has recorded.
+// Null after a fault, and without the database: then the server does not know here what it has recorded.
 const refusal = ({code, message}: {code?: unknown, message?: unknown}) =>
-  typeof code === 'string' && /^[a-z0-9_]{1,80}$/.test(code) && !/^database_(or_resource_)?unavailable$/.test(code) ?
+  typeof code === 'string' && /^[a-z0-9_]{1,80}$/.test(code) && !/^(internal_error|database_(or_resource_)?unavailable)$/.test(code) ?
     new Refused(code, typeof message === 'string' ? message : code) : null;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {

@@ -22,8 +22,7 @@ stays empty:
 ```
 
 The reason is in `code`, or in `reason` next to `"status": "UNAVAILABLE"`. It is
-a fixed word that a script can compare. Some errors also have a `message`, a
-sentence for a person. Its words can change. The line never quotes a file, a question,
+a fixed word that a script can compare. The line never quotes a file, a question,
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
