@@ -182,9 +182,11 @@ def test_a_body_with_64_levels_reaches_the_contract(env: Env) -> None:
 def ask_with(env: Env, old: str, new: str, what: str) -> tuple[int, str]:
     document = json.dumps(DOCUMENTS["/v1/ask"](env))
     assert old in document
-    with started("ask-web", env) as (_, client), psycopg.connect(env.dsn) as db:
+    questions = "SELECT count(*) FROM panestria.ask_request"
+    with started("ask-web", env) as (_, client), psycopg.connect(env.dsn, autocommit=True) as db:
+        before = db.execute(questions).fetchone()  # Other tests ask in the same database.
         answer = client.post("/v1/ask", content=document.replace(old, new), headers={"content-type": JSON})
-        assert db.execute("SELECT count(*) FROM panestria.ask_request").fetchone() == (0,)
+        assert db.execute(questions).fetchone() == before
     return answer.status_code, refusal(answer, what)["code"]
 
 
