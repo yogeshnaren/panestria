@@ -99,6 +99,9 @@ class MemoryClient(LocalAskClient):
             raise TerminalUnavailable("memory_id_ambiguous" if found else "memory_unknown")
         return found[0]
 
+    def purge_has_begun(self, memory: MemoryRecord) -> bool:
+        return memory.item_id in self.page(item_id=memory.item_id, limit=1).purging
+
     def _list(self, route: str, name: str) -> list[dict[str, Any]]:
         found = self._request("GET", route).get(name)
         if not isinstance(found, list):

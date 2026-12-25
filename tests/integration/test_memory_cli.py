@@ -299,6 +299,14 @@ def test_a_purge_that_has_begun_has_to_be_finished(panestria: Installed, monkeyp
         patch.setattr(memory_v2._PURGE, "purge", broken)
         panestria.run("memory", "purge", item_id, "--yes", status=1)
     assert panestria.listed()[0]["state"] == "SUPPRESSED"
+    go_on = (
+        f"The deletion of {item_id[:8]} has begun, but is not finished. Its text is still there. "
+        f"Go on with: panestria memory purge {item_id[:8]}\n"
+    )
+    row = f"{item_id[:8]}  deleting   no      I drink tea.\n"
+    assert panestria.run("memory", "list").stdout.endswith(row + go_on)
+    assert panestria.run("memory", "show", item_id).stdout.startswith(f"Memory {item_id}: deleting\n{go_on}Details:")
+    assert json.loads(panestria.run("memory", "show", item_id, "--json").stdout)["purging"] is True
     assert panestria.refused("memory", "restore", item_id) == "memory_purge_begun"
     assert "Deleted for good" in panestria.run("memory", "purge", item_id, "--yes").stdout
 

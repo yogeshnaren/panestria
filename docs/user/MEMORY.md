@@ -56,6 +56,7 @@ next page. Notes that you saved with `panestria build remember-reference` are in
 |---|---|
 | `active` | Answers can use it. |
 | `forgotten` | You told Panestria to forget it. Answers do not use it. |
+| `deleting` | You began to [delete it](#delete-for-good), but that is not finished. Answers do not use it. |
 | `later` | It counts from a day in the future. |
 | `ended` | Its last day is over. Answers do not use it. |
 | `not used` | It has the label RESTRICTED and is not pinned, so no question finds it. |
@@ -115,8 +116,8 @@ Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The 
 thousands of answers used the memory, it takes a minute or more and says how far it is. You can ask questions meanwhile.
 
 If you stop the command, or the computer goes off, the memory is forgotten, but its text can still be there. You can no
-longer restore it. Run the same command again, and it goes on where it stopped. It is done when it says "Deleted for
-good".
+longer restore it. `panestria memory list` and `show` tell you that its deletion is not finished. Run the same command
+again, and it goes on where it stopped. It is done when it says "Deleted for good".
 
 **This leaves the database:**
 
@@ -135,7 +136,9 @@ good".
   because it never saved the question. Somebody who guesses such a question exactly can check the guess.
 
 "The same words" means exactly these words. Capital letters, punctuation and line breaks make no difference. Panestria
-does not find a text that says the same in other words.
+does not find a text that says the same in other words. A few words have two spellings that Panestria does not take for
+the same: German "Straße" and "STRASSE", Turkish words with "ı" or "İ" in small and capital letters, and Arabic words
+with and without vowel marks. Search for the other spelling yourself.
 
 These stay too, and the command names them before it asks you:
 
@@ -154,7 +157,8 @@ whatever it is about. The command warns you.
 | Where | What you can do |
 |---|---|
 | Backups of the database | Delete the old ones. If you restore one, the memory is back. Then delete it again. |
-| The log of PostgreSQL (`pg_wal`) and freed space on the disk | PostgreSQL writes each change into a log first. The text stays there until other changes overwrite it. If you change little, that can take weeks. Against somebody who has your disk, only an encrypted disk helps. |
+| The log of PostgreSQL (`pg_wal`), and files that it has deleted | PostgreSQL writes each change into a log first. The text stays there until other changes overwrite it. If you change little, that can take weeks. Against somebody who has your disk, only an encrypted disk helps. |
+| Freed space in the files of the database | The files with texts are written anew. In the others, the digests of old answers can stay as bytes until a new record overwrites them. No question and no search reads them. Against somebody who has your disk, only an encrypted disk helps. |
 | Answers that you copied or saved | Delete them where you saved them. |
 | Files with exported training examples | Delete the files. |
 | The history of your shell, and the window of your terminal | Delete the lines there. |

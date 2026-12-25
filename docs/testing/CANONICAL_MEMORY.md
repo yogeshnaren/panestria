@@ -98,9 +98,12 @@ how it works.
   for the others. Each of them clears 500 answers, and the last one deletes the
   texts. After 50 seconds the route answers with the state `PURGING` and the
   numbers so far. The same request then goes on; the command line does so by
-  itself. Its connection waits 75 seconds for one reply, not ten as others do,
-  because one step may take 60. An answer that is being written with the memory
-  ends normally, without a digest.
+  itself. Until it is done, `GET /v2/memory` has the id in `purging`, on every
+  page: first those of the page, then up to 20 others. The state of the memory
+  there is `SUPPRESSED`, and its text is still in the list. The connection of the
+  route waits 75 seconds for one reply, not ten as others do, because one step
+  may take 60. An answer that is being written with the memory ends normally,
+  without a digest.
 - Once the purge has begun, any `expected_version` is accepted: whoever got no
   answer sends the same request again. A purge that is done deletes nothing more
   and gives the same answer.
@@ -115,7 +118,10 @@ how it works.
   rows or uses the table), `too_slow` (a table needs more than 1.5 seconds, in
   which questions wait for it) or `failed` (for example a full disk). With
   `"rewrite": true` the tables get up to a minute together, and questions can
-  fail meanwhile. Rows with digests get a plain `VACUUM`.
+  fail meanwhile. Tables with digests get a plain `VACUUM`. It makes the place of
+  the old rows free, but does not overwrite it. So bytes of a digest can stay in
+  such a file until a new row takes their place, also if `old_copies_removed` is
+  true. That value speaks of the texts.
 - PostgreSQL also keeps samples of column values for its planner. Migration 0045
   turns that off for columns with texts or digests.
 

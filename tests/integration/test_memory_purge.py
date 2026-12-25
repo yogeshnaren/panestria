@@ -656,15 +656,43 @@ def test_a_long_purge_goes_on_where_it_stopped_and_is_not_called_done_before(tas
             assert (shown["state"], shown["texts"], shown["answers"], shown["corrections"]) == ("PURGING", 1, 5, 1)
             history = CanonicalMemoryView().history(uow, task.actor, lost.item_id)
             assert history["state"] == "SUPPRESSED" and history["revisions"]
-            assert CanonicalMemoryView().page(uow, task.actor, item_id=lost.item_id).purged == ()
+            for page in (CanonicalMemoryView().page(uow, task.actor, item_id=each) for each in ("", lost.item_id)):
+                assert (page.purged, page.purging) == ((), (lost.item_id,))
     assert "zwiebelfisch" in dump(task)  # That is why it is not called purged.
     with psycopg.connect(task.dsn) as c:
         done = MemoryPurge().purge(c, task.actor, lost.item_id, 0, seconds=0)
+        assert CanonicalMemoryView().page(UnitOfWork(c), task.actor).purging == ()
     assert (done["state"], done["answers"], done["corrections"]) == ("PURGED", 5, 1)
     assert "zwiebelfisch" not in dump(task)
 
 
 # Digests
+
+
+def test_every_unfinished_purge_on_a_page_is_named_there(task):
+    """There can be more of them than one answer names, so those of the page come first."""
+    items = [add(task, f"Fact {number}.").item_id for number in range(25)]
+    with psycopg.connect(task.dsn) as c:
+        for item_id in reversed(items):  # So the purge of the oldest memory begins last.
+            with c.transaction():
+                MemoryPurge().begin(UnitOfWork(c), task.actor, item_id, 0)
+        newest = CanonicalMemoryView().page(UnitOfWork(c), task.actor, limit=2)
+        assert newest.purging[:2] in ((items[24], items[23]), (items[23], items[24]))
+        assert len(newest.purging) == 22 and items[0] in newest.purging
+        stranger = str(uuid4())
+        c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (stranger, task.actor.owner_id))
+        other = Actor(task.actor.owner_id, stranger)
+        assert CanonicalMemoryView().page(UnitOfWork(c), other).purging == ()
+
+
+def test_a_portion_is_neither_so_large_that_questions_fail_nor_so_small_that_it_never_ends(task, monkeypatch):
+    """A question waits for up to 2 seconds. A portion of 500 takes half a second, and each one is saved on its own."""
+    lost, portions = add(task), []
+    step = MemoryPurge._step
+    monkeypatch.setattr(MemoryPurge, "_step", lambda *args: (portions.append(args[-1]), step(*args))[1])
+    ask(task)
+    assert purge(task, lost.item_id)["answers"] == 1
+    assert len(portions) == 2 and all(200 <= portion <= 1000 for portion in portions)
 
 
 def test_a_question_or_an_answer_that_is_exactly_the_text_keeps_no_digest(task):

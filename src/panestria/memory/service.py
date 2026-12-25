@@ -15,7 +15,7 @@ from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
-from panestria.memory.purge import find_purged, purge_has_begun
+from panestria.memory.purge import find_purged, find_purging, purge_has_begun
 from panestria.memory.reclassification import consume_review, guard_review_policy
 
 _LABELS = ("PUBLIC", "INTERNAL", "CONFIDENTIAL", "RESTRICTED", "PRIVATE")
@@ -455,6 +455,7 @@ class MemoryService:
             memories=memories[:limit],
             next_cursor=memories[limit - 1].revision_id if len(memories) > limit else None,
             purged=find_purged(uow, actor, item_id, limit=limit) if item_id else (),
+            purging=find_purging(uow, actor, [memory.item_id for memory in memories[:limit]]),
         )
 
     def record_usage(

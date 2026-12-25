@@ -101,6 +101,8 @@ class MemoryPage(BaseModel):
     memories: tuple[MemoryRecord, ...]
     next_cursor: str | None
     purged: tuple[PurgedMemory, ...] = ()  # Only for a search by id.
+    # The ids of memories whose deletion has begun, but is not finished: those of this page first, then the newest.
+    purging: tuple[str, ...] = ()
 
 
 MemoryStage = Literal["retrieved", "included", "used_by_worker", "judged_unused", "candidate_helped"]
