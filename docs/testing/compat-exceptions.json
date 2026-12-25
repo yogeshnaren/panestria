@@ -39,6 +39,41 @@
       "finding": "PRODUCTION-READINESS-PLAN 3.2"
     },
     {
+      "match": "added cli/commands/doctor/",
+      "reason": "New `panestria doctor` checks whether Ask can run on this computer and says how to solve each problem. It only reads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/setup/",
+      "reason": "New `panestria setup` prepares the database, the images, the local model and the settings of an installation, after a yes to the downloads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/uninstall/",
+      "reason": "New `panestria uninstall` removes the container that setup has made and, only with --delete-data and a typed name, the data too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/model/",
+      "reason": "New `panestria model pull` brings the pinned local model to this computer, with consent and a check of every file.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> inference]",
+      "reason": "`panestria setup` and `panestria model pull` show the name of the pinned model from panestria.inference.runtime.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "What `panestria doctor` checks and what `panestria setup` makes is in panestria.ops, so that other commands can use it too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added import_graph[ops -> ",
+      "reason": "`panestria doctor` asks the parts that Ask consists of, with their own rules: the pinned images and model, the admission, the settings, the policy and the supported Claude Code version. panestria.ops still may not import the API or the CLI.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
       "match": "added denial_codes[PreviewRejected:invalid_preview_destination]",
       "reason": "Approval requests now bound preview destination to printable ASCII and expiry to 366 days; new deny code, existing codes unchanged.",
       "finding": "R3-REMEDIATION-PLAN 1.5 / SEC-L1"

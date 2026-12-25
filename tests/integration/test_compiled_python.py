@@ -13,6 +13,8 @@ from panestria.sandbox.compiled import LIBRARY, compiled_library, prepare_compil
 from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxProfile
 from panestria.sandbox.runner import DockerSandbox, SandboxLaunchUncertain, SandboxRejected
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 PYTHON = "/usr/local/bin/python"
 # Every file that is not a compiled one, with its hash.
 SOURCES = f"""

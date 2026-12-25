@@ -8,10 +8,12 @@ import hmac
 import json
 import os
 import resource
+import signal
 import socket
 import sys
-from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+import threading
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -50,6 +52,7 @@ from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
+from panestria.resources.primary import PrimaryLease
 
 SCHEMA_HEAD = "0044_activity_page_indexes"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
@@ -222,6 +225,8 @@ class LocalAskRuntime:
         app.state.local_failure = None
         # Ask answers only while the owned model's socket does.
         app.state.health.require(model_socket=model.socket_path)
+        # The model has one lock for all installations of this user. This one says that this installation's server runs.
+        running = PrimaryLease(config.runtime_directory)
         base_lifespan = app.router.lifespan_context
         cleaning: list[asyncio.Task[None]] = []
 
@@ -237,6 +242,8 @@ class LocalAskRuntime:
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
+                with suppress(InferenceUnavailable):  # Another server has it. The model says why this one cannot start.
+                    running.acquire()
                 # Every Ask is admitted by the same rules again, on the state at that moment.
                 admission = admit(
                     await asyncio.to_thread(self.observe_start),
@@ -283,6 +290,7 @@ class LocalAskRuntime:
                     await asyncio.to_thread(model.stop)
                 except InferenceUnavailable:
                     app.state.local_failure = "local_owned_runtime_cleanup_failed"
+                running.release()
                 app.state.health.shutdown()
 
         app.router.lifespan_context = lifespan
@@ -352,6 +360,20 @@ def serve_local(path: Path, *, profiles: ProfileApi | None = None, mission_asset
             app.state.health.shutdown()
 
 
+@contextmanager
+def _closed_terminal_ends(server: uvicorn.Server) -> Iterator[None]:
+    """Whoever closes the window of the server ends it like Ctrl+C. Otherwise its model would stay."""
+    # A program that `nohup` has started ignores this signal, and shall go on.
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGHUP) == signal.SIG_IGN:
+        yield
+        return
+    before = signal.signal(signal.SIGHUP, server.handle_exit)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGHUP, before)
+
+
 def run_owned(
     app: FastAPI,
     listener: socket.socket,
@@ -366,7 +388,8 @@ def run_owned(
     server = uvicorn.Server(server_config(app, http=http))
     print(json.dumps(announcement), flush=True)
     try:
-        server.run(sockets=[listener])
+        with _closed_terminal_ends(server):
+            server.run(sockets=[listener])
     except SystemExit:
         raise LocalApplicationRejected(app.state.local_failure or "local_startup_failed") from None
     if app.state.local_failure:

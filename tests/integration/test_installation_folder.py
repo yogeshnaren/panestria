@@ -125,14 +125,14 @@ def test_health_accepts_the_folder_and_the_stored_address(tmp_path: Path) -> Non
     [
         ["db", "upgrade"],
         ["local", "setup", "--owner-id", str(uuid4()), "--project-id", str(uuid4()), "--offline-ask"],
-        ["local", "init", "--directory", "{new}", "--model-cache", "{models}", "--offline-ask"],
+        ["local", "init", "--directory", "{local}", "--model-cache", "{models}", "--offline-ask"],
     ],
 )
 def test_a_command_that_changes_the_stored_database_says_so(tmp_path: Path, command: list[str]) -> None:
     store(tmp_path)
     for part in ("blobs", "manifests"):
         (tmp_path / "models" / part).mkdir(parents=True)
-    command = [part.format(new=tmp_path / "new", models=tmp_path / "models") for part in command]
+    command = [part.format(local=tmp_path / "local", models=tmp_path / "models") for part in command]
     notice, answer = run(tmp_path, *command).stderr.splitlines()
     assert json.loads(notice) == {"notice": "stored_database_address_used", "folder": str(tmp_path)}
     assert json.loads(answer)["code"] == "database_unavailable"
@@ -153,6 +153,30 @@ def test_other_settings_need_the_address_of_their_database(tmp_path: Path, comma
     ):
         # Neither file exists, so this is the next refusal.
         assert result.returncode == 2 and "database_address_required" not in result.stderr
+
+
+@pytest.mark.parametrize("command", [["serve"], ["local", "serve"]])
+def test_a_link_to_itself_names_no_settings(tmp_path: Path, command: list[str]) -> None:
+    store(tmp_path)
+    link = tmp_path / "local.json"
+    link.symlink_to(link)
+    refused = run(tmp_path, *command, "--config", str(link))
+    assert json.loads(refused.stderr) == {"code": "local_file_unavailable"}
+
+
+def test_local_init_does_not_put_other_settings_into_the_stored_database(tmp_path: Path) -> None:
+    """`local serve` would then refuse what `local init` has just made."""
+    store(tmp_path)
+    for part in ("blobs", "manifests"):
+        (tmp_path / "models" / part).mkdir(parents=True)
+    elsewhere = tmp_path / "elsewhere"
+    command = ["local", "init", "--directory", str(elsewhere), "--model-cache", str(tmp_path / "models")]
+    refused = run(tmp_path, *command, "--offline-ask")
+    assert refused.returncode == 2 and not elsewhere.exists()
+    answer = {"code": "database_address_required_for_these_settings", "files_preserved": True}
+    assert json.loads(refused.stderr) == answer  # And no notice, because no database is used.
+    named = run(tmp_path, *command, "--offline-ask", PANESTRIA_DATABASE_URL=ADDRESS)
+    assert json.loads(named.stderr)["code"] == "database_unavailable"
 
 
 @pytest.mark.parametrize(

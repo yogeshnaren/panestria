@@ -60,9 +60,15 @@ decides where the copies are and how long they stay.
 
 **The shared copy cannot be trusted by its name.** Something could have changed it since the last Build. Each use
 compares the names, sizes and contents of all files with Git's own listing of the commit, and a copy that differs is
-replaced by a new one. It does not notice an extra empty folder, a folder that it cannot read, or changed permissions.
-Nobody uses those: every reader takes the listed files only, and their modes from Git. After that, the same checks run as with a copy of one's own: before a worker starts, before its result is
-taken, and before the integration uses it. No sandbox can see this folder.
+replaced by a new one. It does not notice an extra empty folder or changed permissions. Nobody uses those: every
+reader takes the listed files only, and their modes from Git. After that, the same checks run as with a copy of one's
+own: before a worker starts, before its result is taken, and before the integration uses it. No sandbox can see this
+folder.
+
+**Every check stays (E16).** `verify_snapshot` compares all names and contents at each step: 6 times in a Build, 17
+times in a plan with two workers. Leaving some of these out was planned, because each took 75 ms with 1,900 files. Now
+the same comparison takes 14 ms, so nothing had to go. It lists folders with `os.scandir` and opens each file once
+(never through a link in its place), instead of asking the disk several times for each file.
 
 **What is deleted.** Every Build holds a shared lock on `files.lock`. When it ends, it asks for this lock alone. If
 another Build is running, it gets nothing and deletes nothing; the other one does it later. A Build that starts
