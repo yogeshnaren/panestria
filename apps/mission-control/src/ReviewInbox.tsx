@@ -5,10 +5,10 @@ type Inbox=components['schemas']['ReviewInbox'];
 export function ReviewInbox({owner,project,now,paused,canInspectPlan,onPlan,onGoal,deny}:{owner:string,project:string,now:number,paused:boolean,canInspectPlan:boolean,onPlan:(id:string)=>void,onGoal:(id:string)=>void,deny:()=>void}) {
   const [view,setView]=useState<Inbox|null>(null),[after,setAfter]=useState<string|null>(null),[version,setVersion]=useState(0),[at,setAt]=useState(0);
   const [notice,setNotice]=useState('Looking for reviews…');const denyRef=useRef(deny);denyRef.current=deny;
-  useEffect(()=>{if(paused)return;const controller=new AbortController();setView(null);setAt(0);
+  useEffect(()=>{if(paused)return;const controller=new AbortController();setView(null);setAt(0);setNotice('Looking for reviews…');
     const read=async()=>{try{const value=await json<Inbox>(`/v1/activity/reviews?limit=16${after?`&after=${after}`:''}`,controller.signal);
       if(value.owner_id!==owner || value.project_id!==project || value.view_authority!=='READ_ONLY_METADATA' || value.decision_authority!=='NONE' || !Array.isArray(value.entries) || value.entries.length>16)throw new Error('Unconfirmed inbox');
-      if(controller.signal.aborted)return;setView(value);setAt(performance.now());setNotice(value.entries.length?'These wait for your decision.':after?'No more reviews.':'Nothing waits for your decision.');
+      if(controller.signal.aborted)return;setView(value);setAt(performance.now());setNotice(value.entries.length?'These plans and approvals are pending.':after?'No more pending reviews.':'No pending reviews.');
     }catch(error){if(controller.signal.aborted)return;setView(null);setAt(0);if(error instanceof Denied)denyRef.current();else setNotice('Pending reviews UNCONFIRMED. Entries hidden; retry or return to first page.');}};
     void poll(read,controller.signal);return()=>controller.abort();
   },[owner,project,after,version,paused]);

@@ -21,6 +21,7 @@ const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && 
   (!owner || (!phoneMode && ownerScopes.includes('ask')));
 const scopeName: Record<Scope,string> = {activity:'Activity', ask:'Ask', build:'Build'};
 const revoked = (scope: Scope) => `${scopeName[scope]} session revoked.`;
+const paired = (scope: Scope) => `${scopeName[scope]} paired in this tab.`;
 const scopeReach: Record<Scope,string> = {
   activity:'Shows what Panestria has done. It changes nothing.',
   ask:'Your questions, and what Panestria remembers for them.',
@@ -31,6 +32,7 @@ class OwnerModeMismatch extends Error {}
 const confirmed = owner ? 'Connected.' : 'Project snapshot confirmed.';
 const unconfirmed = 'Project unconfirmed. Pair or retry when the server is available.';
 const closed = 'Each part of this page opens with a code from your terminal. A code works once.';
+const ended = `Your session has ended. ${closed}`;
 const time = (value: string) => new Date(value).toLocaleString();
 
 function useGoal(goal: string | null, scope: Activity | null, denied: () => void) {
@@ -109,7 +111,7 @@ function Dashboard() {
   const [codes,setCodes] = useState<Partial<Record<Scope,string>>>({});
   const [scopeNotice,setScopeNotice] = useState<Partial<Record<Scope,string>>>({});
   const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setUsedMemory(null);setLastObserved(null);
-    setNotice(prior => prior !== confirmed ? prior : owner ? closed : unconfirmed);};  // Whichever read is refused first.
+    setNotice(prior => prior !== confirmed ? prior : owner ? ended : unconfirmed);};  // Whichever read is refused first.
   const live = (scope: Scope) => {const session = sessions[scope]; return session && session.expires > now ? session : undefined;};
   const csrfFor = (scope: Scope) => owner ? live(scope)?.csrf ?? null : csrf;
   // A refusal on an Ask or Build route ends only that scope here; the other
@@ -170,10 +172,10 @@ function Dashboard() {
     const read = async () => {try {await load(before,controller.signal);} catch (error) {
       if (controller.signal.aborted) return;
       if (error instanceof Denied) denied();
-      setListFresh(false); setNotice(error instanceof OwnerModeMismatch
+      setListFresh(false); setNotice(prior => error instanceof OwnerModeMismatch
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
         : error instanceof Busy ? 'Project unconfirmed while the server is busy.'
-        : owner && error instanceof Denied ? closed : unconfirmed);
+        : owner && error instanceof Denied ? (prior === ended ? ended : closed) : unconfirmed);
     }};
     void poll(read,controller.signal);
     return () => controller.abort();
@@ -198,7 +200,7 @@ function Dashboard() {
       const expires = Date.parse(data.expires_at);
       if (typeof data.csrf_token !== 'string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
       setSessions(prior => ({...prior, [scope]: {csrf:data.csrf_token, expires}}));
-      setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} paired in this tab.`}));
+      setScopeNotice(prior => ({...prior, [scope]: paired(scope)}));
     } catch (error) {
       setScopeNotice(prior => ({...prior, [scope]: error instanceof Busy ? `Not paired. ${error.message}`
         : `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
@@ -240,7 +242,7 @@ function Dashboard() {
         return <section key={scope} aria-label={`${scopeName[scope]} session`}><h2>{scopeName[scope]} session</h2>
           <p className="muted">{scopeReach[scope]}</p>
           <p data-testid={`session-${scope}`}>{current ? `Paired in this tab until ${new Date(current.expires).toLocaleTimeString()}.` : session ? 'Expired. Pair again.' : 'Not paired in this tab.'}</p>
-          {scopeNotice[scope] && <p role="status" data-testid={`session-${scope}-notice`}>{scopeNotice[scope]}</p>}
+          {scopeNotice[scope] && (current || scopeNotice[scope] !== paired(scope)) && <p role="status" data-testid={`session-${scope}-notice`}>{scopeNotice[scope]}</p>}
           {current ? <button onClick={()=>void logoutScope(scope)} disabled={busy}>Log out of {scopeName[scope]}</button> :
             <form onSubmit={event=>void pairScope(scope,event)}><label htmlFor={`pair-${scope}`}>Run <code>panestria pair-code --scope {scope}</code> in a terminal, and enter its code:</label>
               <div className="actions"><input id={`pair-${scope}`} value={codes[scope] ?? ''} onChange={e=>{const value=e.target.value.toUpperCase();setCodes(prior=>({...prior,[scope]:value}));}}
@@ -286,7 +288,7 @@ function Dashboard() {
       {goal && reviewMode && <BuildReview key={`review:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')}/>}
       {goal && <BuildEvidence key={`evidence:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} paused={leaving} deny={denied}/>}
     </>}
-    <footer>{owner?`This page works only on this computer. Each part opens and ends on its own.${ownerScopes.includes('build')?' The last step of a Build, the merge, is a command in the terminal.':''}`:phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
+    <footer>{owner?`This page works only on this computer. Each session opens and ends on its own.${ownerScopes.includes('build')?' The last step of a Build, the merge, is a command in the terminal.':''}`:phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
   </main>;
 }
 class Boundary extends Component<{children: ReactNode},{failed:boolean}> {

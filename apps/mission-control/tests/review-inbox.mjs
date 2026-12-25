@@ -20,5 +20,17 @@ try{
   await page.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT,fullPage:true});
   await context.setOffline(true);await inbox.getByRole('button',{name:'First page / refresh reviews',exact:true}).click();await expect(inbox.getByTestId('inbox-notice')).toContainText('UNCONFIRMED');await expect(inbox.locator('[data-review-id]')).toHaveCount(0);
   await context.setOffline(false);await inbox.getByRole('button',{name:'First page / refresh reviews',exact:true}).click();await expect(inbox.locator('[data-review-id]')).toHaveCount(2);assert.equal(actions,1);
+  // Changed replies: one entry that has expired, a first and a later page without entries, and a reply that is late.
+  const reviews='**/v1/activity/reviews?*',notice=inbox.getByTestId('inbox-notice'),refresh=inbox.getByRole('button',{name:'First page / refresh reviews',exact:true});
+  let change=value=>({...value,next_cursor:`PLAN:${f.other}`,entries:[{...value.entries[0],expired:true},...value.entries.slice(1).map(e=>({...e,expired:false}))]}),late=Promise.resolve();
+  await page.route(reviews,async route=>{const response=await route.fetch(),value=await response.json();await late;await route.fulfill({response,json:change(value)}).catch(()=>{});});
+  await refresh.click();await expect(notice).toHaveText('These plans and approvals are pending.');
+  await expect(inbox.locator('[data-review-id]').first()).toContainText('EXPIRED · inspect before deciding');await expect(inbox.getByText('EXPIRED',{exact:false})).toHaveCount(1);
+  change=value=>({...value,next_cursor:null,entries:[]});
+  await inbox.getByRole('button',{name:'More pending reviews',exact:true}).click();await expect(notice).toHaveText('No more pending reviews.');
+  await refresh.click();await expect(notice).toHaveText('No pending reviews.');await expect(inbox.getByRole('table')).toHaveCount(0);
+  let release;late=new Promise(resolve=>{release=resolve;});
+  await refresh.click();await expect(notice).toHaveText('Looking for reviews…');release();await expect(notice).toHaveText('No pending reviews.');
+  await page.unroute(reviews);
   await page.getByRole('button',{name:'Log out',exact:true}).click();await expect(inbox).toHaveCount(0);
 }finally{await browser.close();}

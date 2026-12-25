@@ -78,6 +78,9 @@ try {
   }
   await expect(page.getByText('PANESTRIA · ASK AND BUILD',{exact:true})).toBeVisible();
   for (const scope of ['activity','ask','build']) await expect(state(scope)).toHaveText('Not paired in this tab.');
+  await expect(page.getByText('Each part of this page opens with a code from your terminal. A code works once.',{exact:true})).toBeVisible();
+  // The command is the most important text of the first look. Browsers show some fonts smaller than asked.
+  assert.ok(await row('ask').locator('code').evaluate(code=>parseFloat(getComputedStyle(code).fontSize))>13);
   await expect(activity).toHaveCount(0);
 
   // An Ask session reaches Ask and activity.
@@ -128,6 +131,12 @@ try {
   await expect(notice('build')).toHaveText(/^Build session required\./);
   await expect(state('build')).toHaveText('Not paired in this tab.');
   await expect(state('ask')).toContainText('Paired in this tab until');
+
+  // A server that does not answer is not a page that nobody has opened yet.
+  await page.route('**/v1/activity?*',route=>route.abort());
+  await page.reload();
+  await expect(page.getByText('Project unconfirmed. Pair or retry when the server is available.',{exact:true})).toBeVisible();
+  await page.unroute('**/v1/activity?*');
 
   // CSRF tokens are memory-only: after a reload nothing is paired in this tab,
   // while the surviving Ask cookie still reads activity and Ask receipts.
@@ -186,7 +195,7 @@ try {
   assert.match(await readAfter(()=>row('ask').getByRole('button',{name:'Log out of Ask',exact:true}).click(),'/v1/session/ask/logout'),/^(given up after )?401$/);
   await expect(activity).toHaveCount(0);
   await expect(ask).toHaveCount(0);
-  await expect(page.getByText('Each part of this page opens with a code from your terminal. A code works once.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Your session has ended. Each part of this page opens with a code from your terminal. A code works once.',{exact:true})).toBeVisible();
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
   console.log(JSON.stringify({asked}));
   await context.close();

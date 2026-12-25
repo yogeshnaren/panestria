@@ -117,6 +117,17 @@ try {
   await expect(used.first()).toHaveText('A memory that cannot be found any more Open');
   await page.unroute(one);
 
+  // Prose has the font of the page. Invented: an answer with a table, which needs letters of one width.
+  const font = () => answer.evaluate(element => getComputedStyle(element).fontFamily);
+  assert.equal(await font(),await page.evaluate(()=>getComputedStyle(document.body).fontFamily));
+  await page.route(question,async route => {
+    const response = await route.fetch();await route.fulfill({response,body:(await response.text()).replaceAll('READY','| a | b |')});
+  });
+  await submit('Is this a table?','COMPLETED');
+  await expect(answer).toHaveText('| a | b |');assert.match(await font(),/monospace/);
+  await page.unroute(question);
+  await submit('Are my roses gone?','COMPLETED');await expect(answer).toHaveText('READY');
+
   // The reply is lost after the server has answered. The page asks what became of the question, and sends nothing again.
   let sent = posts;
   await page.route(question,async route => {await route.fetch();await route.abort();});

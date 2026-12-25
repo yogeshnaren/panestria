@@ -27,7 +27,7 @@ function firstLine(text: string): string {
   return line.length>90 ? `${line.slice(0,90).join('')}…` : line.join('');
 }
 // A table or a program needs letters of one width. Everything else is easier to read without.
-const letters = (text: string) => /```|^\s*\|/m.test(text) ? undefined : 'prose';
+const letters = (text: string) => /```|~~~|^[ \t]*\||^[ \t]*:?-+:?[ \t]*\||^(?: {4}|\t)[ \t]*[^\s*+\d-]/m.test(text) ? undefined : 'prose';
 const STOPPED = 'Stopped. This question has no answer.';
 const ENDED = 'The session has ended, so the question and the answer were removed from this page.';
 
