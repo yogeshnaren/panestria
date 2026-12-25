@@ -482,12 +482,21 @@ def test_what_cannot_be_deleted_is_found_first(home: Path) -> None:
         (home / "local/runtime/model").mkdir(parents=True)
         (home / "local/token").write_text("text")
         folder.require_deletable()
+        (home / "local/runtime/model").chmod(0o500)
+        folder.require_deletable()  # An empty one can be deleted.
+        (home / "local/runtime/model").chmod(0o700)
+        (home / "local/runtime/model/file").touch()
         for closed in ("local", "local/runtime", "local/runtime/model"):
             (home / closed).chmod(0o500)
             with pytest.raises(SetupStopped, match="file_not_usable") as stopped:
                 folder.require_deletable()
             assert f"what is in {home / closed}, so nothing" in stopped.value.found
-            (home / closed).chmod(0o700)
+            with pytest.MonkeyPatch.context() as patch:  # As if it belonged to somebody else.
+                patch.setattr(os, "geteuid", lambda: 4321)
+                with pytest.raises(SetupStopped) as foreign:
+                    folder.require_deletable()
+            assert f"another user. Run `sudo chown -R 4321 {home / closed}`" in foreign.value.advice
+            subprocess.run(stopped.value.advice.split("`")[1], shell=True, check=True)  # The advice leads out.
         assert folder.delete_made() == []
     assert not home.exists()
 

@@ -41,11 +41,12 @@ def make_private_folders(path: Path) -> None:
 
 def make_removable(folder: Path) -> None:
     """Nothing can be deleted from a read-only folder, not even by its owner. What is behind a link stays as it is."""
-    folder.chmod(0o700)
+    with suppress(PermissionError):  # Of another user. Whoever deletes it says so, if that fails.
+        folder.chmod(0o700)
     for inside, names, _ in os.walk(folder):
         for name in names:
             if not (found := Path(inside, name)).is_symlink():
-                with suppress(PermissionError):  # Of another user. Whoever deletes it says so, if that fails.
+                with suppress(PermissionError):
                     found.chmod(0o700)  # Before ``walk`` looks into it.
 
 
