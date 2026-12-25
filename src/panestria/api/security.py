@@ -30,6 +30,7 @@ _SECURITY_HEADERS = {
 KEPT_FILES = frozenset({"/ui/mission.js", "/ui/mission.css"})
 KEEP_FILE = "private, max-age=31536000, immutable"
 
+_BODY_SECONDS = 10  # For the whole body, however small its pieces are.
 _PAIRING_PATHS = frozenset({"/v1/session/pair", *(f"/v1/session/{scope}/pair" for scope in SESSION_SCOPES)})
 
 
@@ -127,9 +128,10 @@ class BrowserSecurity:
                 await deny("unsupported_media_type", 415)
                 return
         body = bytearray()
+        until = time.monotonic() + _BODY_SECONDS
         try:
             while True:
-                message = await asyncio.wait_for(receive(), timeout=5)
+                message = await asyncio.wait_for(receive(), timeout=min(5, until - time.monotonic()))
                 if message["type"] == "http.disconnect":
                     return
                 chunk = message.get("body", b"")

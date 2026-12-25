@@ -3,12 +3,11 @@
 import json
 from uuid import UUID
 
-import psycopg
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, authorized_snapshot, error_body
-from panestria.api.db import DatabaseUnavailable, run_database
+from panestria.api.db import UNAVAILABLE, run_database, unavailable
 from panestria.api.event_stream import stream_events
 from panestria.api.routes.goals import _api
 from panestria.api.sessions import browser_wired
@@ -40,7 +39,8 @@ def _reviews(request: Request, after: str | None, limit: int) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
-    except Exception:
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("review_inbox_unavailable"))
 
 
@@ -62,7 +62,8 @@ def _page(request: Request, before: str | None, limit: int) -> JSONResponse:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
-    except Exception:
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("activity_unavailable"))
 
 
@@ -98,8 +99,6 @@ async def storage_status(request: Request) -> JSONResponse:
         return JSONResponse(view.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
-    except Exception:
-        return JSONResponse(status_code=503, content=error_body("storage_status_unavailable"))
 
 
 @router.get("/v1/activity/goals/{goal_id}/events", response_model=None, responses={200: {"model": ActivityTimeline}})
@@ -119,7 +118,8 @@ async def timeline(
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except (ValueError, TypeError):
         return JSONResponse(status_code=422, content=error_body("invalid_timeline_request"))
-    except (DatabaseUnavailable, psycopg.Error):
+    except UNAVAILABLE as exc:
+        unavailable(exc)
         return JSONResponse(status_code=503, content=error_body("activity_unavailable"))
 
 

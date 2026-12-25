@@ -6,16 +6,24 @@ import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
-import psycopg
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.auth import (
+    GoalApi,
+    LoopbackDenied,
+    authorized,
+    error_body,
+    no_input,
+    read_capped_body,
+    reauthorize_mutation,
+)
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, unavailable
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
@@ -124,8 +132,8 @@ def _transaction(request: Request, api: GoalApi, operation: Callable[[UnitOfWork
             if auth:
                 reauthorize_mutation(request, api, connection)
             return operation(UnitOfWork(connection))
-    except psycopg.Error:
-        raise DatabaseUnavailable from None
+    except UNAVAILABLE as exc:
+        raise unavailable(exc) from None
 
 
 def _status(code: str) -> int:
@@ -322,6 +330,7 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             )
         return JSONResponse(status_code=503, content=error_body(exc.code))
     except (DatabaseUnavailable, ProbeUnavailable, OSError) as exc:
+        unavailable(exc, "ask_resource_unavailable")
         if prepared is not None and isinstance(exc, ProbeUnavailable):
             try:
                 await asyncio.to_thread(
@@ -340,6 +349,21 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             except DatabaseUnavailable:
                 pass  # Retain the durable admission for deadline reconciliation.
         return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable"))
+    except Exception as exc:
+        if prepared is None:
+            raise
+        # The question was accepted, so this fault is not the client's. The question must not stay open for it.
+        with suppress(DatabaseUnavailable):
+            await asyncio.to_thread(
+                _transaction,
+                request,
+                api,
+                lambda u: service.stop(
+                    u, actor, prepared.submission.request_id, cancelled=False, code="internal_error"
+                ),
+                auth=False,
+            )
+        raise RuntimeError("ask_failed") from exc
     except asyncio.CancelledError:
         if model_task:
             model_task.cancel()
@@ -385,7 +409,7 @@ async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
         return JSONResponse(status_code=503, content=error_body("database_unavailable"))
 
 
-@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}})
+@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}}, dependencies=[Depends(no_input)])
 async def load_model(request: Request) -> JSONResponse:
     """The owner begins to write a question. Load the model now, so that the answer comes sooner."""
     try:

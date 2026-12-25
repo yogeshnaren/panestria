@@ -2,13 +2,12 @@
 
 import asyncio
 
-import psycopg
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.db import UNAVAILABLE, open_database, unavailable
 from panestria.contracts.research_intake import ResearchIntakeSubmission, ResearchIntakeView, ResearchStagingView
 from panestria.execution.research_intake import ResearchIntakeService
 from panestria.kernel.errors import KernelDenied
@@ -80,5 +79,6 @@ def _operation(request: Request, goal: str | None, body: ResearchIntakeSubmissio
             else 409
         )
         return JSONResponse(status_code=status, content=error_body(exc.code))
-    except (DatabaseUnavailable, psycopg.Error, ValueError, OSError):
+    except (*UNAVAILABLE, OSError) as exc:
+        unavailable(exc, "research_intake_unavailable")
         return JSONResponse(status_code=503, content=error_body("research_intake_unavailable"))

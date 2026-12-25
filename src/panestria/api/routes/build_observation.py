@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, authorized, error_body
-from panestria.api.db import open_database, run_database
+from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.contracts.build_observation import BuildObservation
 from panestria.kernel.build import BuildEvidenceService
@@ -89,5 +89,6 @@ def _observe(
     except KernelDenied as exc:
         status = 404 if exc.code in {"not_found", "public_build_progress_required", "plan_local_read_denied"} else 409
         return JSONResponse(status_code=status, content=error_body("build_progress_unconfirmed"))
-    except Exception:
+    except (*UNAVAILABLE, OSError) as exc:
+        unavailable(exc, "build_progress_unavailable")
         return JSONResponse(status_code=503, content=error_body("build_progress_unavailable"))

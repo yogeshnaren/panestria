@@ -22,7 +22,7 @@ from fastapi.responses import JSONResponse
 
 from panestria.api.app import Activity, AppProfile, Ask, Browser, Feature, Profiles, build_app, scope_dependencies
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, unavailable
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.local_web import LocalWeb
 from panestria.api.routes.ask import AskApi
@@ -275,7 +275,8 @@ class LocalAskRuntime:
                 return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
             except KernelDenied as exc:
                 return JSONResponse(status_code=503, content=error_body(exc.code))
-            except (DatabaseUnavailable, psycopg.Error):
+            except UNAVAILABLE as exc:
+                unavailable(exc)
                 return JSONResponse(status_code=503, content=error_body("database_unavailable"))
 
 

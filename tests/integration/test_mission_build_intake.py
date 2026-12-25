@@ -2,6 +2,7 @@
 
 import copy
 import json
+import logging
 import os
 import subprocess
 import threading
@@ -30,6 +31,7 @@ from panestria.contracts.goal import contract_sha256, load_contract
 from panestria.execution.build_intake import BuildIntakeService
 from panestria.kernel.plan_store import PlanStore
 from panestria.kernel.uow import UnitOfWork
+from request_cases_support import spoiled
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -159,6 +161,25 @@ def test_plan_intake_atomic_scope_replay_and_separate_acceptance(submission, tmp
         assert client.get("/v1/mission/capabilities", headers=bearer).json()["build_intake_enabled"] is False
     with pytest.raises(LocalApplicationRejected, match="mission_build_select_one_mode"):
         mount_mission_control(default, config, token, ASSETS, build_intake=True, build_review_root=tmp_path)
+
+
+@pytest.mark.parametrize("build", [PATHS], indirect=True)
+def test_any_value_of_a_plan_may_be_anything(submission, tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr("panestria.api.security.RequestLimits.admit", lambda *_: True)
+    caplog.set_level(logging.ERROR, logger="panestria.api")
+    app, _, config, token = application(submission, tmp_path)
+    document = {**bundle(submission), "public_plan": True}
+    with TestClient(app, base_url=config.origin, raise_server_exceptions=False) as client:
+        client.headers["authorization"] = "Bearer " + token
+        for case, changed in spoiled(document):
+            answer = client.post("/v1/mission/build/plans", json=changed)
+            if (
+                answer.status_code == 200
+            ):  # A longer title is as good. The next case needs a plan that is not there yet.
+                document.update(fresh(document))
+            else:
+                assert answer.status_code in {409, 422} and answer.json()["retryable"] is False, (case, answer.text)
+    assert not caplog.messages
 
 
 @pytest.mark.requires_browser

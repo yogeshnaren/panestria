@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from uuid import uuid4
 
+import httpx2 as httpx
+import pytest
+from fastapi.testclient import TestClient
 from test_aos_009 import _client
 from test_ask_kernel import initialize
 from test_local_provider import transport, valid_frames
@@ -58,6 +61,33 @@ def test_http_ask_receipts_and_closed_authority(r1_task: dict[str, str], tmp_pat
     assert client.post(f"/v1/ask/{payload['request_id']}/cancel", json={}, headers=CLI).json()["state"] == "COMPLETED"
 
 
+def test_a_question_that_fails_for_an_unexpected_reason_is_closed(
+    r1_task: dict[str, str], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    actor, _ = initialize(r1_task, tmp_path)
+
+    def broken(_: httpx.Request) -> httpx.Response:
+        raise RuntimeError("the text of the question")
+
+    client = _client(r1_task)
+    mount_ask_api(
+        client.app,
+        AskApi(
+            LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(broken), threads=MIN_MODEL_THREADS),
+            lambda: HardwareProbe(ARCHIVE).collect(preset="omen-8gb"),
+        ),
+    )
+    payload = dict(request_id=str(uuid4()), project_id=actor.project_id, question="Say READY")
+    answer = TestClient(client.app, base_url=str(client.base_url), raise_server_exceptions=False).post(
+        "/v1/ask", json=payload, headers=CLI
+    )
+    assert answer.status_code == 500 and answer.json()["code"] == "internal_error"
+    assert "RuntimeError" in caplog.text and answer.json()["correlation_id"] in caplog.text
+    assert "the text of the question" not in caplog.messages[-1]
+    receipt = client.get(f"/v1/ask/{payload['request_id']}", headers=CLI).json()
+    assert (receipt["state"], receipt["code"]) == ("UNAVAILABLE", "internal_error"), receipt
+
+
 def test_http_browser_requires_csrf_before_inference(r1_task: dict[str, str], tmp_path: Path) -> None:
     actor, _ = initialize(r1_task, tmp_path)
     mocked, calls = transport(valid_frames())
@@ -87,8 +117,6 @@ def test_http_cancel_closes_active_model_and_preserves_terminal(r1_task: dict[st
     import json
     from concurrent.futures import ThreadPoolExecutor
     from threading import Event
-
-    import httpx2 as httpx
 
     from panestria.inference.runtime import MODEL, MODEL_DIGEST
 
