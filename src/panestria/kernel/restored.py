@@ -6,7 +6,9 @@ continues by itself. Each thing ends as it does after a crash or when its time i
 from there.
 
 Not ended here, because no command continues them without a new decision of the owner: the queue of background work,
-approved memory reviews and connection reviews (these are valid for at most 15 minutes).
+approved memory reviews and connection reviews (these are valid for at most 15 minutes), and a plan that waits for the
+owner after a conflict. The places that workers of a plan hold are only counted: a restore cannot prove that these
+workers have stopped, and only such a proof frees a place (``plan_lifecycle.py``, ``plan_returns.py``).
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ def settle(uow: UnitOfWork) -> dict[str, int]:
     return {
         "effects_to_reconcile": _effects(uow),
         "attempts_ended": _attempts(uow),
+        **_held_places(uow),
         "approvals_closed": _approvals(uow),
         "approvals_still_valid": _approvals_that_cannot_be_revoked(uow),
         "reviews_denied": _reviews(uow),
@@ -53,19 +56,22 @@ def _effects(uow: UnitOfWork) -> int:
 
 
 def _attempts(uow: UnitOfWork) -> int:
-    """Their workers belong to the original database. The new epoch also refuses a worker that still runs."""
+    """Their workers belong to the original database. The new epoch also refuses a worker that still runs.
+
+    In any other state of the task nothing runs, also if its attempt never ended: after a conflict between the workers
+    of a plan, the owner releases that attempt and revises the plan. If it ended here, both would be refused for good.
+    """
     rows = uow.execute(
         "UPDATE panestria.task_attempt a SET status='LOST',finished_at=clock_timestamp(),error_code=%s"
         " FROM panestria.task t JOIN panestria.goal g ON g.id=t.goal_id"
-        " WHERE t.id=a.task_id AND a.status IN ('PENDING','RUNNING')"
+        " WHERE t.id=a.task_id AND a.status IN ('PENDING','RUNNING') AND t.state IN ('LEASED','RUNNING','VERIFYING')"
         " RETURNING a.id::text,a.lease_epoch,t.id::text,g.id::text,g.owner_id::text",
         (CAUSE,),
     ).fetchall()
     for attempt_id, epoch, task_id, goal_id, owner_id in sorted(rows):
         uow.execute(
-            "UPDATE panestria.task SET lease_epoch=lease_epoch+1,row_version=row_version+1,"
-            " state=CASE WHEN state IN ('LEASED','RUNNING','VERIFYING') THEN 'RETRY_WAIT' ELSE state END,"
-            " updated_at=clock_timestamp() WHERE id=%s",
+            "UPDATE panestria.task SET lease_epoch=lease_epoch+1,row_version=row_version+1,state='RETRY_WAIT',"
+            "updated_at=clock_timestamp() WHERE id=%s",
             (task_id,),
         )
         append_event(
@@ -82,6 +88,17 @@ def _attempts(uow: UnitOfWork) -> int:
             },
         )
     return len(rows)
+
+
+def _held_places(uow: UnitOfWork) -> dict[str, int]:
+    """``places_lost``: no command can free them, because a worker was called and nobody has its confirmed end."""
+    row = uow.execute(
+        "SELECT count(*),count(*) FILTER (WHERE EXISTS(SELECT 1 FROM panestria.worker_invocation i"
+        " WHERE i.attempt_id=c.attempt_id AND i.state<>'PREPARED' AND (i.state<>'RETURNED' OR a.status='LOST')))"
+        " FROM panestria.build_active_worker_claim c JOIN panestria.task_attempt a ON a.id=c.attempt_id"
+    ).fetchone()
+    assert row is not None
+    return {"places_held": int(row[0]), "places_lost": int(row[1])}
 
 
 _OPEN_APPROVALS = (

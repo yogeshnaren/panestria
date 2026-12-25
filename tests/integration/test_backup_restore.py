@@ -359,6 +359,8 @@ def test_backup_destroy_restore_and_go_on(installed: WithBuild, tmp_path: Path) 
         "background_still_queued": 0,
         "effects_to_reconcile": 0,
         "pairing_codes_ended": 1,
+        "places_held": 0,
+        "places_lost": 0,
         "questions_ended": 1,
         "reviews_denied": 0,
         "sessions_ended": 1,
