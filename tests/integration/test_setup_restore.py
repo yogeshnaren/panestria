@@ -306,7 +306,8 @@ def with_build(old: Installation, file: Path) -> Path:
     (root / "reports").mkdir(parents=True, mode=0o700)
     (root / "reports/one.json").write_text("{}")
     ids = {key: json.loads(old.settings.read_text())[key] for key in ("owner_id", "project_id")}
-    others = dict.fromkeys(("certificates", "native_binary", "native_config", "skills_archive"), "/nowhere")
+    # In a folder that only root may enter.
+    others = dict.fromkeys(("certificates", "native_binary", "native_config", "skills_archive"), "/root/nowhere")
     build = {"schema_version": 1, "certificate_sha256": "ab" * 32, "checks": checks, "root": str(root), **ids, **others}
     write_private(old.home / "build.json", json.dumps(build).encode())
     old.backup(file, "--build-config", old.home / "build.json")
