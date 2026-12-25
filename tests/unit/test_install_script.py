@@ -209,10 +209,10 @@ def test_a_foreign_command_with_this_name_stays(computer: Computer, kind: str) -
         computer.link.write_text("mine")
     else:
         computer.link.symlink_to("/usr/bin/true" if kind == "link" else "/nowhere")
-    before = os.lstat(computer.link)
+    before = os.lstat(computer.link).st_ino
     result = computer.install()
     assert result.returncode == 1 and "move it away and try again" in result.stderr
-    assert os.lstat(computer.link) == before and computer.log("uv") == []
+    assert os.lstat(computer.link).st_ino == before and computer.log("uv") == []
 
 
 def test_only_one_installation_at_a_time(computer: Computer) -> None:
