@@ -13,10 +13,25 @@ own](READINESS.md).
 
 | Status | Meaning | Codes, among others |
 |---|---|---|
-| 400–431 | The request is refused. The same request would be refused again. | below |
+| 400, 404, 405, 409, 413, 415, 422, 423, 431 | The request is refused. The same request would be refused again until something else changes. | below |
+| 401 | The token or the browser session is missing, wrong or no longer valid. | `unauthorized` |
+| 403 | The token or the session is good, but not for this, or the request comes from another page or host. | `session_scope_denied`, `csrf_denied`, `origin_denied`, `invalid_host` |
+| 408 | The request did not arrive in time, and its connection is closed. A faster sender can repeat it. | `request_deadline_exceeded` |
+| 429 | The sender has used up its requests for this minute. | `rate_limited` |
 | 500 | A fault in Panestria. The server log says where. | `internal_error` |
-| 503, `retryable: true` | The database is stopped, full, or did not answer within 2 seconds, or the server has too many connections. The same request may succeed later. | `database_unavailable`, `activity_unavailable`, `server_busy` |
-| 503, `retryable: false` | This server does not offer what was asked, or a model or a worker is not ready. | `profile_not_configured`, `model_not_started` |
+| 503 | The server cannot do this now: the database, a file, a model or a worker is not usable, or it does not offer what was asked. | `database_unavailable`, `server_busy`, `build_review_unavailable`, `profile_not_configured`, `model_not_started` |
+
+`retryable` is `true` if the same request can succeed later although nobody
+changes anything. That depends on the cause, so one code can come with both
+values:
+
+| `true` | `false` |
+|---|---|
+| The database cannot be used, whatever the reason, or did not answer within 2 seconds | A file or folder is missing or full, or has the wrong owner or mode |
+| The server has too many connections | A change is over 64 KiB, is not UTF-8, or its branch is gone (Build review) |
+| The sender has used up its requests for this minute | The question was accepted before the failure. It is closed, and the same request only gets its receipt. |
+| Another program uses the research folder | This server does not offer what was asked, or a model or a worker is not ready |
+| Git needed more than 3 seconds for a change (Build review) | Every other refusal |
 
 What is refused, before anything is written:
 
@@ -30,7 +45,17 @@ What is refused, before anything is written:
 | A body that is not UTF-8, names a key twice, holds a number that JSON does not have, or is nested more than 64 levels deep | 422 | `invalid_body` |
 | Any other body that is not JSON or does not fit the contract, or a value in the address or the query that does not fit | 404, 409 or 422 | the code of the route, `invalid_request` or `not_found` |
 | A body for a route that needs none, unless it is `{}` | 422 | `invalid_request` |
-| Headers over 32 KiB together, or one over 8 KiB | 431 | `headers_too_large` |
+| Headers over 32 KiB together, or one over 8 KiB: `panestria serve`, the goal API and the connection reviews | 400 | `invalid_request` |
+| The same: the Ask page and the dashboard servers of one mode | 431 | `headers_too_large` |
+
+The read-only activity server without a page has no limit of its own for
+headers.
+
+If a plan (a POST to `/v1/mission/build/plans` or its `/accept`) is refused and
+nothing was written, the answer has the header
+`X-Panestria-Mutation: NOT_COMMITTED`. If the header is missing, ask for the plan
+before you send it again
+([design](../design/90-INTAKE-REJECTION-RECOVERY.md)).
 
 ## The server log
 
@@ -42,11 +67,23 @@ An answer with status 500 leaves one line on the server's stderr:
 
 `correlation_id` is the one of the answer. `error` is the kind of the first
 failure, `at` the last places in the code that it came through, the innermost
-last. A database error adds its `sqlstate`. The line never holds the text of the
-error, because that may quote a question, a stored value or an address.
+last. A database error adds its `sqlstate`, an error of the operating system its
+`errno`, such as `ENOENT` or `ENOSPC`, and a refusal of Panestria its fixed
+`code`. The line never holds the text of the error, because that may quote a
+question, a stored value or an address.
 
-A database that cannot be used gives a line with the event
-`database_unavailable`, at most once a minute for each cause.
+| Event | Meaning | How often |
+|---|---|---|
+| `internal_error` | A fault, answered with 500 | every time |
+| `ask_not_closed` | A question failed, and so did closing it. It stays open until its deadline. | every time |
+| `database_unavailable` | The database cannot be used. | once a minute for each cause |
+| `database_refused_value` | The database refused a value of a request, which got a 422. | the same |
+| `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
+| `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
+
+A database that is older than the program gives a 500 with the `sqlstate`
+`42P01` (a table is missing) or `42703` (a column is missing) in the log. Run
+`panestria db upgrade`.
 
 ## Tests
 
@@ -55,4 +92,5 @@ modes themselves and sends each of them the cases in
 `tests/request_cases_support.py`. A new route is covered at once. If it has a
 body, the test asks for one valid document in that file.
 `tests/unit/test_request_failures.py` lets the database and the program fail
-under every route.
+under every route. `tests/unit/test_failure_log.py` has the log, also with a
+stderr that nobody reads.
