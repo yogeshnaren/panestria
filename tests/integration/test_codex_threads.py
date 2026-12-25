@@ -2,6 +2,7 @@
 
 import contextlib
 import json
+import os
 import sys
 import time
 from pathlib import Path
@@ -118,9 +119,11 @@ def test_a_thread_starts_read_only_and_each_turn_carries_its_limits(play):
     until(thread, "TURN_ENDED")
     _, _, start, turn = play.sent(4)
     asks = {"approvalPolicy": "untrusted", "approvalsReviewer": "user", "cwd": str(play.folder)}
+    above = (play.folder, *play.folder.parents)
     config = {
-        "projects": {str(play.folder): {"trust_level": "untrusted"}},
-        "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False},
+        "projects": {str(path): {"trust_level": "untrusted"} for path in above},
+        "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False},
+        "web_search": "disabled",
     }
     assert start["params"] == asks | {"sandbox": "read-only", "config": config}
     message = [{"type": "text", "text": "Fix the test"}]
@@ -331,7 +334,7 @@ def test_a_thread_is_resumed_by_its_id(play):
     assert thread.resume(ID) == ID
     asked = play.sent(3)[2]["params"]
     assert asked["threadId"] == ID and asked["sandbox"] == "read-only"
-    assert asked["config"]["projects"] == {str(play.folder): {"trust_level": "untrusted"}}
+    assert asked["config"]["projects"][str(play.folder)] == {"trust_level": "untrusted"}
     thread.send("Go on")
     until(thread, "TURN_ENDED")
 
@@ -468,6 +471,74 @@ def test_a_turn_that_begins_right_after_the_opening_is_not_missed(play, method):
     with contextlib.suppress(ThreadProtocolError):
         thread.open() if method == "thread/start" else thread.resume(ID)
     stops(thread, "unexpected_turn", "UNKNOWN")
+
+
+def test_a_turn_before_the_opening_is_answered_is_unknown(play):
+    *asked, answered = play.opening("thread/resume")
+    thread = play.start(*asked, note("turn/started", turn={"id": "turn-9"}), answered)
+    with pytest.raises(ThreadProtocolError):
+        thread.resume(ID)
+    stops(thread, "unexpected_turn", "UNKNOWN")
+
+
+@pytest.mark.parametrize("last", [ended(), command(), item("completed", type="agentMessage", text="x")])
+def test_what_a_stopped_program_still_says_changes_nothing(play, last):
+    thread = play.turn(["goodbye", last[1]], note("warning", message="ready"))
+    until(thread, "NOTICE")
+    thread.close()
+    assert thread.state == "UNKNOWN" and thread.requests() == ()
+    assert until(thread, "STOPPED")[-1].text == "closed_by_owner" and thread.next_event(0) is None
+
+
+def test_both_paths_of_a_link_are_untrusted(tmp_path):
+    (tmp_path / "real" / "sub").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    marked = codex_threads._untrusted(str(tmp_path / "link" / "sub"))
+    for path in ("link/sub", "link", "real/sub", "real", ""):
+        assert marked[str(tmp_path / path)] == {"trust_level": "untrusted"}
+
+
+def test_a_line_can_arrive_in_parts(play):
+    line = json.dumps(item("completed", type="agentMessage", text="whole")[1])
+    parts = [["part", line[:20]], ["sleep", 0.1], ["part", line[20:]], ["sleep", 0.1], ["part", "\n"]]
+    assert until(play.turn(*parts), "MESSAGE")[-1].text == "whole"
+
+
+def test_a_line_without_its_end_is_an_error(play):
+    stops(play.turn(["part", '{"method":'], ["exit", 0]), "line_incomplete", "UNKNOWN")
+
+
+def test_what_a_program_said_before_it_ended_is_read(play):
+    thread = play.opened()
+    thread.close()
+    thread._stop_reason = ""
+    output, program = os.pipe()
+    os.write(program, b"last words\n")
+    try:
+        assert list(thread._lines(output)) == [b"last words\n"]
+    finally:
+        os.close(program)
+        os.close(output)
+
+
+def test_one_command_id_is_for_one_command(play):
+    begun = item("started", type="commandExecution", command="server")
+    stops(play.turn(begun, begun), "command_id_reused", "UNKNOWN")
+
+
+def test_too_many_running_commands_stop_the_thread(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "ITEMS", 2)
+    steps = [item("started", type="commandExecution", id=f"c{number}", command="x") for number in range(3)]
+    stops(play.turn(*steps), "too_many_commands", "UNKNOWN")
+
+
+def test_a_request_is_answered_once_while_the_turn_runs(play):
+    thread = play.turn(command(), ["expect", None])
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), True)
+    assert thread.requests() == () and thread.state == "WORKING"
+    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
+        thread.answer(request.request_id, request.sha256(), False)
 
 
 def test_text_typed_into_a_running_program_stops_the_thread(play):
