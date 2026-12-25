@@ -5,8 +5,8 @@ Each of these has its own budget:
 
 | Who asks | Requests per minute |
 |---|---|
-| The bearer token of this server | 600 |
-| Each paired browser session | 600 |
+| The bearer token of this server | 720 |
+| Each paired browser session | 720 |
 | Everybody else on one address, with a session cookie that is not (or not yet) known to be good | 60 |
 | Everybody else on one address, with a wrong token or without any | 60 |
 | Pairing attempts for all scopes together: each paired session, and everybody else on one address | 5 |
@@ -23,7 +23,7 @@ first request is accepted. If other programs have used up that row, the page
 waits for the next minute, and again if they do the same in that one. The first pairing of a browser counts together with
 everybody else on its address, too.
 
-## Why 600
+## Why 720
 
 This is what one visible dashboard can send while a Build runs and something
 changes all the time. A hidden tab sends nothing.
@@ -35,10 +35,11 @@ changes all the time. A hidden tab sends nothing.
 | Pending reviews | 1 every 2 seconds | 30 |
 | Run of a plan | 1 every 2 seconds | 30 |
 | Build progress and Build review | 1 each every 10 seconds | 12 |
-| Together | | 252 |
+| All agent threads, and the open one | 1 each every 2 seconds | 60 |
+| Together | | 312 |
 
 When nothing changes, the same page sends about 50. Two such windows side by
-side need 504, which leaves 96 for a person. A click on another goal reads its
+side need 624, which leaves 96 for a person. Each request of an agent is read once more. A click on another goal reads its
 history in pages of 50 events. It sends 2 requests, and one more for every 50
 events: 4 for a Build with 100 events, so 24 such clicks fit into the same
 minute. A goal with 2,000 events needs 42.

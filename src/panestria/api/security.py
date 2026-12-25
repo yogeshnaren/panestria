@@ -39,7 +39,7 @@ _PAIRING_PATHS = frozenset({"/v1/session/pair", *(f"/v1/session/{scope}/pair" fo
 
 # Requests per minute, for each of ``BrowserSecurity._payer``. docs/testing/RATE_LIMITS.md shows how the first follows
 # from what an open dashboard reads.
-OWNER_REQUESTS = 600
+OWNER_REQUESTS = 720
 STRANGER_REQUESTS = 60
 OPEN_REQUESTS = 120
 PAIRINGS = 5

@@ -2452,6 +2452,13 @@
       "browser": {
         "scopes": [
           {
+            "cookie_name": "panestria_owner_agents_68ee74ba248e",
+            "key_fingerprint": "ed67f1aea7774221",
+            "namespace": "owner-agents",
+            "secure": false,
+            "session_seconds": 28800
+          },
+          {
             "cookie_name": "panestria_owner_activity_68ee74ba248e",
             "key_fingerprint": "bdc1bd7c52217a3f",
             "namespace": "owner-activity",
@@ -2518,6 +2525,9 @@
           "POST /v1/session/activity/code": "issue_code_v1_session_activity_code_post -> 200",
           "POST /v1/session/activity/logout": "logout_v1_session_activity_logout_post -> 200",
           "POST /v1/session/activity/pair": "pair_v1_session_activity_pair_post -> 200",
+          "POST /v1/session/agents/code": "issue_code_v1_session_agents_code_post -> 200",
+          "POST /v1/session/agents/logout": "logout_v1_session_agents_logout_post -> 200",
+          "POST /v1/session/agents/pair": "pair_v1_session_agents_pair_post -> 200",
           "POST /v1/session/ask/code": "issue_code_v1_session_ask_code_post -> 200",
           "POST /v1/session/ask/logout": "logout_v1_session_ask_logout_post -> 200",
           "POST /v1/session/ask/pair": "pair_v1_session_ask_pair_post -> 200",
@@ -2662,12 +2672,12 @@
       "routes": [
         "GET /healthz",
         "GET /readyz",
-        "GET /v1/activity/reviews {activity,ask,build}",
-        "GET /v1/activity {activity,ask,build}",
-        "GET /v1/activity/storage {activity,ask,build}",
-        "GET /v1/activity/goals/{goal_id}/events {activity,ask,build}",
-        "GET /v1/activity/goals/{goal_id}/build-progress {activity,ask,build}",
-        "GET /v1/mission/capabilities {activity,ask,build}",
+        "GET /v1/activity/reviews {agents,activity,ask,build}",
+        "GET /v1/activity {agents,activity,ask,build}",
+        "GET /v1/activity/storage {agents,activity,ask,build}",
+        "GET /v1/activity/goals/{goal_id}/events {agents,activity,ask,build}",
+        "GET /v1/activity/goals/{goal_id}/build-progress {agents,activity,ask,build}",
+        "GET /v1/mission/capabilities {agents,activity,ask,build}",
         "POST /v1/ask {ask}",
         "GET /v2/ask/status {ask}",
         "POST /v2/ask {ask}",
@@ -2702,6 +2712,9 @@
         "GET /v1/mission/build/plans/{plan_id}/run {build}",
         "POST /v1/mission/build/plans/{plan_id}/run {build}",
         "POST /v1/mission/build/plans/{plan_id}/run/cancel {build}",
+        "POST /v1/session/agents/code {agents}",
+        "POST /v1/session/agents/pair {agents}",
+        "POST /v1/session/agents/logout {agents}",
         "POST /v1/session/activity/code {activity}",
         "POST /v1/session/activity/pair {activity}",
         "POST /v1/session/activity/logout {activity}",
@@ -2729,6 +2742,292 @@
         "mission_build_sha256": "str",
         "mission_offline_ask": "True",
         "mission_run": "_StubRun",
+        "mission_storage_mode": "False",
+        "owner_session_scopes": "tuple",
+        "private_phone_enabled": "False",
+        "settings": "ValidatedSettings"
+      }
+    },
+    "owner-agents": {
+      "browser": {
+        "scopes": [
+          {
+            "cookie_name": "panestria_owner_agents_68ee74ba248e",
+            "key_fingerprint": "ed67f1aea7774221",
+            "namespace": "owner-agents",
+            "secure": false,
+            "session_seconds": 28800
+          },
+          {
+            "cookie_name": "panestria_owner_activity_68ee74ba248e",
+            "key_fingerprint": "bdc1bd7c52217a3f",
+            "namespace": "owner-activity",
+            "secure": false,
+            "session_seconds": 28800
+          },
+          {
+            "cookie_name": "panestria_owner_ask_68ee74ba248e",
+            "key_fingerprint": "53d3a6471a310032",
+            "namespace": "owner-ask",
+            "secure": false,
+            "session_seconds": 28800
+          },
+          {
+            "cookie_name": "panestria_owner_build_68ee74ba248e",
+            "key_fingerprint": "f31d4eb29f81cf60",
+            "namespace": "owner-build",
+            "secure": false,
+            "session_seconds": 3600
+          }
+        ]
+      },
+      "middleware": [
+        "TransportLimits",
+        "BrowserSecurity"
+      ],
+      "openapi": {
+        "operations": {
+          "GET /healthz": "healthz_healthz_get -> 200",
+          "GET /readyz": "readyz_readyz_get -> 200,500,503",
+          "GET /v1/activity": "activity_v1_activity_get -> 200,422",
+          "GET /v1/activity/goals/{goal_id}/build-progress": "build_progress_v1_activity_goals__goal_id__build_progress_get -> 200,422",
+          "GET /v1/activity/goals/{goal_id}/events": "timeline_v1_activity_goals__goal_id__events_get -> 200,422",
+          "GET /v1/activity/reviews": "reviews_v1_activity_reviews_get -> 200,422",
+          "GET /v1/activity/storage": "storage_status_v1_activity_storage_get -> 200",
+          "GET /v1/agents": "home_v1_agents_get -> 200",
+          "GET /v1/agents/requests/{request_id}": "asked_v1_agents_requests__request_id__get -> 200,422",
+          "GET /v1/agents/threads/{thread_id}": "thread_v1_agents_threads__thread_id__get -> 200,422",
+          "GET /v1/ask/{request_id}": "ask_receipt_v1_ask__request_id__get -> 200,422",
+          "GET /v1/ask/{request_id}/ledger": "request_ledger_v1_ask__request_id__ledger_get -> 200,422",
+          "GET /v1/local/status": "status_v1_local_status_get -> 200",
+          "GET /v1/memory/search": "search_memory_v1_memory_search_get -> 200,422",
+          "GET /v1/memory/{item_id}": "memory_history_v1_memory__item_id__get -> 200,422",
+          "GET /v1/mission/capabilities": "capability_v1_mission_capabilities_get -> 200",
+          "GET /v2/ask/status": "profile_ask_status_v2_ask_status_get -> 200",
+          "GET /v2/memory": "list_memory_v2_memory_get -> 200,422",
+          "GET /v2/memory/search": "search_memory_v2_memory_search_get -> 200,422",
+          "GET /v2/memory/{item_id}": "memory_history_v2_memory__item_id__get -> 200,422",
+          "GET /v2/memory/{item_id}/purge": "preview_purge_v2_memory__item_id__purge_get -> 200,422",
+          "POST /v1/agents/requests/{request_id}/decision": "decide_v1_agents_requests__request_id__decision_post -> 200,422",
+          "POST /v1/agents/threads": "create_v1_agents_threads_post -> 200",
+          "POST /v1/agents/threads/{thread_id}/orders": "order_v1_agents_threads__thread_id__orders_post -> 200,422",
+          "POST /v1/agents/threads/{thread_id}/run": "run_v1_agents_threads__thread_id__run_post -> 200,422",
+          "POST /v1/ask": "ask_question_v1_ask_post -> 200",
+          "POST /v1/ask/load": "load_model_v1_ask_load_post -> 200",
+          "POST /v1/ask/{request_id}/cancel": "cancel_ask_v1_ask__request_id__cancel_post -> 200,422",
+          "POST /v1/corrections": "capture_correction_v1_corrections_post -> 200",
+          "POST /v1/memory": "add_memory_v1_memory_post -> 200",
+          "POST /v1/memory-reviews/{review_id}/decision": "decide_privacy_review_v1_memory_reviews__review_id__decision_post -> 200,422",
+          "POST /v1/memory/{item_id}/correct": "correct_memory_v1_memory__item_id__correct_post -> 200,422",
+          "POST /v1/memory/{item_id}/privacy-review": "propose_privacy_review_v1_memory__item_id__privacy_review_post -> 200,422",
+          "POST /v1/memory/{item_id}/suppress": "suppress_memory_v1_memory__item_id__suppress_post -> 200,422",
+          "POST /v1/session/activity/code": "issue_code_v1_session_activity_code_post -> 200",
+          "POST /v1/session/activity/logout": "logout_v1_session_activity_logout_post -> 200",
+          "POST /v1/session/activity/pair": "pair_v1_session_activity_pair_post -> 200",
+          "POST /v1/session/agents/code": "issue_code_v1_session_agents_code_post -> 200",
+          "POST /v1/session/agents/logout": "logout_v1_session_agents_logout_post -> 200",
+          "POST /v1/session/agents/pair": "pair_v1_session_agents_pair_post -> 200",
+          "POST /v1/session/ask/code": "issue_code_v1_session_ask_code_post -> 200",
+          "POST /v1/session/ask/logout": "logout_v1_session_ask_logout_post -> 200",
+          "POST /v1/session/ask/pair": "pair_v1_session_ask_pair_post -> 200",
+          "POST /v1/session/build/code": "issue_code_v1_session_build_code_post -> 200",
+          "POST /v1/session/build/logout": "logout_v1_session_build_logout_post -> 200",
+          "POST /v1/session/build/pair": "pair_v1_session_build_pair_post -> 200",
+          "POST /v2/ask": "profile_ask_question_v2_ask_post -> 200",
+          "POST /v2/memory": "add_memory_v2_memory_post -> 200",
+          "POST /v2/memory-reviews/{review_id}/decision": "decide_review_v2_memory_reviews__review_id__decision_post -> 200,422",
+          "POST /v2/memory/{item_id}/correct": "correct_memory_v2_memory__item_id__correct_post -> 200,422",
+          "POST /v2/memory/{item_id}/privacy-review": "propose_review_v2_memory__item_id__privacy_review_post -> 200,422",
+          "POST /v2/memory/{item_id}/purge": "purge_memory_v2_memory__item_id__purge_post -> 200,422",
+          "POST /v2/memory/{item_id}/suppress": "suppress_memory_v2_memory__item_id__suppress_post -> 200,422",
+          "POST /v2/memory/{item_id}/unsuppress": "unsuppress_memory_v2_memory__item_id__unsuppress_post -> 200,422"
+        },
+        "schemas": [
+          "ActivityEntry",
+          "ActivityEvent",
+          "ActivityGoalSnapshot",
+          "ActivityTask",
+          "ActivityTimeline",
+          "AgentStatus",
+          "AskAnswer",
+          "AskCancellation",
+          "AskReceipt",
+          "BuildCheckObservation",
+          "BuildMilestoneObservation",
+          "BuildObservation",
+          "DependencyCheck",
+          "ErrorBody",
+          "FileChange",
+          "FleetView",
+          "HTTPValidationError",
+          "JsonValue",
+          "Liveness",
+          "MissionCapabilities",
+          "ModelLoading",
+          "ModelManifest",
+          "ProjectActivity",
+          "Readiness",
+          "ReviewInbox",
+          "ReviewInboxEntry",
+          "StorageCapacity",
+          "StorageComponentStatus",
+          "StorageNotice",
+          "StorageStatus",
+          "StoredRequest",
+          "ThreadEntry",
+          "ThreadEvent",
+          "ThreadPage",
+          "ThreadRequest",
+          "ThreadSummary",
+          "UndeliveredOrder",
+          "ValidationError",
+          "WaitingRequest"
+        ]
+      },
+      "probes": {
+        "GET /": {
+          "headers": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "security_headers": "standard",
+          "status": 200
+        },
+        "GET /healthz": {
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 200
+        },
+        "GET /v1/activity (anonymous)": {
+          "code": "unauthorized",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 401
+        },
+        "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 404
+        },
+        "GET /v1/local/status (anonymous)": {
+          "code": "unauthorized",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 401
+        },
+        "GET /v1/mission/capabilities (bearer)": {
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 200
+        },
+        "POST /v1/session/pair (foreign origin)": {
+          "code": "origin_denied",
+          "headers": {
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
+          },
+          "security_headers": "standard",
+          "status": 403
+        },
+        "capabilities": {
+          "build_intake_enabled": false,
+          "build_review_enabled": false,
+          "build_run_enabled": false,
+          "dispatch_authority": "NONE",
+          "offline_ask_enabled": true,
+          "plan_acceptance_enabled": false,
+          "research_intake_enabled": false,
+          "session_scopes": [
+            "agents",
+            "activity",
+            "ask"
+          ]
+        }
+      },
+      "readiness": [
+        "database",
+        "schema",
+        "model"
+      ],
+      "routes": [
+        "GET /healthz",
+        "GET /readyz",
+        "GET /v1/activity/reviews {agents,activity,ask,build}",
+        "GET /v1/activity {agents,activity,ask,build}",
+        "GET /v1/activity/storage {agents,activity,ask,build}",
+        "GET /v1/activity/goals/{goal_id}/events {agents,activity,ask,build}",
+        "GET /v1/activity/goals/{goal_id}/build-progress {agents,activity,ask,build}",
+        "GET /v1/mission/capabilities {agents,activity,ask,build}",
+        "POST /v1/ask {ask}",
+        "GET /v2/ask/status {ask}",
+        "POST /v2/ask {ask}",
+        "GET /v1/ask/{request_id} {ask}",
+        "POST /v1/ask/load {ask}",
+        "POST /v1/ask/{request_id}/cancel {ask}",
+        "GET /v1/ask/{request_id}/ledger {ask}",
+        "POST /v1/corrections {ask}",
+        "POST /v1/memory {ask}",
+        "GET /v1/memory/search {ask}",
+        "POST /v1/memory/{item_id}/correct {ask}",
+        "POST /v1/memory/{item_id}/suppress {ask}",
+        "POST /v1/memory/{item_id}/privacy-review {ask}",
+        "POST /v1/memory-reviews/{review_id}/decision {ask}",
+        "GET /v1/memory/{item_id} {ask}",
+        "POST /v2/memory {ask}",
+        "GET /v2/memory {ask}",
+        "GET /v2/memory/search {ask}",
+        "GET /v2/memory/{item_id} {ask}",
+        "POST /v2/memory/{item_id}/correct {ask}",
+        "POST /v2/memory/{item_id}/privacy-review {ask}",
+        "POST /v2/memory-reviews/{review_id}/decision {ask}",
+        "POST /v2/memory/{item_id}/suppress {ask}",
+        "POST /v2/memory/{item_id}/unsuppress {ask}",
+        "GET /v2/memory/{item_id}/purge {ask}",
+        "POST /v2/memory/{item_id}/purge {ask}",
+        "GET /v1/agents {agents}",
+        "GET /v1/agents/threads/{thread_id} {agents}",
+        "GET /v1/agents/requests/{request_id} {agents}",
+        "POST /v1/agents/threads {agents}",
+        "POST /v1/agents/threads/{thread_id}/run {agents}",
+        "POST /v1/agents/threads/{thread_id}/orders {agents}",
+        "POST /v1/agents/requests/{request_id}/decision {agents}",
+        "POST /v1/session/agents/code {agents}",
+        "POST /v1/session/agents/pair {agents}",
+        "POST /v1/session/agents/logout {agents}",
+        "POST /v1/session/activity/code {activity}",
+        "POST /v1/session/activity/pair {activity}",
+        "POST /v1/session/activity/logout {activity}",
+        "POST /v1/session/ask/code {ask}",
+        "POST /v1/session/ask/pair {ask}",
+        "POST /v1/session/ask/logout {ask}",
+        "POST /v1/session/build/code {build}",
+        "POST /v1/session/build/pair {build}",
+        "POST /v1/session/build/logout {build}",
+        "GET / [hidden]",
+        "GET /ui/mission.js [hidden]",
+        "GET /ui/mission.css [hidden]",
+        "GET /v1/local/status {ask}"
+      ],
+      "state": {
+        "ask_api": "AskApi",
+        "browser_scopes": "BrowserScopes",
+        "fleet": "Fleet",
+        "goal_api": "GoalApi",
+        "health": "HealthService",
+        "local_failure": "None",
+        "local_model": "ModelRuntime",
+        "mission_build_sha256": "str",
+        "mission_offline_ask": "True",
         "mission_storage_mode": "False",
         "owner_session_scopes": "tuple",
         "private_phone_enabled": "False",
@@ -2885,6 +3184,7 @@
     "ActivityGoalSnapshot": "5e589862f42080de",
     "ActivityTask": "38c87ad18c40c736",
     "ActivityTimeline": "615f72938f2fc270",
+    "AgentStatus": "ccdfd3587d7935b4",
     "ApprovalList": "ee9a13d3e0285e09",
     "ApprovalPreviewBody": "5309e9b53269e26b",
     "ArtifactBody": "a37c405944319055",
@@ -2906,12 +3206,14 @@
     "ErrorBody": "cb32166b3519c9b2",
     "EventPage": "4436936129b833fb",
     "EventRow": "81485fdecb14c4a6",
+    "FileChange": "9069f21c968cf259",
+    "FleetView": "0d77d949129ef83d",
     "GoalStatus": "bda64fac65e1db81",
     "GoalSubmission": "4b9753276a0db6e7",
     "HTTPValidationError": "7373c21f13893123",
     "JsonValue": "44136fa355b3678a",
     "Liveness": "fad90796b00c2948",
-    "MissionCapabilities": "5ec3af45195bc0c4",
+    "MissionCapabilities": "1322b1ff7637a5b5",
     "ModelLoading": "3e9f8c99a4675268",
     "ModelManifest": "f29bc2c796e1faa4",
     "PendingApproval": "30eacef116310f5f",
@@ -2938,8 +3240,16 @@
     "StorageNotice": "08dfefce381c6b7e",
     "StorageStatus": "28d7a7cda5b21222",
     "StoredPlan": "25be7c95afacfcdb",
+    "StoredRequest": "d8e58c00279c58a0",
+    "ThreadEntry": "2e4c43329272ce0e",
+    "ThreadEvent": "e3cb3ea6d6a19252",
+    "ThreadPage": "645caa0bd1fec774",
+    "ThreadRequest": "afc04da53973540d",
+    "ThreadSummary": "c79318078e62e3dc",
+    "UndeliveredOrder": "6f9932204e1f6b3b",
     "ValidatedDAG": "7bbda8ccd8dc85e3",
     "ValidationError": "ca285d0c0e64c428",
+    "WaitingRequest": "2d8eb58c9467c228",
     "WorkerInventory": "6a211107e545af8a"
   }
 }

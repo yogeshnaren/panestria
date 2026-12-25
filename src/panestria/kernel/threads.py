@@ -25,6 +25,7 @@ from panestria.contracts.threads import (
     ThreadRequest,
     ThreadState,
     ThreadSummary,
+    UndeliveredOrder,
     WaitingRequest,
 )
 from panestria.kernel.errors import KernelDenied
@@ -345,7 +346,7 @@ def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:
 
 def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, limit: int = 100) -> list[ThreadEntry]:
     rows = uow.execute(
-        "SELECT e.seq,e.run,e.created_at,e.body::text,o.kind,o.state,COALESCE(o.text,''),q.id::text,q.state"
+        "SELECT e.seq,e.run,e.created_at,e.body::text,o.kind,o.state,o.reason,COALESCE(o.text,''),q.id::text,q.state"
         " FROM panestria.agent_thread_event e LEFT JOIN panestria.agent_thread_order o ON o.id=e.order_id"
         " LEFT JOIN panestria.agent_thread_request q ON q.id=e.request_id"
         " WHERE e.thread_id=%s AND e.owner_id=%s AND e.project_id=%s AND e.seq>%s ORDER BY e.seq LIMIT %s",
@@ -359,12 +360,25 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
             event=None if body is None else ThreadEvent.model_validate_json(body),
             order=kind,
             order_state=state,
+            order_reason=reason,
             text=text,
             request_id=request_id,
             request_state=answer,
         )
-        for seq, run, at, body, kind, state, text, request_id, answer in rows
+        for seq, run, at, body, kind, state, reason, text, request_id, answer in rows
     ]
+
+
+def undelivered(uow: UnitOfWork, actor: Actor, thread_id: str) -> list[UndeliveredOrder]:
+    """Orders to the newest program that it never got."""
+    rows = uow.execute(
+        "SELECT o.id::text,o.kind,o.text,o.state FROM panestria.agent_thread_order o"
+        " JOIN panestria.agent_thread t ON t.id=o.thread_id AND t.runs=o.run"
+        " WHERE o.thread_id=%s AND o.owner_id=%s AND o.project_id=%s AND o.taken_at IS NULL"
+        " ORDER BY o.created_at,o.id LIMIT %s",
+        (str(_uuid(thread_id)), actor.owner_id, actor.project_id, WAITING_ORDERS),
+    ).fetchall()
+    return [UndeliveredOrder(id=row[0], kind=row[1], text=row[2], state=row[3]) for row in rows]
 
 
 def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[WaitingRequest]:

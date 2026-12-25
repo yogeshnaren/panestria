@@ -2,7 +2,7 @@
 
 A single-mode server has one ``BrowserAccess`` (``app.state.browser_access``).
 The owner app has a ``BrowserScopes``: one ``BrowserAccess`` per session scope
-(activity, Ask, Build) on the same origin, each with its own cookie, session
+(agents, activity, Ask, Build) on the same origin, each with its own cookie, session
 key and pairing codes. Each route accepts a fixed set of scopes, set by the
 ``AcceptScopes`` dependency it is mounted with, and ``selected_access`` picks
 the session that request may use. A session paired for one scope cannot be
@@ -42,10 +42,11 @@ BrowserNamespace = Literal[
     "owner-activity",
     "owner-ask",
     "owner-build",
+    "owner-agents",
 ]
-# Release 1 owner app scopes. Activity is content-free observation; Ask covers
-# questions and memory; Build covers review, plan acceptance and runs.
-SessionScope = Literal["activity", "ask", "build"]
+# Owner app scopes. Agents covers every agent thread: start, message, stop and answer. Activity is content-free
+# observation; Ask covers questions and memory; Build covers review, plan acceptance and runs.
+SessionScope = Literal["agents", "activity", "ask", "build"]
 SESSION_SCOPES: tuple[SessionScope, ...] = get_args(SessionScope)
 
 
@@ -154,13 +155,15 @@ class BrowserScopes:
 
 
 # A Build session can read diffs, approve and start runs, so it lasts an hour;
-# re-pairing takes one CLI code. Observation and Ask sessions last a working day.
-SESSION_SECONDS: dict[SessionScope, int] = {"activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
+# re-pairing takes one CLI code. Observation and Ask sessions last a working day. So does an agents session, although it
+# can allow commands: the home screen has to stay open while agents work, and each answer counts for one exact request.
+SESSION_SECONDS: dict[SessionScope, int] = {"agents": 8 * 3600, "activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
 
 _OWNER_NAMESPACES: dict[SessionScope, BrowserNamespace] = {
     "activity": "owner-activity",
     "ask": "owner-ask",
     "build": "owner-build",
+    "agents": "owner-agents",
 }
 
 

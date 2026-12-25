@@ -130,10 +130,20 @@ class ThreadEntry(ThreadContract):
     event: ThreadEvent | None = None
     order: OrderKind | None = None
     order_state: OrderState | None = None
+    order_reason: str | None = None
     text: str = ""
     # For an event of kind REQUEST, which does not repeat the request: it can be very long.
     request_id: str | None = None
     request_state: AnswerState | None = None
+
+
+class UndeliveredOrder(ThreadContract):
+    """An order that no program took. It waits, or its program ended first. It is not a part of the history."""
+
+    id: str
+    kind: OrderKind
+    text: str
+    state: OrderState
 
 
 class WaitingRequest(ThreadContract):
@@ -151,3 +161,55 @@ class StoredRequest(ThreadContract):
     sha256: str
     state: AnswerState
     expires_at: datetime
+
+
+class AgentStatus(ThreadContract):
+    """Whether this computer can start threads of this vendor. `reason` is a code, and empty if it can."""
+
+    agent: AgentKind
+    reason: str = Field(max_length=128)
+
+
+class FleetView(ThreadContract):
+    """The home screen: all threads, and everything that waits for the owner."""
+
+    owner_id: str
+    project_id: str
+    observed_at: datetime
+    running: StrictInt
+    running_limit: StrictInt
+    agents: tuple[AgentStatus, ...]
+    threads: tuple[ThreadSummary, ...]
+    more_threads: StrictBool  # There are older ones that this view leaves out.
+    waiting: tuple[WaitingRequest, ...]
+
+
+class ThreadPage(ThreadContract):
+    """One thread and a part of its history, oldest first. Without older entries, `before` is None."""
+
+    owner_id: str
+    project_id: str
+    thread: ThreadSummary
+    entries: tuple[ThreadEntry, ...]
+    before: StrictInt | None
+    undelivered: tuple[UndeliveredOrder, ...]
+
+
+class NewThread(ThreadContract):
+    agent: AgentKind
+    title: str = Field(min_length=1, max_length=200)
+
+
+class NewOrder(ThreadContract):
+    """`order_id` is chosen by the page, so that a repeated request is one order."""
+
+    order_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    kind: OrderKind
+    text: str = Field(default="", max_length=TEXT_CHARS)
+
+
+class RequestDecision(ThreadContract):
+    """`sha256` names exactly what the owner saw."""
+
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    allow: StrictBool

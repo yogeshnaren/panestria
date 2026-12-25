@@ -27,6 +27,7 @@ _CONFIG = typer.Option(
 
 
 class Scope(str, Enum):
+    agents = "agents"
     activity = "activity"
     ask = "ask"
     build = "build"
@@ -59,7 +60,7 @@ def serve_command(
 
 
 def pair_code_command(
-    scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: activity, ask or build.")],
+    scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: agents, activity, ask or build.")],
     config: Annotated[Path | None, _CONFIG] = None,
 ) -> None:
     """Print a one-use browser code for one session scope; never print the bearer token.

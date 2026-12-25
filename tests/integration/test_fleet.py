@@ -36,7 +36,7 @@ class Stage:
         self.scripts.append([*self.play.opening(method), *steps])
 
     def version(self, agent: str) -> str:
-        if self.known is None:
+        if self.known is None or agent != "codex":
             raise KernelDenied("agent_unavailable")
         return self.known
 

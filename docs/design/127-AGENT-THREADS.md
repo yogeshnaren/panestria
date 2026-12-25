@@ -105,7 +105,8 @@ A line of the history names its order or request, and does not repeat it.
   nothing else is set) and under the policy that the run began with. Too late, or under
   another policy, means no.
 - **Who calls what.** Only the owner's signed-in requests may reach `order` and `decide`.
-  This module cannot check that itself. The API step has to, with a test.
+  `kernel/threads.py` cannot check that itself. The API does (`api/routes/agents.py`), and
+  a test tries every address without the right session.
 - **The service.** `execution/fleet.py` runs the programs, up to six at a time. It stores
   first and then acts. It checks about every five seconds, and at once after `wake`,
   whether there is something to hand over. Without a database it stops the program and
@@ -114,6 +115,22 @@ A line of the history names its order or request, and does not repeat it.
   `Launcher`. The product has none before step 3.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
+
+## The home screen
+
+`Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
+all of it.
+
+- A request is shown complete, or it cannot be answered. Characters that are invisible or
+  that change the order of the text are written out, such as `⟨U+202E⟩`. The reason is
+  marked as the agent's claim. What an approval can cause is said next to the buttons.
+- An answer carries the digest of the request that the page showed. When the list of
+  requests moves, no button works for one second.
+- A message has an id that the page chooses, so a repeated click sends it once. A message
+  that no program took stays visible as not delivered.
+- The history says what became of every order and request. "Nobody knows" is one of the
+  answers.
+- After a logout, or when the page is left, no text of a thread stays on it.
 
 ## Order of work
 
