@@ -9,6 +9,8 @@ export class Denied extends Error {
   constructor(readonly code = 'denied') {super('Pairing required or access denied.');}
 }
 export class NotCommitted extends Error {}
+// A refusal of a memory request, before anything was saved. Only the fixed code is kept; the view has a sentence for it.
+export class Refused extends Error {constructor(readonly code: string) {super('Request refused.');}}
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {
   return typeof value === 'string' && decimal.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -21,8 +23,8 @@ export function event(value: unknown): value is Event {
 }
 export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
   try {return JSON.parse(await bounded(await send(path, signal, body, csrf, timeoutMs), 262144)) as T;}
-  // Also after a failure: it may have been recorded. Nothing on this page shows a session or a loaded model.
-  finally {if (body && !path.startsWith('/v1/session/') && path !== '/v1/ask/load') noticeChange();}
+  // Also after a failure: it may have been recorded. The views that read again show no session, loaded model or memory.
+  finally {if (body && !/^\/(v1\/session|v1\/ask\/load|v2\/memory)/.test(path)) noticeChange();}
 }
 // The complete answer to a question. Until it is there, `onText` gets every new part of what the model writes. That is
 // neither complete nor confirmed, and like every answer it is untrusted: show it as text, never as HTML.
@@ -58,6 +60,7 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
        [409,422].includes(response.status) && response.headers.get('X-Panestria-Mutation')==='NOT_COMMITTED')
       throw new NotCommitted('This request was rejected before commit.');
+    if (path.startsWith('/v2/memory') && [404,422,429].includes(response.status)) throw new Refused((await denial(response)).code);
     throw new Error('Server unavailable or request denied.');
   }
   return response;
