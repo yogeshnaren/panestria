@@ -4,8 +4,11 @@ The caller supplies an already-approved isolated launch, never model-generated a
 OS security boundary, and it never sees the owner's sign-in.
 
 Codex 0.163.0 trusts a project by itself when a thread starts with a writable sandbox. It then loads the project's own
-settings, which can open the network and start any program. So a thread starts read-only, each turn carries its exact
-limits, and the thread is stopped when Codex reports others.
+settings and rules, which can open the network, start any program and allow commands. So every thread marks the project
+as untrusted and starts read-only, each turn carries its exact limits, and other reported limits stop the thread.
+
+Codex's sandbox does not hold for a command that the owner allowed: Codex may run it again without the sandbox, and does
+not say so. Real work therefore needs the container around this program.
 """
 
 from __future__ import annotations
@@ -13,12 +16,13 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import posixpath
 import selectors
 import subprocess
 import threading
 import time
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,7 +47,9 @@ CAPABILITIES = ThreadCapabilities(
 LINE_BYTES = 8 * 1024 * 1024
 MESSAGE_CHARS = 32 * 1024
 EVENTS = 10_000
+EVENT_CHARS = 32 * 1024 * 1024
 ITEMS = 1_000
+CHANGE_CHARS = 8 * 1024 * 1024
 WAITING = 32
 
 _APPROVALS = {"approvalPolicy": "untrusted", "approvalsReviewer": "user"}
@@ -55,8 +61,18 @@ _TURN_SANDBOX: dict[str, Any] = {
     "excludeSlashTmp": True,
     "excludeTmpdirEnvVar": True,
 }
+# Each of these lets work happen that no request announces: typing into a program that was allowed earlier, turns that
+# Codex starts by itself, and helper agents.
+_FEATURES = {"unified_exec_tty": False, "goals": False, "multi_agent": False}
 _COMMAND = "item/commandExecution/requestApproval"
 _FILE_CHANGE = "item/fileChange/requestApproval"
+# Every field that these requests can have. A new one could change their meaning.
+_COMMAND_FIELDS = frozenset(
+    """additionalPermissions approvalId availableDecisions command commandActions cwd environmentId itemId kind
+    networkApprovalContext proposedExecpolicyAmendment proposedNetworkPolicyAmendments reason startedAtMs threadId
+    turnId""".split()
+)
+_FILE_FIELDS = frozenset("grantRoot itemId reason startedAtMs threadId turnId".split())
 # Text that arrives piece by piece also arrives complete, so the pieces are not requested.
 _NOT_WANTED = [
     "item/agentMessage/delta",
@@ -78,6 +94,12 @@ class AgentLaunch:
     argv: tuple[str, ...]
     folder: Path
     env: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class _Waiting:
+    number: int | str  # Codex's own id of the request.
+    request: ThreadRequest
 
 
 def _text(value: object, limit: int = TEXT_CHARS) -> tuple[str, bool]:
@@ -115,6 +137,7 @@ class CodexThread:
         self._changed = threading.Condition()
         self._writing = threading.Lock()
         self._events: deque[ThreadEvent] = deque()
+        self._event_chars = 0
         self._seq = 0
         self._state: ThreadState = "IDLE"
         self._thread_id: str | None = None
@@ -123,8 +146,11 @@ class CodexThread:
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._next_id = 0
         self._answers: dict[int, dict[str, Any] | None] = {}
-        self._waiting: dict[str, tuple[int | str, ThreadRequest]] = {}
-        self._changes: dict[str, tuple[FileChange, ...] | None] = {}
+        self._opening: tuple[int, str | None] | None = None  # The number of our opening message and the id we expect.
+        self._asked = 0
+        self._waiting: dict[str, _Waiting] = {}
+        self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
+        self._commands: set[str] = set()  # Started and not reported as ended.
         self._stop_reason = ""
         self._process = subprocess.Popen(
             launch.argv,
@@ -160,23 +186,19 @@ class CodexThread:
 
     def requests(self) -> tuple[ThreadRequest, ...]:
         with self._changed:
-            return tuple(request for _, request in self._waiting.values())
+            return tuple(waiting.request for waiting in self._waiting.values())
 
     def open(self) -> str:
-        return self._begin("thread/start", {})
+        return self._begin("thread/start", {}, None)
 
     def resume(self, thread_id: str) -> str:
-        opened = self._begin("thread/resume", {"threadId": _name(thread_id), "excludeTurns": True})
-        if opened != thread_id:
-            self._stop("other_thread_resumed")
-            raise ThreadProtocolError("other_thread_resumed")
-        return opened
+        return self._begin("thread/resume", {"threadId": _name(thread_id), "excludeTurns": True}, thread_id)
 
     def send(self, text: str) -> None:
         """Start a turn. When the answer stays away, the turn may still run: the state is then UNKNOWN."""
         message = self._message(text)
         with self._changed:
-            if self._thread_id is None or self._state != "IDLE":
+            if self._thread_id is None or self._state not in ("IDLE", "STILL_RUNNING"):
                 raise ThreadProtocolError("thread_not_idle")
             self._state = "WORKING"
             thread_id = self._thread_id
@@ -187,7 +209,7 @@ class CodexThread:
         with self._changed:
             if "error" in answer:
                 if self._state == "WORKING" and self._turn_id is None:
-                    self._state = "IDLE"
+                    self._rest()
                 raise ThreadProtocolError("turn_refused")
         with self._guard():
             turn_id = _name(_object(_object(answer.get("result")).get("turn")).get("id"))
@@ -217,10 +239,10 @@ class CodexThread:
             waiting = self._waiting.get(request_id)
             if waiting is None:
                 raise ThreadProtocolError("request_not_waiting")
-            if waiting[1].sha256() != request_sha256:
+            if waiting.request.sha256() != request_sha256:
                 raise ThreadProtocolError("request_changed")
             self._close_request(request_id)
-        self._write({"id": waiting[0], "result": {"decision": "accept" if allow else "decline"}})
+        self._write({"id": waiting.number, "result": {"decision": "accept" if allow else "decline"}})
 
     def limits(self) -> tuple[ThreadLimit, ...] | None:
         """The quota windows Codex reports, or None when it does not say. This starts no turn."""
@@ -246,7 +268,9 @@ class CodexThread:
             while not self._events:
                 if not self._changed.wait(max(0.0, deadline - time.monotonic())):
                     return None
-            return self._events.popleft()
+            event = self._events.popleft()
+            self._event_chars -= _size(event)
+            return event
 
     def close(self) -> None:
         self._stop("closed_by_owner")
@@ -254,7 +278,7 @@ class CodexThread:
 
     # The connection.
 
-    def _begin(self, method: str, extra: dict[str, Any]) -> str:
+    def _begin(self, method: str, extra: dict[str, Any], expected: str | None) -> str:
         with self._changed:
             if self._thread_id is not None or self._next_id:
                 raise ThreadProtocolError("thread_already_open")
@@ -271,17 +295,27 @@ class CodexThread:
             if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
                 raise ThreadProtocolError("version_not_tested")
         self._write({"method": "initialized"})
-        answer = self._ask(method, {"cwd": self._folder, "sandbox": "read-only"} | _APPROVALS | extra)
+        config = {"projects": {self._folder: {"trust_level": "untrusted"}}, "features": _FEATURES}
+        with self._changed:
+            self._opening = (self._next_id + 1, expected)
+        answer = self._ask(method, {"cwd": self._folder, "sandbox": "read-only", "config": config} | _APPROVALS | extra)
         if "error" in answer:
             self._stop("thread_refused")
             raise ThreadProtocolError("thread_refused")
-        with self._guard():
-            result = _object(answer.get("result"))
-            self._check_limits(result, _object(result.get("sandbox")))
-            thread_id = _name(_object(result.get("thread")).get("id"))
+        thread_id = self.thread_id
+        if thread_id is None:  # The reader stopped the thread, and the caller must not get an id.
+            raise ThreadProtocolError(self.stop_reason or "answer_invalid")
+        return thread_id
+
+    def _opened(self, answer: dict[str, Any], expected: str | None) -> None:
+        """Read by the reader itself, because the next line can already be about this thread."""
+        result = _object(answer.get("result"))
+        self._check_limits(result, _object(result.get("sandbox")))
+        thread_id = _name(_object(result.get("thread")).get("id"))
+        if expected not in (None, thread_id):
+            raise ThreadProtocolError("other_thread_resumed")
         with self._changed:
             self._thread_id = thread_id
-        return thread_id
 
     def _check_limits(self, reported: dict[str, Any], sandbox: dict[str, Any]) -> None:
         if (
@@ -350,9 +384,7 @@ class CodexThread:
         assert self._process.stdout is not None
         reason = "process_ended"
         try:
-            while line := self._process.stdout.readline(LINE_BYTES + 1):
-                if len(line) > LINE_BYTES or not line.endswith(b"\n"):
-                    raise ThreadProtocolError("line_incomplete")
+            for line in self._lines(self._process.stdout.fileno()):
                 self._receive(_object(json.loads(line, parse_constant=_no_constant)))
         except ThreadProtocolError as error:
             reason = str(error)
@@ -363,16 +395,46 @@ class CodexThread:
         self._stop(reason)
         self._process.stdout.close()
 
+    def _lines(self, output: int) -> Iterator[bytes]:
+        """A child can keep the pipe open after Codex has ended, so the end of the pipe is not awaited."""
+        os.set_blocking(output, False)
+        kept = bytearray()
+        with selectors.DefaultSelector() as selector:
+            selector.register(output, selectors.EVENT_READ)
+            while not self.stop_reason:
+                ended = self._process.poll() is not None  # Before the last look at the pipe.
+                if not selector.select(0 if ended else 0.2):
+                    if ended:
+                        break
+                    continue
+                chunk = os.read(output, 1024 * 1024)
+                if not chunk:
+                    break
+                start = len(kept)
+                kept += chunk
+                while (end := kept.find(b"\n", start)) >= 0:
+                    if end >= LINE_BYTES:
+                        raise ThreadProtocolError("line_incomplete")
+                    yield bytes(kept[: end + 1])
+                    del kept[: end + 1]
+                    start = 0
+                if len(kept) > LINE_BYTES:
+                    raise ThreadProtocolError("line_incomplete")
+        if kept and not self.stop_reason:
+            raise ThreadProtocolError("line_incomplete")
+
     def _stop(self, reason: str) -> None:
-        """The first reason counts. A turn that was running may have had effects, so it becomes UNKNOWN."""
+        """The first reason counts. The state is UNKNOWN when something may have had effects or still have them."""
         with self._changed:
             if self._stop_reason:
                 return
             self._stop_reason = reason
-            if self._state in ("WORKING", "NEEDS_YOU"):
-                self._state = "UNKNOWN"
+            if self._thread_id is None:
+                self._state = "CLOSED" if reason == "closed_by_owner" else "FAILED"
+            elif self._state == "IDLE" and reason in ("closed_by_owner", "process_ended"):
+                self._state = "CLOSED"
             else:
-                self._state = "CLOSED" if reason in ("closed_by_owner", "process_ended") else "FAILED"
+                self._state = "UNKNOWN"
             self._waiting.clear()
             self._add(kind="STOPPED", turn_id=self._turn_id, text=reason)
         _terminate(self._process)
@@ -384,12 +446,16 @@ class CodexThread:
 
     def _receive(self, message: dict[str, Any]) -> None:
         with self._changed:
-            if len(self._events) >= EVENTS:  # An event is never dropped silently.
+            if len(self._events) >= EVENTS or self._event_chars >= EVENT_CHARS:  # An event is never dropped silently.
                 raise ThreadProtocolError("events_not_read")
         method, number = message.get("method"), message.get("id")
         if method is None:
             if isinstance(number, bool) or not isinstance(number, int) or ("result" in message) == ("error" in message):
                 raise ThreadProtocolError("answer_invalid")
+            with self._changed:
+                opening = self._opening
+            if opening is not None and number == opening[0] and "result" in message:
+                self._opened(message, opening[1])
             with self._changed:
                 if number in self._answers:
                     self._answers[number] = message
@@ -410,7 +476,8 @@ class CodexThread:
             settings = _object(params.get("threadSettings"))
             self._check_limits(settings, _object(settings.get("sandboxPolicy")))
         elif params.get("threadId") != self.thread_id:
-            return  # Codex can run helper threads of its own. What they do is not this thread's state.
+            if method == "turn/started":  # A helper agent, or a turn before the thread was opened.
+                raise ThreadProtocolError("unexpected_turn")
         elif method == "turn/started":
             self._turn_began(_name(_object(params.get("turn")).get("id")))
         elif method == "turn/completed":
@@ -419,9 +486,17 @@ class CodexThread:
             self._item(params, done=False)
         elif method == "item/completed":
             self._item(params, done=True)
+        elif method == "item/fileChange/patchUpdated":
+            changes = _changes(params.get("changes"), self._folder)
+            self._announce(_name(params.get("itemId")), changes)
+        elif method == "item/commandExecution/terminalInteraction":
+            if params.get("stdin") != "":  # Text that the owner did not see went into a running program.
+                raise ThreadProtocolError("typed_into_program")
         elif method == "serverRequest/resolved":
             with self._changed:
-                self._close_request(str(params.get("requestId")))
+                for request_id, waiting in tuple(self._waiting.items()):
+                    if _same(waiting.number, params.get("requestId")):
+                        self._close_request(request_id)
         elif method in ("error", "warning", "guardianWarning"):
             source = _object(params.get("error")) if method == "error" else params
             text, shortened = _text(source.get("message"))
@@ -451,24 +526,55 @@ class CodexThread:
             self._changes.clear()
             self._ended_turns.append(turn_id)
             self._turn_id = self._sent_turn = None
-            self._state = "IDLE"
-            self._add(kind="TURN_ENDED", turn_id=turn_id, text=text, shortened=shortened, result=result)
+            self._rest()
+            self._add(
+                kind="TURN_ENDED",
+                turn_id=turn_id,
+                text=text,
+                shortened=shortened,
+                result=result,
+                still_running=len(self._commands),
+            )
+
+    def _rest(self) -> None:
+        self._state = "STILL_RUNNING" if self._commands else "IDLE"
+
+    def _announce(self, item_id: str, changes: tuple[FileChange, ...] | None) -> None:
+        """Keep the latest change of an item. A change that differs from what the owner sees withdraws the request."""
+        numbers = []
+        with self._changed:
+            for request_id, waiting in tuple(self._waiting.items()):
+                if waiting.request.kind == "FILES" and waiting.request.item_id == item_id:
+                    self._close_request(request_id)
+                    numbers.append(waiting.number)
+                    changes = None
+            others = [known for key, known in self._changes.items() if key != item_id]
+            if len(others) >= ITEMS:
+                raise ThreadProtocolError("too_many_changes")
+            if sum(_change_chars(known) for known in [*others, changes]) > CHANGE_CHARS:
+                changes = None
+            self._changes[item_id] = changes
+        for number in numbers:
+            self._write({"id": number, "result": {"decision": "decline"}})
 
     def _item(self, params: dict[str, Any], *, done: bool) -> None:
         item, turn_id = _object(params.get("item")), _name(params.get("turnId"))
         kind = item.get("type")
         if kind == "fileChange":
-            changes = _changes(item.get("changes"))
+            item_id, changes = _name(item.get("id")), _changes(item.get("changes"), self._folder)
+            if not done:
+                self._announce(item_id, changes)
+                return
             with self._changed:
-                if done:
-                    self._changes.pop(_name(item.get("id")), None)
-                    paths = tuple(change.path for change in changes or ())
-                    state, _ = _text(item.get("status"), 128)
-                    self._add(kind="FILES", turn_id=turn_id, files=paths, text=state, shortened=changes is None)
-                elif len(self._changes) >= ITEMS:
-                    raise ThreadProtocolError("too_many_changes")
-                else:
-                    self._changes[_name(item.get("id"))] = changes
+                self._changes.pop(item_id, None)
+                paths = tuple(change.path for change in changes or ())
+                state, _ = _text(item.get("status"), 128)
+                self._add(kind="FILES", turn_id=turn_id, files=paths, text=state, shortened=changes is None)
+        elif kind == "commandExecution" and not done:
+            with self._changed:
+                if len(self._commands) >= ITEMS:
+                    raise ThreadProtocolError("too_many_commands")
+                self._commands.add(_name(item.get("id")))
         elif done and kind == "agentMessage":
             text, shortened = _text(item.get("text"))
             with self._changed:
@@ -479,19 +585,26 @@ class CodexThread:
             if code is not None and (isinstance(code, bool) or not isinstance(code, int)):
                 raise ThreadProtocolError("exit_code_invalid")
             with self._changed:
+                self._commands.discard(_name(item.get("id")))
+                if self._state == "STILL_RUNNING":
+                    self._rest()
                 self._add(kind="COMMAND", turn_id=turn_id, text=text, shortened=shortened, exit_code=code)
 
     def _request(self, number: int | str, method: str, params: dict[str, Any]) -> None:
         request = None
         if method in (_COMMAND, _FILE_CHANGE):
             with self._changed:
+                if any(_same(waiting.number, number) for waiting in self._waiting.values()):
+                    raise ThreadProtocolError("request_id_reused")
                 known = params.get("threadId") == self._thread_id and params.get("turnId") == self._turn_id
                 changes = self._changes.get(str(params.get("itemId")))
+                self._asked += 1
+                request_id = str(self._asked)  # Ours, so that a second request never has the hash of the first.
             if known:
-                request = _read_request(str(number), method, params, changes)
+                request = _read_request(request_id, method, params, changes)
             with self._changed:
-                if request is not None and len(self._waiting) < WAITING and request.request_id not in self._waiting:
-                    self._waiting[request.request_id] = (number, request)
+                if request is not None and len(self._waiting) < WAITING:
+                    self._waiting[request.request_id] = _Waiting(number, request)
                     self._state = "NEEDS_YOU"
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return
@@ -525,7 +638,9 @@ class CodexThread:
     def _add(self, **values: Any) -> None:
         """Call with the lock held."""
         self._seq += 1
-        self._events.append(ThreadEvent(seq=self._seq, **values))
+        event = ThreadEvent(seq=self._seq, **values)
+        self._events.append(event)
+        self._event_chars += _size(event)
         self._changed.notify_all()
 
 
@@ -556,7 +671,21 @@ def _result(status: object, error: object) -> TurnResult:
     return "LIMIT_REACHED" if info in ("usageLimitExceeded", "rateLimitExceeded") else "FAILED"
 
 
-def _changes(value: object) -> tuple[FileChange, ...] | None:
+def _same(one: object, other: object) -> bool:
+    return type(one) is type(other) and one == other
+
+
+def _size(event: ThreadEvent) -> int:
+    request = event.request
+    asked = 0 if request is None else len(request.command) + len(request.reason) + _change_chars(request.files)
+    return len(event.text) + sum(map(len, event.files)) + asked
+
+
+def _change_chars(changes: tuple[FileChange, ...] | None) -> int:
+    return sum(len(change.path) + len(change.diff) for change in changes or ())
+
+
+def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
     """The announced change, or None when it is too large to show completely."""
     if not isinstance(value, list):
         raise ThreadProtocolError("changes_invalid")
@@ -573,7 +702,17 @@ def _changes(value: object) -> tuple[FileChange, ...] | None:
             return None
         if kind.get("type") not in ("add", "update", "delete"):
             raise ThreadProtocolError("changes_invalid")
-        found.append(FileChange(path=path, change=kind["type"], diff=diff))
+        # Codex names files as it sees them, so its folder must have the same path here.
+        target = posixpath.join(folder, path)
+        found.append(
+            FileChange(
+                path=path,
+                change=kind["type"],
+                diff=diff,
+                replaces_a_file=kind["type"] == "add" and os.path.lexists(target),
+                outside_the_project=not Path(os.path.realpath(target)).is_relative_to(os.path.realpath(folder)),
+            )
+        )
     return tuple(found)
 
 
@@ -581,21 +720,35 @@ def _read_request(
     request_id: str, method: str, params: dict[str, Any], changes: tuple[FileChange, ...] | None
 ) -> ThreadRequest | None:
     """The request in the common form, or None when the owner could not see all of it."""
-    reason, _ = _text(params.get("reason"), 4096)
+    reason, reason_cut = _text(params.get("reason"), 4096)
+    if params.keys() - (_FILE_FIELDS if method == _FILE_CHANGE else _COMMAND_FIELDS):
+        return None
+    common: dict[str, Any] = {
+        "request_id": request_id,
+        "thread_id": params.get("threadId"),
+        "turn_id": params.get("turnId"),
+        "item_id": _name(params.get("itemId")),
+        "reason": reason,
+        "reason_shortened": reason_cut,
+        "can_leave_agent_sandbox": True,
+    }
     if method == _FILE_CHANGE:
         # `grantRoot` would allow all later writes below a folder.
         if not changes or params.get("grantRoot") is not None:
             return None
-        return ThreadRequest(request_id=request_id, kind="FILES", files=changes, reason=reason)
+        return ThreadRequest(kind="FILES", files=changes, **common)
     command, command_cut = _text(params.get("command"))
     folder, folder_cut = _text(params.get("cwd"), 4096)
     if (
         not command
         or command_cut
+        or not folder
         or folder_cut
+        or params.get("approvalId") is not None  # One of several commands inside an allowed one.
+        or params.get("environmentId") not in (None, "local")
         or params.get("kind", "command") != "command"
         or params.get("networkApprovalContext") is not None
         or params.get("additionalPermissions") is not None
     ):
         return None
-    return ThreadRequest(request_id=request_id, kind="COMMAND", command=command, folder=folder, reason=reason)
+    return ThreadRequest(kind="COMMAND", command=command, folder=folder, **common)

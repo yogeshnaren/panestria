@@ -3,7 +3,8 @@
 **Status:** design, 2026-12-25. Implements step 1 of [ADR 0017](../../adr/0017-agent-fleet-first.md).
 
 A thread is one continuing conversation with one agent, in one copy of one project. The
-owner can send it more messages, answer its questions, stop it and come back to it.
+owner can send it more messages, allow or refuse what it asks for, stop it and come back
+to it.
 
 ## One contract for every vendor
 
@@ -13,7 +14,7 @@ owner can send it more messages, answer its questions, stop it and come back to 
 | `send` | Give the agent a message; starts a turn |
 | `steer` | Add a message to the turn that is running, where the vendor supports it |
 | `interrupt` | Stop the running turn |
-| `answer` | Allow or refuse one waiting request |
+| `answer` | Allow or refuse one waiting request; a reply in words goes through `send` or `steer` |
 | `limits` | What the vendor says about remaining quota, or "unknown" |
 | `events` | What happened, in one common form |
 | `close` | End the program and its container, also when the vendor ignores `interrupt` |
@@ -25,10 +26,15 @@ bypassed permissions) are never used.
 
 ## States
 
-`IDLE`, `WORKING`, `NEEDS_YOU`, `FAILED`, `CLOSED` and `UNKNOWN`. `UNKNOWN` means that
-contact was lost while a turn was running. It is never shown as finished or as stopped,
-and nothing is sent again without the owner. To leave `UNKNOWN`, Panestria first confirms
-that the old program and its container are gone. The owner then decides about a resume.
+`IDLE`, `WORKING`, `NEEDS_YOU`, `STILL_RUNNING`, `FAILED`, `CLOSED` and `UNKNOWN`.
+
+- `STILL_RUNNING` means that the turn ended, but a command that it started did not.
+- `UNKNOWN` means that contact was lost while something could still have effects. It is
+  never shown as finished or as stopped, and nothing is sent again without the owner. To
+  leave it, Panestria first confirms that the old program and its container are gone. The
+  owner then decides about a resume.
+- No state proves that every program has ended, because a command can start others that
+  the vendor does not report. Only the end of the container proves it.
 
 ## Vendors
 
@@ -36,7 +42,7 @@ that the old program and its container are gone. The owner then decides about a 
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent --print` with JSON output and `--resume` | 2026.05.04; this mode has write and shell tools and does not ask, see above |
+| Cursor | `cursor-agent --print` with JSON output and `--resume` | 2026.05.04; this mode has write and shell tools; no way to ask was found, and this is not tested; see above |
 | Copilot | not examined yet | installed |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
@@ -46,7 +52,15 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 - **Approvals.** A request reaches the owner with the exact command or change. An
   approval is for one request, used once, and bound to the exact action, owner, project,
   thread, turn, policy version and an end time. Panestria never sends an answer that also
-  allows later requests. A request of an unknown kind is refused.
+  allows later requests. A request of an unknown kind, or with an unknown field, is
+  refused.
+- **What an approval can cause.** The vendor may run an allowed command more than once and
+  outside its own sandbox. The request says so (`can_leave_agent_sandbox`), and every
+  screen that shows it must say so too. "Used once" is about Panestria's answer, not about
+  how often the vendor runs the command.
+- **What is shown.** The agent writes the reason itself, so the reason is marked as its
+  claim. An "add" that replaces an existing file and a file outside the project are
+  marked. A screen makes control and direction characters visible.
 - **Who answers.** Only the owner. A lead agent, another agent or a connected program can
   propose but never answers.
 - **What ends a request.** The end or stop of the turn, lost contact, a restart and a
@@ -60,8 +74,9 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 - **Work leaves the copy** only through independent checks, exact approval and protected
   merge.
 - **Isolation.** The adapter receives a launch that is already approved. It does not
-  choose the program, the folder or the environment. Real use needs the container of
-  ADR 0010 around it.
+  choose the program, the folder or the environment. The vendor's own sandbox does not
+  hold for allowed commands. So no thread works on a real project or with a real sign-in
+  before the container of ADR 0010 is around it.
 - **Limits.** Message size, waiting time and stored text are bounded. Text from an agent
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
@@ -77,18 +92,43 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 
 ## What the real Codex does
 
-Tried on 2026-12-25 with Codex 0.163.0, without a network, an account or a model call:
+Tried on 2026-12-25 with Codex 0.163.0, without a network or an account. A script played
+the model, so nothing here says what a real model would ask for.
 
-- A thread that starts with a writable sandbox makes Codex trust the project by itself. It
-  then loads the project's `.codex/config.toml`. A test project used that to open the
-  network, to add a writable folder and to start a program outside the sandbox, before any
-  approval. So a thread starts **read-only**, and each turn carries its exact limits. The
-  same project then got none of the three.
-- Codex reports the limits that a thread and a turn really have. Any other limits than the
-  ones that were set stop the thread.
-- The request to change files does not contain the change. It is matched with the change
-  that Codex announced before. A change that cannot be shown completely is refused.
-- Codex answers a message about 40 ms before its turn can be stopped. Stop and steer wait
-  for the notice that the turn began.
+**Trust.** A thread that starts with a writable sandbox makes Codex trust the project by
+itself. It then loads the project's `.codex/config.toml` and rules. A test project used
+that to open the network, to add a writable folder and to start a program outside the
+sandbox, before any approval. A profile that already trusts the folder, or the repository
+above it, has the same effect with a read-only start. So every start and every resume
+marks the project as **untrusted**, starts **read-only**, and each turn carries its exact
+limits. The test project then got none of these, also with a profile that trusts it.
 
-`tests/integration/test_codex_threads_live.py` repeats this with the installed Codex.
+**Allowed commands.** After one approval, Codex ran a command in its sandbox and, when it
+failed there, a second time outside it. It did not ask again and did not say so. A model
+can also ask for a run without the sandbox, and the request looks the same except for the
+reason. The adapter cannot prevent this. The container must.
+
+**Work without a request.** Three features let work happen that no request announces, so
+they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
+that Codex starts by itself (`goals`) and helper agents (`multi_agent`). If one shows up
+anyway, the thread stops as `UNKNOWN`.
+
+**Limits.** Codex reports the approval and sandbox settings of a thread and a turn. Other
+settings than the ones that were set stop the thread. The report does not cover the
+programs and rules of a project, nor commands outside the sandbox.
+
+**File changes.** The request does not contain the change. It is matched with the change
+that Codex announced before. A change that cannot be shown completely is refused. If the
+change differs after the owner was asked, the request is withdrawn and refused.
+
+**Timing.** Codex answers a message about 40 ms before its turn can be stopped. Stop and
+steer wait for the notice that the turn began.
+
+**Not prevented.** Skills of an untrusted project still reach the model as text.
+
+`tests/integration/test_codex_threads_live.py` repeats, with the installed Codex: the
+untrusted start and resume, the second run outside the sandbox, the three features, and an
+early stop. The automatic trust with a writable start was seen by hand only. File changes
+and the withdrawn request are tested with the stand-in program only.
+
+Not tried: a real sign-in, a real model, the container, and Codex plugins.

@@ -46,7 +46,8 @@ until Release 2.
 - The rest of ADR 0016: setup, backup, restore and upgrade, the release gate, the external
   beta and the external security review.
 - Plan item 0.5: whether automated use of a Claude subscription is permitted is still to be
-  confirmed, and that comes before the container work for Claude Code. Every other vendor
+  confirmed, and that comes before the container work for Claude Code. The shared sandbox
+  work and the Codex container may go first. Every other vendor
   needs its terms checked and the owner's consent before its first real thread.
 - This record passes no gate. R1-R3 evidence, the 14-day trial and MVP acceptance stay
   open. `sota_implementation_authorized` in the phase tracker stays false, because it stands

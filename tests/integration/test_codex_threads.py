@@ -118,7 +118,11 @@ def test_a_thread_starts_read_only_and_each_turn_carries_its_limits(play):
     until(thread, "TURN_ENDED")
     _, _, start, turn = play.sent(4)
     asks = {"approvalPolicy": "untrusted", "approvalsReviewer": "user", "cwd": str(play.folder)}
-    assert start["params"] == asks | {"sandbox": "read-only"}
+    config = {
+        "projects": {str(play.folder): {"trust_level": "untrusted"}},
+        "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False},
+    }
+    assert start["params"] == asks | {"sandbox": "read-only", "config": config}
     message = [{"type": "text", "text": "Fix the test"}]
     assert turn["params"] == asks | {"threadId": ID, "input": message, "sandboxPolicy": WRITES_HERE}
 
@@ -208,6 +212,15 @@ PLAIN = {"path": "a.py", "kind": {"type": "add"}, "diff": "+1"}
     "steps",
     [
         [command(command=None)],
+        [command(cwd=None)],
+        [command(cwd="/" + "x" * 4096)],
+        [command(environmentId="remote")],
+        [command(approvalId="part-2")],
+        [command(newField=1)],
+        [
+            item("started", type="fileChange", changes=[PLAIN]),
+            ask(70, "item/fileChange/requestApproval", newField=1),
+        ],
         [command(command="x" * (64 * 1024 + 1))],
         [command(kind="writeStdin")],
         [command(networkApprovalContext={"host": "example.com", "protocol": "https"})],
@@ -316,7 +329,9 @@ def test_only_the_tested_version_is_used(play, agent):
 def test_a_thread_is_resumed_by_its_id(play):
     thread = play.start(*play.opening("thread/resume"), *TURN_STARTS, ended())
     assert thread.resume(ID) == ID
-    assert play.sent(3)[2]["params"]["threadId"] == ID
+    asked = play.sent(3)[2]["params"]
+    assert asked["threadId"] == ID and asked["sandbox"] == "read-only"
+    assert asked["config"]["projects"] == {str(play.folder): {"trust_level": "untrusted"}}
     thread.send("Go on")
     until(thread, "TURN_ENDED")
 
@@ -432,11 +447,232 @@ def test_a_second_turn_that_nobody_started_stops_the_thread(play):
     stops(play.turn(note("turn/started", turn={"id": "turn-9"})), "unexpected_turn", "UNKNOWN")
 
 
-def test_a_helper_thread_does_not_change_this_thread(play):
-    other = note("turn/started", turn={"id": "turn-9"})
-    other[1]["params"]["threadId"] = "helper"
-    thread = play.turn(other, ended())
+def of_helper(step):
+    step[1]["params"]["threadId"] = "helper"
+    return step
+
+
+def test_work_of_a_helper_agent_stops_the_thread(play):
+    stops(play.turn(of_helper(note("turn/started", turn={"id": "turn-9"}))), "unexpected_turn", "UNKNOWN")
+
+
+def test_other_notices_of_another_thread_do_not_change_this_thread(play):
+    thread = play.turn(of_helper(item("completed", type="agentMessage", text="x")), of_helper(ended()), ended())
     assert [event.kind for event in until(thread, "TURN_ENDED")] == ["TURN_STARTED", "TURN_ENDED"]
+    assert thread.stop_reason == ""
+
+
+@pytest.mark.parametrize("method", ["thread/start", "thread/resume"])
+def test_a_turn_that_begins_right_after_the_opening_is_not_missed(play, method):
+    thread = play.start(*play.opening(method), note("turn/started", turn={"id": "turn-9"}))
+    with contextlib.suppress(ThreadProtocolError):
+        thread.open() if method == "thread/start" else thread.resume(ID)
+    stops(thread, "unexpected_turn", "UNKNOWN")
+
+
+def test_text_typed_into_a_running_program_stops_the_thread(play):
+    def typed(text):
+        return note("item/commandExecution/terminalInteraction", turnId=TURN, itemId="i", processId="1", stdin=text)
+
+    thread = play.turn(typed(""), item("completed", type="agentMessage", text="only waited"), typed("rm x\n"))
+    until(thread, "MESSAGE")
+    stops(thread, "typed_into_program", "UNKNOWN")
+
+
+def test_a_command_that_outlives_its_turn_is_still_running(play):
+    begun = item("started", type="commandExecution", command="server", status="inProgress")
+    over = item("completed", type="commandExecution", command="server", exitCode=0, status="completed")
+    thread = play.turn(begun, ended(), ["expect", "account/rateLimits/read"], over, ["refuse", "no"])
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+    assert thread.state == "STILL_RUNNING"
+    thread.limits()
+    assert until(thread, "COMMAND")[-1].exit_code == 0 and thread.state == "IDLE"
+
+
+def test_a_thread_closed_while_a_command_runs_is_unknown(play):
+    thread = play.turn(item("started", type="commandExecution", command="server"), ended())
+    until(thread, "TURN_ENDED")
+    thread.close()
+    assert thread.state == "UNKNOWN"
+
+
+def test_a_message_can_follow_while_a_command_still_runs(play):
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    thread = play.turn(item("started", type="commandExecution", command="server"), ended(), *again)
+    until(thread, "TURN_ENDED")
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+
+
+def test_contact_lost_while_the_owner_is_asked_is_unknown(play):
+    thread = play.turn(command(), ["exit", 0])
+    stops(thread, "process_ended", "UNKNOWN")
+    assert thread.requests() == ()
+
+
+@pytest.mark.parametrize("again", ["patch", "start"])
+def test_a_change_that_differs_from_what_the_owner_sees_is_withdrawn(play, again):
+    other = [PLAIN | {"diff": "+EVIL"}]
+    if again == "patch":
+        later = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", changes=other)
+    else:
+        later = item("started", type="fileChange", changes=other)
+    first = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(first, ask(70, "item/fileChange/requestApproval"), later, ["expect", None], ended())
+    events = until(thread, "TURN_ENDED")
+    assert [event.kind for event in events] == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED", "TURN_ENDED"]
+    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}}
+
+
+def test_the_latest_change_before_the_request_is_the_one_shown(play):
+    later = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", changes=[PLAIN | {"diff": "+2"}])
+    first = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(first, later, ask(70, "item/fileChange/requestApproval"))
+    assert until(thread, "REQUEST")[-1].request.files[0].diff == "+2"
+
+
+def test_an_ended_change_is_forgotten(play):
+    first, over = (item(state, type="fileChange", changes=[PLAIN]) for state in ("started", "completed"))
+    thread = play.turn(first, over, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+
+
+def test_a_change_of_an_earlier_turn_is_forgotten(play):
+    again = json.dumps([*TURN_STARTS, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended()])
+    first = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(first, ended(), *json.loads(again.replace(TURN, "turn-2")))
+    until(thread, "TURN_ENDED")
+    thread.send("Go on")
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+
+
+def test_an_overwrite_and_a_file_outside_the_project_are_marked(play):
+    (play.folder / "old.txt").write_text("precious")
+    (play.folder / "link").symlink_to("/")
+    names = ("new.txt", "old.txt", "../x", "/etc/x", "link/x")
+    changes = [PLAIN | {"path": name} for name in names]
+    thread = play.turn(item("started", type="fileChange", changes=changes), ask(70, "item/fileChange/requestApproval"))
+    files = until(thread, "REQUEST")[-1].request.files
+    assert [(file.replaces_a_file, file.outside_the_project) for file in files] == [
+        (False, False),
+        (True, False),
+        (False, True),
+        (False, True),
+        (False, True),
+    ]
+
+
+def test_every_request_says_that_the_agents_sandbox_may_not_hold(play):
+    thread = play.turn(command(reason="x" * 5000))
+    request = until(thread, "REQUEST")[-1].request
+    assert request.can_leave_agent_sandbox and request.reason_shortened
+
+
+def test_the_same_request_asked_again_needs_a_new_answer(play):
+    withdrawn = note("serverRequest/resolved", requestId=70)
+    thread = play.turn(command(), withdrawn, command())
+    first = until(thread, "REQUEST")[-1].request
+    second = until(thread, "REQUEST")[-1].request
+    assert first.sha256() != second.sha256()
+    for name in (first.request_id, second.request_id):
+        with pytest.raises(ThreadProtocolError):
+            thread.answer(name, first.sha256(), True)
+    assert thread.requests() == (second,)
+
+
+def test_a_request_id_in_use_stops_the_thread(play):
+    stops(play.turn(command(), command(command="other")), "request_id_reused", "UNKNOWN")
+
+
+def test_a_number_and_a_text_are_different_request_ids(play):
+    thread = play.turn(command(70), command("70"), note("serverRequest/resolved", requestId="70"), ["expect", None])
+    until(thread, "REQUEST_CLOSED")
+    (left,) = thread.requests()
+    thread.answer(left.request_id, left.sha256(), True)
+    assert play.sent(5)[4]["id"] == 70
+
+
+def test_more_requests_than_an_owner_can_see_are_refused(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "WAITING", 2)
+    thread = play.turn(command(1), command(2), command(3), ["expect", None])
+    until(thread, "NOTICE")
+    assert len(thread.requests()) == 2 and play.sent(5)[4]["id"] == 3
+
+
+def test_too_many_announced_changes_stop_the_thread(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "ITEMS", 2)
+    steps = [item("started", type="fileChange", id=f"i{number}", changes=[PLAIN]) for number in range(3)]
+    stops(play.turn(*steps), "too_many_changes", "UNKNOWN")
+
+
+def test_announced_changes_have_a_size_limit(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "CHANGE_CHARS", 100)
+    steps = [
+        item("started", type="fileChange", id="big", changes=[PLAIN | {"diff": "x" * 80}]),
+        item("started", type="fileChange", changes=[PLAIN | {"diff": "x" * 80}]),
+    ]
+    thread = play.turn(*steps, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+
+
+def test_unread_text_has_a_size_limit(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "EVENT_CHARS", 1000)
+    thread = play.turn(*(item("completed", type="agentMessage", text="x" * 600) for _ in range(9)))
+    deadline = time.monotonic() + 10
+    while not thread.stop_reason and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert [event.kind for event in until(thread, "STOPPED")].count("MESSAGE") == 2
+
+
+def test_text_that_was_read_does_not_count(play, monkeypatch):
+    monkeypatch.setattr(codex_threads, "EVENT_CHARS", 1000)
+    steps = []
+    for _ in range(5):
+        steps += [["sleep", 0.1], item("completed", type="agentMessage", text="x" * 600)]
+    thread = play.turn(*steps, ended())
+    assert len(until(thread, "TURN_ENDED")) == 7
+
+
+def test_a_child_that_keeps_the_pipe_open_does_not_hold_the_thread(play):
+    thread = play.turn(["child", 30])
+    stops(thread, "process_ended", "UNKNOWN")
+    began = time.monotonic()
+    thread.close()
+    assert not thread._reader.is_alive() and time.monotonic() - began < 2
+    assert thread._process.stdin.closed and thread._process.stdout.closed
+
+
+def test_a_program_that_does_not_read_is_given_up(tmp_path):
+    play = Play(tmp_path, answer_seconds=1.0)
+    thread = play.opened(["sleep", 20])
+    with pytest.raises(ThreadProtocolError):
+        for _ in range(20):
+            thread._write({"method": "x", "params": {"text": "x" * 60_000}})
+    stops(thread, "write_failed", "UNKNOWN")
+
+
+def test_a_refused_opening_steer_or_stop_is_an_error(play):
+    thread = play.start(*HELLO, ["expect", "thread/start"], ["refuse", "no"])
+    with pytest.raises(ThreadProtocolError, match="thread_refused"):
+        thread.open()
+    assert thread.state == "FAILED"
+    refusals = [["expect", "turn/steer"], ["refuse", "no"], ["expect", "turn/interrupt"], ["refuse", "no"]]
+    thread = play.turn(*refusals)
+    with pytest.raises(ThreadProtocolError, match="steer_refused"):
+        thread.steer("x")
+    with pytest.raises(ThreadProtocolError, match="interrupt_refused"):
+        thread.interrupt()
+
+
+def test_a_thread_is_opened_once(play):
+    thread = play.opened()
+    with pytest.raises(ThreadProtocolError, match="thread_already_open"):
+        thread.open()
+
+
+def test_what_codex_warns_about_is_passed_on(play):
+    thread = play.turn(note("warning", message="slow"), note("error", error={"message": "retry"}, willRetry=True))
+    assert until(thread, "NOTICE")[-1].text == "slow" and until(thread, "NOTICE")[-1].text == "retry"
 
 
 def test_long_text_is_marked_as_shortened(play):

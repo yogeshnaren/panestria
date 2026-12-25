@@ -9,8 +9,10 @@ from typing import Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 
 AgentKind = Literal["claude-code", "codex", "cursor", "copilot"]
-# UNKNOWN: contact was lost while a turn ran. It is not the same as stopped or finished.
-ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "FAILED", "CLOSED", "UNKNOWN"]
+# STILL_RUNNING: the turn ended, but a command that it started did not.
+# UNKNOWN: contact was lost while something could still have effects. It is not the same as stopped or finished.
+# No state proves that every program has ended: a command can start others. Only the end of the container does.
+ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED", "CLOSED", "UNKNOWN"]
 TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
 
 TEXT_CHARS = 64 * 1024
@@ -37,21 +39,33 @@ class FileChange(ThreadContract):
     path: str = Field(min_length=1, max_length=4096)
     change: Literal["add", "update", "delete"]
     diff: str = Field(max_length=TEXT_CHARS)
+    replaces_a_file: StrictBool = False  # An "add" can overwrite, and its diff does not show what is lost.
+    outside_the_project: StrictBool = False
 
 
 class ThreadRequest(ThreadContract):
-    """One thing the agent asks for, complete. An answer is for this request alone."""
+    """One thing the agent asks for, complete. An answer is for this request alone.
+
+    `reason` is the agent's own text and can be false.
+    """
 
     request_id: str = Field(min_length=1, max_length=128)
+    thread_id: str = Field(min_length=1, max_length=128)
+    turn_id: str = Field(min_length=1, max_length=128)
+    item_id: str = Field(min_length=1, max_length=128)
     kind: Literal["COMMAND", "FILES"]
     command: str = Field(default="", max_length=TEXT_CHARS)
     folder: str = Field(default="", max_length=4096)
     files: tuple[FileChange, ...] = Field(default=(), max_length=FILES)
     reason: str = Field(default="", max_length=4096)
+    reason_shortened: StrictBool = False
+    # True: the vendor may run an allowed command more than once and outside its own sandbox, with every right that the
+    # container leaves. Whoever shows the request must show this too.
+    can_leave_agent_sandbox: StrictBool
 
     @model_validator(mode="after")
     def says_what_it_wants(self) -> Self:
-        if (self.kind == "COMMAND") != bool(self.command) or (self.kind == "FILES") != bool(self.files):
+        if (self.kind == "COMMAND") != bool(self.command and self.folder) or (self.kind == "FILES") != bool(self.files):
             raise ValueError("request_shape")
         return self
 
@@ -79,6 +93,7 @@ class ThreadEvent(ThreadContract):
     text: str = Field(default="", max_length=TEXT_CHARS)
     shortened: StrictBool = False
     exit_code: StrictInt | None = None
+    still_running: StrictInt = Field(default=0, ge=0)  # Commands of a turn that has ended.
     files: tuple[str, ...] = Field(default=(), max_length=FILES)
     request: ThreadRequest | None = None
     result: TurnResult | None = None

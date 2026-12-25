@@ -1,10 +1,12 @@
 """A stand-in for `codex app-server`: it plays the steps of one scenario. It is not Codex.
 
 Each step is `["expect", method]`, `["answer", result]`, `["refuse", text]`, `["say", message]`, `["raw", text]`,
-`["sleep", seconds]` or `["exit", code]`. After the last step it records what it still receives.
+`["sleep", seconds]`, `["child", seconds]` (ends, but a child in its own session keeps the output open) or
+`["exit", code]`. After the last step it records what it still receives.
 """
 
 import json
+import subprocess
 import sys
 import time
 
@@ -35,6 +37,9 @@ for step, *rest in steps:
         say(rest[0])
     elif step == "sleep":
         time.sleep(rest[0])
+    elif step == "child":
+        subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({rest[0]})"], start_new_session=True)
+        sys.exit(0)
     elif step == "exit":
         sys.exit(rest[0])
 while line := sys.stdin.readline():
