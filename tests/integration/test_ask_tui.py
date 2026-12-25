@@ -281,7 +281,10 @@ def test_actual_terminal_authentication_loss_clears_view(terminal_server):
         # The actual API authorization then returns401; no owner credential changes.
         object.__setattr__(f.app.state.goal_api, "token", "synthetic-replacement-local-token")
         os.write(t.master, b"r")
-        t.until(b"authentication_lost")
+        # The whole notice, on as many lines as it needs: the solution stands at its end.
+        t.until(b"The running Panestria does not accept the token of this installation.")
+        t.until(b"panestria serve`.", after=0)
+        t.until(b"View cleared. Correct setup and refresh.", after=0)
         os.write(t.master, b"q")
     assert f.state.calls == 1
 

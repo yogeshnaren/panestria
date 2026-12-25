@@ -334,6 +334,19 @@ def test_files_that_others_can_use(installed: LocalApplicationSettings, name: st
     assert look("files").status == "OK", command
 
 
+def test_a_lock_that_others_can_use(installed: LocalApplicationSettings) -> None:
+    # `serve` refuses it with `primary_lock_not_private`, and its explanation names `panestria doctor`.
+    lock = doctor.state_directory() / "primary.lock"
+    lock.parent.mkdir(mode=0o700, parents=True)
+    lock.touch(mode=0o600)
+    assert look("files").status == "OK"
+    lock.chmod(0o644)
+    check = look("files")
+    assert check.status == "PROBLEM" and str(lock) in check.found
+    subprocess.run(["sh", "-c", check.advice.split("`")[1]], check=True)
+    assert look("files").status == "OK"
+
+
 def test_damaged_files(installed: LocalApplicationSettings) -> None:
     token, file = installed.token_file.read_text(), installation.settings_file()
     installed.token_file.write_text("short")

@@ -22,7 +22,8 @@ _OTHER_TABLES = (
     "upgrade`. If the database is newer, install the newer Panestria again."
 )
 _OTHER_ADDRESS = (
-    "The page was opened at another address than the one of the server. Open the address that `panestria serve` prints."
+    "The page was opened at another address than the one of the server, or its session has ended. Open the address "
+    "that `panestria serve` prints, and pair again."
 )
 
 EXPLANATIONS: dict[str, str] = {
@@ -56,7 +57,7 @@ EXPLANATIONS: dict[str, str] = {
     "server.",
     "model_stream_invalid": "The local model sent something that is no answer. Ask again.",
     "model_profile_not_enforced": "Docker did not keep the limits for the local model, so it was not used. " + _CHECK,
-    "ask_not_admissible": "There was not enough time left to begin with this question. Ask again.",
+    "ask_not_admissible": "There was not enough time left for this question, or it was stopped. Ask again.",
     "memory_stale": "A memory changed while the question was prepared. Ask again.",
     "ask_unavailable": "The server refused this question and gave no reason that can be read. Ask again.",
     "ask_cancelled": "You stopped this question.",
@@ -120,7 +121,7 @@ EXPLANATIONS: dict[str, str] = {
     "local_path_invalid": "The file local.json must name each file and folder with its whole path, and none may be a "
     "link.",
     "local_path_overlap": "In local.json, the folder of the model and the working folder must not be inside each "
-    "other.",
+    "other, and the folder of the model must not contain local.json or the token.",
     "stored_database_address_not_private_or_invalid": "The file with the address of the database is damaged, or "
     "other users can read it. " + _CHECK,
     "database_address_required_for_these_settings": "This local.json belongs to another installation, so the stored "
@@ -198,8 +199,8 @@ EXPLANATIONS: dict[str, str] = {
     "file.",
     "terminal_unavailable_check_setup": "This terminal cannot show the window. Make it larger, or use `panestria "
     "ask` or the browser.",
-    "project_and_token_file_required": "Give --project and --token-file together, or neither: then Panestria uses "
-    "this installation.",
+    "project_and_token_file_required": "Give --project and --token-file together. Without these two and without "
+    "--base-url, Panestria uses this installation.",
     "invalid_database_url": "PANESTRIA_DATABASE_URL is missing or is no address of a PostgreSQL database. "
     "`panestria setup` makes a database and remembers its address.",
     "database_disk_full": "The disk of the database is full. Free some space, then try again.",

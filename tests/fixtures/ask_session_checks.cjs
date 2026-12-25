@@ -108,7 +108,7 @@ async function run() {
     const h = harness(); h.node("pair-code").value = "ABCD1234";
     const pairing = h.submit("pair-form");
     h.reply(status, {code: status === 401 ? "invalid_pairing_code" : "rate_limited", message}, undefined, seconds); await pairing;
-    assert.equal(h.node("connection").textContent, shown);
+    assert.equal(h.node("connection").textContent, shown); assert.equal(h.node("status").textContent, "Not connected.");
   }
   {
     const h = harness(); h.node("pair-code").value = "ABCD1234";
