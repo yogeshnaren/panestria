@@ -8,6 +8,10 @@ and demo databases when testing.
 
 ## Recommended first run
 
+`panestria setup` does all of this, together with the database and the model; see
+[Getting started](../user/GETTING-STARTED.md). The commands below are for a
+database and a folder of your own.
+
 Use an already configured, dedicated PostgreSQL database and an existing
 dedicated model cache containing only `blobs` and `manifests`. Export its
 `PANESTRIA_DATABASE_URL` privately, then run the commands below from a source
@@ -22,6 +26,9 @@ uv run --frozen panestria local init --offline-ask \
 ```
 
 The new directory must have an existing parent; use its absolute canonical path.
+Its name may have up to 82 bytes. Linux allows only 107 for the full name of the
+model's socket in it, so a longer one is refused with `local_runtime_path_too_long`
+before anything is written.
 The command creates it with mode700, stores private mode600 `local.json` and
 `local.token`, generates stable owner/project IDs and commits the existing
 offline-only setup transaction. No UUID editing or pasted Python is needed.
@@ -43,11 +50,10 @@ To run Ask, Mission Control and Build together on this one port, use
 An identical `init` retry keeps the same file bytes and identities; completed
 setup returns `replayed: true`. A database error retains the settings for retry
 after fixing that connection. A concurrent initializer is refused, and changing
-the cache/port cannot overwrite the existing settings. Existing unsafe, mixed
-or incomplete files are preserved and refused; do not delete them to force a
-retry. If a crash left valid `local.json` but no token **before the server was
-ever started**, inspect that config, use the existing `local token-create`
-command for its exact missing `local.token`, then retry with the same arguments.
+the cache/port cannot overwrite the existing settings. Existing unsafe or mixed
+files are preserved and refused; do not delete them to force a retry. The settings
+are written last and as a whole. So after a crash the same command goes on: it
+uses a `local.token` that is already there, and makes `local.json`.
 An existing deployment with a lost token needs an explicit credential recovery
 decision; this command does not rotate it automatically.
 

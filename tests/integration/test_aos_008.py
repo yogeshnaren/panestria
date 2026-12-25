@@ -15,6 +15,8 @@ import pytest
 from panestria.sandbox.profiles import SandboxProfile, SandboxRejected
 from panestria.sandbox.runner import CGROUP_ROOT, DockerSandbox, _CgroupOomWatch
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 @pytest.mark.parametrize(
     "changes",
@@ -188,8 +190,9 @@ def test_memory_kill_is_counted_under_another_parent(
 
     class UnderAnotherParent(DockerSandbox):
         def _docker(self, args: list[str], **options: Any) -> subprocess.CompletedProcess[str]:
-            if args[0] == "create":  # As a daemon with this "cgroup-parent" does.
-                args = ["create", "--cgroup-parent", "user.slice", *args[1:]]
+            if args[0] == "create":  # As a daemon with this "cgroup-parent" does. The runner itself never says so.
+                command = ["docker", "create", "--cgroup-parent", "user.slice", *args[1:]]
+                return subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
             return super()._docker(args, **options)
 
     root = tmp_path / "attempts"

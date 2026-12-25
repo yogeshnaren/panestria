@@ -3,6 +3,7 @@
 import json
 import queue
 import sys
+import textwrap
 import threading
 import time
 import unicodedata
@@ -16,16 +17,13 @@ from uuid import uuid4
 
 import typer
 
+from panestria.cli.live_answer import CUT, was_cut
+from panestria.cli.live_answer import literal as literal  # Re-exported for the other terminal views.
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
 from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
 from panestria.contracts.storage_status import StorageStatus
-
-
-def literal(value: str) -> str:
-    # Curses is a terminal, so never send source/model escape, OSC, bidi or
-    # control characters to it. Newlines are layout, not terminal commands.
-    return "".join(c for c in value if c == "\n" or (c.isprintable() and unicodedata.category(c) != "Cf"))
+from panestria.explanations import explain
 
 
 def wrapped(value: str, width: int) -> list[str]:
@@ -46,6 +44,8 @@ class TerminalView:
     connected: bool = False
     question: str = field(default="", repr=False)
     answer: str = field(default="", repr=False)
+    confirmed: bool = True  # False while ``answer`` is text that the model writes, or that never became an answer.
+    cut: bool = False
     sources: list[str] = field(default_factory=list, repr=False)
     request_id: str | None = None
     state: str = "No request submitted"
@@ -115,16 +115,30 @@ class AskTerminal:
                 v.storage_notice = result.code + "; storage unconfirmed. No action performed."
                 v.storage_next_check = time.monotonic() + 60
                 continue
+            if kind == "text" and not isinstance(result, TerminalUnavailable):
+                if v.state not in {"COMPLETED", "CANCELLED", "FAILED", "UNAVAILABLE"}:
+                    v.answer, v.confirmed = v.answer + literal(result["text"]), False
+                continue
             if isinstance(result, TerminalUnavailable):
                 if result.clear:
+                    # The view of the activity has another server and one line for the notice, so it keeps the code.
+                    why = None if self.metadata_only else explain(result.code)
                     self.generation += 1
                     self.busy.clear()
                     self.view = TerminalView(
                         activity_active=self.metadata_only,
-                        notice=result.code + "; view cleared. Correct setup and refresh.",
+                        notice=(f"{why} View" if why else f"{result.code}; view")
+                        + " cleared. Correct setup and refresh.",
                     )
                 else:
-                    v.notice = result.code + "; no automatic retry. Refresh the receipt before new work."
+                    code = result.code
+                    if code == "connection_unconfirmed_check_receipt" and not result.uncertain and kind != "cancel":
+                        code = "local_pairing_unavailable"  # Only a look at the server. It says how to start it.
+                    why = explain(code)
+                    # The line may be cut, so the reason comes first.
+                    v.notice = why or code + ";"
+                    if v.request_id:
+                        v.notice += " No automatic retry. Refresh the receipt before new work."
                     if kind == "status":
                         v.connected = False
                     if kind in {"activity", "timeline"}:
@@ -133,7 +147,11 @@ class AskTerminal:
                         v.notice = result.code + "; snapshot unconfirmed. Refresh explicitly; no work was started."
                     if kind == "ask" and not result.uncertain:
                         v.request_id, v.state = None, "Not submitted"
-                        v.notice = result.code + "; question was not sent. Check the server, then submit explicitly."
+                        v.notice = (
+                            f"The question was not sent. {why}"
+                            if why
+                            else code + "; question was not sent. Check the server, then submit explicitly."
+                        )
                 continue
             if kind == "load":
                 continue  # Only a head start for the question.
@@ -177,7 +195,7 @@ class AskTerminal:
                 continue  # An older receipt cannot regress an already confirmed terminal state.
             v.state = observed
             if v.state == "COMPLETED" and kind == "ask" and "text" in result:
-                v.answer = literal(result["text"])
+                v.answer, v.confirmed, v.cut = literal(result["text"]), True, was_cut(result)
                 v.sources = [
                     f"{number}: {literal(str(source.get('source_id', 'unknown')))[:128]}"  # The answer cites it.
                     for number, source in enumerate(result.get("sources", []), 1)
@@ -185,7 +203,7 @@ class AskTerminal:
                 ]
                 v.notice = "Answer shown only in this terminal; it is not automatically saved."
             elif v.state in {"CANCELLED", "FAILED", "UNAVAILABLE"}:
-                v.answer = ""
+                v.answer, v.confirmed = "", True
                 v.notice = "Server confirmed " + v.state + "."
             elif kind == "cancel":
                 v.notice = "Server confirmed " + v.state + "; cancellation cannot undo completed work."
@@ -205,7 +223,7 @@ class AskTerminal:
         identity, question = str(uuid4()), v.question
         self.generation += 1
         self.busy.clear()
-        v.sources = []
+        v.sources, v.confirmed, v.cut = [], True, False
         v.request_id, v.answer, v.state, v.editing, v.scroll = (
             identity,
             "",
@@ -214,7 +232,13 @@ class AskTerminal:
             0,
         )
         v.notice = "Waiting for local inference. F6/c requests cancellation; no cloud fallback."
-        self.start("ask", lambda: self.client.ask(identity, question))
+        generation = self.generation
+
+        def show(text: str) -> None:
+            if not self.closed:
+                self.events.put((generation, "text", {"text": text}))
+
+        self.start("ask", lambda: self.client.ask(identity, question, show))
 
     def close(self) -> None:
         self.closed = True
@@ -245,6 +269,12 @@ class AskTerminal:
     def may_still_run(self) -> bool:
         """The server confirms the end of a request before the connection that waits for its answer has ended."""
         return "ask" in self.busy and self.view.state not in {"CANCELLED", "FAILED", "UNAVAILABLE"}
+
+    def unconfirmed(self) -> str:
+        """What to say about text that is not an answer, or not yet."""
+        if self.view.confirmed:
+            return ""
+        return ", still being written" if self.may_still_run() else ", INCOMPLETE OR UNCONFIRMED: do not rely on it"
 
     def cancel(self) -> None:
         if self.view.activity_active:
@@ -358,6 +388,7 @@ class AskTerminal:
                     self.start("storage", self.client.storage)
                 screen.erase()
                 rows, cols = screen.getmaxyx()
+                extra = 0  # Lines of a notice after its first.
                 line(
                     0,
                     "Panestria | HOST STORAGE | read only"
@@ -466,13 +497,21 @@ class AskTerminal:
                     line(8, "Request: " + (v.request_id or "none"))
                     line(9, f"Context sources: {len(v.sources) or 'none included'}" + (", below" if v.sources else ""))
                     answer = wrapped(v.answer or "No answer received.", max(1, cols - 3))
+                    if v.cut:
+                        answer += ["", *wrapped(CUT, max(1, cols - 3))]
                     if v.sources:
                         answer += ["", "Context source IDs:", *v.sources]
-                    v.scroll = min(v.scroll, max(0, len(answer) - (rows - 15)))
-                    line(10, "Answer [PgUp/PgDn scroll]")
-                    for row, value in enumerate(answer[v.scroll : v.scroll + rows - 15], 11):
+                    # The solution stands at the end of a notice, so it gets as many lines as it needs, up to all but
+                    # one. The answer gets the rest.
+                    notice = textwrap.wrap(literal(v.notice), max(1, cols - 3))[: max(1, rows - 15)] or [""]
+                    extra = len(notice) - 1
+                    visible = rows - 15 - extra
+                    v.scroll = min(v.scroll, max(0, len(answer) - visible))
+                    line(10, f"Answer{self.unconfirmed()} [PgUp/PgDn scroll]")
+                    for row, value in enumerate(answer[v.scroll : v.scroll + visible], 11):
                         line(row, value)
-                    line(rows - 3, v.notice)
+                    for row, value in enumerate(notice, rows - 3 - extra):
+                        line(row, value)
                     line(rows - 2, "F2/n Question | F5/r Refresh | F6/c Cancel | F10/q Quit")
                     line(rows - 1, "F4/t Project tasks (read only). Build/research actions use their separate views.")
                 if v.storage_available and not v.storage_active:
@@ -488,7 +527,7 @@ class AskTerminal:
                             attention = warning.severity + " " + warning.code
                         else:
                             attention = "0 notices in last sample"
-                    line(rows - 4, "Storage " + attention + "; o opens read-only recommendations.")
+                    line(rows - 4 - extra, "Storage " + attention + "; o opens read-only recommendations.")
                 screen.refresh()
                 try:
                     key = screen.get_wch()
@@ -574,9 +613,9 @@ class AskTerminal:
                 elif key in {curses.KEY_F6, "c"} and v.request_id:
                     self.cancel()
                 elif key == curses.KEY_NPAGE:
-                    v.scroll += max(1, rows - 15)
+                    v.scroll += max(1, rows - 15 - extra)
                 elif key == curses.KEY_PPAGE:
-                    v.scroll = max(0, v.scroll - max(1, rows - 15))
+                    v.scroll = max(0, v.scroll - max(1, rows - 15 - extra))
         finally:
             self.close()
             screen.erase()

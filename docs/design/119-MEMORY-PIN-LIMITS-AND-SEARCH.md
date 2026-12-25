@@ -21,16 +21,21 @@ counted now. Unpinning, suppressing and unpinned writes are never refused by
 these checks.
 
 The budget is the default Ask that the TUI and Mission Control send:
-2048 context tokens, minus 128 output tokens, minus the 128-token framing in
-`kernel/ask.py`. Ask bounds tokens by UTF-8 bytes, giving 1792 bytes. The pins,
+4096 context tokens, minus 512 output tokens, minus the 128-token framing in
+`kernel/ask.py`. Ask bounds tokens by UTF-8 bytes, giving 3456 bytes. The pins,
 the standing rules and the assistant charter, rendered with an empty question,
-must fit in 1792 - 256 = 1536 bytes, leaving 256 bytes for the question. The charter is
+must fit in 3456 - 256 = 3200 bytes, leaving 256 bytes for the question. The charter is
 always counted, so turning it on later cannot strand an accepted pin.
 
 In practice each pin costs its body plus about 212 bytes of source metadata.
-With the charter counted, the pins' bodies and metadata share about 650 bytes:
-one pin of up to about 440 bytes, or two short ones. A memory item that does
+With the charter counted, the pins' bodies and metadata share about 2,250 bytes:
+one pin of up to about 2,000 bytes, or several short ones. A memory item that does
 not fit can stay unpinned; search can still retrieve it when it matches.
+
+A client that asks for a smaller context or a longer answer than the defaults has
+less room. Beside large pins its question is refused with
+`pinned_context_budget_exceeded`. That includes a dashboard page that stayed open
+across an update, with 2,048 tokens; reloading the page helps.
 
 A project holds at most 10 pins, the default memory search page, so default
 searches and Ask (20 hits) never refuse with `pinned_memory_limit`. With the
@@ -51,13 +56,38 @@ Write-time refusals return HTTP 422 with `{"code": ...}` and write nothing.
 |---|---|---|---|
 | `memory_pin_budget_exceeded` | add, correct, unsuppress | The project's pins, with this item, would not fit the default Ask. | Shorten the item, keep it unpinned, or unpin or suppress another pin. |
 | `memory_pin_limit_exceeded` | add, correct, unsuppress | The project already has 10 pins. | Unpin or suppress one. |
+| `memory_key_pinned` | add, correct, unsuppress | A pin would lose to a newer item with its `conflict_key` (see below). | Suppress the other item, or correct the pin instead of adding a fact. |
+| `memory_pin_needs_own_text` | add, correct | The item gets, or had at any time, a source that begins with `panestria:`: a note taken from the result of a Build. A pin is part of every question, so only text that the owner wrote can be one. | Save it in own words as a new item, and pin that. If it is pinned from an earlier version, unpin it before correcting it. |
 | `pinned_context_budget_exceeded` | Ask (unchanged) | This Ask's budget is smaller than the default and cannot hold the pins. | Raise `context_tokens`, lower `max_output_tokens`, or unpin. |
 | `pinned_memory_limit` | search, Ask (unchanged) | The requested search page is smaller than the pin count. | Request a larger `limit`. |
 
-No CLI or TUI command adds or pins memory. `panestria build remember-reference`
-writes unpinned recall notes, and the Ask TUI only reads. The HTTP API is
-therefore the only surface for these refusals. The TUI still shows the Ask-time
-codes after `; question was not sent`.
+[`panestria memory`](../user/MEMORY.md) adds, corrects, restores and pins memory
+through the HTTP API, and says each refusal in a sentence. `panestria build
+remember-reference` writes unpinned recall notes, and the Ask TUI only reads.
+The TUI still shows the Ask-time codes after `; question was not sent`.
+
+## A key and a pin
+
+Of the hits with one `conflict_key`, Ask uses only the newest, but it never
+drops a pin silently. A pin that loses to a newer fact therefore makes Ask refuse
+the question with `pinned_memory_conflict`. The write that would lead there is
+refused with `memory_key_pinned`. The rule is exact: of two ACTIVE items with one
+key, the older one may not be a pin if there is a moment, now or later, at which
+both count.
+
+- "Older" is what Ask compares: `valid_from`, then the item id.
+- An item counts from `valid_from` until the earlier one of `valid_until` and
+  `retain_until`. A fact that begins when the pin ends is therefore accepted, and
+  one that begins while the pin still counts is not.
+- A pin that is the newer one wins, so it can share its key with older facts.
+- Adding, correcting and unsuppressing are checked, for pins and for other items.
+  Suppressing an item and unsuppressing it again works, unless a newer fact with
+  the key was saved in the meantime.
+
+The check takes the lock of the pin set, so two simultaneous writes cannot
+overlook each other. A database from before this rule can still hold such a pair;
+Ask then refuses with `pinned_memory_conflict` until the pin is corrected
+or unpinned, or one of the two is suppressed.
 
 ## Literal search
 

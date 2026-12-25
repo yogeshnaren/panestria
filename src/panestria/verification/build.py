@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
 
 from panestria.contracts.acceptance import GitDiffPathCheck, PolicyDecision, TrustedCommandRef
@@ -43,9 +44,10 @@ def verify_build(
     deadline: float | None = None,
     plan_scope: PlanTaskScope | None = None,
     before_check: Callable[[], None] | None = None,
+    launches: Path | None = None,
 ) -> VerifiedBuild:
     verify_snapshot(snapshot)
-    runner = SandboxedCheckRunner(registry, snapshot.directory.parent)
+    runner = SandboxedCheckRunner(registry, snapshot.directory.parent, launches=launches)
     verdict: Literal["PASS", "FAIL", "UNKNOWN", "ERROR"]
     observed = []
     reports = []
@@ -182,8 +184,6 @@ def verifier_bundle_digest(contract: GoalContract, registry: CommandRegistry, *,
         except KeyError:
             continue
         if recheck:
-            from pathlib import Path
-
             path = Path(command.argv[-1])
             if path.is_symlink() or hashlib.sha256(path.read_bytes()).hexdigest() != command.script_sha256:
                 raise ValueError("verifier_bundle_changed")

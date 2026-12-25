@@ -51,9 +51,10 @@ class RetainedBrief:
                 return self._inspect(UnitOfWork(connection), request_id, task_id)
         except KernelDenied:
             raise
-        except Exception:
-            # Database errors, invalid metadata and missing question bytes reveal no raw content.
-            raise KernelDenied("research_brief_unavailable") from None
+        except Exception as exc:
+            # Database errors, invalid metadata and missing question bytes reveal no raw content. Whoever shows this
+            # must not show its cause; a server needs that to tell a stopped database from a fault.
+            raise KernelDenied("research_brief_unavailable") from exc
 
     def _inspect(self, uow: UnitOfWork, request_id: str, task_id: str) -> EvidenceBrief:
         row = uow.execute(

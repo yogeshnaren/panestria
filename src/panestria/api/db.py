@@ -9,6 +9,7 @@ from typing import Any, TypeVar
 
 import psycopg
 
+from panestria.api.failure_log import report_repeated
 from panestria.connection_pool import ConnectionPool
 
 T = TypeVar("T")
@@ -16,6 +17,23 @@ T = TypeVar("T")
 
 class DatabaseUnavailable(Exception):
     """The database could not be reached. The message is not the URL."""
+
+
+# The database cannot do its work at the moment: it is down, full, too slow or has too many connections. Any other
+# ``psycopg.Error`` says something about the request (``DataError``) or about this program.
+UNAVAILABLE = (DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError)
+
+
+def may_pass(error: Exception) -> bool:
+    """Whether the same request may succeed later although nobody changes anything. Not if a file is missing."""
+    return isinstance(error, (*UNAVAILABLE, TimeoutError))
+
+
+def unavailable(error: Exception, event: str = "database_unavailable") -> DatabaseUnavailable:
+    """What to raise for one of ``UNAVAILABLE``. The log says why. ``event`` names another cause than the database."""
+    if not isinstance(error, DatabaseUnavailable):
+        report_repeated("database_unavailable" if isinstance(error, psycopg.Error) else event, error)
+    return DatabaseUnavailable()
 
 
 _OPTIONS: dict[str, Any] = {
@@ -44,11 +62,13 @@ def reuse_connections(url: str) -> Iterator[None]:
 
 def open_database(url: str) -> psycopg.Connection[Any]:
     """A connection with nothing left from an earlier user. The caller closes it."""
+    pool = _POOLS.get(url)
     try:
-        pool = _POOLS.get(url)
         return psycopg.connect(url, **_OPTIONS) if pool is None else pool.open()
-    except psycopg.Error:
-        raise DatabaseUnavailable from None
+    except psycopg.Error as error:
+        if pool is None:  # A command. It says itself what failed, and its stderr is not the log of a server.
+            raise DatabaseUnavailable from None
+        raise unavailable(error) from None
 
 
 async def run_database(function: Callable[..., T], /, *args: Any) -> T:

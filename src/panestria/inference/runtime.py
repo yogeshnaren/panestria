@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import stat
 import subprocess
 import sys
@@ -25,6 +26,7 @@ from panestria.resources.primary import PrimaryLease, state_directory
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
 MODEL = "qwen2.5:1.5b-instruct"
 MODEL_DIGEST = "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b"
+MODEL_MANIFEST = Path("manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct")  # In a folder of Ollama's models.
 # The same for every request, whatever its own limit is: for another size, Ollama loads the model again.
 MODEL_CONTEXT_TOKENS = 4096
 
@@ -50,6 +52,67 @@ BRIDGE = Path(__file__).with_name("runtime_bridge.py").resolve()
 def _engine_files() -> list[tuple[str, tuple[int, ...]]]:
     files = [OLLAMA_BINARY, BRIDGE, *OLLAMA_LIBRARIES.rglob("*")]
     return sorted((str(path), file_identity(path)) for path in files if path.is_file())
+
+
+def model_files(models: Path) -> list[tuple[Path, str]]:
+    """The files of the pinned model, with the SHA-256 that each must have.
+
+    Refuses if one is missing or has another size. The caller compares the hashes, for which it has to read 1 GB.
+    """
+    manifest = models / MODEL_MANIFEST
+    if not manifest.is_file() or hashlib.sha256(manifest.read_bytes()).hexdigest() != MODEL_DIGEST:
+        raise InferenceUnavailable("model_missing_or_digest_mismatch")
+    document = json.loads(manifest.read_bytes())
+    files = []
+    for blob in [document["config"], *document["layers"]]:
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", blob["digest"]):
+            raise InferenceUnavailable("model_blob_invalid")
+        path = models / "blobs" / blob["digest"].replace(":", "-")
+        if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
+            raise InferenceUnavailable("model_blob_invalid")
+        files.append((path, blob["digest"][7:]))
+    if any(node.is_symlink() for node in models.rglob("*")):
+        raise InferenceUnavailable("model_cache_link_denied")
+    return files
+
+
+def _boot_id() -> str:
+    """Linux makes a new one at each start of the computer."""
+    return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+
+
+def _pid_namespace() -> str:
+    """Process ids mean something only within one. A dev container has its own, and so has each WSL distribution."""
+    return os.readlink("/proc/self/ns/pid")
+
+
+def _start_ticks(pid: str) -> str | None:
+    """When a process began, in clock ticks since the start of the computer. None if no such process runs."""
+    try:
+        line = Path(f"/proc/{pid}/stat").read_bytes()  # The name of a program can have any bytes.
+    except (FileNotFoundError, ProcessLookupError):
+        return None
+    fields = line[line.rindex(b")") + 2 :].split()
+    # A process that was killed stays as a zombie until its parent asks how it ended.
+    return None if fields[0] in (b"Z", b"X") else fields[19].decode()
+
+
+def _socket_is_taken(path: Path) -> bool:
+    """Whether something is at the place of a model's socket. A socket on which nobody listens is removed first."""
+    if path.is_socket() and not path.is_symlink():
+        # The full name can be too long for a socket: older versions of ``local init`` allowed that.
+        folder = os.open(path.parent, os.O_PATH | os.O_DIRECTORY)
+        try:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(1)
+                client.connect(f"/proc/self/fd/{folder}/{path.name}")
+        except ConnectionRefusedError:
+            path.unlink()
+        except OSError:  # For example, the queue of the one who listens is full.
+            pass
+        finally:
+            os.close(folder)
+    return os.path.lexists(path)
 
 
 def threads_for(manifest: ModelManifest | None = None) -> int:
@@ -127,49 +190,76 @@ class ModelRuntime:
             raise
 
     def _reap_orphans(self) -> None:
-        if self.preserve_existing:
-            if self._docker(["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]).strip():
-                raise InferenceUnavailable("existing_model_service_preserved")
-            return
-        containers = self._docker(
-            [
-                "ps",
-                "-a",
-                "-q",
-                "--filter",
-                "label=panestria.purpose=local-model",
-                "--filter",
-                f"label=panestria.owner_uid={self.uid}",
-            ]
-        ).split()
-        for identity in containers:
-            actual = json.loads(self._docker(["inspect", identity]))[0]
-            labels = actual["Config"]["Labels"]
+        """Remove the model containers whose controller is provably dead, with their sockets. All others stay."""
+        listing = ["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]
+        if not self.preserve_existing:
+            listing += ["--filter", f"label=panestria.owner_uid={self.uid}"]
+        for _ in range(40):
+            containers = self._docker(listing).split()
+            if not containers:
+                return
+            try:
+                orphans = [json.loads(self._docker(["inspect", identity]))[0] for identity in containers]
+                for orphan in orphans:
+                    self.require_orphan(orphan)
+                for orphan in orphans:
+                    self._remove_orphan(orphan)
+            except InferenceUnavailable as reason:
+                if reason.code != "model_runtime_operation_failed":
+                    raise
+                # The ``docker rm`` of a killed server goes on without it, and Docker refuses a second one meanwhile.
+                time.sleep(0.2)
+        raise InferenceUnavailable("model_runtime_operation_failed")
+
+    def require_orphan(self, container: dict[str, Any]) -> None:
+        """Refuse a container unless its labels, and the lock that we hold, prove that its controller has died."""
+        try:
+            config = container["Config"]
+            labels = config["Labels"]
             runtime = labels.get("panestria.runtime", "")
-            if not re.fullmatch(r"[0-9a-f]{32}", runtime) or actual["Config"]["User"] != f"{self.uid}:{self.gid}":
+            if (
+                not re.fullmatch(r"[0-9a-f]{32}", runtime)
+                # An image made from a model container has the same labels, and gives them to its own containers.
+                or container["Name"] != f"/panestria-model-{runtime}"
+                or labels.get("panestria.owner_uid") != str(self.uid)
+                or config["User"] != f"{self.uid}:{self.gid}"
+            ):
                 raise InferenceUnavailable("model_orphan_identity_invalid")
             pid = labels.get("panestria.controller_pid", "")
             ticks = labels.get("panestria.controller_ticks", "")
-            if not pid.isdigit() or not ticks.isdigit():
+            # Older versions named neither of these.
+            boot = labels.get("panestria.controller_boot")
+            namespace = labels.get("panestria.controller_pid_namespace")
+            if (
+                not re.fullmatch(r"[1-9][0-9]*", pid)
+                or not re.fullmatch(r"[1-9][0-9]*", ticks)
+                or not (boot is None or re.fullmatch(r"[0-9a-f-]{36}", boot))
+            ):
                 raise InferenceUnavailable("model_orphan_owner_unknown")
-            process = Path(f"/proc/{pid}/stat")
-            if process.exists():
-                body = process.read_text()
-                if body[body.rfind(")") + 2 :].split()[19] == ticks:
-                    raise InferenceUnavailable("primary_controller_still_running")
-            # Lock ownership plus matching process birth/UID/purpose proves this
-            # app's controller died. No arbitrary PID, name or container is removed.
-            self._docker(["rm", "--force", "--volumes", actual["Id"]])
-            bridge = next((m["Source"] for m in actual["Mounts"] if m["Destination"] == "/bridge"), None)
-            if bridge is not None:
-                directory = Path(bridge)
-                socket_path = directory / "model.sock"
-                if directory.is_symlink() or directory.stat().st_uid != self.uid or directory.stat().st_mode & 0o077:
-                    raise InferenceUnavailable("model_orphan_socket_not_private")
-                if socket_path.exists():
-                    if not stat.S_ISSOCK(socket_path.lstat().st_mode):
-                        raise InferenceUnavailable("model_orphan_socket_invalid")
-                    socket_path.unlink()
+            # After a restart of the computer, another program can have the same process id and even the same ticks.
+            if boot in (None, _boot_id()) and _start_ticks(pid) == ticks:
+                raise InferenceUnavailable("primary_controller_still_running")
+            # But the controller may run where we cannot see it: in another container, or on another computer that uses
+            # the same Docker (DOCKER_HOST, a context). No model runs after a restart, because Docker starts none again.
+            # So one that runs, and does not name this start of the computer, may be in use.
+            elsewhere = namespace != _pid_namespace() if boot == _boot_id() else container["State"]["Running"]
+            if elsewhere:
+                raise InferenceUnavailable("model_orphan_owner_unknown")
+        except InferenceUnavailable:
+            if self.preserve_existing:
+                raise InferenceUnavailable("existing_model_service_preserved") from None
+            raise
+
+    def _remove_orphan(self, container: dict[str, Any]) -> None:
+        self._docker(["rm", "--force", "--volumes", container["Id"]])
+        bridge = next((m["Source"] for m in container["Mounts"] if m["Destination"] == "/bridge"), None)
+        if bridge is not None and Path(bridge).exists():
+            directory = Path(bridge)
+            socket_path = directory / "model.sock"
+            if directory.is_symlink() or directory.stat().st_uid != self.uid or directory.stat().st_mode & 0o077:
+                raise InferenceUnavailable("model_orphan_socket_not_private")
+            if _socket_is_taken(socket_path) and not stat.S_ISSOCK(socket_path.lstat().st_mode):
+                raise InferenceUnavailable("model_orphan_socket_invalid")
 
     def _start(self) -> None:
         if self.id is not None:
@@ -177,24 +267,13 @@ class ModelRuntime:
         if self.gpu:
             require_gpu_driver()
         self._reap_orphans()
-        manifest = self.models / "manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct"
-        if not manifest.is_file() or hashlib.sha256(manifest.read_bytes()).hexdigest() != MODEL_DIGEST:
-            raise InferenceUnavailable("model_missing_or_digest_mismatch")
-        document = json.loads(manifest.read_bytes())
-        for blob in [document["config"], *document["layers"]]:
-            if not re.fullmatch(r"sha256:[0-9a-f]{64}", blob["digest"]):
-                raise InferenceUnavailable("model_blob_invalid")
-            path = self.models / "blobs" / blob["digest"].replace(":", "-")
-            if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
-                raise InferenceUnavailable("model_blob_invalid")
-            if self.hashes.of(path) != blob["digest"][7:]:
+        for path, sha256 in model_files(self.models):
+            if self.hashes.of(path) != sha256:
                 raise InferenceUnavailable("model_blob_invalid")
         self.hashes.save()
-        for node in self.models.rglob("*"):
-            if node.is_symlink():
-                raise InferenceUnavailable("model_cache_link_denied")
         make_private_folders(self.socket_directory)
-        if self.socket_directory.stat().st_mode & 0o077 or self.socket_path.exists():
+        # A socket is left without its container if somebody removed only that, or if a start was killed in between.
+        if self.socket_directory.stat().st_mode & 0o077 or _socket_is_taken(self.socket_path):
             raise InferenceUnavailable("model_socket_directory_not_private_or_busy")
         binary, libraries = OLLAMA_BINARY, OLLAMA_LIBRARIES
         if not binary.is_file() or not libraries.is_dir():
@@ -231,7 +310,11 @@ class ModelRuntime:
             "--label",
             f"panestria.controller_pid={os.getpid()}",
             "--label",
-            "panestria.controller_ticks=" + Path("/proc/self/stat").read_text().split(")", 1)[1].split()[19],
+            f"panestria.controller_ticks={_start_ticks('self')}",
+            "--label",
+            f"panestria.controller_boot={_boot_id()}",
+            "--label",
+            f"panestria.controller_pid_namespace={_pid_namespace()}",
             "--pull",
             "never",
             "--network",

@@ -97,9 +97,8 @@ class DurableToolAuthority:
             before_start=lambda: self.check(permit),
         )
 
-    def reconcile_launch(self, permit: ToolPermit, workspace_root: Path) -> LaunchReconciliation:
+    def reconcile_launch(self, binding: InvocationBinding, workspace_root: Path) -> LaunchReconciliation:
         """Historical exact cleanup; never calls claim/check to start or renew work."""
-        binding = tool_binding(permit)
         service = SandboxLaunchService()
         try:
             with self.connect() as connection:

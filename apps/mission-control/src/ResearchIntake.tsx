@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {Denied,json} from './client';
+import {Busy,Denied,json} from './client';
 import type {components,operations} from './schema';
 type Template = components['schemas']['ResearchIntakeView'];
 type Receipt = components['schemas']['ResearchStagingView'];
@@ -33,7 +33,9 @@ export function ResearchIntake({owner,project,csrf,deny}:{owner:string,project:s
       if(controller.current.signal.aborted)return;setReceipt(value);setUncertain(false);setNotice('STAGED_NO_EXECUTION. Canonical state confirmed; this operation starts no research.');
     } catch(error) {
       if(controller.current.signal.aborted)return;
-      if(error instanceof Denied)denyRef.current();else setNotice('UNCONFIRMED. Inspect this goal ID before any new submission. No automatic POST retry was sent.');
+      if(error instanceof Denied)denyRef.current();
+      else if(error instanceof Busy){setUncertain(false);setGoal('');setLookup('');setNotice(`Not submitted. ${error.message}`);}
+      else setNotice('UNCONFIRMED. Inspect this goal ID before any new submission. No automatic POST retry was sent.');
     } finally {busy.current=false;setPending(false);}
   }
   async function inspect(event:FormEvent) {

@@ -114,8 +114,17 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -173,8 +182,17 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -209,8 +227,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         }
@@ -729,6 +756,63 @@
               "kind": "option",
               "required": false,
               "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
+    "backup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "output",
+          "opts": [
+            "--output"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "config",
+          "opts": [
+            "--config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "build_config",
+          "opts": [
+            "--build-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        }
+      ],
+      "commands": {
+        "verify": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "file",
+              "opts": [
+                "file"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "path"
             }
           ]
         }
@@ -1723,8 +1807,31 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        }
+      ]
+    },
+    "doctor": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },
@@ -1953,6 +2060,20 @@
         }
       }
     },
+    "explain": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "code",
+          "opts": [
+            "code"
+          ],
+          "kind": "argument",
+          "required": false,
+          "type": "str"
+        }
+      ]
+    },
     "goal": {
       "hidden": false,
       "params": [],
@@ -2002,8 +2123,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2043,8 +2173,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2075,8 +2214,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2116,8 +2264,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         }
@@ -2284,6 +2441,381 @@
               "kind": "option",
               "required": true,
               "type": "path"
+            }
+          ]
+        }
+      }
+    },
+    "memory": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "add": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "text",
+              "opts": [
+                "text"
+              ],
+              "kind": "argument",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "file",
+              "opts": [
+                "--file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "file"
+            },
+            {
+              "name": "kind",
+              "opts": [
+                "--kind"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "choice"
+            },
+            {
+              "name": "pin",
+              "opts": [
+                "--pin"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "key",
+              "opts": [
+                "--key"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "begin",
+              "opts": [
+                "--from"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "end",
+              "opts": [
+                "--until"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "correct": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "text",
+              "opts": [
+                "text"
+              ],
+              "kind": "argument",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "file",
+              "opts": [
+                "--file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "file"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "forget": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "list": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "limit",
+              "opts": [
+                "--limit"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "int range"
+            },
+            {
+              "name": "before",
+              "opts": [
+                "--before"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "pin": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "restore": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "search": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "words",
+              "opts": [
+                "words"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "show": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "unpin": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "memory_id",
+              "opts": [
+                "memory_id"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "str"
+            },
+            {
+              "name": "config",
+              "opts": [
+                "--config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            },
+            {
+              "name": "as_json",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
             }
           ]
         }
@@ -2588,6 +3120,35 @@
               "kind": "option",
               "required": false,
               "type": "path"
+            }
+          ]
+        }
+      }
+    },
+    "model": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "pull": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "yes",
+              "opts": [
+                "--yes"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "json_output",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
             }
           ]
         }
@@ -4866,6 +5427,56 @@
         }
       }
     },
+    "restore": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "file",
+          "opts": [
+            "file"
+          ],
+          "kind": "argument",
+          "required": true,
+          "type": "path"
+        },
+        {
+          "name": "build_config",
+          "opts": [
+            "--build-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "build_root",
+          "opts": [
+            "--build-root"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_root",
+          "opts": [
+            "--research-root"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        }
+      ]
+    },
     "sandbox": {
       "hidden": false,
       "params": [],
@@ -4905,6 +5516,98 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        }
+      ]
+    },
+    "service": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "install": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "build_config",
+              "opts": [
+                "--build-config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            }
+          ]
+        },
+        "logs": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "lines",
+              "opts": [
+                "--lines"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "int range"
+            },
+            {
+              "name": "follow",
+              "opts": [
+                "--follow"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "status": {
+          "hidden": false,
+          "params": []
+        },
+        "uninstall": {
+          "hidden": false,
+          "params": []
+        }
+      }
+    },
+    "setup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "port",
+          "opts": [
+            "--port"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "int range"
+        },
+        {
+          "name": "project",
+          "opts": [
+            "--project"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "uuid"
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },
@@ -4962,6 +5665,29 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        }
+      ]
+    },
+    "uninstall": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "delete_data",
+          "opts": [
+            "--delete-data"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },

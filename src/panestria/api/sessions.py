@@ -113,10 +113,18 @@ class BrowserAccess:
         mutation = request.method not in {"GET", "HEAD", "OPTIONS"}
         self.validate_origin(request, mutation=mutation)
         token, csrf = request.cookies.get(self.cookie_name, ""), request.headers.get("x-panestria-csrf")
-        if connection is not None:
-            return self.service.authenticate(UnitOfWork(connection), actor, token, csrf=csrf, mutation=mutation)
-        with open_database(self.database_url) as owned:
-            return self.service.authenticate(UnitOfWork(owned), actor, token, csrf=csrf, mutation=mutation)
+        try:
+            if connection is not None:
+                found = self.service.authenticate(UnitOfWork(connection), actor, token, csrf=csrf, mutation=mutation)
+            else:
+                with open_database(self.database_url) as owned:
+                    found = self.service.authenticate(UnitOfWork(owned), actor, token, csrf=csrf, mutation=mutation)
+        except KernelDenied as exc:
+            if exc.code == "unauthorized":
+                request.state.ended_session = token
+            raise
+        request.state.session = token  # ``BrowserSecurity`` gives it its own budget. Never before the database said so.
+        return found
 
 
 class BrowserScopes:

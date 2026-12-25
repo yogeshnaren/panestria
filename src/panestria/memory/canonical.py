@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import cast
 
+from panestria.contracts.memory import MemoryPage
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
@@ -29,6 +30,19 @@ class CanonicalMemoryView:
                 {**asdict(hit), "label": record.effective_label, "classification": record.model_dump(mode="json")}
             )
         return result
+
+    def page(
+        self, uow: UnitOfWork, actor: Actor, *, item_id: str = "", before: str | None = None, limit: int = 20
+    ) -> MemoryPage:
+        page = self.memory.page(uow, actor, item_id=item_id, before=before, limit=limit)
+        rows = self.classification.rows(uow, actor, [memory.source_id for memory in page.memories])
+        memories = []
+        for memory in page.memories:
+            record = self.classification.check(rows.get(memory.source_id))
+            if (record.source_sha256, record.original_label) != (memory.sha256, memory.label):
+                raise KernelDenied("classification_corrupt")
+            memories.append(memory.model_copy(update={"label": record.effective_label}))
+        return page.model_copy(update={"memories": tuple(memories)})
 
     def history(self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0) -> dict[str, object]:
         history = self.memory.history(uow, actor, item_id, after_revision=after_revision)

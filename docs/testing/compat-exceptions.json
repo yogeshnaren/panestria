@@ -229,6 +229,51 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.6 / R3-REMEDIATION-PLAN 2.1"
     },
     {
+      "match": "added cli/commands/backup/",
+      "reason": "New command `panestria backup` with `verify`: one private file with the database and the owner's files. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added cli/commands/restore/",
+      "reason": "New command `panestria restore`: brings such a file back into an empty database. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added denial_codes[BackupRejected:",
+      "reason": "Why `panestria backup` or `panestria restore` refused. A new exception with its own codes; existing codes are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "The commands `backup` and `restore` run the local operations in panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> (top-level)]",
+      "reason": "Backup and restore read the settings, the installation and the packaged migrations. An import contract keeps the API and the CLI out of panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> kernel]",
+      "reason": "A restore ends what was open when the backup was made (kernel/restored.py).",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> execution]",
+      "reason": "A restore cancels unfinished workflows of DBOS through its client. Backup and restore read the configuration of the research questions from the dashboard, which names the folder of research.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> contracts]",
+      "reason": "That configuration says only in its contract whose research it is.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> verification]",
+      "reason": "A restore lets Git check the Build repository with protected_git.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
       "match": "added cli/commands/db/",
       "reason": "New `panestria db status` and `panestria db upgrade` run the migrations packaged in the wheel (panestria/_migrations) forward only; there is no command that moves a schema back (ADR 0016).",
       "finding": "PRODUCTION-READINESS-PLAN 1.7 / R3-REMEDIATION-PLAN 2.2"
@@ -242,6 +287,26 @@
       "match": "added cli/commands/serve/",
       "reason": "New `panestria serve` runs the owner app: Ask with its owned model, Mission Control and, with --build-config, Build review, plan acceptance and runs on the one port and token of the local Ask configuration, each behind its own browser session scope. The single-mode `local serve` and `mission-control serve` commands are unchanged.",
       "finding": "PRODUCTION-READINESS-PLAN 1.9 / R3-REMEDIATION-PLAN 2.9"
+    },
+    {
+      "match": "added cli/commands/service/",
+      "reason": "New command group `panestria service` (install, uninstall, status, logs) for a systemd user unit that runs `panestria serve`. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added denial_codes[ServiceRejected:",
+      "reason": "Why `panestria service` refused. A new exception with its own codes; existing codes are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "The new operator commands of the CLI run the local operations in panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[ops -> (top-level)]",
+      "reason": "panestria.ops writes private files with panestria.fsutil. An import contract keeps the API and the CLI out of panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
     },
     {
       "match": "added cli/commands/pair-code/",
@@ -282,6 +347,176 @@
       "match": "added import_graph[sandbox -> (top-level)]",
       "reason": "The compiled library makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
       "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "POST /v1/ask describes a second media type. With `Accept: text/event-stream` the reply is a stream that carries the text while the model writes it and ends with the same JSON as before, or with the usual error body. Without that header the status, headers and bytes of every reply are unchanged.",
+      "finding": "EFFICIENCY-REVIEW-2026-12-22 E8"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
+      "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.20"
+    },
+    {
+      "match": "added cli/commands/memory/",
+      "reason": "New command group. An owner can save, list, search, read, correct, forget, restore and pin memories; until now only the HTTP API could. The commands talk to the running app.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_key_pinned]",
+      "reason": "A write is refused if a pinned memory would lose to a newer one with the same key. It used to be saved, and then Ask refused every question that found both, with pinned_memory_conflict.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_time_order]",
+      "reason": "A memory whose end is over is refused if it has no start, because it would begin now. The database refused it before, and the answer was database_unavailable.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:memory_",
+      "reason": "The memory commands refuse a text, a key, a time, an id or an answer that they cannot use. People read a sentence; --json gives the code too.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:request_unavailable]",
+      "reason": "The memory commands use this existing code of the terminal client also for an answer without the expected list, as from an older app that is still running.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:server_not_running]",
+      "reason": "The memory commands tell an app that does not run from one that does not answer in time. After the first nothing can have been saved.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "changed cli/commands/approvals/params#1",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/approvals/params#2",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/approve/params#5",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/approve/params#6",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/deny/params#5",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/deny/params#6",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/artifact/commands/show/params#2",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/artifact/commands/show/params#3",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/submit/params#3",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/submit/params#4",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/status/params#2",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/status/params#3",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/events/params#3",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/events/params#4",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/cancel/params#4",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/cancel/params#5",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_pin_needs_own_text]",
+      "reason": "A memory that began as a note from a Build cannot be pinned, also not after a correction. A pin is part of every question, and the owner did not write this text. An unchanged note was too long for a pin before, and the answer was memory_pin_budget_exceeded. The commands and Mission Control never pinned one by themselves.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.24"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "The defaults of a question change: context_tokens 2048 to 4096, max_output_tokens 128 to 512 and deadline_seconds 30 to 60. The accepted ranges stay. A client that sends its own numbers gets what it got before, and one that sends only context_tokens still gets 128 max_output_tokens.",
+      "finding": "PRODUCTION-READINESS-PLAN 4.7 (useful answers)"
+    },
+    {
+      "match": "added cli/commands/doctor/",
+      "reason": "New `panestria doctor` checks whether Ask can run on this computer and says how to solve each problem. It only reads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/setup/",
+      "reason": "New `panestria setup` prepares the database, the images, the local model and the settings of an installation, after a yes to the downloads.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/uninstall/",
+      "reason": "New `panestria uninstall` removes the container that setup has made and, only with --delete-data and a typed name, the data too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/model/",
+      "reason": "New `panestria model pull` brings the pinned local model to this computer, with consent and a check of every file.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> inference]",
+      "reason": "`panestria setup` and `panestria model pull` show the name of the pinned model from panestria.inference.runtime.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.3"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "What `panestria doctor` checks and what `panestria setup` makes is in panestria.ops, so that other commands can use it too.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added import_graph[ops -> ",
+      "reason": "`panestria doctor` asks the parts that Ask consists of, with their own rules: the pinned images and model, the admission, the settings, the policy and the supported Claude Code version. panestria.ops still may not import the API or the CLI.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added cli/commands/explain",
+      "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.8"
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
@@ -14,6 +15,7 @@ from test_local_server import configuration
 from test_local_server import configured as configured
 from typer.testing import CliRunner
 
+from panestria import installation
 from panestria.api import local_server, profile_server
 from panestria.api.routes.profiles import ProfileApi
 from panestria.cli.main import app as cli
@@ -104,6 +106,12 @@ def test_service_private_config_scope_and_explicit_cli_intent(tmp_path, monkeypa
     accepted = CliRunner().invoke(cli, ["profile", "serve", "--config", str(config), "--restricted-offline"])
     assert accepted.exit_code == 0 and len(started) == 1 and underlying.calls == 1
     assert started[0]["profiles"].vault.enabled
+    # The stored address belongs to the settings of the installation, and these are others.
+    monkeypatch.setenv(installation.DATABASE_URL, "postgresql://someone:synthetic-password@127.0.0.1:1/nothing")
+    monkeypatch.setattr(installation, "_taken", os.environ[installation.DATABASE_URL])
+    mixed = CliRunner().invoke(cli, ["profile", "serve", "--config", str(config), "--restricted-offline"])
+    assert mixed.exit_code == 2 and "database_address_required_for_these_settings" in mixed.output
+    assert len(started) == 1 and underlying.calls == 1
     record_property("qualification_identity", "TEST_FIXTURE_NOT_LIVE")
 
 

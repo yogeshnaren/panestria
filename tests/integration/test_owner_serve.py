@@ -9,7 +9,11 @@ presence and review root are used.
 from __future__ import annotations
 
 import json
+import os
+import re
 import socket
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -259,6 +263,26 @@ def test_pair_code_pairs_one_scope_and_a_build_session_lasts_an_hour(served: Ser
         assert f"panestria_owner_{scope}_" in session["cookie"] and f"Max-Age={seconds}" in session["cookie"]
         remaining = (datetime.fromisoformat(session["expires_at"]) - datetime.now(UTC)).total_seconds()
         assert seconds - 60 < remaining <= seconds, scope
+    # A person gets sentences. A program gets the JSON object that _pair reads.
+    for scope in ("ask", "activity", "build"):
+        main, terminal = os.openpty()
+        try:
+            command = [sys.executable, "-m", "panestria.cli.main", "pair-code", "--config", str(owner_setup.path)]
+            subprocess.run([*command, "--scope", scope], stdout=terminal, check=True, timeout=30)
+            said = os.read(main, 4096).decode().splitlines()
+        finally:
+            os.close(main)
+            os.close(terminal)
+        assert re.fullmatch(r"[0-9A-F]{8}", said[0])
+        assert said[1:4] == [
+            "",
+            f'Enter this code at {owner_setup.config.origin} under "{scope.capitalize()} session".',
+            "It works once, and for two minutes.",
+        ]
+        assert (len(said) > 4) is (scope == "build")  # Then it says when the page has that part.
+    # Without any output there is nothing to say, and no error either.
+    closed = ["sh", "-c", 'exec "$@" >&-', "sh", *command, "--scope", "ask"]
+    assert subprocess.run(closed, stderr=subprocess.PIPE, timeout=30).stderr == b""
     refused = CliRunner().invoke(cli, ["pair-code", "--config", str(owner_setup.path), "--scope", "root"])
     assert refused.exit_code == 2
 

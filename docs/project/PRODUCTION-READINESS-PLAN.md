@@ -301,7 +301,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 3.2, 3.3 | `task/installation-folder`, `task/doctor`, `task/setup-command` | Merged (#341, #350, #351): `panestria doctor` says what is wrong, `panestria setup` sets up the database, the model and the settings, `panestria uninstall` removes them. Tried from a wheel in a new home folder, with everything already downloaded |
 | 3.4 | `task/service` | Merged (#349): `panestria service` keeps the app running. Not tested across a real restart of the computer |
 | 3.5 | `task/request-errors` | In part: a server writes one line for each failure. Local tracing is open |
-| 3.6 | `task/backup` | Merged (#348): backup, check and restore, on this or another computer. Encryption and an automatic backup before an upgrade are open |
+| 3.6 | `task/backup`, `task/setup-restore` | Merged (#348, #380): backup, check and restore, on this or another computer, and `panestria setup --restore` for an empty one. Encryption and an automatic backup before an upgrade are open |
 | 3.8 | `task/explain-codes` | Merged (#368): `panestria explain CODE`, and a sentence with every error |
 | 3.9 | `task/dashboard-logout-reads`, `task/memory-view`, `task/ask-page`, `task/ask-page-details`, `task/plain-dashboard` | In part: a logout ends only its session (#336), a view of the memories (#358), and an Ask page and a dashboard in plain words (#371, #373, #375). A list of sessions and checks for accessibility by a tool are open |
 | 4.4 | `task/release-build` | In part (#342): a workflow builds a release with a bill of materials and signatures, and `install.sh` checks them. The workflow has never run for a real release |
@@ -317,6 +317,8 @@ Also merged since 2026-11-27, outside the numbered items:
 - #357: `panestria memory` saves, finds, corrects and forgets.
 - #345: Panestria follows the size of a worker's folder closely, and keeps some of the disk free. #346: the PDF reader judges every object of a file.
 - #361, #366, #367 and #369: small commands start in about half the time or less, and the help page seven times faster. #374 and #376: `pair-code`, `ask` and `serve` speak to people in a terminal.
+- #377 and #378: tests that sometimes failed on a slow computer, and a check that gave up after 0.3 seconds when the database was busy.
+- #379: the README, a security policy, a change log and guides for people who use Panestria.
 - #363 gives the test jobs in CI 30 minutes, because the suite has grown.
 
 - #279 (Vite) and #280 (pypdf) fix two published advisories. The one in Vite had failed the nightly run since 2026-12-17 (issue #278).

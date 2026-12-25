@@ -66,6 +66,12 @@ the deadline. Claimed/returned requests cannot start again with another nonce.
 Use existing operator inspection/reconciliation for uncertain/already attempted
 work. Do not clear events, reset leases or replace old evidence to force progress.
 
+If the server was killed during a run, start it again. After some seconds the run
+shows the return `CONTROLLER_ERROR` with the status `INTERRUPTED`, and the goal says
+BUILD_INTERRUPTED. This run cannot start again; accept a new plan. A run without a
+return stays unconfirmed if Panestria has no proof that the old server has ended:
+see [after a crash](OWNER_BUILD_CLI.md#after-a-crash).
+
 If admission is denied, inspect current policy, protected base, exact runtime
 qualification/inventory, capacity and the terminal status/evidence commands.
 `ADMISSION_DENIED` is not a runtime pass. A configured storage warning appears

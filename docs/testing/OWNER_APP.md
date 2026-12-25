@@ -7,7 +7,9 @@ commands still work unchanged. This is Release 1 plan item 1.9.
 
 ## Start it
 
-First complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
+After [`panestria setup`](../user/GETTING-STARTED.md), `panestria serve` needs
+no options; see [below](#one-installation-no-paths). For a scope of your own,
+first complete the [local Ask setup](LOCAL_ASK_SETUP.md). Its `local.json`
 names the owner, the project, the one bearer token and the one port. Then,
 with the same private `PANESTRIA_DATABASE_URL`:
 
@@ -20,11 +22,18 @@ and runs; the Build configuration must name the same owner and project.
 Mission Control is served from the build packaged with panestria; `--assets DIR`
 serves another production build instead.
 
-The process prints one line, for example
-`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
-then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model. A startup failure prints one fixed code, such as
-`local_setup_policy_conflict` or `mission_build_required`, and exits 2.
+In a terminal the process says when it answers, and at which address. If its output goes to a program or a file, it
+prints one line at the start instead, for example
+`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`.
+It starts the model as `local serve` does. Ctrl+C stops the server and its
+model, and so does closing the terminal. [`panestria service install`](../user/RUN-AS-A-SERVICE.md)
+starts it at every login instead. A startup failure prints one fixed code, such as
+`local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
+server was killed, just start it again; see
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash). What a running server
+refuses, and what it writes to stderr when something fails, is in
+[errors of the HTTP servers](API_ERRORS.md). How many requests it takes per minute
+is in [limits on requests](RATE_LIMITS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
@@ -36,8 +45,10 @@ panestria ask "Name three prime numbers below 10." \
   --base-url http://127.0.0.1:8768
 ```
 
-`PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
-the `STARTING` line. Add `--json` for the receipt and usage.
+`PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the
+address that the server prints. The answer appears while the model writes it. Add `--json`
+for the receipt and usage; then everything comes at the end. Every command follows
+the same [exit codes and form of errors](CLI_EXIT_CODES.md).
 
 ## One installation, no paths
 
@@ -49,22 +60,29 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
+| `backups/` | What [`panestria backup`](../user/BACKUP-AND-RESTORE.md) writes |
 
-With these files, the commands need no options and no exported address:
+`panestria setup` makes these files. With them, the commands need no options and no exported address:
 
 ```sh
 panestria serve
 panestria ask "Name three prime numbers below 10."
 panestria tui
+panestria memory add "I drink tea, not coffee."
 panestria pair-code --scope ask
 ```
+
+[Memories](../user/MEMORY.md) explains the `panestria memory` commands.
+In a terminal, `pair-code` prints the code and where to enter it. In a script it prints one JSON object with `code`,
+`scope`, `expires_in_seconds` and `origin`.
 
 What you give explicitly comes first:
 
 - `PANESTRIA_DATABASE_URL` in the environment replaces the stored address. An empty value means no database.
 - `--config` names other settings. It does not choose the database. If the settings are not those of the
   installation, `panestria serve` needs `PANESTRIA_DATABASE_URL` too, or it answers
-  `database_address_required_for_these_settings`.
+  `database_address_required_for_these_settings`. So do `local serve`, `profile serve`, and `local init` with another
+  folder than the `local` of the installation.
 - `panestria ask` uses the installation only without `--project`, `--base-url` and `--token-file`, so a
   question never goes to a mixture of two servers.
 
@@ -99,12 +117,13 @@ scope's earlier unused code.
 
 ## The dashboard
 
-Open the origin from the `STARTING` line. The page lists one session per
+Open the address that the server prints. The page lists one session per
 mounted scope (Build only with `--build-config`), each with its own pairing
 form and **Log out** button:
 
 1. Run `panestria pair-code --scope ask` and enter the code under **Ask
-   session**. The project activity and Offline Ask appear.
+   session**. The project activity, Ask and
+   [Memory](../user/MEMORY.md#in-the-browser) appear.
 2. To review, accept or run a Build, pair **Build session** the same way. It
    shows when it expires, one hour later.
 3. Pair **Activity session** only for a tab that should observe without Ask or
@@ -117,9 +136,9 @@ browser holds no Build session (for example, after the hour), or `Build session
 ended or was refused` otherwise. The other sessions stay paired.
 
 CSRF tokens are never stored, so after a reload every scope shows **Not paired
-in this tab**. A session cookie that is still valid keeps reading activity and
-receipts; pair the scope again to submit, decide or log out. The page shows
-nothing and asks to be reloaded if it names different scopes from the server's
+in this tab**. A session cookie that is still valid keeps reading activity,
+receipts and memories; pair the scope again to submit, change, decide or log out.
+The page shows nothing and asks to be reloaded if it names different scopes from the server's
 capabilities, or if the server reports Build features that differ from whether
 the `build` scope is named.
 

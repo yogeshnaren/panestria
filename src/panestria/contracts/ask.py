@@ -21,9 +21,10 @@ class AskSubmission(BaseModel):
     privacy_label: DataLabel = "PRIVATE"
     offline: Literal[True] = True
     retain_response: Literal[False] = False
-    context_tokens: int = Field(default=2048, ge=512, le=4096)
-    max_output_tokens: int = Field(default=128, ge=16, le=1024)
-    deadline_seconds: float = Field(default=30.0, ge=0.1, le=60.0)
+    # The model always has room for 4,096 tokens. The question and its memories may fill what the answer leaves.
+    context_tokens: int = Field(default=4096, ge=512, le=4096)
+    max_output_tokens: int = Field(default=512, ge=16, le=1024)
+    deadline_seconds: float = Field(default=60.0, ge=0.1, le=60.0)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:
@@ -31,6 +32,9 @@ class AskSubmission(BaseModel):
         UUID(self.project_id)
         if len(self.question.encode()) > 4096 or self.privacy_label == "UNKNOWN":
             raise ValueError("ask_classification_or_size_invalid")
+        if "context_tokens" in self.model_fields_set and "max_output_tokens" not in self.model_fields_set:
+            # Older clients know the length of the answer that belonged to their context. A longer one may not fit.
+            object.__setattr__(self, "max_output_tokens", 128)
         return self
 
     def sha256(self) -> str:
