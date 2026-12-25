@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 from collections.abc import Iterator
@@ -87,12 +86,12 @@ _WARNINGS = {
     "memory_without_words": 'But it has only words like "this" and "is", which a search ignores, so no question finds '
     "it; correct it to a text with other words, or pin it.",
 }
-# Nothing reached the server, or nobody knows its answer. Everything else is a refusal of the server.
+# Nothing was changed, so the command can simply run again. Everything else is a refusal of the server, or a change
+# that may be saved.
 _NOT_ASKED = {
     "server_not_running",
     "memory_unanswered",
     "memory_answer_unusable",
-    "memory_change_unconfirmed",
     "memory_text_missing",
     "memory_text_twice",
     "memory_text_too_long",
@@ -134,6 +133,10 @@ def _server(config: Path | None, as_json: bool) -> Iterator[MemoryClient]:
     except TerminalUnavailable as exc:
         code, status = exc.code, 2 if exc.code in _NOT_ASKED else 1
         sentence = f"Panestria refused this ({code}); look at the memory with: panestria memory list"
+    except KeyboardInterrupt as stopped:
+        if not stopped.args:
+            raise
+        code, status, sentence = stopped.args[0], 130, ""
     sentence = _SENTENCES.get(code, sentence)
     typer.echo(json.dumps({"code": code, "message": sentence}) if as_json else sentence, err=True)
     raise typer.Exit(status)
@@ -236,7 +239,7 @@ def _warning(server: MemoryClient, item_id: str, text: str, *, counts_now: bool)
     try:
         # A question with the words of the text itself. Every search also returns all pins.
         hits = server.search(text.encode()[:_WORDS_LIMIT].decode(errors="ignore"))
-    except TerminalUnavailable:
+    except (TerminalUnavailable, KeyboardInterrupt):
         return None  # The text is saved, so this must not look like a refusal.
     if not fits(*(hit["body"] for hit in hits if hit["pinned"]), text):
         return "memory_no_room_beside_pins"
@@ -264,11 +267,7 @@ def _saved(result: dict[str, Any], sentence: str, as_json: bool, warning: str | 
     if warning is not None:
         result = {**result, "warning": {"code": warning, "message": _WARNINGS[warning]}}
         sentence += " " + _WARNINGS[warning]
-    try:
-        typer.echo(json.dumps(result) if as_json else sentence)
-    except BrokenPipeError:
-        # Nobody reads it any more, but it is saved, so this is no failure. Python writes the rest when it ends.
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+    typer.echo(json.dumps(result) if as_json else sentence)
 
 
 def _changed(server: MemoryClient, done: str, result: dict[str, Any], memory: MemoryRecord, as_json: bool) -> None:
