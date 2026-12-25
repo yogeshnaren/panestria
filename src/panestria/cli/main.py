@@ -18,15 +18,15 @@ from panestria import installation, package_version
 # The page is made from this list alone, so it does not load the commands.
 _PANELS = {
     "First steps": (
-        ("setup", "setup", "setup_command", "Prepare this computer: database, images, model and settings."),
-        ("doctor", "doctor", "doctor_command", "Check whether Ask can run here, and how to solve a problem."),
+        ("setup", "setup", "setup_command", "Prepare this computer: database, model and settings."),
+        ("doctor", "doctor", "doctor_command", "Check whether Ask can run here, and say what is missing."),
         ("serve", "owner", "serve_command", "Start Ask and the dashboard. Ctrl+C stops them."),
         ("service", "service", "service_app", "Start Panestria at every login, in the background."),
         (
             "pair-code",
             "owner",
             "pair_code_command",
-            "Print a code that opens one part of the dashboard in one browser.",
+            "Print a code that opens one part of the dashboard.",
         ),
     ),
     "Ask": (
@@ -37,20 +37,20 @@ _PANELS = {
     "Look after it": (
         ("explain", "explain", "explain_command", "Say in plain words what a code means that you have seen."),
         ("health", "health", "health_command", "Say whether the database can be used."),
-        ("storage", "storage", "storage_app", "Show the free disk space, or watch it and warn when it gets low."),
+        ("storage", "storage", "storage_app", "Show the free disk space, or watch it and warn."),
         ("db", "db", "db_app", "Show and upgrade the tables of the database."),
         ("model", "setup", "model_app", "Get the files of the local model."),
         (
             "uninstall",
             "setup",
             "uninstall_command",
-            "Remove the database container of setup. Your data stays unless you say so.",
+            "Remove setup's database container, but no data unasked.",
         ),
         ("version", "main", "version_command", "Print the version."),
     ),
     "Builds and research": (
-        ("build", "build", "build_app", "Let Claude Code change a public repository, and review the result."),
-        ("plan", "plan", "plan_app", "Divide a larger Build into tasks that are checked one by one."),
+        ("build", "build", "build_app", "Let Claude Code change public code, and review the result."),
+        ("plan", "plan", "plan_app", "Divide a larger Build into tasks with checks of their own."),
         ("background", "background", "background_app", "Queue accepted plans, and start them when you want."),
         ("research", "research", "research_app", "Collect public pages for a question, and review the draft."),
         ("sandbox", "sandbox", "sandbox_app", "Prepare the container image in which workers run."),
@@ -58,7 +58,7 @@ _PANELS = {
         ("approve", "approvals", "approve_command", "Approve one request, by its exact digest."),
         ("deny", "approvals", "deny_command", "Deny one request, by its exact digest."),
         ("quota", "quota", "quota_app", "Note how much of a provider's limit is used."),
-        ("examples", "examples", "examples_app", "Keep examples that you wrote yourself, only with your consent."),
+        ("examples", "examples", "examples_app", "Keep examples that you wrote yourself, with your consent."),
     ),
     "Single parts, for development and tests": (
         ("goal", "goals", "goal_app", "Submit, follow and cancel one goal through the API."),
@@ -69,7 +69,7 @@ _PANELS = {
         ("phone", "phone", "phone_app", "Show the dashboard on a phone, only for reading."),
         ("connections", "connections", "connections_app", "Declare and review what may be connected."),
         ("profile", "profile", "profile_app", "Keep an encrypted profile of your style for answers."),
-        ("native", "native", "native_app", "Inspect the Claude Code program, and qualify it for Builds."),
+        ("native", "native", "native_app", "Inspect Claude Code, and qualify it for Builds."),
         ("metrics", "metrics", "metrics_app", "Save and show measurements."),
     ),
 }

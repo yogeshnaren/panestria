@@ -62,12 +62,12 @@ def test_the_first_page_names_every_command_and_loads_none() -> None:
         result = subprocess.run(
             [sys.executable, "-c", LOADED, *arguments], capture_output=True, text=True, timeout=60, check=False
         )
-        assert result.stdout.strip().splitlines()[-1] == "LOADED panestria.cli.main", result.stdout
+        assert result.stdout.strip().splitlines()[-1] == "LOADED panestria.cli panestria.cli.main", result.stdout
         if arguments != ["versio"]:
             lines = [line.strip("│ ") for line in click.unstyle(result.stdout).splitlines()]
             for name, _, _, text in _COMMANDS.values():
                 (line,) = [line for line in lines if line.split(maxsplit=1)[:1] == [name]]
-                assert text.startswith(line.removeprefix(name).strip())
+                assert line.removeprefix(name).strip() == text  # Whole, also in a terminal of 80 columns.
 
 
 def test_a_fault_in_the_module_of_a_command_is_no_wrong_name(monkeypatch: pytest.MonkeyPatch) -> None:
