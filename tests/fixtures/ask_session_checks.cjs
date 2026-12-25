@@ -153,6 +153,20 @@ async function run() {
     assert.deepEqual([...h.timers.values()].map(t => t.delay), [5000]);
   }
   {
+    // A question that the server refuses for now has no receipt, and it stays in its field. Any other failure may have one.
+    const h = harness(); await h.pair();
+    for (const [status, code, again, expected] of [
+      [429, "rate_limited", "42", /^Question not submitted: rate_limited, try again in 42 seconds\.$/],
+      [503, "server_busy", "1", /^Question not submitted: server_busy, try again in 1 seconds?\.$/],
+      [503, "model_unavailable", null, /^Request stopped: model_unavailable\. Receipt ID: [0-9a-f-]{36}\. No retry/]]) {
+      h.node("question").value = "PUBLIC fixture"; const job = h.submit("ask-form");
+      assert.equal(h.reply(status, {code}, undefined, again).path, "/v1/ask"); await job;
+      assert.match(h.node("status").textContent, expected);
+      assert.equal(h.node("question").value, "PUBLIC fixture"); assert.equal(h.node("send").disabled, false);
+      assert.equal(h.pending.length, 0);
+    }
+  }
+  {
     // The text appears while the model writes, and the complete answer replaces it.
     const h = harness(); await h.pair(); const a = await h.begin("Gr");
     const bytes = new TextEncoder().encode('event: text\ndata: {"text": "öße 👩"}\n\nevent: later\ndata: {}\n\n');
@@ -193,6 +207,6 @@ async function run() {
     await a.event("text", {text: "LATE_PRIVATE"}); h.erased();
     await a.event("answer", {text: "LATE_PRIVATE", sources: []}); await a.job; h.erased();
   }
-  process.stdout.write("18 session scenarios passed\n");
+  process.stdout.write("19 session scenarios passed\n");
 }
 run().catch(error => { process.stderr.write(error.stack + "\n"); process.exitCode = 1; });

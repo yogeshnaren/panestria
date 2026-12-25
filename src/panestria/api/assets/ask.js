@@ -213,7 +213,9 @@ ui["ask-form"].addEventListener("submit", async (event) => {
   } catch (error) {
     if (!request.cancelled && request.epoch === sessionEpoch) {
       markDraft();
-      ui.status.textContent = `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
+      // With a time to come back, the server refused the question before it looked at it, so there is no receipt.
+      ui.status.textContent = error.seconds ? `Question not submitted: ${reason(error)}.`
+        : `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
     }
   } finally {
     clearTimeout(deadline);
