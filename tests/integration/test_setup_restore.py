@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import zipfile
 from collections.abc import Iterator
@@ -29,7 +30,7 @@ from panestria.fsutil import write_private
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.service import MemoryService
-from panestria.ops import database, model_files
+from panestria.ops import database, doctor, model_files
 from panestria.ops.backup_file import BackupFile, BackupWriter
 from panestria.ops.folder import LOCK, RECORD, Folder, SetupStopped, open_folder
 
@@ -186,6 +187,12 @@ def test_an_installation_with_data_stays_as_it_is(home: Path, command: list[str]
         assert contents(home) == before
 
     refused()
+    with socket.socket() as used:  # Another port would not help.
+        used.bind(("127.0.0.1", 0))
+        used.listen()
+        assert stopped(run(command, "-", "--restore", saved, "--port", used.getsockname()[1]))["code"] == (
+            "installation_has_data"
+        )
     # The database alone is enough, also if it cannot be asked.
     (home / "local/local.json").unlink()
     del before[home / "local/local.json"]
@@ -270,7 +277,7 @@ def test_the_database_of_the_owner(home: Path, command: list[str], saved: Path, 
     write_private(home / "database.url", old.dsn.encode())
     # Nothing has been made for an interrupted restore, but the way out that the advice names is open too.
     killed = run(command, "panestria.ops.postgres_client:load", "--restore", saved, *port)
-    assert killed.returncode == -signal.SIGKILL and stopped(run(command, "-"))["code"] == "database_unavailable"
+    assert killed.returncode == -signal.SIGKILL and stopped(run(command, "-"))["code"] == "restore_not_finished"
     copies = [found for found in old.databases() if found.startswith(name[:30]) and "_restore_" in found]
     assert query(f"{server}/{copies[0]}", "SELECT body FROM panestria.memory_revision") == [(MEMORY,)]
     write_private(home / "database.url", b"postgresql://panestria:placeholder@127.0.0.1:1/new")
@@ -327,7 +334,7 @@ def test_uninstall_finds_everything_that_a_killed_restore_leaves(
     assert there == LEFT[place]
     result = uninstall("--delete-data")
     assert result.exit_code == 0 and not home.exists(), result.stderr
-    assert f"comes from the backup {file}" in result.stderr
+    assert "first make a backup" not in result.stderr  # The database is still empty.
     for name in there:
         assert f"{home}/{name}" in result.stderr.split("The program stays")[0]
 
@@ -340,8 +347,18 @@ def test_files_of_build_belong_to_the_owner_when_setup_is_ready(
         assert run(command, place, "--restore", file, *port).returncode == -signal.SIGKILL
     assert run(command, "-").returncode == 0  # It ends what the restore has begun.
     (home / "build/reports/two.json").write_text("made later")
+    # The first is from a killed `panestria restore`, which notes nothing. The other one is not from a restore.
+    for name in (".build.restoring", ".mine.restoring"):
+        (home / name).mkdir()
+        (home / name / "file").write_text("text")
+    (home / ".build.restoring/.pending-restore").touch()
+    (home / ".build.json.panestria-restoring").write_text("{}")
     result = uninstall("--delete-data")
-    assert result.exit_code == 0 and f"{home}/build" not in result.stderr
+    removed, stays = result.stderr.split("The files of Build and research are yours and stay: ")
+    assert result.exit_code == 0 and f"{home}/build" not in removed
+    assert stays.startswith(f"{home}/build, {home}/build.json.") and "but not your files of Build" in result.stdout
+    assert f"{home}/.build.restoring, with everything in it" in removed and ".mine" not in removed
+    assert {path.name for path in home.iterdir()} == {"build", "build.json", ".mine.restoring"}
     assert {path.name for path in (home / "build/reports").iterdir()} == {"one.json", "two.json"}
 
 
@@ -364,9 +381,11 @@ def test_files_of_build_and_of_the_owner(home: Path, command: list[str], old: In
     port = ("--port", free_port())
     refused = stopped(run(command, "-", "--restore", file, *port))
     assert refused["code"] == "restore_folder_not_empty"
+    # It has looked before it made or downloaded anything.
+    assert {path.name for path in home.iterdir()} == {"build", LOCK} and not exists("volume", database.name(home))
     moved = refused["advice"].split("`")[1]
-    assert moved == f"mv {home}/build {home}/build.old"
-    subprocess.run(moved.split(), check=True)
+    assert moved == f"mv '{home}/build' '{home}/build.old'"
+    subprocess.run(moved, shell=True, check=True)
     done = run(command, "-", "--restore", file, *port)
     assert done.returncode == 0 and f"Its files of build go to {home}/build" in done.stderr, done.stderr
     assert json.loads((home / "build.json").read_text())["root"] == str(home / "build")
@@ -412,8 +431,137 @@ def test_the_model_that_the_owner_keeps_elsewhere(
 
         assert chosen(elsewhere) == elsewhere
         assert chosen(inside) == chosen(tmp_path / "gone") == home / "models"
+        (link := tmp_path / "link").symlink_to(elsewhere)
+        assert chosen(link) == home / "models"  # Ask refuses a link.
         next((elsewhere / "blobs").iterdir()).unlink()
         assert chosen(elsewhere) == home / "models"
+
+
+def test_a_model_folder_that_nobody_may_enter(
+    home: Path, command: list[str], old: Installation, tmp_path: Path
+) -> None:
+    """The old one was in the home folder of a user who is somebody else on this computer."""
+    closed, file, port = tmp_path / "closed", tmp_path / "closed.zip", ("--port", free_port())
+    setup_support.put_small_model(closed / "models")
+    (closed / "models/manifests").mkdir()
+    old.settings.write_text(json.dumps({**json.loads(old.settings.read_text()), "model_cache": f"{closed}/models"}))
+    old.backup(file)
+    closed.chmod(0)
+    try:
+        # Now the settings are there, and name this folder.
+        assert run(command, "panestria.ops.restore:restore", "--restore", file, *port).returncode == -signal.SIGKILL
+        checks = {check.name: check for check in doctor.examine([("files", doctor._files)])}
+        assert f"may not look into {closed}" in checks["files"].found and "model_cache" in checks["files"].advice
+        # A setup without the backup cannot adapt them.
+        refused = stopped(run(command, "-"))
+        assert refused["code"] == "restore_not_finished" and f"--restore {file}`" in refused["advice"]
+        assert uninstall("--delete-data").exit_code == 0 and not home.exists()
+        done = run(command, "-", "--restore", file, *port)
+        assert done.returncode == 0, done.stderr
+        assert load_local_settings(home / "local/local.json")[0].model_cache == home / "models"
+    finally:
+        closed.chmod(0o700)
+
+
+def test_only_the_backup_itself_counts_as_restored(
+    home: Path, command: list[str], old: Installation, tmp_path: Path
+) -> None:
+    """The settings are back, and the database is still empty. Now the owner tries other commands."""
+
+    def other(*words: object) -> subprocess.CompletedProcess[str]:
+        os.environ.pop(installation.DATABASE_URL, None)
+        return subprocess.run([*command, "-", *map(str, words)], capture_output=True, text=True, timeout=200)
+
+    def interrupted() -> None:
+        for _ in range(2):
+            killed = run(command, "panestria.ops.restore:_write_private", "--restore", saved, *port)
+            assert killed.returncode == -signal.SIGKILL, killed.stderr
+
+    def refused() -> None:
+        found = stopped(run(command, "-", "--restore", saved, *port))
+        assert found["code"] == "restore_database_not_empty" and "`panestria backup`" in found["advice"]
+        assert "`panestria uninstall --delete-data`" in found["advice"]
+        assert stopped(run(command, "-"))["code"] == "restore_not_finished"
+
+    # The names that setup gives, so that `local init` accepts the settings.
+    before, local, saved = json.loads(old.settings.read_text()), old.settings.parent, tmp_path / "usual.zip"
+    Path(before["token_file"]).rename(local / "local.token")
+    usual = {"token_file": str(local / "local.token"), "model_cache": str(local.parent / "models")}
+    old.settings.write_text(json.dumps(before | usual))
+    old.backup(saved)
+    port = ("--port", free_port())
+    interrupted()
+    assert other("model", "pull", "--yes").returncode == 0 and other("db", "upgrade").returncode == 0
+    options = ("--directory", home / "local", "--model-cache", home / "models", "--port", before["bind_port"])
+    initialized = other("local", "init", "--offline-ask", *options)
+    assert initialized.returncode == 0, initialized.stderr
+    refused()
+    assert memories(home) == [] and Folder(home).restoring is not None
+
+    # The way that the advice shows leads out.
+    assert other("backup").returncode == 0 and uninstall("--delete-data").exit_code == 0
+    newer = changed(saved, tmp_path / "newer.zip", created_at="2027-01-01T00:00:00+00:00")
+    interrupted()
+    done = other("restore", newer)
+    assert done.returncode == 0, done.stderr
+    refused()
+    assert uninstall("--delete-data").exit_code == 0
+    assert run(command, "-", "--restore", saved, *port).returncode == 0 and memories(home) == [(MEMORY,)]
+
+
+def test_the_proof_has_to_be_there_at_the_end(home: Path, saved: Path, r1_database: str) -> None:
+    home.mkdir()
+    backup = setup_restore.read(saved)
+    with open_folder() as folder:
+        setup_restore.require_finished(folder, "postgresql://a:b@127.0.0.1:1/x")  # No backup is waiting.
+        setup_restore.note(folder, backup)
+        assert folder.restoring is not None
+        folder.restoring = folder.restoring.model_copy(update={"adapted": True})
+        setup_restore.require_finished(folder)
+        with pytest.raises(SetupStopped, match="database_unavailable"):
+            setup_restore.require_finished(folder, "postgresql://a:b@127.0.0.1:1/x")
+        with pytest.raises(SetupStopped, match="restore_not_finished"):
+            setup_restore.require_finished(folder, r1_database)
+
+
+def test_what_the_owner_has_to_know_is_not_lost(home: Path, command: list[str], saved: Path) -> None:
+    port = ("--port", free_port())
+    for place in ("panestria.cli.setup_restore:_restore", "panestria.cli.setup_restore:bring_back"):
+        assert run(command, place, "--restore", saved, *port).returncode == -signal.SIGKILL
+    assert "An earlier run" in Folder(home).restoring.notices[0]  # type: ignore[union-attr]
+    assert uninstall("--delete-data").exit_code == 0
+    killed = run(command, "panestria.cli.setup_restore:write_private", "--restore", saved, *port)
+    assert killed.returncode == -signal.SIGKILL
+    done = run(command, "-", "--restore", saved)
+    assert "Pair your browsers and phones again." in json.loads(done.stdout)["restored"]["notices"]
+
+
+def test_an_older_file_of_the_owner_is_not_replaced(home: Path, command: list[str], saved: Path) -> None:
+    port, local = ("--port", free_port()), home / "local"
+    local.mkdir(parents=True, mode=0o700)
+    write_private(local / "local-token", b"first")
+    write_private(local / "local-token.old", b"older")
+    refused = stopped(run(command, "-", "--restore", saved, *port))
+    assert refused["code"] == "restore_file_exists"
+    subprocess.run(refused["advice"].split("`")[1], shell=True, check=True)
+    assert run(command, "-", "--restore", saved, *port).returncode == 0
+    assert [(local / f"local-token.old{n}").read_bytes() for n in ("", 2)] == [b"older", b"first"]
+
+
+def test_the_advice_never_leaves_the_backup_out(home: Path, command: list[str], saved: Path) -> None:
+    home.mkdir()
+    for address, code in ((b" ", "computer_not_ready"), (b"postgresql://u:short@127.0.0.1:5432/x", "invalid_")):
+        write_private(home / "database.url", address)
+        refused = stopped(run(command, "-", "--restore", saved, "--port", free_port()))
+        assert refused["code"].startswith(code) and "then run the same command again" in refused["advice"]
+        assert "then `panestria setup`" not in refused["advice"] and "run `panestria setup`" not in refused["advice"]
+
+
+@pytest.mark.parametrize("name", ["two\nlines.zip", "caf\udce9.zip", "a\u2028b.zip"])
+def test_a_name_that_cannot_be_noted(tmp_path: Path, name: str) -> None:
+    with pytest.raises(SetupStopped, match="backup_file_name_invalid") as refused:
+        setup_restore.read(tmp_path / name)
+    assert len(refused.value.found.splitlines()) == 1 and refused.value.found.isascii()
 
 
 def test_the_port_of_the_backup_is_taken(saved: Path, monkeypatch: pytest.MonkeyPatch, home: Path) -> None:
@@ -441,3 +589,12 @@ def test_a_missing_server_is_not_a_missing_database(home: Path, saved: Path, r1_
         setup_restore.require_new(folder, backup, missing, own_database=False)
         with pytest.raises(SetupStopped, match="database_unavailable"):
             setup_restore.require_new(folder, backup, "postgresql://a:b@127.0.0.1:1/x", own_database=False)
+        refused = "postgresql://nobody:wrong-password@" + r1_database.split("@")[1]
+        for noted in (False, True):  # It runs, so "start it" would not help.
+            if noted:
+                setup_restore.note(folder, backup)
+            with pytest.raises(SetupStopped, match="database_access_refused") as stop:
+                setup_restore.require_new(folder, backup, refused, own_database=False)
+            assert "password" in stop.value.advice and "Start it" not in stop.value.advice
+        with pytest.raises(SetupStopped, match="database_access_refused"):
+            setup_restore.unfinished_databases(folder, refused)

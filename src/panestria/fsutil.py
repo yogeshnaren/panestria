@@ -14,6 +14,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from itertools import chain, count
 from pathlib import Path
 from typing import IO
 
@@ -59,6 +60,16 @@ def atomic_write_json(path: Path, body: object) -> None:
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def move_away(path: Path, into: Path | None = None) -> str:
+    """The command that an owner is told to run. ``mv`` would replace a file of an earlier time, or move into a folder
+    of that time, so the new name is always a free one."""
+    endings = chain([""] if into else [], [".old"], (f".old{number}" for number in count(2)))
+    names = ((into or path.parent) / (path.name + ending) for ending in endings)
+    free = next(name for name in names if not os.path.lexists(name))
+    old, new = (str(name).replace("'", "'\\''") for name in (path, free))
+    return f"mv '{old}' '{new}'"
 
 
 def staged(path: Path) -> Path:

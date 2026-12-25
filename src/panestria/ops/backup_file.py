@@ -254,7 +254,8 @@ class BackupFile:
             raise BackupRejected("backup_damaged")
         self._stream.seek(self.size - length)
         seal = self._stream.read(length)
-        if seal != _SEAL + _digest(self._stream, self.size - 64).encode():
+        self.sha256 = _digest(self._stream, self.size - 64)
+        if seal != _SEAL + self.sha256.encode():
             raise BackupRejected("backup_damaged")
 
     def _read_manifest(self) -> Manifest:

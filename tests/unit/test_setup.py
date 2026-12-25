@@ -31,7 +31,7 @@ from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings, create_local_token
 from panestria.contracts.hardware import HostCapacity
-from panestria.fsutil import exclusive_lock, make_private_folders, staged, write_private
+from panestria.fsutil import exclusive_lock, make_private_folders, move_away, staged, write_private
 from panestria.inference import runtime
 from panestria.inference.runtime import InferenceUnavailable
 from panestria.ops import database, doctor, model_files, service
@@ -445,6 +445,23 @@ def test_only_what_setup_has_made_is_deleted(home: Path, tmp_path: Path) -> None
         assert folder.made() == [home / "models", home / "models/a", staged(home / "models/a")]
         assert folder.delete_made() == [home / "models"]  # Setup makes no links, so this one is the owner's.
     assert files(home) == {"database.url", "b"} and (home / "local").is_dir() and precious.read_text() == "keep"
+
+
+def test_nothing_is_moved_over_something_else(tmp_path: Path) -> None:
+    """The owner runs the command as it is shown, perhaps for the third time."""
+    folder, other = tmp_path / "Yogi's folder", tmp_path / "other"
+    folder.mkdir()
+    other.mkdir()
+    for text in ("one", "two", "three"):
+        (folder / "token").write_text(text)
+        subprocess.run(move_away(folder / "token"), shell=True, check=True)
+    (folder / "gone").symlink_to("nowhere")
+    assert {path.name for path in folder.iterdir()} == {"token.old", "token.old2", "token.old3", "gone"}
+    assert [(folder / f"token.old{n}").read_text() for n in ("", 2, 3)] == ["one", "two", "three"]
+    for name in ("gone", "gone.old"):
+        subprocess.run(move_away(folder / "gone", other), shell=True, check=True)
+        assert (other / name).is_symlink()
+        (folder / "gone").symlink_to("nowhere")
 
 
 def test_a_file_that_got_no_name_is_deleted_too(home: Path) -> None:

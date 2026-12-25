@@ -208,6 +208,9 @@ After an interrupted `setup --restore`, `uninstall --delete-data` also deletes w
 research, hidden files and folders, and an unfinished database on your own server. When a restore has ended, its files of
 Build and research are yours, and stay.
 
+A restore writes a comment to the database in the same step in which the database gets its name: `panestria: restored from
+the backup with the SHA-256 …`. Only by this comment does `setup --restore` know that the backup is back.
+
 `uninstall` also removes the model's container that a killed server of this installation has left. It has to be certain that
 this server has ended; otherwise the container stays.
 

@@ -80,8 +80,9 @@ It never replaces an installation that is already there. Then, or if the file is
 it stops before it makes or downloads anything.
 
 If the backup has files of Build or research, they go into the installation folder: to `build` with `build.json`, and to
-`research` with `research.json`. `panestria uninstall --delete-data` leaves them there. Only what an interrupted
-restore has left is deleted, and it is named before that.
+`research` with `research.json`. If something else is there, it says so before it makes or downloads anything.
+`panestria uninstall --delete-data` leaves these files there, and names them. Only what an interrupted restore has left is
+deleted, and it is named before that.
 
 If another program uses the port of the old installation, add `--port` with another number.
 
@@ -136,8 +137,10 @@ creates it. So you never have to delete your old data first:
   place are accepted. If the answer is now `restore_database_not_empty`, the first restore was already complete.
 
 The next restore into the same places deletes what a killed one has left: an unfinished database, a hidden folder whose
-name ends with `.restoring`, and hidden files whose names end with `.panestria-restoring`. If you do not restore again,
-delete these folders and files yourself. One of the files can be a copy of the token. A folder with such a name that no
+name ends with `.restoring`, and hidden files whose names end with `.panestria-restoring`. `panestria uninstall
+--delete-data` deletes them too, as far as they are in the installation folder or belong to the database that
+`database.url` names. Otherwise, if you do not restore again, delete them yourself. One of the files can be a copy of the
+token. A folder with such a name that no
 restore has made stays, and the restore stops. An empty database with `_restore_` in its name may stay. You can delete it.
 
 ### What is different after a restore
@@ -187,7 +190,7 @@ panestria db upgrade
 
 ## If it says no
 
-`panestria setup --restore` says in words what is wrong and what to do. With `--json` it has these codes too, and three
+`panestria setup --restore` says in words what is wrong and what to do. With `--json` it has these codes too, and some
 of its own:
 
 | Code | What to do |
@@ -195,6 +198,8 @@ of its own:
 | `installation_has_data` | There is an installation already. `panestria setup` goes on with it. To replace it, delete it first with `panestria uninstall --delete-data` |
 | `restore_not_finished` | An interrupted `setup --restore` has to end first. The message has the command |
 | `project_already_chosen` | Leave out `--project`. The project comes from the backup |
+| `backup_file_name_invalid` | Give the file another name, without line breaks and other characters that are not text |
+| `database_access_refused` | Your database server runs, but it does not accept the user or the password in `database.url` |
 
 For the other commands:
 

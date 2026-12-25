@@ -56,6 +56,8 @@ _ALWAYS_FILLED = {"public.alembic_version", "dbos.dbos_migrations"}
 _LONGEST_NAME = 63  # Bytes. PostgreSQL cuts a longer name without a word.
 # In a folder that a restore has made, until it is complete and in its place. A name like this is in no backup.
 _MARK = ".pending-restore"
+_UNFINISHED = ".panestria-restoring"  # The end of the name that a file has until it is complete.
+_FROM = "panestria: restored from the backup with the SHA-256 "
 
 
 @dataclass(frozen=True)
@@ -64,6 +66,12 @@ class Places:
 
     config: Path | None = None
     root: Path | None = None
+
+
+def require_free(path: Path, *, build: Places, research: Places) -> None:
+    """Refuse early, before anything is made, if other files are in the way of ``restore``."""
+    with BackupFile(path) as saved:
+        _Files(saved, build, research)
 
 
 def restore(
@@ -95,7 +103,7 @@ def restore(
                 connection.execute("ANALYZE")  # Without it, PostgreSQL plans its first queries blindly.
             with files.unpacked(), _without_interruption():
                 with files.in_place(database):
-                    database.take_the_name()
+                    database.take_the_name(saved.sha256)
                 left_out += database.drop_the_empty_one()
     return {
         "status": "RESTORED",
@@ -158,7 +166,7 @@ class _Database:
     def connect(self) -> psycopg.Connection[Any]:
         return _connect(self.url)
 
-    def take_the_name(self) -> None:
+    def take_the_name(self, sha256: str) -> None:
         """In one transaction, so that the name is never missing, also if this program is killed here."""
         final, working, empty = (sql.Identifier(n) for n in (self.final_name, self.name, self.empty_name))
         rename = sql.SQL("ALTER DATABASE {} RENAME TO {}")
@@ -169,8 +177,8 @@ class _Database:
                 if self.exists:
                     self.admin.execute(rename.format(final, empty))
                 self.admin.execute(rename.format(working, final))
-                # Without its mark, or the next restore would delete it.
-                self.admin.execute(sql.SQL("COMMENT ON DATABASE {} IS NULL").format(final))
+                # Without its first mark, or the next restore would delete it. This one is for ``restored_from``.
+                self.admin.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(final, sql.Literal(_FROM + sha256)))
                 self.taken = True  # If something fails from here on, only the server knows whether this happened.
         except psycopg.errors.ObjectInUse:
             raise BackupRejected("restore_database_in_use") from None
@@ -208,6 +216,28 @@ def _alone(url: str) -> Iterator[tuple[psycopg.Connection[Any], str]]:
         yield admin, mark
 
 
+def restored_from(url: str) -> str | None:
+    """The SHA-256 of the backup that has become this database. It is written together with the name, so it proves that
+    the restore was complete. None: there is no such database, or something else has made it."""
+    try:
+        with _connect(_at(url, "postgres")) as connection:
+            row = connection.execute(
+                "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=%s",
+                (urlsplit(url).path.removeprefix("/"),),
+            ).fetchone()
+    except psycopg.Error:
+        raise BackupRejected("database_unavailable") from None
+    text = "" if row is None else row[0] or ""
+    return text.removeprefix(_FROM) if text.startswith(_FROM) else None
+
+
+def left_in(folder: Path) -> list[Path]:
+    """What killed restores have left in the folder of an installation. Nobody else uses these names or the mark."""
+    unpacked = [path for path in folder.glob(".*.restoring") if not path.is_symlink() and (path / _MARK).is_file()]
+    files = [path for place in (folder, folder / "local") for path in place.glob(f".*{_UNFINISHED}") if path.is_file()]
+    return unpacked + files
+
+
 def _left(admin: psycopg.Connection[Any], mark: str) -> list[tuple[str, bool]]:
     """What a killed restore left, and whether this user may delete it. The lock proves that none is running."""
     return admin.execute(
@@ -216,14 +246,15 @@ def _left(admin: psycopg.Connection[Any], mark: str) -> list[tuple[str, bool]]:
     ).fetchall()
 
 
-def unfinished(url: str, *, remove: bool = False) -> list[str]:
-    """The databases that killed restores into this one have left. Each can have all data of the backup."""
+def unfinished(url: str, *, remove: bool = False) -> list[tuple[str, bool]]:
+    """The databases that killed restores into this one have left, and whether this user may delete them. Each can have
+    all data of the backup. ``remove`` deletes those."""
     try:
         with _alone(url) as (admin, mark):
-            names = [name for name, is_mine in _left(admin, mark) if is_mine]
-            for name in names if remove else []:
+            found = _left(admin, mark)
+            for name in [name for name, is_mine in found if is_mine and remove]:
                 admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
-            return names
+            return found
     except psycopg.Error:
         raise BackupRejected("database_unavailable") from None
 
@@ -340,7 +371,8 @@ class _Files:
         )
         if moved != settings:
             body = moved.model_dump_json().encode()
-        if not moved.model_cache.is_dir():
+        # ``os.path`` says no to a folder that this user may not enter, and ``Path`` would raise PermissionError.
+        if not os.path.isdir(moved.model_cache):
             self.notices.append(f"The local model is not in a backup. Its files have to be in {moved.model_cache}.")
         self._plan_folders(build, research)
         self.small += [(moved.token_file, saved.content(LOCAL_TOKEN)), (installation.settings_file().absolute(), body)]
@@ -394,7 +426,7 @@ class _Files:
         self.trees.append(_Tree(root_part, root, mode))
         for name in backup.NOT_IN_A_BACKUP:
             needed = getattr(settings, name, None)
-            if needed is not None and not needed.exists():
+            if needed is not None and not os.path.exists(needed):
                 self.notices.append(f"{file} also needs {needed}. It is not in a backup.")
 
     def _parts(self, tree: _Tree) -> Iterator[tuple[str, str]]:
@@ -603,7 +635,7 @@ def _same(path: Path, wanted: bytes) -> bool:
 
 def _unfinished(path: Path) -> Path:
     """Always the same name, so that the next restore finds what is left. Nobody else uses it."""
-    return path.with_name(f".{path.name}.panestria-restoring")
+    return path.with_name(f".{path.name}{_UNFINISHED}")
 
 
 def _write_private(path: Path, body: bytes) -> None:

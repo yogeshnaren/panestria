@@ -18,7 +18,14 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from panestria import installation
 from panestria.config_local import LocalApplicationRejected, read_private
-from panestria.fsutil import LocalStateUnavailable, exclusive_lock, make_private_folders, staged, write_private
+from panestria.fsutil import (
+    LocalStateUnavailable,
+    exclusive_lock,
+    make_private_folders,
+    move_away,
+    staged,
+    write_private,
+)
 
 RECORD, LOCK = ".setup.json", ".setup.lock"
 AGAIN = "Run the same command again; it goes on where it stopped."
@@ -33,7 +40,7 @@ NO_FOLDER = {
 }  # fmt: skip
 # ``uninstall`` deletes these with everything in them: Panestria's own files while it runs, and what a restore puts into
 # the folder. When setup is ready, the folders of a restore are the owner's; see panestria.cli.setup_restore.
-WHOLE = frozenset(["local/runtime", "build", "research", ".build.restoring", ".research.restoring"])
+WHOLE = frozenset(["local/runtime", "build", "research"])
 ROOT = "You are root", "Log in as a normal user and run the command without `sudo`."
 _BY = "with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in `~/.profile`"
 OWN_FOLDER = f"See `ls -ld '{{}}'`, or choose another folder {_BY}."
@@ -53,6 +60,8 @@ class Restoring(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     file: str
     sha256: str
+    notices: list[str] = []  # What the owner has to know about it. The restore says it only once.
+    adapted: bool = False  # Database and settings are complete, and the settings fit this computer.
 
 
 class _Record(BaseModel):
@@ -80,7 +89,7 @@ class Folder:
         except ValidationError:
             found = f"{path / RECORD}, in which setup notes what it has made, is damaged"
             advice = (
-                f"Run `mv '{path / RECORD}' '{path / RECORD}.old'`. Then uninstall leaves the files that were made "
+                f"Run `{move_away(path / RECORD)}`. Then uninstall leaves the files that were made "
                 "until now, but it still finds the database that setup has made for this folder."
             )
             raise SetupStopped("setup_record_invalid", found, advice) from None
@@ -92,6 +101,12 @@ class Folder:
         """Note what does not exist yet. What exists already is the owner's, unless it was noted earlier."""
         new = [str(path.relative_to(self.path)) for path in paths if not os.path.lexists(path)]
         if added := [name for name in new if name not in self._record.made]:
+            self._record.made += added
+            self._save()
+
+    def add_left(self, *paths: Path) -> None:
+        """What a killed restore has left, as its mark or its name proves."""
+        if added := [name for path in paths if (name := str(path.relative_to(self.path))) not in self._record.made]:
             self._record.made += added
             self._save()
 
@@ -107,7 +122,8 @@ class Folder:
         return [path for path in paths if os.path.lexists(path) and path.resolve() == path]
 
     def goes_whole(self, path: Path) -> bool:
-        return path.is_dir() and str(path.relative_to(self.path)) in WHOLE
+        is_unpacked = path.name.startswith(".") and path.name.endswith(".restoring")
+        return path.is_dir() and (is_unpacked or str(path.relative_to(self.path)) in WHOLE)
 
     def leave_to_owner(self, path: Path) -> None:
         """The owner has replaced this file of setup by another one."""

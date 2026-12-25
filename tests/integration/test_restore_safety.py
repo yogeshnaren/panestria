@@ -116,10 +116,8 @@ def require_complete(saved: SimpleNamespace) -> None:
     assert all(path.exists() for path in saved.lost)
     assert not leftovers(saved)
     assert saved.installed.databases() == saved.databases
-    with psycopg.connect(saved.installed.dsn) as c:  # With this mark, the next restore would delete it.
-        assert c.execute(
-            "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()"
-        ).fetchone() == (None,)
+    with BackupFile(saved.file) as backup:  # With the other mark, the next restore would delete it.
+        assert restoring.restored_from(saved.installed.dsn) == backup.sha256
 
 
 def before(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, happens: Callable[..., object]) -> None:
