@@ -29,8 +29,8 @@ no error, only something to know, such as `stored_database_address_used`.
 There are seven exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
-- `health` and `native qualify-build` print their report on stdout also when
-  something is not ready, with code 1. So do `build`, `plan` and `background` for
+- `doctor`, `health` and `native qualify-build` print their report on stdout also
+  when something is not ready, with code 1. So do `build`, `plan` and `background` for
   a Build that failed or was cancelled. If you can do something about the reason,
   such as a full disk, a plain sentence on stderr says so.
 - `plan run` and `plan inventory` can print notices about storage on stderr while

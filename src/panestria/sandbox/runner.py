@@ -1036,8 +1036,11 @@ class DockerSandbox:
         """Stop the worker unless it is done. Returns its final state, and whether the attachment confirms it."""
         if reason != "completed":
             attached.drain()
-            self._kill(container_id)
-            if self._inspect(container_id)["State"]["Running"]:
+            for _ in range(2):  # Docker may still be starting the worker at the first look, and then nothing is killed.
+                self._kill(container_id)
+                if not self._inspect(container_id)["State"]["Running"]:
+                    break
+            else:
                 raise SandboxRejected("termination_unconfirmed")
             # Buffered attachment output can block docker after the container exits.
             # Stop only this attach client after proving the worker is stopped.
@@ -1045,7 +1048,7 @@ class DockerSandbox:
         code = attached.exit_code()
         state = self._inspect(container_id)["State"]
         if state["Running"] and reason != "completed":
-            # Docker was still starting the worker when it was looked at above.
+            # Docker was still starting the worker at both looks above.
             self._kill(container_id)
             state = self._inspect(container_id)["State"]
         if state["Running"]:

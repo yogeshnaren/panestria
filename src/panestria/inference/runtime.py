@@ -26,6 +26,7 @@ from panestria.resources.primary import PrimaryLease, state_directory
 IMAGE = "python@sha256:2f17fc044b579bab302c2e8054d3a686e2cb9a83de48e70534b94cd8ebbe06a9"
 MODEL = "qwen2.5:1.5b-instruct"
 MODEL_DIGEST = "65ec06548149b04c096a120e4a6da9d4017ea809c91734ea5631e89f96ddc57b"
+MODEL_MANIFEST = Path("manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct")  # In a folder of Ollama's models.
 # The same for every request, whatever its own limit is: for another size, Ollama loads the model again.
 MODEL_CONTEXT_TOKENS = 4096
 
@@ -51,6 +52,28 @@ BRIDGE = Path(__file__).with_name("runtime_bridge.py").resolve()
 def _engine_files() -> list[tuple[str, tuple[int, ...]]]:
     files = [OLLAMA_BINARY, BRIDGE, *OLLAMA_LIBRARIES.rglob("*")]
     return sorted((str(path), file_identity(path)) for path in files if path.is_file())
+
+
+def model_files(models: Path) -> list[tuple[Path, str]]:
+    """The files of the pinned model, with the SHA-256 that each must have.
+
+    Refuses if one is missing or has another size. The caller compares the hashes, for which it has to read 1 GB.
+    """
+    manifest = models / MODEL_MANIFEST
+    if not manifest.is_file() or hashlib.sha256(manifest.read_bytes()).hexdigest() != MODEL_DIGEST:
+        raise InferenceUnavailable("model_missing_or_digest_mismatch")
+    document = json.loads(manifest.read_bytes())
+    files = []
+    for blob in [document["config"], *document["layers"]]:
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", blob["digest"]):
+            raise InferenceUnavailable("model_blob_invalid")
+        path = models / "blobs" / blob["digest"].replace(":", "-")
+        if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
+            raise InferenceUnavailable("model_blob_invalid")
+        files.append((path, blob["digest"][7:]))
+    if any(node.is_symlink() for node in models.rglob("*")):
+        raise InferenceUnavailable("model_cache_link_denied")
+    return files
 
 
 def _boot_id() -> str:
@@ -178,7 +201,7 @@ class ModelRuntime:
             try:
                 orphans = [json.loads(self._docker(["inspect", identity]))[0] for identity in containers]
                 for orphan in orphans:
-                    self._require_orphan(orphan)
+                    self.require_orphan(orphan)
                 for orphan in orphans:
                     self._remove_orphan(orphan)
             except InferenceUnavailable as reason:
@@ -188,7 +211,7 @@ class ModelRuntime:
                 time.sleep(0.2)
         raise InferenceUnavailable("model_runtime_operation_failed")
 
-    def _require_orphan(self, container: dict[str, Any]) -> None:
+    def require_orphan(self, container: dict[str, Any]) -> None:
         """Refuse a container unless its labels, and the lock that we hold, prove that its controller has died."""
         try:
             config = container["Config"]
@@ -244,22 +267,10 @@ class ModelRuntime:
         if self.gpu:
             require_gpu_driver()
         self._reap_orphans()
-        manifest = self.models / "manifests/registry.ollama.ai/library/qwen2.5/1.5b-instruct"
-        if not manifest.is_file() or hashlib.sha256(manifest.read_bytes()).hexdigest() != MODEL_DIGEST:
-            raise InferenceUnavailable("model_missing_or_digest_mismatch")
-        document = json.loads(manifest.read_bytes())
-        for blob in [document["config"], *document["layers"]]:
-            if not re.fullmatch(r"sha256:[0-9a-f]{64}", blob["digest"]):
-                raise InferenceUnavailable("model_blob_invalid")
-            path = self.models / "blobs" / blob["digest"].replace(":", "-")
-            if not path.is_file() or path.is_symlink() or path.stat().st_size != blob["size"]:
-                raise InferenceUnavailable("model_blob_invalid")
-            if self.hashes.of(path) != blob["digest"][7:]:
+        for path, sha256 in model_files(self.models):
+            if self.hashes.of(path) != sha256:
                 raise InferenceUnavailable("model_blob_invalid")
         self.hashes.save()
-        for node in self.models.rglob("*"):
-            if node.is_symlink():
-                raise InferenceUnavailable("model_cache_link_denied")
         make_private_folders(self.socket_directory)
         # A socket is left without its container if somebody removed only that, or if a start was killed in between.
         if self.socket_directory.stat().st_mode & 0o077 or _socket_is_taken(self.socket_path):

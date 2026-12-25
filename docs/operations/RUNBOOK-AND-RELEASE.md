@@ -62,6 +62,37 @@ disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
 signing, provenance and the `setup` command are later plan items (4.4, 3.2). To start the server at every login,
 run [`panestria service install`](../user/RUN-AS-A-SERVICE.md).
 
+## Find a problem: `panestria doctor`
+
+`panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
+changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
+`ollama --version`.
+
+```bash
+panestria doctor
+panestria doctor --json
+```
+
+Each check has one line: `OK`, `PROBLEM`, or `OPTIONAL` for what only Builds need. After a problem comes one sentence that
+says what to do. The exit code is 0 if Ask can run, and 1 if not. The output never contains a password, a token or the
+address of the database, so you can show it to others. It does contain the names of folders, and so your user name.
+
+| Check | What it means |
+|---|---|
+| `system`, `user`, `python` | Linux on x86-64, a normal user, Python 3.12 or newer |
+| `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, from a snap, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
+| `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them. Its version is shown; Panestria is tested with 0.7.1 |
+| `start` | Nothing stops the next start of the model: no other Panestria program of this user that uses it, and no model container that may belong to somebody else. It names the process or the container. What a killed server has left is no problem, because [the next start removes it](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
+| `processor`, `memory`, `power` | [The same rules by which Ask answers](../testing/LOCAL_ASK_SERVER.md): 4 processor threads, 4.5 GiB of memory available, and not on battery unless `allow_battery` is set. With too little memory or on battery the server starts, but refuses each question until that is over |
+| `disk` | 2 GiB stay free, and there is room for what setup still has to bring: 1.0 GB for the model and 0.6 GB for the images. Docker's folder counts too if it is on another disk |
+| `images` | The pinned images for the model, the workers and the database are here |
+| `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |
+| `files` | You can use the settings, the token and the stored address, nobody else can, and they belong together. No advice here costs you what you have saved |
+| `database` | It answers, has the tables of this version and knows the owner of the installation |
+| `port` | It is free, or the server of this installation runs. Its server holds the lock `local/runtime/primary.lock`, so another installation is not mistaken for it |
+| `dashboard` | The package contains it |
+| `claude` | Claude Code has the version that Builds need. It is not started |
+
 ## Trial record
 
 Fourteen-day trial records date/candidate/task kind/verified result/human acceptance/corrections/approval burden/resources/egress/refusals/incidents. Scope is explicit; no unapproved employer/private data. Candidate-changing fixes revalidate tests and extend/restart relevant observation. Owner accepts/rejects exact candidate/evidence; separate record authorizes SOTA implementation. Maintain accepted MVP and rollback while deciding advanced work.
