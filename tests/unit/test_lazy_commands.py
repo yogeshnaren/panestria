@@ -21,7 +21,7 @@ from panestria.cli.main import app
 try:
     app()
 finally:
-    print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.cli.", "fastapi", "uvicorn"))))
+    print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.c", "fastapi", "uvicorn"))))
 """
 
 
@@ -202,3 +202,13 @@ def test_an_unknown_command_is_refused_with_a_suggestion() -> None:
     assert result.exit_code == 2
     assert "No such command 'versio'" in result.stderr
     assert "version" in result.stderr.split("versio'", 1)[1]
+
+
+@pytest.mark.parametrize("command", ["version", "ask", "memory", "health", "db"])
+def test_a_command_that_needs_no_goal_does_not_load_its_types(command: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", LOADED, command, "--help"], capture_output=True, text=True, timeout=60
+    )
+    loaded = set(result.stdout.strip().splitlines()[-1].split()[1:])
+    assert f"panestria.cli.{'main' if command == 'version' else command}" in loaded
+    assert not loaded & {"panestria.contracts.goal", "panestria.contracts.acceptance"}

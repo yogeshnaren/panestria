@@ -104,8 +104,8 @@ def _published_port(found: dict[str, Any]) -> int:
     return int(found["HostConfig"]["PortBindings"]["5432/tcp"][0]["HostPort"])
 
 
-def _leads_to(found: dict[str, Any], address: str) -> bool:
-    """Whether this is the address of this container, also if the owner has written it in another way."""
+def _names_port_of(found: dict[str, Any], address: str) -> bool:
+    """Whether the address names the port of this container, however the owner has written it."""
     with suppress(psycopg.Error, OSError, ValueError):
         parts = conninfo_to_dict(address)
         host, port = parts.get("hostaddr") or parts.get("host"), int(parts.get("port") or 5432)
@@ -113,6 +113,12 @@ def _leads_to(found: dict[str, Any], address: str) -> bool:
             places = socket.getaddrinfo(str(host), port, socket.AF_INET, socket.SOCK_STREAM)
             return any(place[4][0] in ("127.0.0.1", "0.0.0.0") for place in places)
     return False
+
+
+def _leads_to(found: dict[str, Any], address: str) -> bool:
+    """Whether this is the address of this container. While it does not run, another program can have its port."""
+    is_certain = found["State"]["Running"] or _own_address(address) is not None
+    return is_certain and _names_port_of(found, address)
 
 
 def belongs_to_setup(folder: Folder, address: str | None) -> bool:
@@ -125,6 +131,14 @@ def belongs_to_setup(folder: Folder, address: str | None) -> bool:
     return folder.has_written(address) and (found is not None or volume(folder.path) is not None)
 
 
+def may_be_here(folder: Path, address: str) -> bool:
+    """Whether an address that is not surely one of setup can still name the database of setup, which does not run."""
+    found = container(folder)
+    if found is None:
+        return volume(folder) is not None
+    return not found["State"]["Running"] and _names_port_of(found, address)
+
+
 def _of_every_folder(kind: str) -> Iterator[tuple[Path, dict[str, Any]]]:
     """The containers or volumes that setup has made, each with the folder of its installation."""
     every = ("--all",) if kind == "container" else ()
@@ -135,8 +149,19 @@ def _of_every_folder(kind: str) -> Iterator[tuple[Path, dict[str, Any]]]:
 
 
 def folder_at(address: str) -> Path | None:
-    """The folder for which setup has made the database at this address. None if it is not one of setup."""
-    return next((folder for folder, found in _of_every_folder("container") if _leads_to(found, address)), None)
+    """The folder for which setup has made the database at this address. None if that is not known."""
+    for folder, found in _of_every_folder("container"):
+        if _leads_to(found, address):
+            return folder
+    # Without a container, the record in that folder says it.
+    return next((folder for folder, _ in _of_every_folder("volume") if _has_written(folder, address)), None)
+
+
+def _has_written(folder: Path, address: str) -> bool:
+    try:
+        return Folder(folder).has_written(address)
+    except (SetupStopped, OSError):  # Damaged, or of another user.
+        return False
 
 
 def is_installation(folder: Path) -> bool:
