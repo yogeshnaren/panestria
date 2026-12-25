@@ -19,7 +19,7 @@ import typer
 from panestria.cli.live_answer import CUT, was_cut
 from panestria.cli.live_answer import literal as literal  # Re-exported for the other terminal views.
 from panestria.cli.tui_client import LocalAskClient, TerminalUnavailable
-from panestria.config_local import LocalApplicationRejected
+from panestria.config_local import LocalApplicationRejected, chosen_settings
 from panestria.contracts.activity import ActivityTimeline, ProjectActivity
 from panestria.contracts.storage_status import StorageStatus
 
@@ -599,9 +599,9 @@ class AskTerminal:
             screen.refresh()
 
 
-def tui_command(config: Annotated[Path, typer.Option("--config")]) -> None:
+def tui_command(config: Annotated[Path | None, typer.Option("--config")] = None) -> None:
     """Open the keyboard offline Ask application; run the local server separately."""
-    run_terminal(lambda: LocalAskClient(config))
+    run_terminal(lambda: LocalAskClient(chosen_settings(config)))
 
 
 def run_terminal(client: Callable[[], LocalAskClient], *, metadata_only: bool = False) -> None:
