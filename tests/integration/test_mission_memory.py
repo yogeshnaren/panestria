@@ -72,14 +72,19 @@ def test_browser_saves_corrects_forgets_and_pins_what_answers_use(
     tmp_path: Path,
 ) -> None:
     outcome, prompts = journey(owner_setup, monkeypatch, tmp_path, "memories")
-    first, corrected, forgotten, pinned = prompts
+    first, corrected, forgotten, pinned, before_the_purge = prompts
     assert "I drink tea, not coffee." in first
     assert "I drink coffee. <img" in corrected and "I drink tea" not in corrected
     assert "I drink" not in forgotten.replace("Do I drink", "")
     assert "I drink coffee. <img" in pinned
+    assert "My bike is green." in before_the_purge
     actor = Actor(owner_setup.task["owner"], owner_setup.task["project"])
     with psycopg.connect(owner_setup.task["dsn"]) as c:
         memories = MemoryService().page(UnitOfWork(c), actor, item_id=outcome["item"]).memories
+        purged = MemoryService().page(UnitOfWork(c), actor, item_id=outcome["purged"]).purged
+        texts = c.execute("SELECT body FROM panestria.memory_source WHERE body LIKE '%bike%'").fetchall()
+    assert [(memory.texts, memory.answers) for memory in purged] == [(2, 1)]
+    assert texts == []
     # Two texts; a pin repeats the text. The browser saved it with the label that Ask can search.
     assert [(m.revision, m.state, m.pinned, m.label) for m in memories] == [(3, "ACTIVE", True, "CONFIDENTIAL")]
 

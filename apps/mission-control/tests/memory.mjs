@@ -198,13 +198,65 @@ try {
     await press(all);
     await expect(row('New fact 11.')).toHaveText(/· active · [0-9a-f]{8}/);  // Neither pinned nor forgotten.
 
+    // Delete one for good. The page says first what goes and what stays, and asks.
+    cli('memory','add','My bike is green.');cli('memory','add','Ana says: my bike is green!');
+    await another();await question('Is my bike green?');
+    await press(all);
+    const bike = rows.filter({has:page.getByText('My bike is green.',{exact:true})}), last = bike.getByRole('button',{name:/^Delete memory/});
+    const really = bike.getByRole('group',{name:/^Delete memory \d+ for good$/});
+    await press(last);
+    await expect(really.getByText(/^This deletes for good:/)).toBeFocused();
+    await expect(really).toContainText('1 text of this memory; the digests of 1 answer that used it. It cannot be undone.');
+    await expect(really).toContainText(/Other memories with the same words stay: [0-9a-f]{8}/);
+    await press(really.getByRole('button',{name:'Keep it',exact:true}));
+    await expect(really).toHaveCount(0);await expect(last).toBeFocused();
+    // Somebody corrects it before the answer to the question: then it is not deleted.
+    const {memories:both} = JSON.parse(cli('memory','list','--limit','2','--json')), green = both.find(memory => memory.body==='My bike is green.');
+    await press(last);await expect(really).toBeVisible();
+    cli('memory','correct',green.item_id,'My bike is red.');
+    await press(really.getByRole('button',{name:/^Delete for good/}));
+    await expect(notice).toHaveText(conflict);
+    await press(all);
+    const red = row('My bike is red.');
+    await press(red.getByRole('button',{name:/^Delete memory/}));
+    await expect(red).toContainText('2 texts of this memory');
+    await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+    await expect(notice).toHaveText('Deleted for good. Copies outside of the database stay, for example in backups. 10 shown, the newest text first.',{timeout:30000});
+    await expect(notice).toBeFocused();
+    await expect(red).toHaveCount(0);
+    await expect(row('Ana says: my bike is green!')).toBeVisible();
+    // The answer still names it, and the page says what happened to it.
+    const opened = ask.getByRole('button',{name:/^Open memory/});
+    for (let i = 0, gone = false; !gone; i++) {  // It is one of several that the answer used.
+      const response = page.waitForResponse(response => response.url().includes('/v2/memory?item_id='));
+      await press(opened.nth(i));
+      gone = (await (await response).json()).purged.length===1;
+    }
+    await expect(notice).toHaveText(/^This memory was deleted for good: .*\d.*\.$/);
+    await expect(rows).toHaveCount(0);
+    await press(all);
+
+    // A purge can take longer than every other change, and old copies can stay in the files of a busy database.
+    await page.route('**/purge',async route => {
+      if (route.request().method()!=='POST') return route.fallback();
+      const response = await route.fetch();await new Promise(done => setTimeout(done,8500));
+      await route.fulfill({response,json:{...await response.json(),old_copies_removed:false}});
+    });
+    const ana = row('Ana says: my bike is green!'), id = (await ana.getAttribute('data-item')).slice(0,8);
+    await press(ana.getByRole('button',{name:/^Delete memory/}));
+    await press(ana.getByRole('button',{name:/^Delete for good/}));
+    await expect(notice).toHaveText('Deleting. This can take a minute.');
+    await expect(notice).toHaveText(new RegExp(`^Deleted for good\\. .* Later, panestria memory purge ${id} removes them\\. 10 shown`),{timeout:30000});
+    await expect(ana).toHaveCount(0);
+    await page.unroute('**/purge');
+
     // Nothing is wider than the screen, nothing is stored in the browser, and no text of a memory is in an address.
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
     assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
-    assert.ok(addresses.every(address=>!/tea|coffee|answers/i.test(decodeURIComponent(address))));
+    assert.ok(addresses.every(address=>!/tea|coffee|answers|bike/i.test(decodeURIComponent(address))));
     assert.equal(page.url(),`${f.origin}/`);
     await memory.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT});
-    console.log(JSON.stringify({item}));
+    console.log(JSON.stringify({item,purged:green.item_id}));
   }
   await context.close();
 } finally {await browser.close();}

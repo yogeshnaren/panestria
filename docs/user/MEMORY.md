@@ -193,7 +193,9 @@ do not make a fact newer.
 
 Mission Control has a view **Memory** below **Offline Ask**. Pair an Ask session first, as
 [the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
-restore and pin memories. A key, a first day and a last day need the commands.
+restore, pin and [delete](#delete-for-good) memories. A key, a first day and a last day need the commands.
+
+**Delete** says first what goes and what stays. Only **Delete for good** below that deletes the memory.
 
 After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
 view says that the answer used an older text.

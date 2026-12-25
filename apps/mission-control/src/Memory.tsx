@@ -4,18 +4,21 @@ import {Denied,Refused,json} from './client';
 type Entry = {item_id:string,revision_id:string,row_version:number,body:string,label:string,kind:string,pinned:boolean,
   conflict_key:string|null,source_uri:string,state:'ACTIVE'|'SUPPRESSED',validity:'LATER'|'CURRENT'|'ENDED',
   valid_from:string,valid_until:string|null,retain_until:string|null};
-type Page = {owner_id:string,project_id:string,memories:Entry[],next_cursor:string|null};
+type Page = {owner_id:string,project_id:string,memories:Entry[],next_cursor:string|null,purged:{item_id:string,purged_at:string}[]};
 type Hit = {ref:{item_id:string,revision_id:string,row_version:number},body:string,label:string,pinned:boolean,rank:number};
 // What the list needs. A search finds only memories that are in use, and does not say more about them.
 type Shown = Pick<Entry,'item_id'|'revision_id'|'row_version'|'body'|'label'|'pinned'> & Partial<Pick<Entry,'state'|'validity'>>;
 // A memory that an answer used, with the revision of the text that it used.
 export type Used = {item:string,revision:string,version:number};
 type View = {name:'all',before?:string}|{name:'search',words:string}|{name:'one',item:string,used?:string};
+// GET /v2/memory/{id}/purge: what a purge would delete now.
+type Loss = {item_id:string,texts:number,answers:number,corrections:number,examples:number,other_memories:string[]};
 const LIMIT = 4096;  // As in `panestria memory`.
 const PAGE = 10;  // So that ten of the longest texts stay below the size that this page accepts.
 const sentences: Record<string,string> = {
   version_conflict:'Somebody changed this memory at the same moment. Nothing was saved. Look at the memory, then decide again.',
   not_found:'This memory or page does not exist. Show the memories again.',
+  memory_time_order:'The last day of this memory is over. Nothing was saved. Show the memories again.',
   memory_suppressed:'This memory is forgotten. Restore it first.',
   memory_pin_budget_exceeded:'The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.',
   memory_pin_limit_exceeded:'Too many memories are pinned. Unpin one first.',
@@ -26,18 +29,25 @@ const sentences: Record<string,string> = {
 const size = (text:string) => new TextEncoder().encode(text).length;
 const state = (memory:Shown) => memory.state==='SUPPRESSED' ? 'forgotten' : memory.validity==='ENDED' ? 'ended' : memory.validity==='LATER' ? 'later' :
   memory.label==='RESTRICTED' && !memory.pinned ? 'not used, because it is RESTRICTED and not pinned' : 'active';
+const many = (count:number,thing:string) => `${count} ${thing}${count===1 ? '' : 's'}`;
+const losses = (loss:Loss) => [many(loss.texts,'text')+' of this memory',
+  loss.answers && `the digests of ${many(loss.answers,'answer')} that used it`,
+  loss.corrections && many(loss.corrections,'correction')+' that you wrote to such an answer, or with the same words',
+  loss.examples && many(loss.examples,'reviewed example')+' with the same words'].filter(Boolean);
+const focus = (node:HTMLElement|null) => node?.focus();
 
 export function Memory({owner,project,csrf,used,deny}:{owner:string,project:string,csrf:string|null,used:Used|null,deny:(reason:Denied)=>void}) {
   const [view,setView]=useState<View>({name:'all'}),[memories,setMemories]=useState<Shown[]|null>(null),[next,setNext]=useState<string|null>(null);
   const [text,setText]=useState(''),[pin,setPin]=useState(false),[words,setWords]=useState('');
   const [editing,setEditing]=useState<string|null>(null),[correction,setCorrection]=useState('');
+  const [loss,setLoss]=useState<Loss|null>(null);  // The question before a memory is deleted for good.
   const [notice,setNotice]=useState('Your memories are not shown yet.');
   const busy=useRef(false),reads=useRef(new AbortController()),status=useRef<HTMLParagraphElement>(null),
     heading=useRef<HTMLHeadingElement>(null),field=useRef<HTMLTextAreaElement>(null);
   const denyRef=useRef(deny);denyRef.current=deny;
   // Private text does not stay on the page after its session, or in a page that the browser keeps for "back".
   function clear() {
-    reads.current.abort();setMemories(null);setNext(null);setText('');setWords('');setPin(false);setEditing(null);setCorrection('');
+    reads.current.abort();setMemories(null);setNext(null);setText('');setWords('');setPin(false);setEditing(null);setCorrection('');setLoss(null);
     setView({name:'all'});setNotice('Your memories are not shown yet.');
   }
   async function find(item:string,signal:AbortSignal):Promise<Entry|undefined> {
@@ -63,15 +73,16 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
         const matching=hits.filter(hit=>hit.rank>0).length;
         summary=`${matching} in use with one of these words${found.length>matching ? `, and ${found.length-matching} pinned` : ''}.`;
       } else if(wanted.name==='one') {
-        const memory=await find(wanted.item,signal);found=memory ? [memory] : [];
-        summary=!memory ? 'This memory does not exist in this project.' : !wanted.used ? '' : memory.revision_id===wanted.used ?
+        const {memories:[memory],purged:[gone]}=await list(`item_id=${wanted.item}&limit=1`,signal);found=memory ? [memory] : [];
+        summary=!memory ? gone ? `This memory was deleted for good: ${new Date(gone.purged_at).toLocaleString()}.` :
+          'This memory does not exist in this project.' : !wanted.used ? '' : memory.revision_id===wanted.used ?
           'The answer used this text.' : 'This memory was changed after the answer. The answer used an older text.';
       } else {
         const page=await list(new URLSearchParams({limit:String(PAGE),...(wanted.before ? {before:wanted.before} : {})}).toString(),signal);
         found=page.memories;more=page.next_cursor;summary=found.length ? `${found.length} shown, the newest text first.` : 'Nothing is saved here.';
       }
       if(signal.aborted) return false;
-      setView(wanted);setMemories(found);setNext(more);setEditing(null);setNotice(`${said}${summary}`);return true;
+      setView(wanted);setMemories(found);setNext(more);setEditing(null);setLoss(null);setNotice(`${said}${summary}`);return true;
     } catch(error) {
       if(signal.aborted) return false;
       setMemories(null);setNext(null);explain(error,`${said}The memories cannot be read now. Try again.`);return false;
@@ -87,8 +98,11 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
     if(!csrf || busy.current) return false;
     busy.current=true;let sent=false;
     try {
-      const document=await body();sent=true;
-      await json(path,AbortSignal.timeout(8000),document,csrf);
+      const document=await body(),purge=path.endsWith('/purge'),limit=purge ? 90000 : 8000;sent=true;
+      if(purge) setNotice('Deleting. This can take a minute.');
+      const answer=await json<{old_copies_removed?:boolean}>(path,AbortSignal.timeout(limit),document,csrf,limit);
+      if(answer.old_copies_removed===false) said+='But the files of the database still have old copies, because it is busy. '+
+        `Later, panestria memory purge ${path.split('/')[3].slice(0,8)} removes them. `;
     } catch(error) {
       explain(error,sent ? 'UNCONFIRMED. The change may or may not be saved. Show the memories again before you repeat it.' :
         'The memory cannot be read now. Nothing was sent.');
@@ -128,8 +142,22 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
       'Forgotten. Answers no longer use it, but its text stays in the history and in backups. ',
       view.name==='search' ? {name:'one',item:memory.item_id} : view);  // A search would hide it now, and the way back.
   function edit(memory:Shown) {
+    setLoss(null);
     if(editing===memory.item_id) setEditing(null);
     else {setEditing(memory.item_id);setCorrection(memory.body);}
+  }
+  async function askToDelete(memory:Shown) {
+    setEditing(null);
+    if(loss?.item_id===memory.item_id) return setLoss(null);
+    const {signal}=reads.current;
+    try {
+      const found=await json<Loss>(route(memory,'purge'),signal);
+      if(!signal.aborted) setLoss(found);
+    } catch(error) {if(!signal.aborted) explain(error,'The memory cannot be read now. Nothing was deleted.');}
+  }
+  async function purge(memory:Shown) {
+    if(await change(route(memory,'purge'),async()=>({expected_version:memory.row_version}),
+      'Deleted for good. Copies outside of the database stay, for example in backups. ',view.name==='one' ? {name:'all'} : view)) status.current?.focus();
   }
   const title=view.name==='search' ? `Memories for “${view.words}”` : view.name==='one' ? 'One memory' : 'Your memories';
   const bytes=size(text.trim()),corrected=size(correction.trim());
@@ -159,7 +187,14 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
           <p className="muted">{i+1} · {state(memory)}{memory.pinned && ' · pinned'} · <code>{memory.item_id.slice(0,8)}</code></p>
           <div className="actions">{memory.state!=='SUPPRESSED' && button('Correct',()=>edit(memory),{'aria-expanded':editing===memory.item_id})}
             {memory.state!=='SUPPRESSED' && button(memory.pinned ? 'Unpin' : 'Pin',()=>togglePin(memory))}
-            {button(memory.state==='SUPPRESSED' ? 'Restore' : 'Forget',()=>toggleUse(memory))}</div>
+            {button(memory.state==='SUPPRESSED' ? 'Restore' : 'Forget',()=>toggleUse(memory))}
+            {button('Delete',()=>askToDelete(memory),{'aria-expanded':loss?.item_id===memory.item_id,id:`delete-${memory.item_id}`})}</div>
+          {loss?.item_id===memory.item_id && <div role="group" aria-label={`Delete memory ${i+1} for good`}>
+            <p tabIndex={-1} ref={focus}>This deletes for good: {losses(loss).join('; ')}. It cannot be undone.</p>
+            {loss.other_memories.length>0 && <p>Other memories with the same words stay: {loss.other_memories.slice(0,5).map(item=>item.slice(0,8)).join(', ')}
+              {loss.other_memories.length>5 && ` and ${loss.other_memories.length-5} more`}</p>}
+            <div className="actions">{button('Delete for good',()=>purge(memory))}
+              <button type="button" onClick={()=>{setLoss(null);document.getElementById(`delete-${memory.item_id}`)?.focus();}}>Keep it</button></div></div>}
           {editing===memory.item_id && <form onSubmit={event=>void correct(event,memory)}><label htmlFor="memory-correction">New text of memory {i+1}</label>
             <textarea id="memory-correction" rows={3} value={correction} onChange={e=>setCorrection(e.target.value)} maxLength={LIMIT} autoComplete="off" autoFocus/>
             <p className="muted">{corrected} / {LIMIT} UTF-8 bytes. The old text stays in the history.</p>
