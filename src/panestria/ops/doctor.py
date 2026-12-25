@@ -561,7 +561,7 @@ def _start() -> Check:
             model.require_orphan(container)
         except InferenceUnavailable:
             name = str(container["Name"]).lstrip("/")
-            found = f"The container {name} runs a model, maybe for another user or for another computer"
+            found = f"The container {name} has a model that another program, user or computer may use"
             advice = f"If nobody uses it any more, remove it with `docker rm --force {name}`."
             return Check("start", "PROBLEM", found, advice)
     if os.path.lexists(model.socket_path) and not stat.S_ISSOCK(model.socket_path.lstat().st_mode):
