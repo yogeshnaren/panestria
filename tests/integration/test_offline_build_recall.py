@@ -23,6 +23,7 @@ from panestria.inference.local import LocalProvider
 from panestria.kernel.ask import AskService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.purge import MemoryPurge
 from panestria.memory.service import MemoryService
 
 
@@ -153,6 +154,26 @@ def test_suppression_and_correction_fence_prepared_ask_and_cannot_be_bypassed_by
         service.remember(digest, review["review_sha256"], accept_local_recall=True)
     assert files == {p.name: p.read_bytes() for p in (f.root / "offline-results/blobs").iterdir()}
     assert state["launches"] == 2
+
+
+def test_a_purged_build_note_leaves_the_database_and_does_not_return(prepared_plan, native_plan):
+    f, owner, _, digest = confirmed(prepared_plan, native_plan)
+    service = OfflineBuildRecall(owner.settings, owner.dsn)
+    review = service.prepare(digest)
+    saved = service.remember(digest, review["review_sha256"], accept_local_recall=True)
+    uri = service._document(digest, 30).source_uri
+    files = {p.name: p.read_bytes() for p in (f.root / "offline-results/blobs").iterdir()}
+    with owner.connect() as c:
+        result = MemoryPurge().purge(c, owner.actor, saved["item_id"], 0)
+        c.commit()
+        assert result["state"] == "PURGED" and result["texts"] == 1
+        for table in ("memory_item", "memory_revision", "memory_source"):
+            assert c.execute(f"SELECT count(*) FROM panestria.{table}").fetchone() == (0,)
+        assert c.execute("SELECT build_note FROM panestria.memory_tombstone").fetchall() == [(uri,)]
+    with pytest.raises(KernelDenied, match="suppressed_or_expired"):
+        service.remember(digest, review["review_sha256"], accept_local_recall=True)
+    # The archive of the Build is a file and no memory. The guide says that it stays.
+    assert files == {p.name: p.read_bytes() for p in (f.root / "offline-results/blobs").iterdir()}
 
 
 @pytest.mark.live

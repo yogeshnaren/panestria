@@ -5,13 +5,16 @@ Only the model is a fixture: it answers READY and keeps the prompt that it was g
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import pty
 import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -28,7 +31,8 @@ from test_local_provider import transport, valid_frames
 from test_owner_serve import Owner, owner_setup, running  # noqa: F401  (a fixture)
 from typer.testing import CliRunner
 
-from panestria.cli import memory, memory_client
+from panestria.api.routes import memory_v2
+from panestria.cli import memory, memory_client, tui_client
 from panestria.cli.main import app
 from panestria.cli.tui_client import TerminalUnavailable
 from panestria.contracts.memory import MemorySubmission
@@ -139,6 +143,172 @@ def test_a_saved_fact_is_used_until_it_is_corrected_or_forgotten(panestria: Inst
 
     panestria.run("memory", "restore", short[1])
     assert "I drink coffee again" in panestria.ask("Do I drink coffee?")[0]
+
+
+def in_a_terminal(answer: str, command: list[str], **process: Any) -> tuple[int, str, str]:
+    """The exit code, what a person sees and types, and what goes to standard output."""
+    person, terminal = pty.openpty()
+    with os.fdopen(person, "rb+", buffering=0) as screen:
+        with subprocess.Popen(command, stdin=terminal, stdout=subprocess.PIPE, stderr=terminal, **process) as run:
+            os.close(terminal)
+            seen = b""
+            with contextlib.suppress(OSError):  # Linux says so when the last program has closed the terminal.
+                while more := screen.read(4096):
+                    if b"[y/N]: " in more:
+                        screen.write(answer.encode())
+                    seen += more
+            printed = run.communicate(timeout=60)[0].decode()
+    return run.returncode, seen.decode().replace("\r\n", "\n"), printed
+
+
+def test_a_memory_is_deleted_for_good_after_a_question(panestria: Installed, home: Path) -> None:
+    item_id = panestria.saved("I drink tea.")
+    other = panestria.saved("Ana says that I drink tea, always.")
+    short = item_id[:8]
+    panestria.run("memory", "correct", short, "I drink coffee.\x1b[2J")
+    panestria.ask("What do I drink?")
+    question = (
+        f"Memory {short}: I drink coffee.[2J\n"
+        "This deletes for good:\n"
+        "- 2 texts of this memory\n"
+        "- the digests of 1 answer that used it\n"
+        f"Other memories with the same words stay: {other[:8]}\n"
+        "It cannot be undone.\n"
+        "Delete this memory for good? [y/N]: "
+    )
+    refusal = "Nothing is deleted; the memory is as it was.\n"
+    command = [str(Path(sys.executable).with_name("panestria")), "memory", "purge", short]
+    environment = {**os.environ, "PANESTRIA_HOME": str(home)}
+    for answer in ("n\n", "\n"):
+        assert in_a_terminal(answer, command, env=environment) == (1, question + answer + refusal, "")
+    assert panestria.listed()[1]["state"] == "ACTIVE"
+    done = f"Deleted for good: {short}. Copies outside of the database stay, for example in backups.\n"
+    assert in_a_terminal("y\n", command, env=environment) == (0, question + "y\n", done)
+
+    assert [memory["item_id"] for memory in panestria.listed()] == [other]
+    prompt, _ = panestria.ask("What do I drink?")
+    assert "coffee" not in prompt
+    shown = panestria.run("memory", "show", short).stdout
+    assert re.fullmatch(
+        rf"Memory {item_id}: deleted for good, \d{{4}}-\d\d-\d\d \d\d:\d\d\n"
+        r"With it went: 2 texts of this memory; the digests of 1 answer that used it\n",
+        shown,
+    )
+    left = json.loads(panestria.run("memory", "show", short, "--json").stdout)
+    assert (left["state"], left["item_id"], left["texts"]) == ("PURGED", item_id, 2)
+    for command in ("forget", "restore", "pin", "unpin"):
+        assert panestria.refused("memory", command, short) == "memory_purged"
+    assert panestria.refused("memory", "correct", short, "I drink water.") == "memory_purged"
+
+
+def test_a_script_has_to_say_that_it_deletes(panestria: Installed) -> None:
+    item_id = panestria.saved("I drink tea.")
+    # Not even a yes that somebody pipes in is an answer: it may be meant for another command.
+    for given in (None, "y\n"):
+        assert panestria.refused("memory", "purge", item_id, given=given, status=2) == "memory_purge_needs_yes"
+    assert panestria.listed()[0]["state"] == "ACTIVE"
+    result = json.loads(panestria.run("memory", "purge", item_id[:8], "--yes", "--json").stdout)
+    assert (result["item_id"], result["state"], result["old_copies_removed"]) == (item_id, "PURGED", True)
+    # Repeating it is safe, and it needs no question, because there is nothing left to delete.
+    again = panestria.run("memory", "purge", item_id[:8])
+    assert again.stdout.startswith(f"Deleted for good: {item_id[:8]}. ") and again.stderr == ""
+    assert panestria.refused("memory", "purge", "ffffffff", "--yes") == "memory_unknown"
+
+
+def test_a_repeated_purge_never_deletes_another_memory(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(service, "uuid4", lambda: UUID("abcd1234" + str(uuid4())[8:]))
+        panestria.saved("I drink tea.")
+        panestria.run("memory", "purge", "abcd", "--yes")
+        kept = panestria.saved("I drink coffee.")
+    assert panestria.refused("memory", "purge", "abcd", "--yes") == "memory_id_ambiguous"
+    assert [memory["item_id"] for memory in panestria.listed()] == [kept]
+    # For everything else the one that still exists is meant.
+    assert panestria.run("memory", "forget", "abcd").stdout.startswith("Forgotten")
+
+
+@pytest.mark.parametrize(
+    ("reason", "warning", "advice"),
+    [
+        ("in_use", "memory_old_copies", "another program reads the database"),
+        ("too_slow", "memory_old_copies_slow", "--rewrite"),
+        ("failed", "memory_old_copies_failed", "disk is full"),
+    ],
+)
+def test_old_copies_that_stay_are_told(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch, reason: str, warning: str, advice: str
+) -> None:
+    item_id, asked = panestria.saved("I drink tea."), []
+
+    def left(_: object, *, rewrite: bool) -> str:
+        asked.append(rewrite)
+        return reason
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2, "remove_old_copies", left)
+        told = panestria.run("memory", "purge", item_id, "--yes").stdout
+        assert "Deleted for good" in told and "still have old copies of it" in told and advice in told
+        result = json.loads(panestria.run("memory", "purge", item_id, "--rewrite", "--json").stdout)
+        assert (result["old_copies_removed"], result["old_copies_reason"]) == (False, reason)
+        assert result["warning"]["code"] == warning and asked == [False, True]
+    assert "old copies" not in panestria.run("memory", "purge", item_id).stdout
+
+
+def test_a_purge_may_take_long_and_without_an_answer_it_can_be_repeated(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first, second = panestria.saved("I drink tea."), panestria.saved("I drink coffee.")
+    purge = memory_v2._PURGE.purge
+
+    def slow(*arguments: Any) -> dict[str, object]:
+        time.sleep(1)
+        return purge(*arguments)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", slow)
+        patch.setattr(tui_client, "CONTROL_SECONDS", 0.8)
+        assert "Deleted for good" in panestria.run("memory", "purge", first, "--yes").stdout
+        patch.setattr(memory_client, "PURGE_SECONDS", 0.5)
+        assert panestria.refused("memory", "purge", second, "--yes") == "memory_purge_unconfirmed"
+    assert "Deleted for good" in panestria.run("memory", "purge", second, "--yes").stdout
+    assert panestria.listed() == []
+
+
+def test_a_purge_goes_on_until_it_is_done(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = panestria.saved("I drink tea."), panestria.saved("I drink coffee.")
+    for _ in range(3):
+        panestria.ask("What do I drink?")
+    purge = memory_v2._PURGE.purge
+    monkeypatch.setattr("panestria.memory.purge._ANSWERS_AT_ONCE", 2)
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", lambda *args: purge(*args, seconds=0))
+        done = panestria.run("memory", "purge", first, "--yes")
+        quiet = panestria.run("memory", "purge", second, "--yes", "--json")
+    assert (quiet.stderr, json.loads(quiet.stdout)["state"]) == ("", "PURGED")
+    assert done.stderr == "Still deleting: 2 answers done.\nStill deleting: 3 answers done.\n"
+    assert done.stdout.startswith("Deleted for good") and panestria.listed() == []
+
+
+def test_a_purge_that_has_begun_has_to_be_finished(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    item_id = panestria.saved("I drink tea.")
+
+    def broken(*_: object) -> None:
+        raise psycopg.errors.QueryCanceled("too long")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", broken)
+        panestria.run("memory", "purge", item_id, "--yes", status=1)
+    assert panestria.listed()[0]["state"] == "SUPPRESSED"
+    go_on = (
+        f"The deletion of {item_id[:8]} has begun, but is not finished. Its text is still there. "
+        f"Go on with: panestria memory purge {item_id[:8]}\n"
+    )
+    row = f"{item_id[:8]}  deleting   no      I drink tea.\n"
+    assert panestria.run("memory", "list").stdout.endswith(row + go_on)
+    assert panestria.run("memory", "show", item_id).stdout.startswith(f"Memory {item_id}: deleting\n{go_on}Details:")
+    assert json.loads(panestria.run("memory", "show", item_id, "--json").stdout)["purging"] is True
+    assert panestria.refused("memory", "restore", item_id) == "memory_purge_begun"
+    assert "Deleted for good" in panestria.run("memory", "purge", item_id, "--yes").stdout
 
 
 def test_a_pinned_memory_is_part_of_every_question(panestria: Installed) -> None:
@@ -568,6 +738,9 @@ def test_ctrl_c_after_the_text_was_sent_says_that_it_may_be_saved(
         assert "saved" not in panestria.run("memory", "list", status=130).stderr
         at = "/v2/memory/search"  # That is only for a warning, after the text was saved.
         assert "Saved as" in panestria.run("memory", "add", "I like blue.").stdout
+        gone, at = panestria.saved("I like red."), "POST"
+        told = panestria.run("memory", "purge", gone, "--yes", status=130).stderr
+        assert "did not confirm that the memory is deleted" in told and "run the same command again" in told
     assert {memory["body"] for memory in panestria.listed()} == {"I drink tea.", "I like blue."}
 
 

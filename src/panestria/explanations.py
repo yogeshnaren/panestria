@@ -179,6 +179,14 @@ EXPLANATIONS: dict[str, str] = {
     "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with "
     "`panestria memory list`.",
     "memory_suppressed": "This memory is forgotten; restore it first with `panestria memory restore ID`.",
+    "memory_purged": "This memory is deleted for good; what is left of it shows `panestria memory show ID`.",
+    "memory_purge_needs_yes": "Nobody can answer a question here; look at the memory first, then repeat the command "
+    "with --yes.",
+    "memory_purge_begun": "The deletion of this memory has begun, so it does not come back; finish it with "
+    "`panestria memory purge ID`.",
+    "memory_purge_declined": "Nothing is deleted; the memory is as it was.",
+    "memory_purge_unconfirmed": "Panestria did not confirm that the memory is deleted; wait a minute, then run the "
+    "same command again.",
     "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
     "unpin another one.",
     "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",

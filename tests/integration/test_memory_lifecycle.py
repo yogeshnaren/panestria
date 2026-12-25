@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -24,6 +25,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.context import ContextCompiler
+from panestria.memory.reclassification import ReclassificationService
 from panestria.memory.service import MemoryService
 from panestria.resources.hardware import HardwareProbe
 
@@ -120,14 +122,32 @@ def test_ai_p2b_v2_http_unsuppress(r1_task, tmp_path):
     restored = client.post(path + "/unsuppress", json={"expected_version": 1}, headers=CLI)
     assert restored.status_code == 200
     assert json.loads(restored.text) == {"schema_version": 2, "item_id": item, "row_version": 2, "state": "ACTIVE"}
+    # The history shows the texts of a forgotten memory only to those who ask for them.
+    for version, digest in ((1, None), (2, "classification")):
+        route = f"/v{version}/memory/{item}"
+        client.post(path + "/suppress", json={"expected_version": 2 * version}, headers=CLI)
+        hidden = client.get(route, headers=CLI)
+        (revision,) = hidden.json()["revisions"]
+        assert hidden.json()["text_omitted"] is True and hidden.json()["state"] == "SUPPRESSED"
+        assert document["body"] not in hidden.text and hashlib.sha256(document["body"].encode()).hexdigest() not in (
+            hidden.text
+        )
+        assert (revision["body"], revision["sha256"], revision["revision"]) == (None, None, 1)
+        asked = client.get(route, params={"include_text": True}, headers=CLI).json()
+        assert asked["revisions"][0]["body"] == document["body"] and "text_omitted" not in asked
+        assert digest is None or asked["revisions"][0][digest]["source_sha256"] == asked["revisions"][0]["sha256"]
+        client.post(path + "/unsuppress", json={"expected_version": 2 * version + 1}, headers=CLI)
+        in_use = client.get(route, headers=CLI).json()
+        assert in_use["revisions"] == asked["revisions"] and "text_omitted" not in in_use
     stale = client.post(path + "/unsuppress", json={"expected_version": 0}, headers=CLI)
     assert stale.status_code == 422 and stale.json()["code"] == "version_conflict"
     assert calls == []
 
 
-@pytest.mark.parametrize("second", ["correct", "suppress", "unsuppress"])
-def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, second):
-    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+@pytest.mark.parametrize("second", ["correct", "suppress", "unsuppress", "propose"])
+def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, tmp_path, second):
+    actor, _ = initialize(r1_task, tmp_path)
+    service = MemoryService()
     document = MemorySubmission(body="I drink water.", label="CONFIDENTIAL")
     with psycopg.connect(r1_task["dsn"]) as c:
         ref = service.add(UnitOfWork(c), actor, MemorySubmission(body="I drink tea.", label="CONFIDENTIAL"))
@@ -137,6 +157,9 @@ def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, second):
             with pytest.raises(KernelDenied) as refused:
                 if second == "correct":
                     service.correct(UnitOfWork(c), actor, ref.item_id, 0, document)
+                elif second == "propose":
+                    public = document.model_copy(update={"label": "PUBLIC"})
+                    ReclassificationService().propose(UnitOfWork(c), actor, ref.item_id, 0, public)
                 else:
                     getattr(service, second)(UnitOfWork(c), actor, ref.item_id, 0)
             return refused.value.code
