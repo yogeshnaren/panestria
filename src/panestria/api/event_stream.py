@@ -18,6 +18,11 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 
 _REPLAY = EventReplay()
+STREAM_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 def _page(
@@ -75,12 +80,4 @@ async def stream_events(
         except DatabaseUnavailable:
             yield f"event: error\ndata: {json.dumps(error_body('database_unavailable'))}\n\n".encode()
 
-    return StreamingResponse(
-        frames(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Accel-Buffering": "no",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    return StreamingResponse(frames(), media_type="text/event-stream", headers=STREAM_HEADERS)

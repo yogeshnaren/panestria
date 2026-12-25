@@ -103,7 +103,8 @@ def test_claim_rolls_back_with_lease_and_event_and_preserves_scope_and_resource_
         capacity(logical_cores=3),
     ):
         assert any(s.reason == "foreground_capacity_wait" for s in claim(build, plan, cap))
-    assert isinstance(claim(build, plan, capacity(logical_cores=6)), Scheduled)
+    # A desktop without a battery shows no mains supply.
+    assert isinstance(claim(build, plan, capacity(logical_cores=6, on_ac_power=None)), Scheduled)
     # Ask keeps the three cores of its model, so a second worker needs seven.
     assert any(s.reason == "foreground_capacity_wait" for s in claim(build, plan, capacity(logical_cores=6)))
     assert isinstance(claim(build, plan, capacity(logical_cores=7)), Scheduled)

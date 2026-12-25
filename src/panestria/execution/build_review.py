@@ -28,7 +28,9 @@ def _git(repository: Path, arguments: tuple[str, ...], *, deadline: float) -> st
     try:
         return protected_git(repository, arguments, limit=65536, deadline=deadline).decode()
     except (SnapshotRejected, subprocess.SubprocessError, UnicodeDecodeError) as exc:
-        # Too slow, too long, or a change that is not text.
+        if isinstance(exc, subprocess.TimeoutExpired) or getattr(exc, "code", None) == "git_timeout":
+            raise TimeoutError("build_review_git_timeout") from exc
+        # Too long, not text, or something that is not in the repository.
         raise OSError("build_review_git_unavailable") from exc
 
 

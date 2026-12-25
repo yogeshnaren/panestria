@@ -7,11 +7,12 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import UNAVAILABLE, open_database, unavailable
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, unavailable
 from panestria.contracts.research_intake import ResearchIntakeSubmission, ResearchIntakeView, ResearchStagingView
 from panestria.execution.research_intake import ResearchIntakeService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.repositories.policy import lock_project
+from panestria.kernel.research_blobs import ResearchBlobUnavailable
 from panestria.kernel.uow import UnitOfWork
 
 router = APIRouter()
@@ -79,6 +80,8 @@ def _operation(request: Request, goal: str | None, body: ResearchIntakeSubmissio
             else 409
         )
         return JSONResponse(status_code=status, content=error_body(exc.code))
-    except (*UNAVAILABLE, OSError) as exc:
+    except (*UNAVAILABLE, OSError, ResearchBlobUnavailable) as exc:
         unavailable(exc, "research_intake_unavailable")
-        return JSONResponse(status_code=503, content=error_body("research_intake_unavailable"))
+        busy = isinstance(exc, ResearchBlobUnavailable) and exc.code == "research_store_busy"
+        answer = error_body("research_intake_unavailable", retryable=busy or may_pass(exc))
+        return JSONResponse(status_code=503, content=answer)

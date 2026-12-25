@@ -15,6 +15,7 @@ import psycopg
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.types import Scope
 
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, run_database, unavailable
 from panestria.api.sessions import BrowserAccess, holds_other_scope, selected_access
@@ -139,31 +140,28 @@ def authorized_snapshot(request: Request, api: GoalApi) -> Iterator[tuple[psycop
         authorize(request, api, connection)
 
 
-# The server or the database could not do it just now. Nothing is wrong with the request, which may succeed later.
-_RETRYABLE = frozenset(
-    {
-        "activity_unavailable",
-        "build_intake_unavailable",
-        "build_progress_unavailable",
-        "build_review_unavailable",
-        "database_or_resource_unavailable",
-        "database_unavailable",
-        "rate_limited",
-        "research_intake_unavailable",
-        "review_inbox_unavailable",
-        "run_unavailable",
-        "server_busy",
-    }
-)
+# Each of these codes has one cause, and it passes. Of any other code the caller says it.
+_PASSING = frozenset({"database_unavailable", "rate_limited", "server_busy"})
+
+# On a refusal before anything was written, so the client need not ask what became of its request.
+NOT_COMMITTED = {"x-panestria-mutation": "NOT_COMMITTED"}
 
 
-def error_body(code: str) -> dict[str, object]:
-    """Stable denial shape. The correlation id is generated here and is not taken from the request."""
+def unseen(scope: Scope) -> dict[str, str]:
+    """The headers of a refusal that no route has seen: ``NOT_COMMITTED`` if the request could have written."""
+    return NOT_COMMITTED if scope.get("method") == "POST" else {}
+
+
+def error_body(code: str, *, retryable: bool = False) -> dict[str, object]:
+    """Stable denial shape. The correlation id is generated here and is not taken from the request.
+
+    ``retryable`` says that the same request may succeed later although nobody changes anything (``db.may_pass``).
+    """
     return {
         "code": code,
         "correlation_id": str(uuid4()),
         "message": code,
-        "retryable": code in _RETRYABLE,
+        "retryable": retryable or code in _PASSING,
     }
 
 

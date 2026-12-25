@@ -18,14 +18,19 @@ The old R0 server and native review demo are separate applications.
    provider credentials into this page. Pairing uses the same owner/project
    session and CSRF rules as the canonical API.
 3. Ask “Reply with only READY.” Expect an actual local answer, COMPLETED state,
-   RESTRICTED/offline label and response-not-retained receipt. The first request
+   RESTRICTED/offline label and response-not-retained receipt. The text appears
+   while the model writes it, under **Answer, still being written**. The complete
+   answer then replaces it, and the page says so if the answer was cut at its
+   maximum length. If the request fails in the middle, the text stays under
+   **Incomplete answer, not confirmed**; do not rely on it. The first request
    can be cold. Sources appear only when actual scoped context was included.
    A missing resource/model or denied request reports a reason and starts no
    automatic retry/cloud fallback. The CPU launcher measures real CPU/RAM/disk/AC
    capacity without depending on unused GPU tools; GPU capacity stays unprobed.
 4. Start a longer question and press **Cancel**. The page shows the actual durable
    receipt state. A response that already completed stays completed; a failed
-   cancellation is shown as unconfirmed rather than asserted successful.
+   cancellation is shown as unconfirmed rather than asserted successful. The text
+   of a cancelled answer is removed.
 5. Press **Disconnect and clear**. Expect revoked-session confirmation, cleared
    text and disabled Ask controls. Reload also clears text and requires a fresh
    terminal code; it does not claim to revoke every prior server session.

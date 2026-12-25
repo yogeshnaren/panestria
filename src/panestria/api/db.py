@@ -24,6 +24,11 @@ class DatabaseUnavailable(Exception):
 UNAVAILABLE = (DatabaseUnavailable, psycopg.OperationalError, psycopg.InterfaceError)
 
 
+def may_pass(error: Exception) -> bool:
+    """Whether the same request may succeed later although nobody changes anything. Not if a file is missing."""
+    return isinstance(error, (*UNAVAILABLE, TimeoutError))
+
+
 def unavailable(error: Exception, event: str = "database_unavailable") -> DatabaseUnavailable:
     """What to raise for one of ``UNAVAILABLE``. The log says why. ``event`` names another cause than the database."""
     if not isinstance(error, DatabaseUnavailable):

@@ -155,6 +155,39 @@ def test_every_value_of_every_document_may_be_anything(env: Env, caplog: pytest.
     assert not [line for line in caplog.messages if "internal_error" in line]
 
 
+# Each is a mistake in a value that the contract knows, so only the check before the contract gives this code.
+@pytest.mark.parametrize(
+    ("what", "old", "new"),
+    [
+        ("a key twice", '"question": "synthetic"', '"question": "synthetic", "question": "another"'),
+        ("a key twice, deeper", '"question": "synthetic"', '"question": {"a": 1, "a": 2}'),
+        ("not a number", '"deadline_seconds": 0.5', '"deadline_seconds": NaN'),
+        ("no finite number", '"deadline_seconds": 0.5', '"deadline_seconds": -Infinity'),
+        ("a number that becomes infinite", '"deadline_seconds": 0.5', '"deadline_seconds": 1e999'),
+        ("a number of 5000 digits", '"deadline_seconds": 0.5', '"deadline_seconds": ' + "9" * 5_000),
+        ("half a character", '"question": "synthetic"', '"question": "\\ud83d"'),
+        ("65 levels", '"question": "synthetic"', '"question": ' + "[" * 64 + "]" * 64),
+        ("too many levels to read", '"question": "synthetic"', '"question": ' + "[" * 30_000 + "]" * 30_000),
+    ],
+)
+def test_a_body_with_two_meanings_does_not_reach_the_contract(what: str, old: str, new: str, env: Env) -> None:
+    assert ask_with(env, old, new, what) == (422, "invalid_body")
+
+
+def test_a_body_with_64_levels_reaches_the_contract(env: Env) -> None:
+    deepest = '"question": ' + "[" * 63 + "]" * 63
+    assert ask_with(env, '"question": "synthetic"', deepest, "64 levels") == (422, "invalid_ask")
+
+
+def ask_with(env: Env, old: str, new: str, what: str) -> tuple[int, str]:
+    document = json.dumps(DOCUMENTS["/v1/ask"](env))
+    assert old in document
+    with started("ask-web", env) as (_, client), psycopg.connect(env.dsn) as db:
+        answer = client.post("/v1/ask", content=document.replace(old, new), headers={"content-type": JSON})
+        assert db.execute("SELECT count(*) FROM panestria.ask_request").fetchone() == (0,)
+    return answer.status_code, refusal(answer, what)["code"]
+
+
 def test_a_database_that_does_not_answer_in_time_gives_a_retryable_503(
     env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

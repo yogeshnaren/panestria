@@ -21,6 +21,7 @@ from panestria.api.auth import (
     GoalApi,
     error_body,
     holds_token,
+    unseen,
 )
 from panestria.api.sessions import SESSION_SCOPES, BrowserAccess
 
@@ -139,8 +140,10 @@ class BrowserSecurity:
                 message["headers"] += [(key.encode(), value.encode()) for key, value in ours.items()]
             await send(message)
 
-        async def deny(code: str, status: int, again: dict[str, str] | None = None) -> None:
-            await JSONResponse(status_code=status, content=error_body(code), headers=again)(scope, receive, secured)
+        async def deny(code: str, status: int, more: dict[str, str] | None = None) -> None:
+            known = {**unseen(scope), **(more or {})}
+            answer = JSONResponse(status_code=status, content=error_body(code), headers=known)
+            await answer(scope, receive, secured)
 
         headers = scope.get("headers", [])
         if sum(len(k) + len(v) + 4 for k, v in headers) > MAX_HEADER_BYTES or any(
@@ -201,7 +204,8 @@ class BrowserSecurity:
                     break
             body.decode("utf-8")
         except TimeoutError:
-            await deny("request_deadline_exceeded", 408)
+            # The rest of the body would keep the connection until the headers of the next request are overdue.
+            await deny("request_deadline_exceeded", 408, {"connection": "close"})
             return
         except UnicodeDecodeError:
             await deny("invalid_body", 422)

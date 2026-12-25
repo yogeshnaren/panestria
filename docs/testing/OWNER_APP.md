@@ -24,10 +24,12 @@ The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
 model. A startup failure prints one fixed code, such as
-`local_setup_policy_conflict` or `mission_build_required`, and exits 2.
-What a running server refuses, and what it writes to stderr when something fails,
-is in [errors of the HTTP servers](API_ERRORS.md). How many requests it takes per
-minute is in [limits on requests](RATE_LIMITS.md).
+`local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
+server was killed, just start it again; see
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash). What a running server
+refuses, and what it writes to stderr when something fails, is in
+[errors of the HTTP servers](API_ERRORS.md). How many requests it takes per minute
+is in [limits on requests](RATE_LIMITS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
@@ -40,7 +42,8 @@ panestria ask "Name three prime numbers below 10." \
 ```
 
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
-the `STARTING` line. Add `--json` for the receipt and usage.
+the `STARTING` line. The answer appears while the model writes it. Add `--json`
+for the receipt and usage; then everything comes at the end.
 
 ## One installation, no paths
 

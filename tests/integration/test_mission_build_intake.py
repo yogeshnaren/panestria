@@ -179,6 +179,15 @@ def test_any_value_of_a_plan_may_be_anything(submission, tmp_path, monkeypatch, 
                 document.update(fresh(document))
             else:
                 assert answer.status_code in {409, 422} and answer.json()["retryable"] is False, (case, answer.text)
+                assert answer.headers["X-Panestria-Mutation"] == "NOT_COMMITTED", (case, answer.text)
+
+        def refused(*_):
+            raise psycopg.errors.NumericValueOutOfRange()
+
+        monkeypatch.setattr(BuildIntakeService, "stage", refused)  # Only the database knows that it cannot store it.
+        answer = client.post("/v1/mission/build/plans", json=document)
+        assert (answer.status_code, answer.json()["code"]) == (422, "invalid_public_plan"), answer.text
+        assert answer.headers["X-Panestria-Mutation"] == "NOT_COMMITTED"
     assert not caplog.messages
 
 

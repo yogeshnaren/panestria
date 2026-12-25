@@ -91,8 +91,9 @@ class ResearchIntakeService:
         try:
             brief = RetainedBrief(self.root, actor).inspect(dsn, request, task)
         except KernelDenied as exc:
-            if exc.__cause__ is not None:  # The database, or a fault. Neither says anything about the question.
-                raise exc.__cause__ from None
+            cause = exc.__cause__
+            if cause is not None:  # The database, the folder or a fault. None says anything about the question.
+                raise cause from cause.__cause__
             raise
         if brief.privacy_label != "PUBLIC":
             raise KernelDenied("public_research_submission_required")

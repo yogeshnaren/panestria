@@ -287,6 +287,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 1.16 | `task/kernel-liveness-xfails` | Merged (#252): K1, K2 and K4 reproduced as 10 strict xfails for 2.1/2.2 |
 | 1.17 | `task/approval-expiry` | Merged (#253) |
 | 1.19 | `task/migration-safety` | Merged (#251); later migration PRs reuse `tests/migration_harness.py` |
+| 1.20 | `task/ask-crash-recovery` | In review: the next start removes the model container and socket of a provably dead controller, gets the port and the lock at once, and ends the questions that it left ten seconds after their deadline; `local init` refuses a directory whose socket name is too long. The default runtime directory did not change |
 | 1.23 | `task/memory-limits-query` | Merged (#250) |
 | 1.25 | `task/admission-desktop-vm` | Merged (#276): Ask also runs when the power state is unknown, and checks the free space of its runtime directory and model cache. PostgreSQL's own disk is not measured, and local planning and research still measure the temporary directory. Tested with simulated hardware, not yet on a real desktop or VM. Build scheduling still needs observed mains power (`kernel/scheduler.py`) |
 | RP 1.7 | `task/side-table-seq-order` | Merged (#281): new rows in seven side tables store their event's number, in commit order (migration `0043`). The two `curated_example_*` tables wait for an owner decision. Follow-up: a repeated research request should read its stored row before it takes any lock |

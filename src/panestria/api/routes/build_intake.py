@@ -8,8 +8,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
-from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import UNAVAILABLE, open_database, unavailable
+from panestria.api.auth import (
+    NOT_COMMITTED,
+    GoalApi,
+    LoopbackDenied,
+    authorize,
+    error_body,
+    read_capped_body,
+    reauthorize_mutation,
+)
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, unavailable
 from panestria.contracts.acceptance import ContractRejected
 from panestria.contracts.build_intake import BuildPlanAcceptance, BuildPlanStagingView, BuildPlanSubmission
 from panestria.execution.build_intake import BuildIntakeService
@@ -34,11 +42,11 @@ _FAILURE_RESPONSES: dict[int | str, dict[str, Any]] = {
 }
 
 
-def _failure(code: str, status: int, known_not_committed: bool = False) -> JSONResponse:
+def _failure(code: str, status: int, known_not_committed: bool = False, *, retryable: bool = False) -> JSONResponse:
     return JSONResponse(
         status_code=status,
-        content=error_body(code),
-        headers={"X-Panestria-Mutation": "NOT_COMMITTED"} if known_not_committed else {},
+        content=error_body(code, retryable=retryable),
+        headers=NOT_COMMITTED if known_not_committed else {},
     )
 
 
@@ -55,6 +63,7 @@ def _failure(code: str, status: int, known_not_committed: bool = False) -> JSONR
 async def stage_plan(request: Request) -> JSONResponse:
     raw = await read_capped_body(request)
     if isinstance(raw, JSONResponse):
+        raw.headers.update(NOT_COMMITTED)
         return raw
     try:
         body = BuildPlanSubmission.model_validate_json(raw)
@@ -81,9 +90,10 @@ async def inspect_plan(plan_id: str, request: Request) -> JSONResponse:
 async def accept_plan(plan_id: str, request: Request) -> JSONResponse:
     service = getattr(request.app.state, "build_intake", None)
     if not isinstance(service, BuildIntakeService) or not service.allow_acceptance:
-        return JSONResponse(status_code=404, content=error_body("not_found"))
+        return _failure("not_found", 404, True)
     raw = await read_capped_body(request)
     if isinstance(raw, JSONResponse):
+        raw.headers.update(NOT_COMMITTED)
         return raw
     try:
         body = BuildPlanAcceptance.model_validate_json(raw)
@@ -98,7 +108,8 @@ def _operation(
     body: BuildPlanSubmission | None,
     acceptance: BuildPlanAcceptance | None = None,
 ) -> JSONResponse:
-    known_not_committed = False
+    # Whoever is refused before the transaction has written nothing. A request that only reads never does.
+    known_not_committed = body is not None or acceptance is not None
     try:
         api, service = getattr(request.app.state, "goal_api", None), getattr(request.app.state, "build_intake", None)
         if not isinstance(api, GoalApi) or not isinstance(service, BuildIntakeService):
@@ -106,6 +117,7 @@ def _operation(
         actor = authorize(request, api)
         if body is not None or acceptance is not None:
             with open_database(api.database_url) as connection:
+                known_not_committed = False
                 uow = UnitOfWork(connection)
                 try:
                     lock_project(uow, actor)
@@ -134,7 +146,7 @@ def _operation(
         authorize(request, api)
         return JSONResponse(value.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
     except LoopbackDenied as exc:
-        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+        return _failure(exc.code, exc.status_code, known_not_committed and exc.status_code < 500)
     except KernelDenied as exc:
         status = (
             401
@@ -150,4 +162,4 @@ def _operation(
         return _failure("invalid_public_plan", 422, known_not_committed)
     except (*UNAVAILABLE, OSError) as exc:
         unavailable(exc, "build_intake_unavailable")
-        return JSONResponse(status_code=503, content=error_body("build_intake_unavailable"))
+        return _failure("build_intake_unavailable", 503, retryable=may_pass(exc))
