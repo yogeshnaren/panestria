@@ -209,7 +209,7 @@ def test_install_writes_the_unit_and_starts_it(home: Path, fake: Fake, tmp_path:
     # Again after an upgrade. The unit names a link, so its text is the same, but the program is another one.
     code, answer = run("install")
     assert code == 0 and unit.read_text() == text
-    assert fake.changes() == ["stop panestria.service", *started]
+    assert fake.changes() == started
     # It says that it has interrupted the server, and that Build is still there.
     assert ["restarted" in notice for notice in answer["notices"]] == [False, True]
     assert str(build) in answer["notices"][0] and "uninstall" in answer["notices"][0]
@@ -259,6 +259,7 @@ def test_a_build_configuration_has_to_be_a_file(home: Path, fake: Fake) -> None:
         ({"active": "failed", "sub": "failed", "restarts": 9, "ended": (1, 2)}, "FAILED", 2),
         ({"active": "active", "sub": "running"}, "STARTING", None),
         ({"active": "active", "sub": "running", "process": os.getppid()}, "STARTING", None),
+        ({"active": "active", "sub": "running", "process": 1}, "STARTING", None),  # Nobody may look into it.
     ],
 )
 def test_install_says_so_if_the_server_does_not_run(
@@ -413,35 +414,96 @@ def test_a_refused_install_leaves_everything_as_it_was(home: Path, fake: Fake, c
     assert list(service.unit_file().parent.iterdir()) == [service.unit_file()]
 
 
+# systemd ends it a little later, and the server lets the port go.
+ENDS = """if grep -q deactivating state && [ $(grep -c show calls) -gt 3 ]; then
+cp stopped state; rm -f restarted; while [ -e listening ]; do sleep 0.01; done; fi"""
+
+
 @pytest.mark.parametrize(
     "before", [("inactive", "dead"), ("active", "running"), ("activating", "auto-restart"), ("deactivating", "stop")]
 )
 def test_it_does_not_start_beside_another_program_on_its_port(home: Path, fake: Fake, before: tuple[str, str]) -> None:
-    """It could take the answer of that program for its own. The service itself may have the port until it stops."""
+    """It could take the answer of that program for its own. The service stays as it is, and may recover by itself."""
     text = written(home).read_text()
-    fake.state(*before)
+    fake.state(*before, process=os.getppid())
+    fake.meanwhile("show", ENDS if before[0] == "deactivating" else "")
     port = json.loads((home / "local/local.json").read_text())["bind_port"]
     with socket.create_server(("127.0.0.1", port)):
-        code, answer = run("install")
-    assert code == 2 and answer["code"] == "server_already_running"
-    ran = before[0] != "inactive"
-    assert fake.changes() == ["stop panestria.service"] * ran
-    assert ("The service is stopped now." in answer["message"]) == ran
-    assert service.unit_file().read_text() == text
+        assert refused("install") == "server_already_running"
+    assert fake.changes() == [] and service.unit_file().read_text() == text
 
 
-@pytest.mark.parametrize("before", [("activating", "auto-restart"), ("deactivating", "stop-sigterm")])
-def test_install_waits_until_the_old_server_has_the_port_no_more(
-    home: Path, fake: Fake, before: tuple[str, str]
-) -> None:
-    written(home)
+def listens(fake: Fake) -> None:
+    """The server runs already."""
     (fake.folder / "restarted").touch()
     while not (fake.folder / "listening").exists():
         time.sleep(0.01)
-    fake.state(*before)
+
+
+def test_install_waits_until_a_service_that_is_stopping_has_ended(home: Path, fake: Fake) -> None:
+    written(home)
+    listens(fake)
+    fake.state("deactivating", "stop-sigterm")
+    fake.meanwhile("show", ENDS)
     code, answer = run("install")
     assert (code, answer["status"]) == (0, "RUNNING") and "restarted" not in str(answer["notices"])
-    assert fake.changes()[0] == "stop panestria.service"
+
+
+@pytest.mark.parametrize("what", ["folder", "file before", "file during", "ctrl+c"])
+def test_an_install_that_ends_early_leaves_the_server_running(
+    home: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """A stop can take two minutes, so somebody may lose patience."""
+    unit = written(home)
+    listens(fake)
+    fake.state("active", "running")
+    restart = ["daemon-reload", *(f"{command} panestria.service" for command in ("enable", "reset-failed", "restart"))]
+    if what == "folder":
+        unit.parent.chmod(0o500)
+        try:
+            assert refused("install") == "service_file_unavailable"
+        finally:
+            unit.parent.chmod(0o700)
+        assert fake.changes() == []
+    elif what == "file before":
+        looks = service._somebody_listens
+        monkeypatch.setattr(service, "_somebody_listens", lambda origin: bool(unit.write_text("x")) and looks(origin))
+        assert refused("install") == "service_file_not_ours"
+        assert fake.changes() == []
+    elif what == "file during":
+        fake.meanwhile("restart", SOMEBODY)
+        assert refused("install") == "service_file_not_ours"
+        assert fake.changes() == restart
+    else:
+        for command in ("stop", "restart"):
+            fake.meanwhile(command, "kill -INT $PPID")
+        done = subprocess.run([SCRIPT, "service", "install"], capture_output=True, timeout=60, check=False)
+        assert done.returncode != 0 and unit.exists()
+        # systemd finishes a restart by itself, but after a stop nobody would start it again.
+        assert fake.changes() == restart
+
+
+def test_whose_port_it_is() -> None:
+    ours, other = str(os.getpid()), str(os.getppid())
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        origin = f"http://127.0.0.1:{server.getsockname()[1]}"
+        assert service._has_port(ours, origin) and not service._has_port(other, origin)
+        # It has ended, or it does not let us look into it.
+        assert not service._has_port("0", origin) and not service._has_port("1", origin)
+        with socket.create_connection(server.getsockname()), server.accept()[0]:
+            server.close()  # The connection that is left has the same port.
+            assert not service._has_port(ours, origin)
+
+
+def test_whose_port_it_is_with_ipv6() -> None:
+    try:
+        server = socket.create_server(("::1", 0), family=socket.AF_INET6)
+    except OSError:
+        pytest.skip("no IPv6 here")
+    with server:
+        port = server.getsockname()[1]
+        assert service._has_port(str(os.getpid()), f"http://[::1]:{port}")
+        assert not service._has_port(str(os.getppid()), f"http://[::1]:{port}")
 
 
 def test_the_address_has_to_be_stored(home: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:

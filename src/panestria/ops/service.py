@@ -28,7 +28,6 @@ UNIT = "panestria.service"
 _FIRST_LINE = '# Written by "panestria service install". Change it with "systemctl --user edit panestria". sha256:'
 _STOP_SECONDS = 120
 _ANSWER_SECONDS = 20
-_ENDED = {"inactive", "failed"}  # What systemd calls a service without a process.
 _NO_SYSTEMD = (
     "There is no systemd for your user here (for example in a container, or in WSL without systemd), "
     "so Panestria cannot run as a service; start it with `panestria serve`."
@@ -204,7 +203,7 @@ def _look() -> tuple[str | None, dict[str, str]]:
             f"systemd has this service from {used}, and this command would use {path}. "
             "If XDG_CONFIG_HOME is set only in this terminal, unset it here.",
         )
-    if unit is None and found.get("ActiveState", "inactive") not in _ENDED:
+    if unit is None and found.get("ActiveState", "inactive") not in {"inactive", "failed"}:
         raise ServiceRejected(
             "service_file_missing",
             f"The service runs, but {path} is gone. Run `systemctl --user stop panestria` first.",
@@ -244,12 +243,14 @@ def _somebody_listens(origin: str) -> bool:
 def _has_port(pid: str, origin: str) -> bool:
     """Whether this process listens there. Linux names the socket in the table of the network and in its open files."""
     address = urlsplit(origin)
-    table = Path(f"/proc/{pid}/net/{'tcp6' if ':' in str(address.hostname) else 'tcp'}").read_text()
-    rows = [line.split() for line in table.splitlines()]
-    listening = [row[9] for row in rows if row[1].endswith(f":{address.port:04X}") and row[3] == "0A"]
-    files = Path(f"/proc/{pid}/fd")
-    sockets = {f"{files}/socket:[{inode}]" for inode in listening}
-    return any(os.path.realpath(file) in sockets for file in files.iterdir())  # One may be closed meanwhile.
+    with suppress(OSError):  # It has ended, or does not let us look.
+        table = Path(f"/proc/{pid}/net/{'tcp6' if ':' in str(address.hostname) else 'tcp'}").read_text()
+        rows = [line.split() for line in table.splitlines()]
+        listening = [row[9] for row in rows if row[1].endswith(f":{address.port:04X}") and row[3] == "0A"]
+        files = Path(f"/proc/{pid}/fd")
+        sockets = {f"{files}/socket:[{inode}]" for inode in listening}
+        return any(os.path.realpath(file) in sockets for file in files.iterdir())  # One may be closed meanwhile.
+    return False
 
 
 def _answers(origin: str) -> bool:
@@ -257,7 +258,7 @@ def _answers(origin: str) -> bool:
     deadline = time.monotonic() + _ANSWER_SECONDS
     while time.monotonic() < deadline and (found := _properties()).get("ActiveState") == "active":
         # It has the port from the beginning, but answers only when it has started. Another program could answer, too.
-        with suppress(httpx.HTTPError, OSError):
+        with suppress(httpx.HTTPError):
             httpx.get(origin + "/healthz", timeout=1, trust_env=False)
             if _has_port(found["MainPID"], origin):
                 return True
@@ -282,16 +283,16 @@ def install(home: Path, arguments: list[str] | None, origin: str) -> dict[str, A
             "To run without Build, uninstall and install again.",
         )
     text = unit_text(program(), home, arguments or [])
-    state = found.get("ActiveState", "inactive")
-    if state == "active":
+    if found.get("ActiveState") == "active":
         notices.append("Panestria was running and has been restarted.")
-    if state not in _ENDED:
-        _systemctl("stop", UNIT)  # Waits for the end. Whoever has the port then is somebody else.
-    if _somebody_listens(origin):
+    # Only `restart` below touches a server that runs. systemd finishes that also after Ctrl+C.
+    while _properties().get("ActiveState") == "deactivating":
+        time.sleep(0.2)  # Until then it may have the port.
+    if _somebody_listens(origin) and not _has_port(_properties().get("MainPID", "0"), origin):
         raise ServiceRejected(
             "server_already_running",
             "Another program uses the port of Panestria, for example `panestria serve` in a terminal. "
-            "Stop it, then run this again." + ("" if state in _ENDED else " The service is stopped now."),
+            "Stop it, then run this again.",
         )
     _write(path, text, old)
     try:

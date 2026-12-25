@@ -109,7 +109,7 @@ There is also only one service for each user. If you have two installations, `st
 | `setup_required` | Set up Panestria first |
 | `database_address_not_stored` | The service does not see `PANESTRIA_DATABASE_URL` of your terminal. Write the address into `database.url` in the folder of Panestria, and run `chmod 600` on it |
 | `build_configuration_unavailable` | The configuration of Build is gone: the one that you named with `--build-config`, or the one of the last `install`. Name the right one. To run without Build, uninstall and install again |
-| `server_already_running` | Another program uses the port, for example `panestria serve` in a terminal. Stop it, then install again. If the service was running, it is stopped now |
+| `server_already_running` | Another program uses the port, for example `panestria serve` in a terminal. Stop it, then install again |
 | `service_program_unavailable` | The program `panestria` is missing in its installation, or cannot be run. Install Panestria again |
 | `service_file_not_ours` | There is a `panestria.service` that this command did not write, or that somebody changed. It is never overwritten. Run `systemctl --user disable --now panestria` first, and only then move the file away. Without its file, the server would run on |
 | `service_file_missing` | Somebody moved the file away while the server was running. Run `systemctl --user stop panestria` |
