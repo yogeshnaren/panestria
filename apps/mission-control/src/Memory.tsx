@@ -68,10 +68,12 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
   const [loss,setLoss]=useState<Loss&{item:string}|null>(null),[unfinished,setUnfinished]=useState<string[]>([]);
   const question=useRef<HTMLParagraphElement>(null),deleting=useRef<AbortController|null>(null),now=useRef(view);now.current=view;
   // "Delete for good" works only after it has rested in one place for a moment. Whatever opens or closes above it can
-  // move it below a pointer that was meant for something else.
+  // move it below a pointer that was meant for something else. At the end of the page, whatever goes away below it does so
+  // too, because the browser scrolls back. So the height of the page counts as well.
   const confirm=useRef<HTMLDivElement>(null),place=useRef({at:'',since:0}),[rested,setRested]=useState(false);
   function hasRested() {
-    const box=confirm.current?.getBoundingClientRect(),at=box ? `${Math.round(box.left)},${Math.round(box.top+window.scrollY)}` : '';
+    const box=confirm.current?.getBoundingClientRect(),
+      at=box ? `${Math.round(box.left)},${Math.round(box.top+window.scrollY)},${document.documentElement.scrollHeight}` : '';
     if(at!==place.current.at) place.current={at,since:performance.now()};
     return at!=='' && performance.now()-place.current.since>=REST_MS;
   }

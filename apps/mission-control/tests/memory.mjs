@@ -434,6 +434,19 @@ try {
     await page.waitForTimeout(300);assert.equal(purges.length,0);
     await expect(second(soup)).toHaveAttribute('aria-disabled','false');
     await press(entry(same).getByRole('button',{name:/^Correct memory/}));
+    // At the end of the page, something below goes away. The browser scrolls back, and the button jumps on the screen.
+    await page.evaluate(() => {
+      const last = document.body.appendChild(document.createElement('div'));last.id = 'goes-away';last.style.height = '600px';
+      window.scrollTo(0,document.documentElement.scrollHeight);
+    });
+    await page.waitForTimeout(200);await expect(second(soup)).toHaveAttribute('aria-disabled','false');
+    const jump = await second(soup).evaluate(button => {
+      const before = button.getBoundingClientRect().top;document.getElementById('goes-away').remove();
+      const after = button.getBoundingClientRect().top;button.click();return after-before;
+    });
+    assert.ok(jump>300,`The button did not jump: ${jump}`);
+    await expect(notice).toHaveText('Nothing was deleted now. The question had just opened or moved. Read it, then choose again.');
+    await page.waitForTimeout(300);assert.equal(purges.length,0);
 
     // Only the newest question opens. The reply to the one before it comes late.
     async function late(id) {

@@ -233,7 +233,7 @@ is still on the page stays there until you leave the page.
 
 If very many answers used the memory, the page says how far it is. Leave the page open until it says "Deleted for good".
 If you leave it or log out, the deletion stops after the part that is running. The memory is forgotten then, but its
-text is still there. The next time, the page tells you that a deletion is not finished. Choose **Show** and then **Go on
+text can still be there. The next time, the page tells you that a deletion is not finished. Choose **Show** and then **Go on
 deleting**.
 
 If the files of the database still have old copies, the page says why, and which command to run. The page cannot do
