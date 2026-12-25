@@ -79,10 +79,12 @@ settings or launcher with local Ask settings.
    value. **Technical details** has the request ID, the state, the model, the
    context pack, the trace, and the measured times and tokens. There you can also
    look up a request by its ID. Pair again to ask, stop or log out.
-6. **Memory** lists, saves, corrects, forgets, restores and pins what answers may
-   use; see [the guide](../user/MEMORY.md). **Open** beside a memory below an
-   answer shows it, and says if it was changed since. A change whose response is
-   lost is shown as unconfirmed, and is never sent twice.
+6. **Memory** lists, saves, corrects, forgets, restores, pins and deletes what
+   answers may use; see [the guide](../user/MEMORY.md#in-the-browser). **Open**
+   beside a memory below an answer shows it, and says if it was changed since. A
+   change whose response is lost is shown as unconfirmed, and is never sent
+   twice. A long deletion needs several requests; the page sends them one after
+   the other, until it is done, the page is left or the session ends.
 7. **Log out** revokes the session and clears the private view. Questions and
    answers are never placed in browser storage, URLs or the activity ledger.
    The words of a memory search are in the address of that one request to this

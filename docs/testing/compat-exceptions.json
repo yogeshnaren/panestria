@@ -395,7 +395,7 @@
     },
     {
       "match": "changed openapi_sha256",
-      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge; while a purge is not done, its state is PURGING, and the same request goes on. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
+      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge; while a purge is not done, its state is PURGING, and the same request goes on. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. It also has the new field purging, with the ids of memories whose purge has begun but is not done; it is empty if there are none. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
       "finding": "PRODUCTION-READINESS-PLAN 1.22"
     },
     {
