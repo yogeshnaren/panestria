@@ -17,6 +17,23 @@ page. Reject encryption, action/form/attachment/annotation constructs, external
 streams and any image/Form XObject in the bounded reachable object graph. Reject
 malformed/excessively nested/large graphs and decompression work. A missing text
 layer or image page is UNSUPPORTED, not a successful empty or partial source.
+The reader refuses what it cannot judge completely:
+
+- **Every dictionary has to be complete.** If pypdf ends one before its closing
+  brackets, anywhere in the file, the result is ERROR.
+- **The trailer has to name the catalog,** and its `/Type` has to be `/Catalog`.
+  The reader never looks for another catalog. A file may still contain older
+  ones, as every updated PDF does.
+- **Every object in the file is searched for actions and attachments,** also in
+  object streams and also if the document does not use it. Links, forms and
+  images in unused objects are no reason to refuse a file, and neither are words
+  such as "JavaScript" in the text of a page or in a title. A file whose older
+  version had an action is UNSUPPORTED, even if the action was removed since.
+- Uncompressed text that looks like the start of an object, such as `4 0 obj`,
+  is read as one. If no object follows, the result is ERROR.
+- At most 10,000 objects, and 8 MiB of object streams, are searched. A file with
+  more is an ERROR.
+
 Raw input stays capped at 2 MiB; decoded streams 2 MiB each/8 MiB total; text
 512 KiB total. Page/text limits return TRUNCATED without partial complete text.
 Runtime failure or ambiguous cleanup remains UNKNOWN. Known parse errors are
