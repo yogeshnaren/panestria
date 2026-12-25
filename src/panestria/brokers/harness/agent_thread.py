@@ -52,7 +52,12 @@ def _text(value: object, limit: int = TEXT_CHARS) -> tuple[str, bool]:
         return "", False
     if not isinstance(value, str):
         raise ThreadProtocolError("text_expected")
-    return value[:limit], len(value) > limit
+    kept = value[:limit].encode("utf-16", "surrogatepass").decode("utf-16", "replace")  # Half a letter is no text.
+    return kept, len(value) > limit
+
+
+def _same(one: object, other: object) -> bool:
+    return type(one) is type(other) and one == other
 
 
 def _name(value: object) -> str:
@@ -268,6 +273,7 @@ class AgentThread(ABC):
         with self._changed:
             if self._stop_reason:
                 return
+            self._last_words()
             self._stop_reason = reason
             if reason == "unexpected_turn":
                 self._state = "UNKNOWN"
@@ -295,6 +301,8 @@ class AgentThread(ABC):
             with self._changed:
                 opening = self._opening
             if opening is not None and number == opening[0] and "result" in message:
+                with self._changed:
+                    self._opening = None
                 self._opened(message, opening[1])
             self._answered(number, message)
             return
@@ -313,6 +321,9 @@ class AgentThread(ABC):
             if number in self._answers:
                 self._answers[number] = message
                 self._changed.notify_all()
+
+    def _last_words(self) -> None:  # noqa: B027 - most adapters have nothing to add
+        """Call with the lock held. What the agent has said and no event has yet."""
 
     def _rest(self) -> None:
         self._become("STILL_RUNNING" if self._commands else "IDLE")

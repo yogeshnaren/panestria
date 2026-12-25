@@ -28,6 +28,7 @@ from panestria.brokers.harness.agent_thread import (
     _change_chars,
     _name,
     _object,
+    _same,
     _text,
     _Waiting,
 )
@@ -397,10 +398,6 @@ def _untrusted(folder: str) -> dict[str, dict[str, str]]:
     """Codex also takes the trust of the repository above a folder, and of the path behind a link."""
     paths = {Path(folder), Path(os.path.realpath(folder))}
     return {str(path): {"trust_level": "untrusted"} for one in paths for path in (one, *one.parents)}
-
-
-def _same(one: object, other: object) -> bool:
-    return type(one) is type(other) and one == other
 
 
 def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
