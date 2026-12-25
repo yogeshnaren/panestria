@@ -6,7 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.security import BrowserSecurity
 
 HOST = "127.0.0.1:8765"

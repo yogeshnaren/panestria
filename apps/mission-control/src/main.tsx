@@ -242,7 +242,7 @@ function Dashboard() {
     {authenticated && activity && <>
       {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
       {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
-        openMemory={(item,revision)=>setUsedMemory(prior=>({item,revision,version:(prior?.version??0)+1}))}/>}
+        openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
       {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}

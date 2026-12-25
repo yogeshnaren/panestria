@@ -22,6 +22,7 @@ _COMMANDS = (
     ("tui", "tui", "tui_command"),
     ("memory", "memory", "memory_app"),
     ("serve", "owner", "serve_command"),
+    ("service", "service", "service_app"),
     ("pair-code", "owner", "pair_code_command"),
     ("explain", "explain", "explain_command"),
     ("version", "main", "version_command"),

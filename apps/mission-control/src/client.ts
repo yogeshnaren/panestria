@@ -31,8 +31,8 @@ export function event(value: unknown): value is Event {
 }
 export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
   try {return JSON.parse(await bounded(await send(path, signal, body, csrf, timeoutMs), 262144)) as T;}
-  // Also after a failure: it may have been recorded. Nothing on this page shows a session or a loaded model.
-  finally {if (body && !path.startsWith('/v1/session/') && path !== '/v1/ask/load') noticeChange();}
+  // Also after a failure: it may have been recorded. The views that read again show no session, loaded model or memory.
+  finally {if (body && !/^\/(v1\/session|v1\/ask\/load|v2\/memory)/.test(path)) noticeChange();}
 }
 // The complete answer to a question. Until it is there, `onText` gets every new part of what the model writes. That is
 // neither complete nor confirmed, and like every answer it is untrusted: show it as text, never as HTML.

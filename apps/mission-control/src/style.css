@@ -20,4 +20,6 @@ input.phone-code { width: 100%; max-width: 24em; min-width: 0; }
 form[role=search] { margin-top: 24px; }
 .memories pre { margin: 0; max-height: 14rem; }
 #memory-words { max-width: 100%; }
+button[aria-disabled=true] { opacity: .5; cursor: default; }
+.memories, h3 { overflow-wrap: anywhere; }
 [tabindex='-1']:focus { outline: 3px solid #85e9df; outline-offset: 3px; }

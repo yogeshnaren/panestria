@@ -148,7 +148,12 @@ restore and pin memories. A key, a first day and a last day need the commands.
 After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
 view says that the answer used an older text.
 
-The view keeps nothing in the browser. When you log out or close the page, the texts are gone from it.
+What you type stays in its field until it is saved. If you see `UNCONFIRMED`, the answer of the server was lost.
+Look at the list first: the change may be saved.
+
+The view stores nothing in the browser. When you log out or leave the page, the texts are gone from it. If Panestria
+is open in another tab too, the texts stay there until you switch to that tab. It then asks whether the session is
+still valid, and removes them if it is not.
 
 ## Text from a file, and output for programs
 

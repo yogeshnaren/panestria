@@ -11,8 +11,9 @@ from uuid import UUID
 import pytest
 from fastapi.testclient import TestClient
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES, GoalApi
+from panestria.api.auth import GoalApi
 from panestria.api.db import DatabaseUnavailable
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.main import create_app, mount_goal_api
 from panestria.api.serving import GOAL_API_PROTOCOL, TransportLimits
 from panestria.config import Settings
