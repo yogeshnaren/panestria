@@ -131,6 +131,12 @@ try {
   delete states[await submit('Is this refused?')];
   await expect(notice).toHaveText(`No answer. ${battery}`);
   await expect(field).toHaveValue('Is this refused?');
+  // A key that is still held does not send the question again after the refusal.
+  const held = posts;
+  await page.keyboard.down('Control');await page.keyboard.down('Enter');
+  await expect.poll(()=>posts).toBe(held+1);await expect(send).toBeEnabled();
+  await page.keyboard.down('Enter');await page.keyboard.up('Enter');await page.keyboard.up('Control');
+  await page.waitForTimeout(200);assert.equal(posts,held+1);
   await page.unroute(question);
   // Without its database the server cannot say what it has recorded, so the page does not call this a refusal.
   await page.route(question,route => route.fulfill({status:503,contentType:'application/json',body:'{"code":"database_or_resource_unavailable","message":"No."}'}));
