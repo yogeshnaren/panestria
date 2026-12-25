@@ -761,6 +761,63 @@
         }
       }
     },
+    "backup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "output",
+          "opts": [
+            "--output"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "config",
+          "opts": [
+            "--config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "build_config",
+          "opts": [
+            "--build-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        }
+      ],
+      "commands": {
+        "verify": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "file",
+              "opts": [
+                "file"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "path"
+            }
+          ]
+        }
+      }
+    },
     "build": {
       "hidden": false,
       "params": [],
@@ -5369,6 +5426,56 @@
           ]
         }
       }
+    },
+    "restore": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "file",
+          "opts": [
+            "file"
+          ],
+          "kind": "argument",
+          "required": true,
+          "type": "path"
+        },
+        {
+          "name": "build_config",
+          "opts": [
+            "--build-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "build_root",
+          "opts": [
+            "--build-root"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_config",
+          "opts": [
+            "--research-config"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
+          "name": "research_root",
+          "opts": [
+            "--research-root"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        }
+      ]
     },
     "sandbox": {
       "hidden": false,
