@@ -173,9 +173,9 @@ control your terminal. If Ask cannot use a text that you just saved, the output 
 | What | Limit |
 |---|---|
 | Text of one memory | 4096 bytes. English letters, digits, spaces and punctuation take one byte each, other characters two to four. |
-| Text that Ask can use | About 1000 bytes, or about 550 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out, and the command that saves it tells you so. |
+| Text that Ask can use | About 1000 bytes, or about 600 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out, and the command that saves it tells you so. |
 | Memories for one question | 20, if they fit. |
-| Pinned memories | 10, but the space ends earlier: one text of about 440 bytes, or two of about 110 bytes each. |
+| Pinned memories | 10, but the space ends earlier: one text of about 2000 bytes, or four of about 350 bytes each. |
 | Key | 128 characters. |
 
 `--kind` is a note for you: `fact`, `preference` or `procedure`. Answers treat all three in the same way.
