@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Annotated, Any
 from uuid import UUID
@@ -15,19 +15,9 @@ from panestria.config import Settings
 from panestria.config_build import BuildSettings, _directory, load_build_settings
 from panestria.config_local import read_private
 from panestria.execution.owner_build import OwnerBuild
+from panestria.explanations import explain
 from panestria.kernel.build import BuildEvidenceStore
 from panestria.kernel.errors import KernelDenied
-from panestria.sandbox.profiles import DEFAULT_WORKSPACE_BYTES
-from panestria.sandbox.runner import FREE_DISK_BYTES
-
-# Reasons that the owner can do something about, said in plain words beside the result.
-_EXPLANATIONS = {
-    "scoped_gateway_disk_space_low": "The worker was stopped because this computer's disk is nearly full: less than "
-    f"{FREE_DISK_BYTES // 1024**2} MiB were free. Free some disk space before the next Build.",
-    "scoped_gateway_workspace_quota_exceeded": "The worker was stopped because its working folder became too large: "
-    f"the files and folders in it may take {DEFAULT_WORKSPACE_BYTES // 1024**3} GiB together. "
-    "Ask for a change that needs less space.",
-}
 
 build_app = typer.Typer(no_args_is_help=True)
 Config = Annotated[Path, typer.Option("--config")]
@@ -47,6 +37,13 @@ def _service(config: Path) -> OwnerBuild:
     return OwnerBuild(settings, url.get_secret_value())
 
 
+def _explain(reasons: Iterable[object]) -> None:
+    """Say beside the result what each reason means, in plain words."""
+    for sentence in dict.fromkeys(explain(reason) for reason in reasons if isinstance(reason, str)):
+        if sentence:
+            typer.echo(sentence, err=True)
+
+
 def _finish(operation: Callable[[], dict[str, Any]]) -> None:
     try:
         result = operation()
@@ -55,6 +52,7 @@ def _finish(operation: Callable[[], dict[str, Any]]) -> None:
         raise typer.Exit(130) from None
     except KernelDenied as exc:
         typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": exc.code}))
+        _explain([exc.code])
         raise typer.Exit(1) from None
     except Exception:
         # Never echo config, database DSN, contract contents or native output.
@@ -62,10 +60,7 @@ def _finish(operation: Callable[[], dict[str, Any]]) -> None:
         raise typer.Exit(1) from None
     typer.echo(json.dumps(result, sort_keys=True))
     # A Build has one reason, and a plan has one for each worker.
-    reasons = [result.get("reason"), *(seen.get("reason") for seen in result.get("worker_observations", ()))]
-    for reason, explanation in _EXPLANATIONS.items():
-        if reason in reasons:
-            typer.echo(explanation, err=True)
+    _explain([result.get("reason"), *(seen.get("reason") for seen in result.get("worker_observations", ()))])
     if result.get("status") in {"FAILED", "UNAVAILABLE", "CANCELLED"}:
         raise typer.Exit(1)
 

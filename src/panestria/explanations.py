@@ -102,8 +102,10 @@ EXPLANATIONS: dict[str, str] = {
     # Build.
     "foreground_capacity_wait": "The Build waits for more free memory, disk space or processor cores, or for mains "
     "power.",
-    "disk_space_low": "The Build was stopped because the disk is nearly full. Free some space, then start it again.",
-    "workspace_quota_exceeded": "The Build was stopped because its working folder became too large.",
+    "scoped_gateway_disk_space_low": "The worker was stopped because this computer's disk is nearly full: less than "
+    "512 MiB were free. Free some disk space before the next Build.",
+    "scoped_gateway_workspace_quota_exceeded": "The worker was stopped because its working folder became too large: "
+    "the files and folders in it may take 1 GiB together. Ask for a change that needs less space.",
 }
 
 

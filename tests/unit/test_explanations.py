@@ -24,7 +24,9 @@ def test_each_code_is_one_that_the_program_uses() -> None:
         text=True,
         check=True,
     )
-    assert not EXPLANATIONS.keys() - {word.strip('"') for word in found.stdout.split()}
+    # A gateway puts its name before the reason of the sandbox.
+    codes = {code.removeprefix("scoped_gateway_") for code in EXPLANATIONS}
+    assert not codes - {word.strip('"') for word in found.stdout.split()}
 
 
 @pytest.mark.parametrize("sentence", EXPLANATIONS.values(), ids=EXPLANATIONS.keys())

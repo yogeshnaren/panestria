@@ -45,6 +45,7 @@ EXPECTED: dict[str, str | set[str]] = {
     "tui": "Open the keyboard offline Ask application; run the local ser",
     "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
     "pair-code": "Print a one-use browser code for one session scope; never pr",
+    "explain": "Say in plain words what a code means that Panestria has shown",
     "version": "Print the installed package version",
     "health": "Print bounded readiness of the database and its schema revis",
     "goal": {"cancel", "events", "status", "submit"},
