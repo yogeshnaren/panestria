@@ -317,6 +317,11 @@
       "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
       "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
       "finding": "PRODUCTION-READINESS-PLAN 1.20"
+    },
+    {
+      "match": "changed openapi_sha256",
+      "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.22"
     }
   ]
 }

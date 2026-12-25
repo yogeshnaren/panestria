@@ -10,7 +10,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.classification import MemoryClassificationService
-from panestria.memory.service import MemoryService
+from panestria.memory.service import MemoryService, without_forgotten_text
 
 
 class CanonicalMemoryView:
@@ -44,8 +44,10 @@ class CanonicalMemoryView:
             memories.append(memory.model_copy(update={"label": record.effective_label}))
         return page.model_copy(update={"memories": tuple(memories)})
 
-    def history(self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0) -> dict[str, object]:
-        history = self.memory.history(uow, actor, item_id, after_revision=after_revision)
+    def history(
+        self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0, include_text: bool = False
+    ) -> dict[str, object]:
+        history = self.memory.history(uow, actor, item_id, after_revision=after_revision, include_text=True)
         revisions = cast(list[dict[str, object]], history["revisions"])
         rows = self.classification.rows(uow, actor, [str(revision["source_id"]) for revision in revisions])
         for revision in revisions:
@@ -54,4 +56,4 @@ class CanonicalMemoryView:
                 raise KernelDenied("classification_corrupt")
             revision["label"] = record.effective_label
             revision["classification"] = record.model_dump(mode="json")
-        return {**history, "schema_version": 2}
+        return {**(history if include_text else without_forgotten_text(history)), "schema_version": 2}

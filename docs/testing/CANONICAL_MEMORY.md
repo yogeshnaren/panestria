@@ -32,8 +32,13 @@ must send again, because a correction replaces the whole document.
 GET `/v2/memory/search?q=...` and `/v2/memory/{item_id}` return canonical primary
 labels and source classification lineage. An old PRIVATE source appears as
 RESTRICTED, with PRIVATE retained as `classification.original_label` in the
-audit metadata. `/v1` source/history representations remain unchanged. Neither
-view grants cloud permission or changes an old source/attempt identity.
+audit metadata. `/v1` source/history representations keep the original labels.
+Neither view grants cloud permission or changes an old source/attempt identity.
+
+The history of a suppressed memory comes without its texts, in both versions:
+`body` and the digests are null, and `text_omitted` is true. `include_text=true`
+asks for them. A digest goes with its text, because a short text can be guessed
+from it. `panestria memory show` asks for them: its user named that memory.
 
 Correction and review routes:
 

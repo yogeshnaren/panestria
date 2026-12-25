@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -121,6 +122,23 @@ def test_ai_p2b_v2_http_unsuppress(r1_task, tmp_path):
     restored = client.post(path + "/unsuppress", json={"expected_version": 1}, headers=CLI)
     assert restored.status_code == 200
     assert json.loads(restored.text) == {"schema_version": 2, "item_id": item, "row_version": 2, "state": "ACTIVE"}
+    # The history shows the texts of a forgotten memory only to those who ask for them.
+    for version, digest in ((1, None), (2, "classification")):
+        route = f"/v{version}/memory/{item}"
+        client.post(path + "/suppress", json={"expected_version": 2 * version}, headers=CLI)
+        hidden = client.get(route, headers=CLI)
+        (revision,) = hidden.json()["revisions"]
+        assert hidden.json()["text_omitted"] is True and hidden.json()["state"] == "SUPPRESSED"
+        assert document["body"] not in hidden.text and hashlib.sha256(document["body"].encode()).hexdigest() not in (
+            hidden.text
+        )
+        assert (revision["body"], revision["sha256"], revision["revision"]) == (None, None, 1)
+        asked = client.get(route, params={"include_text": True}, headers=CLI).json()
+        assert asked["revisions"][0]["body"] == document["body"] and "text_omitted" not in asked
+        assert digest is None or asked["revisions"][0][digest]["source_sha256"] == asked["revisions"][0]["sha256"]
+        client.post(path + "/unsuppress", json={"expected_version": 2 * version + 1}, headers=CLI)
+        in_use = client.get(route, headers=CLI).json()
+        assert in_use["revisions"] == asked["revisions"] and "text_omitted" not in in_use
     stale = client.post(path + "/unsuppress", json={"expected_version": 0}, headers=CLI)
     assert stale.status_code == 422 and stale.json()["code"] == "version_conflict"
     assert calls == []

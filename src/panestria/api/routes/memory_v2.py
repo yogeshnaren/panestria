@@ -92,8 +92,14 @@ async def search_memory(request: Request, q: str, limit: int = 10) -> JSONRespon
 
 
 @router.get("/memory/{item_id}")
-async def memory_history(item_id: UUID, request: Request, after_revision: int = 0) -> JSONResponse:
-    return await _read(request, lambda u, a: _VIEW.history(u, a, str(item_id), after_revision=after_revision))
+async def memory_history(
+    item_id: UUID, request: Request, after_revision: int = 0, include_text: bool = False
+) -> JSONResponse:
+    """The texts of a forgotten memory only with ``include_text``."""
+    return await _read(
+        request,
+        lambda u, a: _VIEW.history(u, a, str(item_id), after_revision=after_revision, include_text=include_text),
+    )
 
 
 @router.post("/memory/{item_id}/correct")

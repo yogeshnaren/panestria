@@ -74,7 +74,9 @@ class MemoryClient(LocalAskClient):
         """Every text this memory ever had, the oldest first."""
         found: list[dict[str, Any]] = []
         while len(found) < memory.revision:
-            page = self._list(f"/v2/memory/{memory.item_id}?after_revision={len(found)}", "revisions")
+            # The owner named this memory, so also if it is forgotten.
+            query = urlencode({"after_revision": len(found), "include_text": "true"})
+            page = self._list(f"/v2/memory/{memory.item_id}?{query}", "revisions")
             if not page:
                 break
             found += page
