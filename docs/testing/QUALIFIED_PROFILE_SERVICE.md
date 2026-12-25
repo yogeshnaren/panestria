@@ -96,7 +96,7 @@ uv run --frozen panestria profile serve \
   --config /absolute/private/personal.json --restricted-offline
 ```
 
-This stays in the foreground. `STARTING` is not readiness; the terminal's status
+This stays in the foreground. That the server answers is not readiness; the terminal's status
 check and actual request can still deny for unavailable resources, locked/missing
 keys or changed scope. It uses the same port/token/owner/project/cache/runtime
 from `local.json`. No migration, project grant, key, service install, autostart
