@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
+from click import unstyle
 from typer.testing import CliRunner
 
 from panestria import installation
@@ -416,7 +417,7 @@ def test_a_folder_must_have_its_whole_path(home: Path, monkeypatch: pytest.Monke
 def test_the_help(command: list[str]) -> None:
     """The installer sends new users to `panestria setup --help`."""
     result = CliRunner().invoke(app, [*command, "--help"])
-    assert result.exit_code == 0 and "--yes" in result.stdout
+    assert result.exit_code == 0 and "--yes" in unstyle(result.stdout)  # GitHub's CI gets it in colours.
 
 
 def test_the_text_for_people_goes_to_stderr(home: Path, registry: Registry) -> None:
