@@ -98,10 +98,19 @@ gh attestation verify install.sh --repo yogeshnaren/panestria \
 
 `SHA256SUMS` only finds a damaged download. It comes from the same place as the files.
 
-**Upgrade.** Stop the server and everything else that uses the database, and make a backup. Run the
-`install.sh` of the newer release, then `panestria db upgrade`, and start the server again. Migrations only
-go forward. To go back to an older version, restore the backup that belongs to it, and point the link to its
-folder again.
+**Upgrade.** Stop the server with Ctrl+C, or with `systemctl --user stop panestria` if it is a service, and
+stop everything else that uses the database. Run the `install.sh` of the newer release, then
+`panestria setup`. If the tables have to change, setup shows the command for a backup and stops: make the
+backup, run `panestria db upgrade`, and run `panestria setup` again. Then start the server, or run
+`panestria service install`. Migrations only go forward. To go back to an older version, restore the backup
+that belongs to it, and point the link to `versions/<version>/bin/panestria` again.
+
+**If you have followed [Getting started](../user/GETTING-STARTED.md) before there was a release**, your
+`~/.local/bin/panestria` points to a folder `venv`, and `install.sh` does not touch a link that is not its own.
+Remove the link with `rm ~/.local/bin/panestria`, run `install.sh`, and then delete the folder
+`~/.local/share/panestria/venv`. Your data is next to it and stays.
+
+**Remove.** Run `panestria uninstall`, and then delete the link and the folder `versions`.
 
 ## Make a release
 

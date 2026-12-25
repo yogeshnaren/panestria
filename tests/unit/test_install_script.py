@@ -154,10 +154,8 @@ def test_an_upgrade_switches_the_link_and_keeps_the_rest(computer: Computer) -> 
     computer.program("mv", f'#!/bin/sh\n[ -L "$3" ] || exit 1 # Never a moment without a command.\nexec {move} "$@"\n')
     for _ in range(2):  # Also somebody who repeats it reads what to do.
         result = computer.install()
-        assert result.returncode == 0 and "panestria setup" not in result.stdout
-        advice = [
-            result.stdout.index(step) for step in ("stop it", "make a backup", "panestria db upgrade", "start it")
-        ]
+        assert result.returncode == 0 and "Next: " not in result.stdout
+        advice = [result.stdout.index(step) for step in ("stop it", "panestria setup", "a backup and an upgrade")]
         assert advice == sorted(advice)
         assert os.readlink(computer.link) == str(computer.versions / VERSION / "bin/panestria")
     assert older.read_text() == "older" and data.read_text() == "private"

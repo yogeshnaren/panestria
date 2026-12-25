@@ -121,8 +121,8 @@ case ":$PATH:" in
 esac
 for other in "$versions"/*/; do
     [ "$other" = "$target/" ] || {
-        say 'If you used an older version until now: stop it, make a backup, run "panestria db upgrade",'
-        say "and start it again. The older version is still in $versions."
+        say 'If an older version still runs, stop it. Then run "panestria setup": it says whether the database first needs'
+        say "a backup and an upgrade. The older version is still in $versions."
         exit 0
     }
 done
