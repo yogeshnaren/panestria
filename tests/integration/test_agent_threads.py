@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from typing import Any
 from uuid import uuid4
 
@@ -19,7 +20,7 @@ from migration_harness import (
     upgrade_from_previous_head,
 )
 from panestria.contracts.policy import AutonomyAxis, PolicyContext, PrivacyAxis, TrustAxis
-from panestria.contracts.threads import FileChange, ThreadEvent, ThreadRequest
+from panestria.contracts.threads import MESSAGE_CHARS, FileChange, ThreadEvent, ThreadRequest
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -156,7 +157,7 @@ def test_what_the_owner_cannot_send(fleet: Threads) -> None:
     for kind, text in (("MESSAGE", ""), ("STEER", ""), ("INTERRUPT", "x"), ("CLOSE", "x")):
         with denied("invalid_thread_order"):
             fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind, text=text)
-    for text in ("a\x00b", "\ud800", "x" * 65_537):
+    for text in ("a\x00b", "\ud800", " \n ", "x" * (MESSAGE_CHARS + 1)):
         with denied("invalid_thread_text"):
             fleet.order(run.thread_id, order_id=str(uuid4()), kind="MESSAGE", text=text)
     for title in ("", "  ", "x" * 201, "a\x00"):
@@ -172,25 +173,60 @@ def test_the_same_order_twice_is_one_order(fleet: Threads) -> None:
         fleet.order(run.thread_id, order_id=identity, kind="MESSAGE", text="Stop")
     with denied("idempotency_conflict"):
         fleet.order(fleet.started().thread_id, order_id=identity, kind="MESSAGE", text="Go")
+    fleet.order(run.thread_id.upper(), order_id=f"urn:uuid:{identity}", kind="MESSAGE", text="Go")
     assert fleet.take_order(run) is not None and fleet.take_order(run) is None
     fleet.order(run.thread_id, order_id=identity, kind="MESSAGE", text="Go")
     assert fleet.take_order(run) is None
 
 
-def test_a_stop_goes_before_messages_and_messages_keep_their_order(fleet: Threads) -> None:
+@pytest.mark.parametrize("stop", ["INTERRUPT", "CLOSE"])
+def test_a_stop_also_stops_what_waited_before_it(fleet: Threads, stop: str) -> None:
     run = fleet.started()
-    for kind, text in (("MESSAGE", "1"), ("STEER", "2"), ("INTERRUPT", ""), ("MESSAGE", "3")):
+    allowed, open_one = fleet.asked(run, "1"), fleet.asked(run, "2")
+    fleet.decide(allowed.id, sha256=allowed.sha256, allow=True)
+    for kind, text in (("MESSAGE", "1"), ("STEER", "2"), (stop, ""), ("MESSAGE", "3"), ("STEER", "4")):
         fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind, text=text)
-    assert [fleet.take_order(run).text for _ in range(4)] == ["", "1", "2", "3"]
+    assert [order.kind for order in fleet.waiting_orders(run.thread_id)] == [
+        *("MESSAGE", "STEER", stop, "MESSAGE", "STEER")
+    ]
+    assert fleet.take_order(run).kind == stop
+    assert fleet.waiting() == [] and fleet.take_answers(run) == []
+    for request in (allowed, open_one):
+        with denied("request_not_waiting"):
+            fleet.decide(request.id, sha256=request.sha256, allow=True)
+    assert [fleet.take_order(run).text for _ in range(2)] == ["3", "4"] and fleet.take_order(run) is None
+    assert [(e.order, e.text, e.order_state, e.order_reason) for e in fleet.history(run.thread_id, after=2)] == [
+        ("MESSAGE", "1", "REFUSED", "stopped"),
+        ("STEER", "2", "REFUSED", "stopped"),
+        (stop, "", "TAKEN", None),
+        ("MESSAGE", "3", "TAKEN", None),
+        ("STEER", "4", "TAKEN", None),
+    ]
 
 
-def test_waiting_orders_have_a_limit(fleet: Threads, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_second_stop_counts_for_what_came_between(fleet: Threads) -> None:
+    run = fleet.started()
+    for kind, text in (("INTERRUPT", ""), ("MESSAGE", "between"), ("INTERRUPT", ""), ("CLOSE", "")):
+        fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind, text=text)
+    assert [fleet.take_order(run).kind for _ in range(3)] == ["INTERRUPT", "INTERRUPT", "CLOSE"]
+    assert fleet.take_order(run) is None
+
+
+def test_waiting_messages_have_a_limit_and_never_keep_a_stop_out(
+    fleet: Threads, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(threads, "WAITING_ORDERS", 2)
     run = fleet.started()
-    for _ in range(2):
-        fleet.order(run.thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
-    with denied("too_many_thread_orders"):
-        fleet.order(run.thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
+    for kind in ("MESSAGE", "STEER"):
+        fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind, text="Go")
+    for kind in ("MESSAGE", "STEER"):
+        with denied("too_many_thread_orders"):
+            fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind, text="Go")
+    for kind in ("INTERRUPT", "CLOSE"):
+        for _ in range(2):
+            fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind)
+        with denied("too_many_thread_orders"):
+            fleet.order(run.thread_id, order_id=str(uuid4()), kind=kind)
 
 
 def test_an_order_is_settled_once(fleet: Threads) -> None:
@@ -202,7 +238,63 @@ def test_an_order_is_settled_once(fleet: Threads) -> None:
     fleet.settle_order(run, identity, refused="turn_running")
     with denied("thread_order_not_taken"):
         fleet.settle_order(run, identity)
-    assert fleet.history(run.thread_id)[0].order_state == "REFUSED"
+    (entry,) = fleet.history(run.thread_id)
+    assert (entry.order_state, entry.order_reason) == ("REFUSED", "turn_running")
+    ((taken, settled),) = fleet.sql("SELECT taken_at,settled_at FROM panestria.agent_thread_order")
+    assert taken < settled
+
+
+@pytest.mark.parametrize(("told", "kept"), [("", "not_told"), ("a\x00\ud800", "a??"), ("x" * 300, "x" * 200)])
+def test_a_strange_reason_does_not_keep_anything_open(fleet: Threads, told: str, kept: str) -> None:
+    run, identity = fleet.started(), str(uuid4())
+    fleet.order(run.thread_id, order_id=identity, kind="MESSAGE", text="Go")
+    fleet.take_order(run)
+    fleet.settle_order(run, identity, refused=told)
+    fleet.end_run(run, "FAILED", told)
+    assert fleet.sql("SELECT state,reason FROM panestria.agent_thread_order") == [("REFUSED", kept)]
+    assert fleet.sql("SELECT end_state,end_reason FROM panestria.agent_thread_run") == [("FAILED", kept)]
+
+
+def test_only_a_state_that_fits_is_stored(fleet: Threads) -> None:
+    run = fleet.started()
+    for state in ("FAILED", "CLOSED", "UNKNOWN"):
+        with pytest.raises(ValueError, match="invalid_thread_record"):
+            fleet.record(run, [], state)
+    for state in ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING"):
+        with pytest.raises(ValueError, match="invalid_thread_end"):
+            fleet.end_run(run, state, "x")
+    for seconds in (0, 24 * 3600 + 1):
+        with pytest.raises(ValueError, match="invalid_thread_record"):
+            fleet.record(run, [], "IDLE", answer_seconds=seconds)
+    for limit in (0, 1001):
+        with pytest.raises(ValueError, match="invalid_limit"):
+            fleet.threads(limit=limit)
+
+
+def test_the_owner_has_half_an_hour_to_answer(fleet: Threads) -> None:
+    fleet.asked(fleet.started())
+    ((seconds,),) = fleet.sql(
+        "SELECT extract(epoch FROM expires_at-created_at)::float FROM panestria.agent_thread_request"
+    )
+    assert abs(seconds - 1800) < 1
+
+
+def test_a_vendor_that_uses_the_id_of_a_request_again(fleet: Threads) -> None:
+    run = fleet.started()
+    fleet.asked(run)
+    with denied("thread_request_repeated"):
+        fleet.asked(run)
+
+
+def test_many_events_at_once_are_one_change_of_the_thread(fleet: Threads) -> None:
+    run = fleet.started()
+    begun = time.monotonic()
+    fleet.record(run, [said(str(number)) for number in range(10_000)], "WORKING")
+    assert time.monotonic() - begun < 5
+    fleet.record(run, [], "IDLE")
+    last = fleet.history(run.thread_id, after=9_998)
+    assert [(entry.seq, entry.event.text) for entry in last] == [(9_999, "9998"), (10_000, "9999")]
+    assert (fleet.thread(run.thread_id).events, fleet.thread(run.thread_id).state) == (10_000, "IDLE")
 
 
 def test_after_a_crash_nothing_is_sent_again(fleet: Threads) -> None:
@@ -223,6 +315,11 @@ def test_after_a_crash_nothing_is_sent_again(fleet: Threads) -> None:
     assert fleet.sql("SELECT state,delivered_at,decided_by::text FROM panestria.agent_thread_request") == [
         ("WITHDRAWN", None, OWNER)
     ]
+    assert [(e.order_state, e.order_reason) for e in fleet.history(run.thread_id) if e.order] == [
+        ("UNKNOWN", "run_ended"),
+        ("REFUSED", "run_ended"),
+    ]
+    assert fleet.waiting_orders(run.thread_id) == []
     summary = fleet.thread(run.thread_id)
     assert summary.state == "UNKNOWN" and not summary.can_start and summary.waiting_requests == 0
 
@@ -255,12 +352,13 @@ def test_a_program_that_was_given_up_cannot_write(fleet: Threads) -> None:
         lambda: fleet.take_order(old),
         lambda: fleet.take_answers(old),
         lambda: fleet.settle_order(old, str(uuid4())),
+        lambda: fleet.settle_order(old, str(uuid4()), refused="x"),
         lambda: fleet.end_run(old, "CLOSED", "late"),
     ):
         with denied("thread_run_ended"):
             call()
     assert fleet.take_order(new) is None  # An order for the old program is not for the new one.
-    assert fleet.history(new.thread_id) == []
+    assert [(e.run, e.order_state) for e in fleet.history(new.thread_id)] == [(1, "REFUSED")]
 
 
 def test_orders_need_a_running_program(fleet: Threads) -> None:
@@ -282,6 +380,17 @@ def test_the_history_names_a_request_and_its_answer(fleet: Threads) -> None:
     fleet.decide(asked.id, sha256=asked.sha256, allow=True)
     fleet.take_answers(run)
     assert fleet.history(run.thread_id)[0].request_state == "ALLOWED" == fleet.request(asked.id).state
+
+
+def test_the_database_itself_allows_one_open_program(fleet: Threads) -> None:
+    run = fleet.started()
+    with pytest.raises(psycopg.errors.UniqueViolation, match="uq_agent_thread_open_run"):
+        fleet.sql(
+            "INSERT INTO panestria.agent_thread_run(thread_id,run,owner_id,project_id,agent_version,policy_ref)"
+            " SELECT thread_id,run+1,owner_id,project_id,agent_version,policy_ref FROM panestria.agent_thread_run"
+            " WHERE thread_id=%s",
+            run.thread_id,
+        )
 
 
 def test_a_request_that_changed_in_the_database_is_not_shown(fleet: Threads) -> None:
@@ -357,27 +466,54 @@ def test_closing_one_request_leaves_the_other(fleet: Threads) -> None:
     assert [r.request.request_id for r in fleet.waiting()] == ["2"]
 
 
-def test_nobody_else_sees_or_changes_a_thread(fleet: Threads) -> None:
-    run = fleet.started()
+@pytest.mark.parametrize("who", ["another owner", "another project"])
+def test_nobody_else_sees_or_changes_a_thread(fleet: Threads, who: str) -> None:
+    if who == "another owner":
+        other = STRANGER
+    else:  # Of the same owner, and complete: with a policy.
+        other = Actor(OWNER, str(uuid4()))
+        with fleet.db.connect() as c:
+            c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (other.project_id, OWNER))
+            configure_policy(UnitOfWork(c), other)
+        mine = fleet.create(agent="codex", title="x", actor=other)
+        assert [t.id for t in fleet.threads(actor=other)] == [mine]
+    ended, run = fleet.started(), fleet.started()
+    fleet.end_run(ended, "CLOSED", "closed_by_owner")
     request = fleet.asked(run)
-    assert fleet.threads(actor=STRANGER) == [] and fleet.waiting_requests(actor=STRANGER) == []
-    assert fleet.history(run.thread_id, actor=STRANGER) == [] and fleet.runs_not_gone(actor=STRANGER) == []
+    order = str(uuid4())
+    fleet.order(run.thread_id, order_id=order, kind="MESSAGE", text="Go")
+    assert run.thread_id not in [t.id for t in fleet.threads(actor=other)]
+    assert fleet.waiting_requests(actor=other) == [] and fleet.runs_not_gone(actor=other) == []
+    assert fleet.history(run.thread_id, actor=other) == [] and fleet.waiting_orders(run.thread_id, actor=other) == []
     for call in (
-        lambda: fleet.create(agent="codex", title="x", actor=STRANGER),
-        lambda: fleet.thread(run.thread_id, actor=STRANGER),
-        lambda: fleet.begin_run(run.thread_id, agent_version="1", actor=STRANGER),
-        lambda: fleet.order(run.thread_id, order_id=str(uuid4()), kind="CLOSE", actor=STRANGER),
-        lambda: fleet.decide(request.id, sha256=request.sha256, allow=True, actor=STRANGER),
-        lambda: fleet.request(request.id, actor=STRANGER),
-        lambda: fleet.take_answers(run, actor=STRANGER),
-        lambda: fleet.record(run, [], "IDLE", actor=STRANGER),
-        lambda: fleet.lose_open_runs(actor=STRANGER),
+        lambda: fleet.thread(run.thread_id, actor=other),
+        lambda: fleet.begin_run(ended.thread_id, agent_version="1", actor=other),
+        lambda: fleet.opened(run, "vendor-1", actor=other),
+        lambda: fleet.order(run.thread_id, order_id=str(uuid4()), kind="CLOSE", actor=other),
+        lambda: fleet.order(run.thread_id, order_id=order, kind="MESSAGE", text="Go", actor=other),
+        lambda: fleet.take_order(run, actor=other),
+        lambda: fleet.settle_order(run, order, actor=other),
+        lambda: fleet.decide(request.id, sha256=request.sha256, allow=True, actor=other),
+        lambda: fleet.request(request.id, actor=other),
+        lambda: fleet.take_answers(run, actor=other),
+        lambda: fleet.record(run, [], "IDLE", actor=other),
+        lambda: fleet.end_run(run, "CLOSED", "x", actor=other),
         lambda: fleet.thread("not-a-uuid"),
     ):
         with denied("not_found"):
             call()
+    if who == "another owner":
+        for call in (
+            lambda: fleet.create(agent="codex", title="x", actor=other),
+            lambda: fleet.lose_open_runs(actor=other),
+        ):
+            with denied("not_found"):
+                call()
+    else:
+        assert fleet.lose_open_runs(actor=other) == []
     with denied("thread_run_not_ended"):
-        fleet.confirm_gone(run, actor=STRANGER)
+        fleet.confirm_gone(ended, actor=other)
+    assert fleet.runs_not_gone() == [ended] and fleet.thread(run.thread_id).state == "NEEDS_YOU"
 
 
 def test_no_run_without_a_policy(r1_database: str) -> None:
@@ -444,6 +580,83 @@ def test_asking_for_nothing_waits_for_nobody(fleet: Threads) -> None:
             assert threads.take_answers(UnitOfWork(other), ME, run) == []
 
 
+def test_an_open_request_makes_nobody_wait(fleet: Threads) -> None:
+    run = fleet.started()
+    request = fleet.asked(run)
+    with fleet.db.connect() as c:
+        c.execute("SELECT 1 FROM panestria.project FOR UPDATE")
+        with fleet.db.connect(options="-c lock_timeout=200") as other:
+            assert threads.take_answers(UnitOfWork(other), ME, run) == []
+    fleet.decide(request.id, sha256=request.sha256, allow=True)
+    with fleet.db.connect() as c:
+        c.execute("SELECT 1 FROM panestria.project FOR UPDATE")
+        with fleet.db.connect(options="-c lock_timeout=200") as other, pytest.raises(psycopg.errors.LockNotAvailable):
+            threads.take_answers(UnitOfWork(other), ME, run)
+
+
+@pytest.mark.parametrize("step", ["decide", "take_answers"])
+def test_the_policy_cannot_change_while_a_yes_is_on_its_way(fleet: Threads, step: str) -> None:
+    run = fleet.started()
+    request = fleet.asked(run)
+    if step == "take_answers":
+        fleet.decide(request.id, sha256=request.sha256, allow=True)
+    with fleet.db.connect() as c:
+        if step == "decide":
+            threads.decide(UnitOfWork(c), ME, request.id, sha256=request.sha256, allow=True)
+        else:
+            assert threads.take_answers(UnitOfWork(c), ME, run)[0].allow
+        with fleet.db.connect(options="-c lock_timeout=200") as other, pytest.raises(psycopg.errors.LockNotAvailable):
+            configure_policy(UnitOfWork(other), ME, version=2)
+
+
+def test_a_yes_and_a_no_at_the_same_moment(fleet: Threads) -> None:
+    request = fleet.asked(fleet.started())
+    late: list[Any] = []
+    with fleet.db.connect() as c:
+        threads.decide(UnitOfWork(c), ME, request.id, sha256=request.sha256, allow=False)
+
+        def yes() -> None:
+            try:
+                late.append(fleet.decide(request.id, sha256=request.sha256, allow=True))
+            except Exception as error:
+                late.append(getattr(error, "code", error))
+
+        second = threading.Thread(target=yes)
+        second.start()
+        time.sleep(0.5)
+        assert late == []  # It waits for the first one.
+    second.join(30)
+    assert late == ["request_not_waiting"] and fleet.request(request.id).state == "REFUSED"
+
+
+def test_a_run_that_ends_during_the_restart_check_keeps_no_other_open(fleet: Threads) -> None:
+    first, ending, last = (fleet.started() for _ in range(3))
+    lost: list[Any] = []
+    with fleet.db.connect() as c:
+        threads.end_run(UnitOfWork(c), ME, ending, "CLOSED", "closed_by_owner")
+        check = threading.Thread(target=lambda: lost.append(fleet.lose_open_runs()))
+        check.start()
+        time.sleep(0.5)
+        assert lost == []  # It waits for the thread that is ending.
+    check.join(30)
+    assert lost == [[first, last]]
+    assert [fleet.thread(run.thread_id).state for run in (first, ending, last)] == ["UNKNOWN", "CLOSED", "UNKNOWN"]
+    fleet.started(), fleet.started()
+    assert sum(map(len, together(*[fleet.lose_open_runs] * 4))) == 2
+
+
+def test_the_same_new_order_for_two_threads_at_once(fleet: Threads) -> None:
+    runs = [fleet.started() for _ in range(6)]
+    identity = str(uuid4())
+    results = together(
+        *[
+            lambda run=run: fleet.order(run.thread_id, order_id=identity, kind="MESSAGE", text="Go")  # type: ignore[misc]
+            for run in runs
+        ]
+    )
+    assert sorted(results, key=str) == [None, *["idempotency_conflict"] * 5]
+
+
 def test_two_programs_at_once_get_one_run(fleet: Threads) -> None:
     thread_id = fleet.create(agent="codex", title="x")
     results = together(*[lambda: fleet.begin_run(thread_id, agent_version="1")] * 6)
@@ -508,6 +721,7 @@ def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads, _
         "UPDATE panestria.agent_thread_run SET gone_at=now() WHERE run=2",
         "UPDATE panestria.agent_thread_event SET created_at=now()",
         "UPDATE panestria.agent_thread_order SET text='other'",
+        "UPDATE panestria.agent_thread_order SET place=DEFAULT",
         "UPDATE panestria.agent_thread_order SET state='WAITING'",
         "UPDATE panestria.agent_thread_order SET state='TAKEN'",
         "UPDATE panestria.agent_thread_request SET body='{}'",
@@ -517,6 +731,7 @@ def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads, _
         "INSERT INTO panestria.agent_thread_request SELECT gen_random_uuid(),thread_id,run,owner_id,project_id,'9',"
         "body,sha256,'ALLOWED',expires_at,created_at FROM panestria.agent_thread_request",
         *(f"DELETE FROM panestria.agent_thread{part}" for part in ("", "_run", "_event", "_order", "_request")),
+        *(f"TRUNCATE panestria.agent_thread{part} CASCADE" for part in ("", "_run", "_event", "_order", "_request")),
     ],
 )
 def test_the_database_itself_refuses_to_change_the_past(fleet: Threads, change: str) -> None:
@@ -534,6 +749,35 @@ def test_the_database_itself_refuses_to_change_the_past(fleet: Threads, change: 
     fleet.take_answers(run)
     with pytest.raises((psycopg.errors.RaiseException, psycopg.errors.CheckViolation)):
         fleet.sql(change)
+
+
+@pytest.mark.parametrize(
+    ("before", "change"),
+    [
+        ("yes", "SET decided_at=now()"),
+        ("yes", "SET state='REFUSED'"),
+        ("yes", "SET state='WAITING'"),
+        ("over", "SET state='WAITING'"),
+        ("over", "SET state='ALLOWED',decided_by=owner_id,decided_at=now()"),
+        ("open", "SET state='ALLOWED'"),
+        (
+            "open",
+            "SET state='ALLOWED',decided_by=(SELECT id FROM panestria.principal WHERE id<>owner_id LIMIT 1),"
+            "decided_at=now()",
+        ),
+    ],
+)
+def test_the_database_itself_refuses_another_answer(fleet: Threads, before: str, change: str) -> None:
+    run = fleet.started()
+    request = fleet.asked(run)
+    with fleet.db.connect() as c:
+        c.execute("INSERT INTO panestria.principal(id,display_name) VALUES (%s,'x')", (STRANGER.owner_id,))
+    if before == "yes":
+        fleet.decide(request.id, sha256=request.sha256, allow=True)
+    elif before == "over":
+        fleet.record(run, [ThreadEvent(seq=2, kind="REQUEST_CLOSED", text="1")], "IDLE")
+    with pytest.raises((psycopg.errors.RaiseException, psycopg.errors.CheckViolation)):
+        fleet.sql(f"UPDATE panestria.agent_thread_request {change}")
 
 
 def test_an_upgrade_from_0045_changes_no_row(r1_database: str) -> None:

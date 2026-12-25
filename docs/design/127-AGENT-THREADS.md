@@ -93,7 +93,8 @@ Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
 | `agent_thread_order` | One message or stop of the owner |
 | `agent_thread_request` | One question of the agent, and the owner's answer |
 
-A line of the history names its order or request, and does not repeat it.
+A line of the history names its order or request, and does not repeat it. Triggers refuse
+to delete a row, to empty a table, and to change what is over.
 
 - **One program at a time.** The database allows one open run per thread. A new run starts
   only when every earlier program is confirmed as gone. A program that was given up cannot
@@ -101,6 +102,13 @@ A line of the history names its order or request, and does not repeat it.
 - **Nothing is sent twice.** An order and an answer are marked as handed over before the
   program gets them. After a crash, an order that was handed over is `UNKNOWN`, one that
   still waited is refused, and Panestria sends neither again.
+  An answer that was handed over stays as the owner gave it, although nobody knows whether
+  it arrived. The thread is `UNKNOWN` then.
+- **A stop** goes before all messages. It also stops what waited before it: those messages
+  are refused with the reason `stopped`, and open requests can no longer be allowed. What
+  the owner orders after the stop stays. Waiting messages never keep a stop out.
+- **Nothing disappears.** `waiting_orders` has what no program got yet. Everything else is
+  in the history, also an order that was refused, with the reason.
 - **An answer** counts for one request, by its digest, until its end time (30 minutes, if
   nothing else is set) and under the policy that the run began with. Too late, or under
   another policy, means no.

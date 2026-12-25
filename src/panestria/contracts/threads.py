@@ -23,6 +23,7 @@ OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
 AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
+MESSAGE_CHARS = 32 * 1024  # Of the owner. Every adapter takes this much.
 FILES = 200
 
 
@@ -130,10 +131,19 @@ class ThreadEntry(ThreadContract):
     event: ThreadEvent | None = None
     order: OrderKind | None = None
     order_state: OrderState | None = None
+    order_reason: str | None = None
     text: str = ""
     # For an event of kind REQUEST, which does not repeat the request: it can be very long.
     request_id: str | None = None
     request_state: AnswerState | None = None
+
+
+class WaitingOrder(ThreadContract):
+    """An order that no program has yet. In the history it appears when it is handed over or refused."""
+
+    id: str
+    kind: OrderKind
+    text: str
 
 
 class WaitingRequest(ThreadContract):

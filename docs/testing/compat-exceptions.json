@@ -569,6 +569,11 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:thread_request_repeated]",
+      "reason": "An agent uses the id of a request again in one run. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:thread_run_ended]",
       "reason": "A program that was given up tries to write. New with the stored agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
@@ -580,7 +585,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:too_many_thread_orders]",
-      "reason": "More than 32 orders of one thread wait. New with the stored agent threads; no existing operation returns it.",
+      "reason": "More than 32 messages, or 32 stops of one kind, wait for one thread. New with the stored agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
     },
     {
