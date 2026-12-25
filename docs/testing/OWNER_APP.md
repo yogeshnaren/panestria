@@ -66,7 +66,8 @@ What you give explicitly comes first:
 - `PANESTRIA_DATABASE_URL` in the environment replaces the stored address. An empty value means no database.
 - `--config` names other settings. It does not choose the database. If the settings are not those of the
   installation, `panestria serve` needs `PANESTRIA_DATABASE_URL` too, or it answers
-  `database_address_required_for_these_settings`.
+  `database_address_required_for_these_settings`. So do `local serve`, `profile serve`, and `local init` with another
+  folder than the `local` of the installation.
 - `panestria ask` uses the installation only without `--project`, `--base-url` and `--token-file`, so a
   question never goes to a mixture of two servers.
 
