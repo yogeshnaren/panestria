@@ -12,6 +12,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -25,19 +27,27 @@ from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 from browser_support import browser_node
 from panestria.api import owner
 from panestria.api.sessions import SESSION_SECONDS, SessionScope
+from slow_model_support import SlowModel, until
 
 ROOT = Path(__file__).resolve().parents[2]
 ASSETS = ROOT / "apps/mission-control/dist"
 
 
-def _journey(owner_setup: Owner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, **options: Any) -> dict[str, Any]:
-    """Run ``tests/owner-app.mjs`` against ``serve_owner`` with the production dashboard build."""
+def _journey(
+    owner_setup: Owner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    script: str = "owner-app.mjs",
+    model: Any = None,
+    **options: Any,
+) -> dict[str, Any]:
+    """Run a script of ``tests`` against ``serve_owner`` with the production dashboard build."""
     owner_setup.assets = ASSETS
     built = owner.build_app
 
     def answering(profile: Any) -> Any:
         application = built(profile)
-        application.state.ask_api.provider.transport = transport(valid_frames())[0]
+        application.state.ask_api.provider.transport = model or transport(valid_frames())[0]
         return application
 
     monkeypatch.setattr(owner, "build_app", answering)
@@ -56,7 +66,7 @@ def _journey(owner_setup: Owner, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     fixture.chmod(0o600)
     with running(owner_setup, monkeypatch):
         result = subprocess.run(
-            [browser_node(), "tests/owner-app.mjs"],
+            [browser_node(), "tests/" + script],
             cwd=ROOT / "apps/mission-control",
             env={
                 **os.environ,
@@ -111,6 +121,38 @@ def test_browser_pairs_uses_and_logs_out_each_scope_alone(
         import shutil
 
         shutil.copyfile(tmp_path / "owner-app.png", target)
+
+
+@pytest.mark.requires_browser
+def test_browser_drops_an_unfinished_answer_when_its_session_ends(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    model = SlowModel()
+
+    def answer() -> None:
+        model.write("The first part")
+        until(lambda: model.asked, 60)
+        while not model.stopped:  # The server looks at the session before it sends more text.
+            model.write(".")
+            time.sleep(0.05)
+        model.write("READY")
+        model.finish()
+
+    writing = threading.Thread(target=answer, daemon=True)
+    writing.start()
+    outcome = _journey(owner_setup, monkeypatch, tmp_path, "ask-session-ends.mjs", model.transport)
+    writing.join(timeout=5)
+    assert (model.stopped, model.finished) == (1, 1)
+    with psycopg.connect(owner_setup.task["dsn"]) as db:
+        states = dict(
+            db.execute(
+                "SELECT id::text, state FROM panestria.ask_request WHERE project_id=%s",
+                (str(owner_setup.config.project_id),),
+            ).fetchall()
+        )
+    assert states == {outcome["ended"]: "UNAVAILABLE", outcome["answered"]: "COMPLETED"}
 
 
 @pytest.mark.requires_browser

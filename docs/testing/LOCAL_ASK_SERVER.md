@@ -76,6 +76,31 @@ The text appears only in this response and is not retained automatically. A
 repeat of the same request ID returns its receipt without rerunning the model.
 Ordinary CLI invocations generate a new request ID.
 
+Without `--json`, a terminal shows the answer while the model writes it. The answer
+is complete when the `Request: … | COMPLETED | offline` line follows. If the model,
+the server or the database fails in the middle, or you press Ctrl+C, the command
+says that the text above is incomplete or unconfirmed, and fails. Do not rely on
+that text. If the answer reached its maximum length, the command says that it was
+cut. With `--json`, or if the output goes to a file or another program, the whole
+answer is written at the end, as before.
+
+Your own program can get the text early too. Send `Accept: text/event-stream` with
+`POST /v1/ask`:
+
+| Event | Data | Meaning |
+|---|---|---|
+| `text` | `{"text": "..."}` | The next part of the text, at most about ten times a second. It is neither complete nor confirmed |
+| `answer` | The same JSON as without this header | The complete answer with its receipt. Replace the parts by its `text` |
+| `error` | The usual error body with `code` | There is no answer. Discard the parts or mark them |
+
+Each stream ends with exactly one `answer` or `error`. If it ends without either of
+them, the answer is incomplete: read `GET /v1/ask/{request_id}` before you ask
+again. A request that ends before there is any text, for example a refused one or a
+repeated request ID, gets the ordinary JSON reply with its ordinary status. So look
+at the `Content-Type` of the reply. The server checks your access again before it
+sends text. If you close the connection, the model stops. `POST /v2/ask` never sends
+text early, because the profile is checked once more before its answer is published.
+
 The server loads the model as soon as it starts, and again when you begin to
 write a question in Mission Control, on the Ask page or in the terminal app. It
 does not wait for this. It loads the model early only if the question then still

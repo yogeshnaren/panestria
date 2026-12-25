@@ -114,9 +114,7 @@ class Client:
         source = (next(self.addresses), 0)
         return http.client.HTTPConnection("127.0.0.1", self.app.port, source_address=source, timeout=90)
 
-    def request(
-        self, method: str, path: str, body: object = None, headers: Headers | None = None
-    ) -> tuple[Any, http.client.HTTPResponse]:
+    def send(self, method: str, path: str, body: object, headers: Headers | None) -> http.client.HTTPResponse:
         if self.count % 100 == 0:
             self.close()
         if self.connection is None:
@@ -126,7 +124,12 @@ class Client:
         if body is not None:
             sent["Content-Type"] = "application/json"
         self.connection.request(method, path, body=None if body is None else json.dumps(body), headers=sent)
-        response = self.connection.getresponse()
+        return self.connection.getresponse()
+
+    def request(
+        self, method: str, path: str, body: object = None, headers: Headers | None = None
+    ) -> tuple[Any, http.client.HTTPResponse]:
+        response = self.send(method, path, body, headers)
         content = response.read()
         if response.status != 200:
             raise CannotMeasure(f"{method} {path.split('?')[0]} answered {response.status}: {content[:200]!r}")
@@ -146,6 +149,30 @@ class Client:
         answer, _ = self.request("POST", "/v1/ask", body, self.app.bearer)
         assert isinstance(answer, dict)
         return answer
+
+    def ask_live(self, question: str, **settings: float) -> tuple[dict[str, Any], float]:
+        """One Ask whose text comes while the model writes, and the seconds until the first text was here.
+
+        A server that sends the whole answer at the end shows its first text only then.
+        """
+        body = {"request_id": str(uuid4()), "project_id": self.app.actor.project_id, "question": question, **settings}
+        began = time.monotonic()
+        response = self.send("POST", "/v1/ask", body, {**self.app.bearer, "Accept": "text/event-stream"})
+        if not response.headers.get("content-type", "").startswith("text/event-stream"):
+            content = response.read()
+            if response.status != 200:
+                raise CannotMeasure(f"Ask answered {response.status}: {content[:200]!r}")
+            return json.loads(content), time.monotonic() - began
+        first = None
+        while True:
+            name, data, _ = (response.readline() for _ in range(3))
+            first = first or time.monotonic() - began
+            if name != b"event: text\n":
+                break
+        response.read()
+        if name != b"event: answer\n":
+            raise CannotMeasure(f"Ask ended with {data[:200]!r}")
+        return json.loads(data.removeprefix(b"data: ")), first
 
     def close(self) -> None:
         if self.connection is not None:

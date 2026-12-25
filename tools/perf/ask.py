@@ -90,7 +90,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
             def answer(question: str) -> dict[str, float]:
                 """One answer, counted as if it had 60 tokens: the last ones come at an even speed on all its CPUs."""
                 used, began = container_cpu_seconds(identity), time.monotonic()
-                receipt = client.ask(question, deadline_seconds=60.0)
+                receipt, first_text = client.ask_live(question, deadline_seconds=60.0)
                 client.close()  # The server closes an idle connection after two seconds.
                 elapsed, used = time.monotonic() - began, container_cpu_seconds(identity) - used
                 usage = receipt["usage"]
@@ -99,6 +99,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
                 return {
                     "seconds": elapsed + missing,
                     "cpu": used + missing * cpus,
+                    "first_text": first_text,
                     "first": usage["first_token_seconds"],
                     "read": usage["input_tokens"],
                     "written": written,
@@ -118,6 +119,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
                     tokens_written=middle["written"],
                     tokens_per_s=middle["rate"],
                 )
+                report.add(f"{name}_first_text", "  Until its first words are here", "s", columns["first_text"])
                 report.add(f"{name}_cpu", "  CPU time for it", "core-seconds", columns["cpu"])
 
             answer(subjects[-1][0])  # Loads the model.
