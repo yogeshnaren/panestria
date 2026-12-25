@@ -4,6 +4,9 @@ Status: proposed (2026-11-23) for owner confirmation in PR review. The scope cho
 below were made by the owner on 2026-11-23. Accepting this record is the owner decision
 that AGENTS.md requires before R7 distribution work is pulled ahead of the R3 gate.
 
+The Release 1 scope and its order are replaced by [ADR 0017](0017-agent-fleet-first.md)
+(owner decision, 2026-12-25).
+
 ## Context
 
 A production-readiness review on 2026-11-23 found that the tree is a single-owner, loopback-only system.
