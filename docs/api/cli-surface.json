@@ -114,8 +114,17 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -173,8 +182,17 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -209,8 +227,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         }
@@ -1780,8 +1807,17 @@
             "--token"
           ],
           "kind": "option",
-          "required": true,
+          "required": false,
           "type": "str"
+        },
+        {
+          "name": "token_file",
+          "opts": [
+            "--token-file"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
         }
       ]
     },
@@ -2059,8 +2095,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2100,8 +2145,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2132,8 +2186,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         },
@@ -2173,8 +2236,17 @@
                 "--token"
               ],
               "kind": "option",
-              "required": true,
+              "required": false,
               "type": "str"
+            },
+            {
+              "name": "token_file",
+              "opts": [
+                "--token-file"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
             }
           ]
         }
