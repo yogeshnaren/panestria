@@ -314,7 +314,7 @@ class AdmittedNativeBuild:
                                 assert binding is not None and identity is not None
                                 InvocationService().observe(UnitOfWork(connection), controller.actor, binding, identity)
                         except Exception as error:
-                            monitor_failure = worker_failure_code(error)
+                            monitor_failure = controller.last_failure_code or worker_failure_code(error)
                             stop.set()
                             return
 
@@ -429,8 +429,10 @@ class AdmittedNativeBuild:
             # Decided first: the watchdog may still look once more, and see the end of the invocation below. That is
             # a consequence of the failure, and not its reason.
             done.set()
-            status: Literal["CANCELLED", "UNAVAILABLE"] = "CANCELLED" if stop.is_set() else "UNAVAILABLE"
-            reason = controller.last_failure_code or monitor_failure or worker_failure_code(error)
+            stopped_for = monitor_failure  # Read once, or the status and the reason could be of two different looks.
+            status: Literal["CANCELLED", "UNAVAILABLE"] = "CANCELLED" if stopped_for else "UNAVAILABLE"
+            # After a stop, a tool that was running says only that it was cancelled.
+            reason = stopped_for or controller.last_failure_code or worker_failure_code(error)
             if cancel is not None and cancel.is_set():
                 status, reason = "CANCELLED", "native_build_cancelled"
             if claimed and binding is not None and identity is not None:
