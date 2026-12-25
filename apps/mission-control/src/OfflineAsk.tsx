@@ -54,7 +54,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
     setId(requestId);setLookup(requestId);setReceipt(null);setAnswer(null);setPartial('');setPhase('POSTING');
     setNotice('Running offline. Keep this request ID to inspect or cancel the same request.');
     const body:Submission = {request_id:requestId,project_id:project,question,privacy_label:'RESTRICTED',
-      offline:true,retain_response:false,context_tokens:2048,max_output_tokens:128,deadline_seconds:60};
+      offline:true,retain_response:false,context_tokens:4096,max_output_tokens:512,deadline_seconds:60};
     try {
       const result = await ask<Answer>(controller.signal,body,csrf,65000,
         text => {if(generation === epoch.current) setPartial(written => written+text);});
@@ -124,7 +124,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
     <form onSubmit={submit}><label htmlFor="ask-question">Question</label>
       <textarea id="ask-question" value={question} onChange={e=>{setQuestion(e.target.value);loadModel();}} rows={5} maxLength={4096}
         autoComplete="off" spellCheck={false} disabled={unresolved || phase==='TERMINAL'} required/>
-      <p className="muted">{bytes} / 4096 UTF-8 bytes. Output is limited to 128 tokens; deadline 60 seconds.</p>
+      <p className="muted">{bytes} / 4096 UTF-8 bytes. An answer has at most about 350 words and takes at most 60 seconds.</p>
       <div className="actions"><button disabled={!csrf || unresolved || phase==='TERMINAL' || !question.trim() || bytes>4096}>Ask offline</button>
         {id && <button type="button" onClick={()=>void cancel()} disabled={!csrf || !unresolved || reading}>Cancel request</button>}
         {phase==='POSTING' && <button type="button" onClick={()=>post.current?.abort()}>Stop waiting</button>}

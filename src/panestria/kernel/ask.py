@@ -20,7 +20,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.repositories.policy import active_policy_ref, current_policy, require_current_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.learning.recorder import LearningRecorder
-from panestria.memory.context import ContextCompiler, ContextPack
+from panestria.memory.context import MEMORY_BUDGET, ContextCompiler, ContextPack
 from panestria.memory.profile import ProfileContext, ProfileSelection
 from panestria.memory.profile_ask import manifest, overlay, record_binding, require_binding
 from panestria.policy.engine import PolicyEngine
@@ -118,6 +118,7 @@ class AskService:
             submission.question,
             submission.privacy_label,
             token_budget=token_budget,
+            memory_budget=MEMORY_BUDGET if selection is None else None,
             model_manifest=self.model_manifest,
         )
         policy = current_policy(uow, actor)  # It cannot change before this transaction ends: its project is locked.

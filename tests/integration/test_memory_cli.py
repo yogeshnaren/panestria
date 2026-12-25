@@ -379,19 +379,22 @@ def test_the_warning_about_a_long_text_is_true(
             return ("My text: " + "green tea " * 200)[: size - 1] + "."
 
         # The guide names these sizes.
-        for size, fits in ((560 if charter else 1090, True), (590 if charter else 1120, False)):
+        for size, fits in ((610 if charter else 1090, True), (640 if charter else 1120, False)):
             text = text_of(size)
             saved = json.loads(here.run("memory", "add", text, "--json").stdout)
             warning = saved.get("warning", {"code": None})["code"]
             assert (warning, used(text)) == ((None, True) if fits else ("memory_too_long_for_ask", False))
             here.run("memory", "forget", saved["item_id"])
         # Beside a pin there is less room.
-        text = text_of(400 if charter else 800)
+        text = text_of(500 if charter else 800)
         saved = here.run("memory", "add", text).stdout
         assert "But" not in saved and used(text)
-        pin = here.saved("Answer me in short sentences. " * 10, "--pin")
+        pin = here.saved("Answer me in short sentences. " * 60, "--pin")
         restored = here.run("memory", "restore", saved[9:17]).stdout
         assert "But it does not fit beside a question and the pinned memories" in restored and not used(text)
+        short = here.run("memory", "add", text_of(300)).stdout
+        assert "But" not in short and used(text_of(300))  # A short one has room beside any pin.
+        here.run("memory", "forget", short[9:17])
         here.run("memory", "forget", pin)
         assert "But" not in here.run("memory", "restore", saved[9:17]).stdout and used(text)
         long = text_of(1200)
@@ -488,9 +491,9 @@ def test_two_simultaneous_corrections_lose_nothing_silently(
 
 
 def test_limits_of_pins_and_a_forgotten_memory_are_explained(panestria: Installed) -> None:
-    long = panestria.saved("Tone. " + "a" * 1000)
+    long = panestria.saved("Tone. " + "a" * 2200)
     assert panestria.refused("memory", "pin", long) == "memory_pin_budget_exceeded"
-    assert panestria.refused("memory", "add", "b" * 1000, "--pin") == "memory_pin_budget_exceeded"
+    assert panestria.refused("memory", "add", "b" * 2200, "--pin") == "memory_pin_budget_exceeded"
     panestria.run("memory", "forget", long)
     panestria.run("memory", "forget", long)  # Again is no mistake.
     for command in (["correct", long, "Tone."], ["pin", long]):
