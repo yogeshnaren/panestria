@@ -12,12 +12,13 @@ from panestria.memory.vault import ProfileVault
 
 
 def serve_profiles(path: Path, *, restricted_offline: bool) -> None:
-    from panestria.config_local import LocalApplicationRejected
+    from panestria.config_local import LocalApplicationRejected, chosen_settings
 
     if restricted_offline is not True:
         raise LocalApplicationRejected("explicit_restricted_offline_intent_required")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     config, _, _ = load_profile_service(path)
+    settings = chosen_settings(config.local_config, with_database=True)
     keys = QualifiedProfileKeys(
         config.qualification_directory, config.qualification_sha256, config.key_handles, SecretServiceProfileKeys()
     )
@@ -26,4 +27,4 @@ def serve_profiles(path: Path, *, restricted_offline: bool) -> None:
     keys.validate()
     for handle in config.key_handles:
         keys.load(handle)
-    serve_local(config.local_config, profiles=ProfileApi(ProfileVault(keys, enabled=True)))
+    serve_local(settings, profiles=ProfileApi(ProfileVault(keys, enabled=True)))

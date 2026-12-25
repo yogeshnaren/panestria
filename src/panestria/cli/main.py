@@ -26,6 +26,7 @@ _COMMANDS = (
     ("serve", "owner", "serve_command"),
     ("service", "service", "service_app"),
     ("pair-code", "owner", "pair_code_command"),
+    ("doctor", "doctor", "doctor_command"),
     ("version", "main", "version_command"),
     ("health", "health", "health_command"),
     ("goal", "goals", "goal_app"),
