@@ -20,14 +20,39 @@ export function event(value: unknown): value is Event {
     typeof x.kind === 'string' && x.kind.length <= 128 && typeof x.privacy_label === 'string';
 }
 export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
-  try {return await request<T>(path, signal, body, csrf, timeoutMs);}
+  try {return JSON.parse(await bounded(await send(path, signal, body, csrf, timeoutMs), 262144)) as T;}
   // Also after a failure: it may have been recorded. Nothing on this page shows a session or a loaded model.
   finally {if (body && !path.startsWith('/v1/session/') && path !== '/v1/ask/load') noticeChange();}
 }
-async function request<T>(path: string, signal: AbortSignal, body: object | undefined, csrf: string | undefined, timeoutMs: number): Promise<T> {
+// The complete answer to a question. Until it is there, `onText` gets every new part of what the model writes. That is
+// neither complete nor confirmed, and like every answer it is untrusted: show it as text, never as HTML.
+export async function ask<T>(signal: AbortSignal, body: object, csrf: string, timeoutMs: number, onText: (text: string) => void): Promise<T> {
+  try {
+    const response = await send('/v1/ask', signal, body, csrf, timeoutMs, 'text/event-stream');
+    // Without any text, for example for a request that is already known, the reply is an ordinary one.
+    if (!streams(response)) return JSON.parse(await bounded(response, 262144)) as T;
+    let size = 0;
+    for await (const frame of frames(response, 262144)) {
+      const [name, data] = frame.split('\ndata: ');
+      if (name === 'event: answer') return JSON.parse(data) as T;
+      if (name === 'event: error') {
+        const {code} = JSON.parse(data) as {code?: unknown};
+        if (code === 'unauthorized' || code === 'csrf_denied') throw new Denied(code);
+        throw new Error('Server unavailable or request denied.');
+      }
+      if (name !== 'event: text') continue;
+      const {text} = JSON.parse(data) as {text: string};
+      size += text.length; if (size > 262144) throw new Error('Response exceeds local view limit.');
+      onText(text);
+    }
+    throw new Error('The answer broke off.');
+  } finally {noticeChange();}
+}
+async function send(path: string, signal: AbortSignal, body: object | undefined, csrf: string | undefined, timeoutMs: number, accept?: string): Promise<Response> {
   const response = await fetch(path, {method: body ? 'POST' : 'GET', credentials: 'same-origin',
-    mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]), headers: body ? {'Content-Type': 'application/json',
-      ...(csrf ? {'X-Panestria-CSRF': csrf} : {})} : {}, body: body ? JSON.stringify(body) : undefined});
+    mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]), headers: {
+      ...(body ? {'Content-Type': 'application/json', ...(csrf ? {'X-Panestria-CSRF': csrf} : {})} : {}), ...(accept ? {Accept: accept} : {})},
+    body: body ? JSON.stringify(body) : undefined});
   if (response.status === 401 || response.status === 403) throw await denial(response);
   if (!response.ok) {
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
@@ -35,7 +60,25 @@ async function request<T>(path: string, signal: AbortSignal, body: object | unde
       throw new NotCommitted('This request was rejected before commit.');
     throw new Error('Server unavailable or request denied.');
   }
-  return JSON.parse(await bounded(response, 262144)) as T;
+  return response;
+}
+const streams = (response: Response) => response.headers.get('content-type')?.startsWith('text/event-stream') ?? false;
+// The events of a stream, one after the other.
+async function* frames(response: Response, limit: number): AsyncGenerator<string> {
+  const reader = response.body?.getReader(); if (!reader) throw new Error('Missing event connection.');
+  const decoder = new TextDecoder(); let pending = '';
+  try {
+    for (;;) {
+      const {value, done} = await reader.read(); if (done) return;
+      pending += decoder.decode(value, {stream:true});
+      if (pending.length > limit) throw new Error('Event exceeds local view limit.');
+      let end: number;
+      while ((end = pending.indexOf('\n\n')) >= 0) {
+        const frame = pending.slice(0,end); pending = pending.slice(end+2);
+        yield frame;
+      }
+    }
+  } finally {await reader.cancel().catch(() => {});}
 }
 // Bounded response retention; error messages never echo bodies, URLs or private data.
 async function bounded(response: Response, limit: number): Promise<string> {
@@ -117,30 +160,20 @@ export async function pollEvidence(read: () => Promise<void>, signal: AbortSigna
 export async function waitForChange(path: string, after: string, signal: AbortSignal): Promise<boolean> {
   const timeout = new AbortController();
   const timer = setTimeout(() => timeout.abort(), 10000);
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const response = await fetch(`${path}?after=${after}`, {credentials: 'same-origin', cache: 'no-store',
       headers: {Accept: 'text/event-stream'}, signal: AbortSignal.any([signal, timeout.signal])});
     if (response.status === 401 || response.status === 403) throw await denial(response);
-    if (!response.ok || !response.headers.get('content-type')?.startsWith('text/event-stream'))
-      throw new Error('Event connection unavailable.');
-    reader = response.body?.getReader(); if (!reader) throw new Error('Missing event connection.');
-    const decoder = new TextDecoder(); let pending = '';
-    for (;;) {
-      const {value, done} = await reader.read(); if (done) return false;
-      pending += decoder.decode(value, {stream:true});
-      if (pending.length > 131072) throw new Error('Event exceeds local view limit.');
-      let end: number;
-      while ((end = pending.indexOf('\n\n')) >= 0) {
-        const frame = pending.slice(0,end); pending = pending.slice(end+2);
-        if (frame.includes('event: error')) {
-          const refused = /"code":"?(unauthorized|origin_denied)/.exec(frame.replaceAll(' ',''));
-          if (refused) throw new Denied(refused[1]);
-          throw new Error('Event connection unavailable.');
-        }
-        if (/^event: (task-event|resync)$/m.test(frame)) return true;
+    if (!response.ok || !streams(response)) throw new Error('Event connection unavailable.');
+    for await (const frame of frames(response, 131072)) {
+      if (frame.includes('event: error')) {
+        const refused = /"code":"?(unauthorized|origin_denied)/.exec(frame.replaceAll(' ',''));
+        if (refused) throw new Denied(refused[1]);
+        throw new Error('Event connection unavailable.');
       }
+      if (/^event: (task-event|resync)$/m.test(frame)) return true;
     }
+    return false;
   } catch (error) { if (!timeout.signal.aborted || signal.aborted) throw error; return false;
-  } finally { clearTimeout(timer); await reader?.cancel().catch(() => {}); }
+  } finally { clearTimeout(timer); }
 }
