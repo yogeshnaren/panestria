@@ -1,0 +1,114 @@
+"""What a user can do about a refusal, in plain words.
+
+Programs compare the code. These sentences are for people, and may change at any time. A sentence never quotes a file, a
+question or an address, so it is safe wherever its code is.
+"""
+
+from __future__ import annotations
+
+import re
+
+_CHECK = "Run `panestria doctor`; it names what is wrong and how to repair it."
+_RESTART = (
+    "Restart the server: press Ctrl+C and run `panestria serve` again, or run `systemctl --user restart panestria` if "
+    "it is a service."
+)
+
+EXPLANATIONS: dict[str, str] = {
+    # Before a question is answered.
+    "battery_or_power_unknown": "The computer runs on battery, and Ask waits for mains power. Connect the charger, "
+    'or set "allow_battery": true in local.json and restart the server.',
+    "power_unknown_ac_required": "Your settings allow Ask only on mains power, and no mains supply can be seen. "
+    'Remove "require_ac_power" from local.json and restart the server.',
+    "foreground_ram_pressure": "Too little memory is free: Ask needs about 4.5 GB, so that your other programs stay "
+    "fast. Close a program or some browser tabs, then ask again.",
+    "disk_pressure": "Less than 2 GB of the disk is free. Free some space, then try again.",
+    "capacity_unknown": "Panestria cannot see how much memory or disk space is free. " + _CHECK,
+    "cpu_headroom_unknown_or_insufficient": "Ask needs a computer with at least 4 logical processor cores.",
+    "queue_capacity": "Too many questions are waiting already. Wait for their answers, then ask again.",
+    "queued_deadline_exceeded": "The model was busy with another question for too long. Ask again.",
+    "model_busy": "The model is busy with another task. Ask again in a moment.",
+    "model_capacity": "The model is busy with another task. Ask again in a moment.",
+    "admissions_stopped": "The server is stopping and takes no more questions. " + _RESTART,
+    "context_budget_exceeded": "The question is too long for the local model. Ask it in fewer words.",
+    "pinned_context_budget_exceeded": "The question and your pinned memories together are too long for the local "
+    "model. Ask in fewer words, or unpin a memory.",
+    "invalid_ask": "The question is empty, longer than 4,096 bytes, or not plain text.",
+    # While it is answered.
+    "model_timeout_or_response_unknown": "The model did not finish its answer in time, or it stopped. Ask again; a "
+    "shorter question or fewer other programs help.",
+    "model_output_incomplete": "The model stopped before its answer was complete. Ask again.",
+    "model_unavailable": "The local model does not answer. " + _RESTART,
+    "ask_cancelled": "You cancelled this question.",
+    "request_cancelled": "The question was cancelled, or its window was closed before the answer was complete.",
+    "server_stopped_before_answer": "The server stopped before this question had an answer. Ask again.",
+    "request_unavailable": "This question is not known here, or its answer is no longer there. Ask again.",
+    # The start of the server.
+    "setup_required": "Panestria is not set up on this computer. Run `panestria setup`.",
+    "primary_in_use": "Panestria already runs on this computer, in another terminal or as a service. Use that one, "
+    "or stop it first.",
+    "primary_controller_still_running": "Panestria already runs on this computer, in another terminal or as a "
+    "service. Use that one, or stop it first.",
+    "local_bind_unavailable": "Another program uses the port of Panestria. Stop it, or choose another `bind_port` "
+    "in local.json.",
+    "database_unavailable": "The database of Panestria does not answer. " + _CHECK,
+    "database_or_resource_unavailable": "The database of Panestria does not answer, or the computer's state cannot "
+    "be read. " + _CHECK,
+    "database_schema_not_current": "The database is older or newer than this version of Panestria. Run `panestria "
+    "db upgrade`.",
+    "local_schema_migration_required": "The database is older or newer than this version of Panestria. Run "
+    "`panestria db upgrade`.",
+    "policy_unconfigured": "The setup is not complete. Run `panestria setup` again; it continues where it stopped.",
+    "model_missing_or_digest_mismatch": "The local model is not complete. Run `panestria model pull`.",
+    "model_blob_invalid": "A file of the local model is damaged. Run `panestria model pull`; it loads only what is "
+    "wrong.",
+    "ollama_installation_missing": "Ollama, which runs the local model, is not installed. " + _CHECK,
+    "model_runtime_unavailable": "Docker does not answer. " + _CHECK,
+    "model_runtime_operation_failed": "Docker refused to start or stop the local model. " + _CHECK,
+    "model_cold_start_unavailable": "The local model did not start within 25 seconds. Close some programs and start "
+    "the server again.",
+    "model_manifest_mismatch": "The local model or Ollama has changed since the server started. " + _RESTART,
+    "existing_model_service_preserved": "Another Panestria on this computer has left its model behind, or still "
+    "uses it, so nothing was removed. " + _CHECK,
+    "model_orphan_owner_unknown": "A model container is left, and nobody can prove that its server has ended, so it "
+    "was not removed. " + _CHECK,
+    "model_socket_directory_not_private_or_busy": "Another program uses the folder of the local model, or others "
+    "may read it. " + _CHECK,
+    "nonroot_runtime_required": "Do not run Panestria as root. Start it as your own user.",
+    "local_startup_failed": "The server could not start. " + _CHECK,
+    "local_runtime_unavailable": "The server could not read or write one of its files. " + _CHECK,
+    # Settings.
+    "invalid_local_configuration": "The file local.json has a setting that is unknown or wrong, or that contradicts "
+    "another one.",
+    "invalid_local_token": "The token file of this installation is damaged.",
+    "local_file_must_be_private": "Other users can read a private file of Panestria. Use `chmod 600` on it.",
+    "local_directory_must_be_private": "Other users can open a private folder of Panestria. Use `chmod 700` on it.",
+    "local_runtime_directory_not_private": "Other users can open the working folder of Panestria. Use `chmod 700` "
+    "on it.",
+    "local_file_unavailable": "A file of this installation is missing or cannot be read. " + _CHECK,
+    "local_path_invalid": "The file local.json must name each file and folder with its whole path, and none may be a "
+    "link.",
+    "dedicated_model_cache_required": "The folder of the local model is incomplete, or has other files in it.",
+    "local_runtime_path_too_long": "The name of this folder is too long for the connection to the model. Choose a "
+    "folder nearer to your home folder.",
+    # Sessions.
+    "unauthorized": "This session has ended. Pair again with a new code from `panestria pair-code`.",
+    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code`.",
+    "invalid_pairing_code": "This code is wrong or was used before. Get a new one with `panestria pair-code`; it is "
+    "valid for two minutes.",
+    "local_pairing_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
+    "rate_limited": "Too many requests came within one minute. Wait a minute, then try again.",
+    "not_found": "This does not exist, or it belongs to another project.",
+    # Build.
+    "foreground_capacity_wait": "The Build waits for more free memory, disk space or processor cores, or for mains "
+    "power.",
+    "scoped_gateway_disk_space_low": "The worker was stopped because this computer's disk is nearly full: less than "
+    "512 MiB were free. Free some disk space before the next Build.",
+    "scoped_gateway_workspace_quota_exceeded": "The worker was stopped because its working folder became too large: "
+    "the files and folders in it may take 1 GiB together. Ask for a change that needs less space.",
+}
+
+
+def explain(code: str) -> str | None:
+    """The sentence for a code, or None if there is none. Any text may come in, also one from another program."""
+    return EXPLANATIONS.get(code) if re.fullmatch(r"[a-z][a-z0-9_]{0,79}", code) else None

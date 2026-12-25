@@ -159,6 +159,7 @@ async function run() {
     [a => a.send(null), /answer_stream_incomplete/],
     [a => a.send(new Error("network")), /local_connection_unavailable/],
     [a => a.event("error", {code: "database_or_resource_unavailable"}), /database_or_resource_unavailable/],
+    [a => a.event("error", {code: "model_busy", message: "Ask again."}), /^Request stopped: Ask again\. \(model_busy\) Receipt/],
   ]) {
     // Text that never became an answer stays, but says so. The next question removes it.
     const h = harness(); await h.pair(); const a = await h.begin("Half an ans");

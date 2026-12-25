@@ -72,6 +72,12 @@ function monitorSession(epoch) {
 function safeCode(body) {
   return typeof body?.code === "string" && /^[a-z0-9_]{1,80}$/.test(body.code) ? body.code : "local_api_unavailable";
 }
+// What the server says about a refusal: the code for programs, and a sentence for the owner if there is one.
+function refusal(body) {
+  const error = new Error(safeCode(body));
+  if (typeof body?.message === "string" && body.message !== error.message) error.help = body.message.slice(0, 500);
+  return error;
+}
 function accessEnded() {
   forgetSession();
   ui.connection.textContent = "Session access ended. Current text cleared; pair again.";
@@ -93,7 +99,7 @@ async function streamed(response, onText) {
         const [name, data] = event.split("\ndata: ");
         if (name === "event: text") onText(JSON.parse(data).text);
         else if (name === "event: answer") return JSON.parse(data);
-        else if (name === "event: error") throw new Error(safeCode(JSON.parse(data)));
+        else if (name === "event: error") throw refusal(JSON.parse(data));
       }
     }
   } finally {
@@ -121,7 +127,7 @@ async function api(path, {body, signal, onText} = {}) {
   const text = await response.text();
   if (text.length > 1024 * 1024) throw new Error("response_size_limit");
   const result = JSON.parse(text);
-  if (!response.ok) throw new Error(safeCode(result));
+  if (!response.ok) throw refusal(result);
   return result;
 }
 let headStart = -Infinity;
@@ -161,7 +167,7 @@ ui["pair-form"].addEventListener("submit", async (event) => {
   } catch (error) {
     if (epoch === sessionEpoch) {
       forgetSession();
-      ui.connection.textContent = `Connection failed: ${reason(error)}. Issue a fresh terminal code and retry.`;
+      ui.connection.textContent = `Connection failed: ${error.help || `${reason(error)}. Issue a fresh terminal code and retry.`}`;
     }
   } finally {
     ui["pair-button"].disabled = false;
@@ -205,7 +211,8 @@ ui["ask-form"].addEventListener("submit", async (event) => {
   } catch (error) {
     if (!request.cancelled && request.epoch === sessionEpoch) {
       markDraft();
-      ui.status.textContent = `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
+      const why = error.help ? `${error.help} (${reason(error)})` : `${reason(error)}.`;
+      ui.status.textContent = `Request stopped: ${why} Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
     }
   } finally {
     clearTimeout(deadline);

@@ -9,8 +9,16 @@ export class Denied extends Error {
   constructor(readonly code = 'denied') {super('Pairing required or access denied.');}
 }
 export class NotCommitted extends Error {}
-// A refusal of a memory request, before anything was saved. Only the fixed code is kept; the view has a sentence for it.
-export class Refused extends Error {constructor(readonly code: string) {super('Request refused.');}}
+// The server refused a request, or has ended it, and says why: a fixed code, and a sentence for people if it has one.
+export class Refused extends Error {
+  constructor(readonly code: string, sentence = code) {
+    super(sentence === code ? `The server refused this (${code}).` : sentence.slice(0, 500));
+  }
+}
+// Null without its database: then the server cannot say what it has recorded.
+const refusal = ({code, message}: {code?: unknown, message?: unknown}) =>
+  typeof code === 'string' && /^[a-z0-9_]{1,80}$/.test(code) && !/^database_(or_resource_)?unavailable$/.test(code) ?
+    new Refused(code, typeof message === 'string' ? message : code) : null;
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {
   return typeof value === 'string' && decimal.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -38,9 +46,9 @@ export async function ask<T>(signal: AbortSignal, body: object, csrf: string, ti
       const [name, data] = frame.split('\ndata: ');
       if (name === 'event: answer') return JSON.parse(data) as T;
       if (name === 'event: error') {
-        const {code} = JSON.parse(data) as {code?: unknown};
+        const body = JSON.parse(data) as {code?: unknown}, {code} = body;
         if (code === 'unauthorized' || code === 'csrf_denied') throw new Denied(code);
-        throw new Error('Server unavailable or request denied.');
+        throw refusal(body) ?? new Error('Server unavailable or request denied.');
       }
       if (name !== 'event: text') continue;
       const {text} = JSON.parse(data) as {text: string};
@@ -60,7 +68,8 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
        [409,422].includes(response.status) && response.headers.get('X-Panestria-Mutation')==='NOT_COMMITTED')
       throw new NotCommitted('This request was rejected before commit.');
-    if (path.startsWith('/v2/memory') && [404,422,429].includes(response.status)) throw new Refused((await denial(response)).code);
+    const refused = /^\/(v1\/ask|v2\/memory)/.test(path) ? refusal(JSON.parse(await bounded(response, 4096))) : null;
+    if (refused) throw refused;
     throw new Error('Server unavailable or request denied.');
   }
   return response;

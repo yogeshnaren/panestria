@@ -327,6 +327,11 @@
       "match": "changed openapi_sha256",
       "reason": "The defaults of a question change: context_tokens 2048 to 4096, max_output_tokens 128 to 512 and deadline_seconds 30 to 60. The accepted ranges stay, and a client that sends its own numbers gets what it got before.",
       "finding": "PRODUCTION-READINESS-PLAN 4.7 (useful answers)"
+    },
+    {
+      "match": "added cli/commands/explain",
+      "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.8"
     }
   ]
 }
