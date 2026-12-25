@@ -1,0 +1,3 @@
+The dashboard at 12d64c84, built with "npm run build" and compressed with gzip -9.
+mission.js 309778 bytes, compressed 93710
+mission.css 2692 bytes, compressed 1121

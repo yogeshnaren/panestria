@@ -1,0 +1,15 @@
+Measured at 9b95c682 with a stand-in for Claude Code. One line for each row: after so many Builds.
+after Build, copies MB, files in copies, Git MB, evidence MB
+(1, 1.6, 402, 0.18, 0.02)
+(4, 1.6, 402, 0.2, 0.1)
+(5, 1.6, 402, 0.23, 0.16)
+(10, 1.6, 402, 0.29, 0.31)
+(20, 1.6, 402, 0.41, 0.62)
+(24, 1.6, 402, 0.44, 0.72)
+(25, 1.6, 402, 0.46, 0.78)
+(26, 1.6, 402, 0.5, 0.8)
+(30, 1.6, 402, 0.55, 0.93)
+(40, 1.6, 402, 0.67, 1.25)
+(50, 1.6, 402, 0.78, 1.56)
+open reviews still readable after git gc --prune=now: 40 of 40
+seconds: single 1.62, plan with two workers 3.12

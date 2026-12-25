@@ -45,6 +45,11 @@ Build the wheel with Git, Node (22.12 or a newer 22) and uv 0.12.3:
 
 ```bash
 curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+```
+
+If you had no uv before, open a new terminal, so that it is found. Then:
+
+```bash
 git clone https://github.com/yogeshnaren/panestria
 cd panestria/apps/mission-control
 npm ci --ignore-scripts --no-audit --no-fund

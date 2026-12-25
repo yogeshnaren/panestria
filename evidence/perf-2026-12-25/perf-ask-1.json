@@ -1,0 +1,132 @@
+{
+  "schema_version": 1,
+  "commit": "9b95c68223f23c14de2c55e9c03ff0ba65420793",
+  "changed_files": false,
+  "started_at": "2026-12-25T15:48:40+00:00",
+  "quick": false,
+  "machine": {
+    "processor": "Intel(R) Core(TM) i7-14650HX",
+    "threads": 24,
+    "memory_gib": 29.1,
+    "kernel": "6.8.0-149-generic",
+    "python": "3.12.4",
+    "docker": "29.1.3"
+  },
+  "load_before": [
+    4.43,
+    4.16,
+    2.96
+  ],
+  "load_after": [
+    3.27,
+    3.87,
+    2.96
+  ],
+  "results": [
+    {
+      "name": "answer",
+      "title": "Answer of 60 tokens, new question with three memories",
+      "unit": "s",
+      "value": 2.404,
+      "lowest": 2.314,
+      "highest": 2.542,
+      "samples": 8,
+      "detail": {
+        "first_token_s": 0.994,
+        "tokens_read": 203.0,
+        "tokens_written": 11.5,
+        "tokens_per_s": 42.113
+      }
+    },
+    {
+      "name": "answer_first_text",
+      "title": "  Until its first words are here",
+      "unit": "s",
+      "value": 1.02,
+      "lowest": 0.952,
+      "highest": 1.049,
+      "samples": 8,
+      "detail": {}
+    },
+    {
+      "name": "answer_cpu",
+      "title": "  CPU time for it",
+      "unit": "core-seconds",
+      "value": 13.941,
+      "lowest": 13.387,
+      "highest": 14.69,
+      "samples": 8,
+      "detail": {}
+    },
+    {
+      "name": "answer_after_break",
+      "title": "Answer of 60 tokens after a break (model unloaded)",
+      "unit": "s",
+      "value": 4.003,
+      "lowest": 3.923,
+      "highest": 4.06,
+      "samples": 4,
+      "detail": {
+        "first_token_s": 2.521,
+        "tokens_read": 203.0,
+        "tokens_written": 11.5,
+        "tokens_per_s": 41.847
+      }
+    },
+    {
+      "name": "answer_after_break_first_text",
+      "title": "  Until its first words are here",
+      "unit": "s",
+      "value": 2.567,
+      "lowest": 2.52,
+      "highest": 2.601,
+      "samples": 4,
+      "detail": {}
+    },
+    {
+      "name": "answer_after_break_cpu",
+      "title": "  CPU time for it",
+      "unit": "core-seconds",
+      "value": 18.632,
+      "lowest": 18.219,
+      "highest": 18.723,
+      "samples": 4,
+      "detail": {}
+    },
+    {
+      "name": "answer_after_writing",
+      "title": "The same, if the owner wrote the question for 4 s in the dashboard",
+      "unit": "s",
+      "value": 2.596,
+      "lowest": 2.387,
+      "highest": 2.654,
+      "samples": 4,
+      "detail": {
+        "first_token_s": 1.051,
+        "tokens_read": 203.0,
+        "tokens_written": 11.5,
+        "tokens_per_s": 40.793
+      }
+    },
+    {
+      "name": "answer_after_writing_first_text",
+      "title": "  Until its first words are here",
+      "unit": "s",
+      "value": 1.087,
+      "lowest": 1.087,
+      "highest": 1.145,
+      "samples": 4,
+      "detail": {}
+    },
+    {
+      "name": "answer_after_writing_cpu",
+      "title": "  CPU time for it",
+      "unit": "core-seconds",
+      "value": 14.875,
+      "lowest": 13.598,
+      "highest": 15.236,
+      "samples": 4,
+      "detail": {}
+    }
+  ]
+}

@@ -269,7 +269,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 
 ## Execution status
 
-| Item | Branch | State (2026-12-23) |
+| Item | Branch | State (2026-12-25) |
 |---|---|---|
 | 0.1 | `task/production-readiness-plan` | Merged (#243); ADR 0016 is still proposed |
 | 1.1 | `task/scoped-bash-digest-pin` | Merged (#245) |
@@ -281,20 +281,46 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 1.7 | `task/packaged-assets`, `task/packaged-migrations`, `task/db-cli-coverage`, `task/wheel-install-smoke` | Part a merged (#255): skills archive, NOTICE and licence texts in the wheel. Part b merged (#257, in-process tests #260): migrations in the wheel, `panestria db status` and `panestria db upgrade`. Part c merged (#261): dashboard in the wheel, hash-pinned `constraints/runtime.txt`, and the required `wheel-install` CI lanes |
 | 1.8 | `task/sandbox-prepare-image`, `task/devkit-split` | Merged (#258, #259): `panestria sandbox prepare-image`; the R0 demo, synthetic journey and proposal demo moved to the dev-only `devkit/`. `api/serve.py` stays until 1.9 |
 | 1.9 | `task/app-factory`, `task/app-profiles`, `task/owner-sessions`, `task/owner-serve`, `task/owner-dashboard`, `task/owner-scope-consistency` | Part a merged (#262): the goal API runs under uvicorn with `TransportLimits` instead of its own HTTP parser, and goal events stream over a real socket. Part b merged (#263): one app factory, with every server mode pinned by a golden surface test. Part c1 merged (#264): browser session scopes (activity, Ask, Build) and the owner app profile. Part c2 merged (#265): `panestria serve` and `panestria pair-code --scope`, a 1-hour Build session, and Ask under an owner-applied Build policy. Part c3 merged (#266): Mission Control on the owner app pairs, keeps a CSRF token and logs out per scope, and a refusal on an Ask or Build route ends only that scope. A follow-up (#267) tests that the dashboard also refuses a server whose Build features disagree with its scopes |
-| 1.12 | `task/request-errors` | In review: every route of every server mode answers a malformed request with a 4xx in the one envelope, a database that cannot be used with a retryable 503, and a fault with a 500 and one log line; see [errors of the HTTP servers](../testing/API_ERRORS.md) |
-| 1.13 | `task/rate-limits` | In review, after 1.12: one budget for the token, for each session and for everybody else; health and static files apart; 600 a minute, twice what a dashboard needs while a Build runs; `Retry-After`, which the pages respect. See [limits on requests](../testing/RATE_LIMITS.md) |
+| 1.10 | `task/connection-pool` | Merged (#302): a small pool of database connections, reset between users. An idle dashboard opens no new connection |
+| 1.11 | `task/odd-bearer-tokens`, `task/unreadable-referer` | Merged (#337, #333): a token or a Referer with unusual characters is refused with a 401 or 403 and no longer ends in an error |
+| 1.12 | `task/request-errors` | Merged (#352): every malformed request and every failure gets one fixed form of answer, and [a document](../testing/API_ERRORS.md) lists them |
+| 1.13 | `task/rate-limits` | Merged (#356): each session has a budget of its own, and pages wait as long as the server says. See [limits on requests](../testing/RATE_LIMITS.md) |
 | 1.14 | `task/readyz-healthy` | Merged (#277): `/readyz` returns 200 when the database, its schema and every dependency that the server uses are ready, and `panestria health` exits 0 when the database and its schema are. The worker check follows after 2.3 |
-| 1.15 | `task/cli-errors` | In review: the token of the goal and approval commands also comes from `--token-file` or `PANESTRIA_TOKEN`, and `--token` is discouraged; their HTTP client uses no proxy and follows no redirect; an error of any command is one JSON line on stderr instead of a traceback; the [exit codes](../testing/CLI_EXIT_CODES.md) are written down and tested. `--verbose` is still open |
+| 1.15 | `task/cli-errors` | Merged (#355): every command reports an error in one line, can take its token from a file or the environment, and follows the [exit codes](../testing/CLI_EXIT_CODES.md). `--token` still works, but is discouraged. `--verbose` does not exist |
 | 1.16 | `task/kernel-liveness-xfails` | Merged (#252): K1, K2 and K4 reproduced as 10 strict xfails for 2.1/2.2 |
 | 1.17 | `task/approval-expiry` | Merged (#253) |
-| 1.18 | `task/build-crash-cleanup` | In review: the next start of a Build or of Mission Control ends the Builds whose process was killed, with proof that it has ended ([after a crash](../testing/OWNER_BUILD_CLI.md#after-a-crash)). It also removes the containers of final checks, which had no record before. A crashed Build does not continue (2.3) |
+| 1.18 | `task/build-crash-cleanup` | Merged (#360): the next start ends Builds whose process was killed, with their containers. Not tested with the real Claude Code, a restart of the computer or a second computer |
 | 1.19 | `task/migration-safety` | Merged (#251); later migration PRs reuse `tests/migration_harness.py` |
-| 1.20 | `task/ask-crash-recovery` | In review: the next start removes the model container and socket of a provably dead controller, gets the port and the lock at once, and ends the questions that it left ten seconds after their deadline; `local init` refuses a directory whose socket name is too long. The default runtime directory did not change |
+| 1.20 | `task/ask-crash-recovery` | Merged (#343): a server that was killed just starts again. The default folder for its socket is still the old one |
+| 1.22 | `task/memory-purge`, `task/memory-view-purge` | Merged (#370, migration `0045`, and #381): `panestria memory purge` and the dashboard delete a memory for good, in portions. Copies in older backups stay |
 | 1.23 | `task/memory-limits-query` | Merged (#250) |
+| 1.24 | `task/ask-prompt-v3`, `task/pin-own-text` | In part: a note from a Build cannot be pinned (#362), and the shorter prompt was tried on a private set of hostile memories |
 | 1.25 | `task/admission-desktop-vm` | Merged (#276): Ask also runs when the power state is unknown, and checks the free space of its runtime directory and model cache. PostgreSQL's own disk is not measured, and local planning and research still measure the temporary directory. Tested with simulated hardware, not yet on a real desktop or VM. Build scheduling still needs observed mains power (`kernel/scheduler.py`) |
+| 2.4 | `task/split-sandbox-runner`, `task/read-until-stopped` | Merged (#317, #319): launch, attach, follow and settle are apart, and the output is read until the worker has stopped |
+| 2.12 | `task/protect-candidates`, `task/clean-build-files`, `task/tidy-follow-up`, `task/tidy-many-broken` | Merged (#312, #315, #316, #329): 50 Builds in a row leave 1.6 MB of project copies instead of 395 MB. The storage check in `OwnerBuild.submit` is still open |
+| 3.2, 3.3 | `task/installation-folder`, `task/doctor`, `task/setup-command` | Merged (#341, #350, #351): `panestria doctor` says what is wrong, `panestria setup` sets up the database, the model and the settings, `panestria uninstall` removes them. Tried from a wheel in a new home folder, with everything already downloaded |
+| 3.4 | `task/service` | Merged (#349): `panestria service` keeps the app running. There are no units for a worker or the database. Not tested across a real restart of the computer |
+| 3.5 | `task/request-errors` | In part: a server writes one line for each failure. Local tracing is open |
+| 3.6 | `task/backup`, `task/setup-restore` | Merged (#348, #380): backup, check and restore, on this or another computer, and `panestria setup --restore` for an empty one. Encryption and an automatic backup before an upgrade are open |
+| 3.8 | `task/explain-codes` | Merged (#368): `panestria explain CODE` for about 120 codes, and their sentence with an error. Rare codes have none |
+| 3.9 | `task/dashboard-logout-reads`, `task/memory-view`, `task/ask-page`, `task/ask-page-details`, `task/plain-dashboard` | In part: a logout ends only its session (#336), a view of the memories (#358), and an Ask page and a dashboard in plain words (#371, #373, #375). A list of sessions and checks for accessibility by a tool are open |
+| 4.4 | `task/release-build` | In part (#342): a workflow builds a release with a bill of materials and signatures. `install.sh` checks the SHA-256 hashes, not the signatures. The workflow has never run for a real release |
+| 4.7 | `task/longer-ask` | In part: the [benchmark](../testing/BENCHMARK.md) measures Ask on one laptop. There is no reference hardware yet |
 | RP 1.7 | `task/side-table-seq-order` | Merged (#281): new rows in seven side tables store their event's number, in commit order (migration `0043`). The two `curated_example_*` tables wait for an owner decision. Follow-up: a repeated research request should read its stored row before it takes any lock |
 
 Also merged since 2026-11-27, outside the numbered items:
+
+- #302 to #331, #335, #336, #338 and #339 finish the [efficiency plan](EFFICIENCY-PLAN.md) as far as it needs no further decision of the owner. It also says [what waits](EFFICIENCY-PLAN.md#what-waits-for-the-owner), and which targets are missed.
+- #332 gives every private state folder private folders above it. #333 and #337 belong to 1.11.
+- #334 and #340: a failed Build keeps the reason of its failure, and a failing test shows it. #344 repairs two tests that depended on luck.
+- #347: Ask shows its answer while the model writes it. #353 and #354: Ask can answer on battery if the owner allows it, and Builds start on a computer without a battery. #364: longer questions and answers.
+- #357: `panestria memory` saves, finds, corrects and forgets.
+- #345: Panestria follows the size of a worker's folder closely, and keeps some of the disk free. #346: the PDF reader judges every object of a file.
+- #361, #366, #367 and #369: small commands start in about half the time or less, and the help page seven times faster. #374 and #376: `pair-code`, `ask` and `serve` speak to people in a terminal.
+- #377 and #378: tests that sometimes failed on a slow computer, and a check that gave up after 0.3 seconds when the database was busy.
+- #379: the README, a security policy, a change log and guides for people who use Panestria.
+- #359 and #365: a sandbox run that was cancelled or stopped gives the real reason.
+- #363 gives the test jobs in CI 30 minutes, because the suite has grown.
 
 - #279 (Vite) and #280 (pypdf) fix two published advisories. The one in Vite had failed the nightly run since 2026-12-17 (issue #278).
 - #282 adds an [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) and a [phased plan](EFFICIENCY-PLAN.md). Its phase 0 is finished: tests that copy one migrated database (#283, #288), a [CI check on counts](../testing/PERF_BUDGETS.md) (#285) and a [benchmark](../testing/BENCHMARK.md) (#286, #287). Its phase 1 is finished too: nine quick fixes (#290 to #298). Three of them matter for operation: the installation compiles Python files (#298), the database's health check needs Docker Engine 25 and Compose 2.20.2 (#297), and the server starts without SQLAlchemy and Alembic (#294).
@@ -306,10 +332,10 @@ CI flakes:
 - **Fixed (#268):** `test_aos_008.py::test_resource_pressure_is_contained[memory-memory_limit]`. Docker sometimes misses a memory kill, so the runner now also reads the kernel's own count.
 - **Fixed (#269):** `test_offline_native_bootstrap.py::test_real_container_failures_do_not_become_metadata_success[fail-failed]`. The output of a finished worker could arrive after the deadline, and the test's own limit of 3 s was too short.
 - **Partly fixed (#270):** Build plan runs ending `STOPPED`.
-  - Workers now wait up to 1 s for a lock and 2 s for a statement, instead of 0.3 s. Registered checks still use 0.3 s.
+  - Workers now wait up to 1 s for a lock and 2 s for a statement, instead of 0.3 s. Registered checks do so since #378.
   - The three failures seen in CI are not proven fixed: `test_build_storage_admission.py::test_actual_pressure_after_workers…`, `test_build_progress.py::test_failed_final_check…` and `test_offline_build_reference.py` (`assignment`). Each took 30 to 32 s, which matches one command that used its whole time limit. Their reports had expired, and the failures could not be reproduced.
   - The next failure records its stop reason in the run's JUnit file, which CI keeps for 7 days.
 - **Fixed (#299):** `test_mission_owner_app.py::test_browser_pairs_uses_and_logs_out_each_scope_alone`, seen once on #295. It was a real fault in the dashboard.
 - **Fixed (#300):** `test_ci_images.py::test_a_timed_out_attempt_takes_its_child_processes_with_it`, seen once on `main`. While Linux removes an ended process, it shows the state `X` for a moment, and the test took that for a running process.
 
-Every other item is NOT_STARTED.
+Of 2.13, only the part about watchdogs is merged (#305). Every other item is NOT_STARTED.

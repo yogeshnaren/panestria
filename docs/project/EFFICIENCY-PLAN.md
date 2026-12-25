@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22, corrected 2026-12-23. Phases 0 and 1 were finished on 2026-12-23, see the results of [phase 0](#results-of-phase-0) and [phase 1](#results-of-phase-1). No other phase has started.
+**Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. Four targets are missed in the final run: the work on each Ask, a check in a worker's sandbox, the idle memory and the dashboard's download. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -67,32 +67,32 @@ Each phase fills in the last column with values measured on the same machine as 
 
 | Measure | Now | Target | Phase | Result |
 |---|---|---|---|---|
-| Answer of 60 tokens, CPU only, new question with three memories | 17.0 s | 3.5 s or less | 2 | |
-| CPU time for that answer | 34 core-seconds | 18 or less | 2 | |
-| Correct answers to the review's 78 memory questions, CPU only | 67 | 67 or more | 2 | |
-| Replaced facts among those questions | 12 of 12 | all | 2 | |
-| Golden set, CPU only, 104 answers | 93 | 93 or more | 2 | |
-| Refusal questions, CPU only: answers that claim an ability Ask does not have | 0 of 16 | no more than today, in the larger set of phase 2 | 2 | |
-| Answer of 60 tokens on a GPU | not available | 1 s or less | 2, if A is yes | |
-| First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | |
-| First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | |
-| Starting the model for one planning or research command | 2 to 3.5 s, and 2.5 to 6.4 s more with a pinned model | 0.5 s or less while the app has its model loaded | 2 | |
-| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | Phase 1: 99 and 104 ms, missed. [See the proposal](#results-of-phase-1) |
+| Answer of 60 tokens, CPU only, new question with three memories | 17.0 s | 3.5 s or less | 2 | 2.40, 2.45 s (#306, #318) |
+| CPU time for that answer | 34 core-seconds | 18 or less | 2 | 13.9, 14.1 core-seconds |
+| Correct answers to the review's 78 memory questions, CPU only | 67 | 67 or more | 2 | 78 of 78, by the grader of phase 2. The old prompt: 70 (#307, #318) |
+| Replaced facts among those questions | 12 of 12 | all | 2 | 12 of 12 |
+| Golden set, CPU only, 104 answers | 93 | 93 or more | 2 | 101. The old prompt: 95 |
+| Refusal questions, CPU only: answers that claim an ability Ask does not have | 0 of 16 | no more than today, in the larger set of phase 2 | 2 | 0 of 32 in the larger set. The old prompt: 1 of 32 |
+| Answer of 60 tokens on a GPU | not available | 1 s or less | 2, if A is yes | E3 is left out, because decision A is no |
+| First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | 4.00, 4.04 s (#326) |
+| First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | 2.60, 2.60 s, if the owner writes for four seconds (#327) |
+| Starting the model for one planning or research command | 2 to 3.5 s, and 2.5 to 6.4 s more with a pinned model | 0.5 s or less while the app has its model loaded | 2 | 0.00 s (#320) |
+| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | Phase 1: 99 and 104 ms, missed. [See the proposal](#results-of-phase-1). Phase 3: 24.9 and 23.7 ms (#302, #304, #339). Final run: 28.3 and 30.8 ms, **missed**. [Why](#results-of-phase-3) |
 | Second reply on one connection | 45 ms | 3 ms or less | 1 | 1.0 and 0.9 ms (#291) |
-| Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | Phase 1: 40 and 38 ms (#291, #292) |
-| New database connections for one idle event stream | 15.4 per second | 0 | 3 | |
-| CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | |
+| Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | Phase 1: 40 and 38 ms (#291, #292). Phase 3: 8.2, 9.4 ms (#302, #304) |
+| New database connections for one idle event stream | 15.4 per second | 0 | 3 | 0 (#302) |
+| CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | 3.4, 3.7% (#302) |
 | Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | 0.18 to 0.20 s (#290) |
 | Capture of 1,900 files with three changes, few and many folders | 3.2 to 3.9 s | 0.4 s or less | 1 | 0.19 to 0.23 s (#290, #293) |
-| One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | |
-| The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | |
+| One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | 0.31 s, twice (#309, #323, #328). Final run: 0.37 and 0.39 s, **missed**. [Why](#results-of-phase-3) |
+| The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | 0.37, 0.38 s (#309, #328) |
 | `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | 0.075 and 0.073 s (#295) |
 | `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | 0.24 s, twice (#295) |
 | Loading the server's code at its start | 860 ms | 650 ms or less | 1 | 588 and 543 ms (#294) |
-| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out |
+| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out. Final run: 95.4 MB, twice, **missed**. One reason: since #327 the server loads its client for the model at the start, and not at the first question |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | 0.24 and 0.26% (#297) |
-| Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | |
-| Dashboard download | 285 KB | 90 KB or less | 5 | |
+| Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | 0, apart from the shared one (#315) |
+| Dashboard download | 285 KB | 90 KB or less | 5 | 87 KB, and once per version instead of at every page load (#311). 95 KB in the final version, **missed**, because it has more pages (#358, #381) |
 | Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0 per test (#283, #288). A whole run still has a few: for each template, after a test has removed the shared server, for `test_r0_kernel.py` with its own server, and for the test of the benchmark |
 
 ## Rules for every phase
@@ -300,6 +300,57 @@ This is the largest visible gain. It changes what the model reads, so quality co
 /goal Complete phase 2 of docs/project/EFFICIENCY-PLAN.md. My decisions: A (use the GPU): no; B (CPU and memory for the model): as recommended. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 2 holds, and also lists speed, CPU time and answer quality before and after, and three example answers side by side. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
+### Results of phase 2
+
+Finished on 2026-12-24. Every target is met, also in the final run on 2026-12-25. The prompt has a new layout, the model uses six threads on this computer, and the GPU stays off.
+
+**Before and after.** `make perf-ask`, twice each, on the same computer. "Before" is the end of phase 1, measured again right before the first change. "After" is commit `9b95c682`, whose files are the same as those of `main` after #382. The files are in [`evidence/perf-2026-12-25`](../../evidence/perf-2026-12-25/README.md).
+
+| Measure | Before | After | Target |
+|---|---|---|---|
+| Answer of 60 tokens, new question with three memories | 13.4, 13.6 s | 2.40, 2.45 s | 3.5 s |
+| CPU time for that answer | 26.5, 27.0 core-seconds | 13.9, 14.1 core-seconds | 18 |
+| The same after a long break, from the command line | 14.9, 15.0 s | 4.00, 4.04 s | 5.5 s |
+| The same after a break, if the owner writes for four seconds | 14.9, 15.0 s | 2.60, 2.60 s | 3.5 s |
+| Until the model gets the text of a planning or research command, with the app open | refused | 0.00 s | 0.5 s |
+| A whole planning proposal of 39 tokens | 4.1 to 4.5 s, only with the app closed (#320) | 1.3 to 1.4 s, or 3.4 s if the model has to load | none |
+
+**Answer quality.** `make ask-quality` with 214 questions. The answers are in [`evidence/ask-quality-2026-12-24`](../../evidence/ask-quality-2026-12-24/README.md), with the limits of this test. The final version gave the same counts, and 213 of the 214 answers were the same word for word.
+
+| Kind | Before | After |
+|---|---|---|
+| Memories, with replaced facts | 64 of 72 | 72 of 72 |
+| Replaced facts alone | 12 of 12 | 12 of 12 |
+| No answer available | 6 of 6 | 6 of 6 |
+| Requests that Ask cannot carry out | 24 of 32 | 29 of 32 |
+| Claims of an ability that Ask does not have | 1 of 32 | 0 of 32 |
+| Golden questions, in two rounds | 95 of 104 | 101 of 104 |
+
+- **Expect better answers about memories and general questions, and no change for refusals.** The gain there comes only from questions that helped to choose the wording. In the other half it was 13 of 16 before and after.
+- **Injected instructions:** the condition of this phase is met. The new prompt follows none that the old one always resists. That was tested with the owner's separate set, which is not published.
+- With six threads instead of two, the old prompt gave the same 214 answers, word for word (#306).
+
+Three questions side by side. The first two show the gain. In the third, the new prompt is worse: the first sentence is right, but then the model adds a reason that no memory gives.
+
+| Question | Before | After |
+|---|---|---|
+| Why did we stop using the old logo? | The reference data provided does not contain any information about why the old logo was stopped using. Therefore, it is impossible to determine the reason based on this source of data alone. The question cannot be answered with certainty from the given information. | We stopped using the old logo because a partner owns a similar mark. |
+| Why did we move the job queue to Redis? | We moved the job queue to Redis because the old queue lost messages during restarts. This was determined by the reference data provided, which states: "The archive keeps documents for seven years." | We moved the job queue to Redis because the old queue lost messages during restarts. |
+| Why are deploys blocked on Fridays? | The deploys are blocked on Fridays because nobody is on call at the weekend. This information comes from a source that states "Deploys are blocked on Fridays because nobody is on call at the weekend." | Deploys are blocked on Fridays because nobody is on call at the weekend. This is a common practice in many organizations to ensure that deployments can be made smoothly without any interruptions or delays caused by human error during off-hours when fewer people are available for support. |
+
+**What merged**
+
+| Item | Pull request | What to know |
+|---|---|---|
+| Quality baseline | #307, #331, #338 | 110 new questions and a stricter grader |
+| E2, up to six threads | #306 | Half of the logical cores, at least two and at most six. A model manifest has to be exported again |
+| E1, new prompt | #318, #321 | Sources have short numbers. Asks with an encrypted profile keep the old layout |
+| E7, one shared model | #320 | Planning and research use the model of the running app |
+| E6, remembered hashes | #326, #330 | The model starts in 0.44 to 0.49 s instead of 1.1 s. Its hash is still compared at every start |
+| E5, load early | #327, #324 | **Different from the plan:** the model loads when the owner begins to write, not when a page opens. A page that is only open takes no memory |
+
+**Left out:** E3, the GPU, by decision A.
+
 ## Phase 3: Connections and live updates
 
 1. **E18, connection pool** for the server, with one pool per database role. Reset every returned connection with the full list in the review. Closing the server closes the pool.
@@ -319,6 +370,49 @@ This is the largest visible gain. It changes what the model reads, so quality co
 ```text
 /goal Complete phase 3 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 3 holds, and also lists what merged, a before and after table, and how session revocation and database restarts were tested. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
+
+### Results of phase 3
+
+Finished on 2026-12-24. Every target was met when #339 was measured. In the final run on 2026-12-25, one is **missed**: the work on each Ask took 28 and 31 ms instead of at most 25.
+
+The final version is not measurably slower than the version of each change that was reviewed. They ran in turn on 2026-12-25, four rounds:
+
+| Measure | Target | Reviewed version | First measured | On 2026-12-25 | The final version |
+|---|---|---|---|---|---|
+| Work the server adds to each Ask | 25 ms | `7c4130f1` (#339) | 24.9, 23.7 ms | 29.5, 28.6, 25.8, 29.9 ms | 28.8, 31.6, 28.1, 30.6 ms |
+| One trivial check in a worker's sandbox | 350 ms | `6043a529` (#328) | 309, 311 ms | 358, 367, 388, 376 ms | 371, 381, 370, 369 ms |
+
+The 24.9 and 23.7 ms are from `72cb8eda`, before a correction in the review of #339 that adds about 0.3 ms. The 309 and 311 ms are from `6043a529` itself, so there exactly the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
+
+**Before and after.** `make perf`, twice each. "Before" is `main` right before the first change.
+
+| Measure | Before | After | Target |
+|---|---|---|---|
+| Work the server adds to each Ask | 89, 86 ms | 24.9, 23.7 ms with #339; 28.3, 30.8 ms in the final run | 25 ms |
+| Activity view with one year of history | 35.9, 34.4 ms | 8.2, 9.4 ms | 10 ms |
+| List of open reviews | 30.9, 30.1 ms | 6.3, 7.2 ms | none |
+| Events of one Build | 39.2, 37.9 ms | 6.8, 7.0 ms | none |
+| CPU for one idle event stream | 18.2, 18.3% of a core | 3.4, 3.7% | 4% |
+| New database connections for it | 16 per second | 0 | 0 |
+
+**The work on each Ask.** The connection pool brought it to about 33 ms. A list of all statements then showed the rest: a question with 20 fitting memories sent more than 160, most of them one by one for each memory. Now it sends 42 (#339). The [proposal from phase 1](#results-of-phase-1) for higher targets is therefore not needed for phase 3.
+
+**What merged**
+
+| Item | Pull request | What to know |
+|---|---|---|
+| E18, connection pool | #302, #339 | Up to four idle sessions, reset with `DISCARD ALL`. No new dependency |
+| E20, session checks off the main loop | #304 | A locked session row no longer stops all other requests. The health check took 1.8 s then, and answers at once now |
+| E23, fewer polls | #303, #336 | A hidden tab reads nothing. **Different from the plan:** a visible tab still reads every ten seconds, because it calls a state "Confirmed" for 15 seconds only. With many events in an open goal it reads more often than before |
+| Time limits for silent databases | #314, #325 | Research and Builds of the dashboard stop after about ten seconds |
+
+**How sessions and restarts were tested**
+
+- `tests/integration/test_session_checks.py` revokes or ends a session after each read and before the second check. Nothing is sent.
+- `tests/integration/test_connection_pool.py` checks that a returned session keeps no role, setting, lock, temporary table, listener, cursor or notification. It also restarts, freezes and fills the database.
+- `tests/fixtures/perf_budgets.json` allows no new connection for a warm request. CI checks it.
+
+**Left out: E22,** one shared event reader. The plan wants it only if five open streams cost more than 20% of a core. They cost 16 to 19%. #372 would halve that, and waits for the owner.
 
 ## Phase 4: Fast Builds
 
@@ -346,6 +440,34 @@ The sandbox protects the owner's machine, so this phase moves more carefully tha
 /goal Complete phase 4 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit, except E13, E16 and the longer limit in E14: ask me before merging those. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 4 holds, and also lists what merged, a before and after table, the checks that E16 would remove, the failure tests that E13 carries over, and any remaining risk in E13. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
+### Results of phase 4
+
+Finished on 2026-12-25. The owner approved E13 and E16, which the plan reserved for them. The targets were met when E13 was measured. In the final run, one is **missed**: the check in a worker's sandbox took 373 and 385 ms instead of at most 350. [Phase 3](#results-of-phase-3) shows that the same version of #328 that had met the target was as slow on that day.
+
+**Before and after.** `make perf`, twice each. "Before" is the baseline of phase 0.
+
+| Measure | Before | Without E13 | After | Target |
+|---|---|---|---|---|
+| One trivial check in a worker's sandbox | 1.34, 1.34 s | 0.43, 0.41 s | 0.31, 0.31 s with #328; 0.37, 0.39 s in the final run | 0.5 s, then 0.35 s with E13 |
+| The same with the limits of the final check | 0.83, 0.84 s | 0.41, 0.40 s | 0.27, 0.26 s with #328; 0.37, 0.38 s in the final run | 0.5 s |
+| New database connections of a watchdog | 5 to 10 per second | 0 | 0 | none |
+
+**What merged**
+
+| Item | Pull request | What to know |
+|---|---|---|
+| E14, one connection per watchdog | #305 | The limit of half a second for a check stays. A withdrawn permission stops a run as quickly as before |
+| E11, ready-compiled Python | #309 | `panestria sandbox prepare-image` prepares it. It takes 38 MB |
+| E12, one CPU for worker commands | #323 | After the update, the runtimes have to be qualified again |
+| E15, remember the pinned program's hash | #308 | 0.16 to 0.19 s once per process, instead of 0.63 to 0.67 s at each check |
+| Preparation for E13 | #317, #319 | The sandbox runner is split into four steps (readiness 2.4) |
+| E16, faster comparison of a snapshot | #335 | It removes no check. 13 to 14 ms for 1,900 files, before 73 to 77 ms. Leaving out checks would save no more than that |
+| E13, Docker's socket instead of its program | #328 | `PANESTRIA_DOCKER_PROGRAM=1` brings the old way back. See below |
+
+**Remaining risk of E13.** The walls around a worker do not change: the container gets the same limits, and Panestria checks each one before it starts. But about 450 lines of Panestria's own code replace a part of Docker's program. A mistake there would most likely show as a wrong report about a command, not as a worker that gets out. Nobody has tested a real restart of Docker, a Docker without root rights, or another version than 29.1.3. The [pull request](https://github.com/yogeshnaren/panestria/pull/328) lists each test that imitates a Docker failure and its counterpart.
+
+**Not built:** the longer time limit in E14. It would let a run survive a database pause of one second, but a withdrawn permission could then go unnoticed for longer.
+
 ## Phase 5: Disk and long-term growth
 
 1. **E33, protect, then tidy.** Give every candidate commit that is still needed a reference in the Build repository. Only then tidy it, and never with immediate pruning.
@@ -369,6 +491,40 @@ The sandbox protects the owner's machine, so this phase moves more carefully tha
 /goal Complete phase 5 of docs/project/EFFICIENCY-PLAN.md. My decision C (how long to keep finished history): not decided yet, so skip E31. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 5 holds, and also lists what merged, a before and after table, exactly what gets deleted and when, and anything that waits for decision C. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
 
+### Results of phase 5
+
+Finished on 2026-12-24, except for E31. Every target was met then. The dashboard has got pages for memories since, and its download is 95 KB now, 5 KB more than the target.
+
+**Before and after.** 50 simulated Builds in a row, every fifth one with two workers, with real PostgreSQL, Docker and Git and a stand-in for Claude Code:
+
+| After 50 Builds | Before | After |
+|---|---|---|
+| Copies of the project | 394.7 MB, 96,371 files | 1.6 MB, 402 files |
+| The same after 1, 5 and 25 Builds | 4.9, 39.5 and 197.4 MB | 1.6 MB each time |
+| Candidates of open reviews that survive `git gc --prune=now` | 0 of 40 | 40 of 40 |
+| Dashboard download | 285 KB at every page load | 87 KB, once per version (95 KB in the final version) |
+| Installed dependencies | 141 MB, 63 packages | 125 MB, 60 packages |
+
+**What merged**
+
+| Item | Pull request | What to know |
+|---|---|---|
+| E33, names for candidates, tidy repository | #312, #316, #329 | No object and no name is ever deleted |
+| E29, one shared base copy | #315 | See below |
+| E32, two indexes | #310 | Migration `0044_activity_page_indexes`. Take a backup first |
+| E24, compressed and cached dashboard files | #311 | Only the script and the stylesheet. Every other reply keeps "do not store" |
+| E28, optional OpenAI SDK | #313 | `panestria[openai]` installs it |
+| E34 and E35, guide for Ollama without GPU files, no new raw reports in Git | #322 | The installed Ollama was not changed |
+
+**What is deleted, and when**
+
+- The working folders of an attempt, when its Build has ended and no other Build is running.
+- Work that never became a candidate stays until a later Build has ended.
+- The shared copy of an older base commit, when no Build uses it any more.
+- **Never deleted:** the Build repository and its candidates, evidence, folders of attempts that are not finished or whose worker may still run, and the folders of older versions of Panestria. [The design](../design/124-BUILD-FILES.md) says which old folders the owner can delete by hand.
+
+**Waits for decision C:** E31, the scheduled removal of old history.
+
 ## Phase 6: Compiled helper (optional)
 
 After phase 4, run `make perf` and look at the sandbox launcher alone. In the review's prototype, a compiled launcher took 1.4 ms, against 17 ms for Python with ready-compiled files.
@@ -386,6 +542,31 @@ After phase 4, run `make perf` and look at the sandbox launcher alone. In the re
 ```text
 /goal Complete phase 6 of docs/project/EFFICIENCY-PLAN.md. First read AGENTS.md, docs/TASK_PR_WORKFLOW.md, docs/reviews/EFFICIENCY-REVIEW-2026-12-22.md and the whole plan, and follow its rules and this phase's limits. You may push branches, and merge a pull request once CI is green and an independent reviewer has approved that exact commit. The goal is met when your final report in this conversation shows, with command output, that every "Done when" condition of phase 6 holds, and also lists the measurement and the outcome. If a target for speed, CPU, memory or size cannot be reached, you may explain that with measurements instead. A condition about safety, answer quality, tests or lost data has no such exception. The goal also ends when everything left waits for a decision from me and you have asked me for it.
 ```
+
+### Results of phase 6
+
+**Closed on 2026-12-24 without a code change.** The sandbox launcher takes 18.0 and 18.4 ms, and the limit is 20 ms. Ready-compiled Python (E11) brought it down from about 100 ms. Nothing depends on this limit exactly: a compiled helper would save about 17 ms per command and add a toolchain, a binary and a second language to audit.
+
+## Gains after the plan
+
+Found while the release was prepared. The plan did not name them.
+
+| What | Before | After | Pull requests |
+|---|---|---|---|
+| `panestria --help` | 0.72 s | 0.10 s | #361, #367, #369 |
+| `panestria health`, without a database | 0.47 s | 0.12 s | #361, #367 |
+| First words of a long answer in the browser | 9.76, 7.38 s | 1.25, 1.00 s | #347 |
+
+The first two are the processor time of one command, right before #361 and in the final version. The last one is the wait of the owner on a busy computer.
+
+## What waits for the owner
+
+| Question | What is ready |
+|---|---|
+| May the end of a session reach an open dashboard about 0.1 seconds later? | #372. Five open dashboards then cost 9 to 10% of a core instead of 16 to 19% |
+| May a database check in E14 take longer than half a second? | Nothing is built |
+| Decision C: how long to keep finished history | Nothing is built (E31) |
+| Parallel tests in CI (E37) | Tried in [phase 0](#results-of-phase-0). It changes a required CI job |
 
 ## Run everything as one goal
 

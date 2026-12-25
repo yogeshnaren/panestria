@@ -1,0 +1,11 @@
+Planning proposals with the real model at 9b95c682, 39 tokens each.
+own model                          total 4.20 s, before the model 1.41 s, first word 1.82 s, 39 tokens
+own model                          total 3.47 s, before the model 0.77 s, first word 1.75 s, 39 tokens
+own model                          total 3.46 s, before the model 0.76 s, first word 1.74 s, 39 tokens
+app, model loaded now              total 3.44 s, before the model 1.79 s, first word 0.68 s, 39 tokens
+app, model in memory               total 1.29 s, before the model 0.00 s, first word 0.33 s, 39 tokens
+app, model in memory               total 1.29 s, before the model 0.00 s, first word 0.33 s, 39 tokens
+app, same questions again          total 1.36 s, before the model 0.00 s, first word 0.40 s, 39 tokens
+app, same questions again          total 1.31 s, before the model 0.00 s, first word 0.34 s, 39 tokens
+app, same questions again          total 1.30 s, before the model 0.00 s, first word 0.32 s, 39 tokens
+same texts as its own model: [True, True, True]

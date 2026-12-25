@@ -1,0 +1,7 @@
+Processor and wall time of a whole command on one fixed core, 15 runs each, in turn, on 2026-12-25 (UTC). No database is configured.
+before = 72998736 (main right before #361), after = 12d64c84 (the same files as 9b95c682)
+
+panestria --help   before processor 0.72 s (0.72 to 0.74), wall 0.72 s
+panestria --help   after  processor 0.10 s (0.10 to 0.11), wall 0.10 s
+panestria health   before processor 0.47 s (0.46 to 0.48), wall 0.47 s
+panestria health   after  processor 0.12 s (0.12 to 0.12), wall 0.12 s
