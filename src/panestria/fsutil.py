@@ -48,15 +48,6 @@ def private_dir(path: Path) -> Path:
     return path
 
 
-def sync_folder(path: Path) -> None:
-    """Return when the names in ``path`` are on the disk, so that they are still there if the computer stops now."""
-    folder = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(folder)
-    finally:
-        os.close(folder)
-
-
 def atomic_write_json(path: Path, body: object) -> None:
     """Replace ``path`` with ``body`` as sorted-key JSON, fsynced, via a sibling temp file."""
     fd, name = tempfile.mkstemp(dir=path.parent)
