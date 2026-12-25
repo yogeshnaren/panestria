@@ -497,6 +497,11 @@ class DockerSandbox:
             config_hash = hashlib.sha256(
                 json.dumps(effective, sort_keys=True, separators=(",", ":")).encode()
             ).hexdigest()
+            if not profile.workspace_readonly and shutil.disk_usage(workspace).free < FREE_DISK_BYTES:
+                # Not started at all: a container that has to stop while Docker starts it can end without a receipt.
+                return SandboxReceipt(
+                    container_id, profile.sha256(), config_hash, None, "disk_space_low", b"", 0, False
+                )
             return self._execute(
                 container_id,
                 profile,

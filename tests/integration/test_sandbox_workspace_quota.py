@@ -83,6 +83,22 @@ print('all')
 
 
 @pytest.mark.docker_boundary
+def test_sec_m1_a_worker_does_not_start_when_the_disk_is_nearly_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker = _worker(tmp_path)
+    monkeypatch.setattr(runner, "FREE_DISK_BYTES", 1 << 60)
+    monkeypatch.setattr(DockerSandbox, "_attach", lambda *_, **__: pytest.fail("started"))
+    argv = ("/usr/local/bin/python", "-c", "pass")
+    receipt = DockerSandbox(root).run(worker, argv, _profile())
+    assert (receipt.reason, receipt.exit_code, receipt.output) == ("disk_space_low", None, b"")
+    assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+    # A worker that cannot write needs no space.
+    with pytest.raises(pytest.fail.Exception, match="started"):
+        DockerSandbox(root).run(worker, argv, replace(_profile(), name="restricted-offline"))
+
+
+@pytest.mark.docker_boundary
 def test_sec_m1_single_file_is_capped_by_the_size_limit(tmp_path: Path) -> None:
     root, worker = _worker(tmp_path)
     program = """import errno

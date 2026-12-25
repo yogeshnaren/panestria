@@ -68,6 +68,11 @@ after a stop. A worker's reason names the gateway outcome:
 `scoped_gateway_cancelled`. Budgets, retries, claims and acceptance are
 unchanged.
 
+Since December 2026 a stop by the sandbox for lack of space has a name too:
+`scoped_gateway_disk_space_low` or `scoped_gateway_workspace_quota_exceeded`.
+[The size limit of a worker's folder](../design/126-WORKSPACE-LIMIT.md) explains
+both.
+
 A separate cause also showed up at low host load. A worker's locked claim and
 launch transactions had a 300 ms limit. Each task event takes one
 database-wide sequence lock until its transaction commits, and a worker

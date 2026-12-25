@@ -139,6 +139,7 @@ class NativeTransportFixture(ClaudeScopedBashAdapter):
         self.native = SimpleNamespace(config=config, pin=BinaryPin(root / "not-a-live-cli", PINNED_BINARY_SHA256))
         self.controller, self.launches, self.contexts = controller, 0, []
         self.before, self.block, self.started, self.unavailable = None, False, threading.Event(), False
+        self.tool_fails, self.ends = False, "CANDIDATE"
 
     def build_public(self, session, *, public_context, cancel=None, startup_only=False, before_launch=None):
         if self.before:
@@ -178,8 +179,8 @@ class NativeTransportFixture(ClaudeScopedBashAdapter):
                 },
             ):
                 response = session.handle(json.dumps(body).encode())
-            assert json.loads(response)["result"]["isError"] is False
-        status = "UNAVAILABLE" if self.unavailable else "CANDIDATE"
+            assert json.loads(response)["result"]["isError"] is self.tool_fails
+        status = "UNAVAILABLE" if self.unavailable else self.ends
         return CheckProfileObservation(
             ProcessReceipt(
                 status,
@@ -324,6 +325,25 @@ def test_a_stopped_build_names_its_reason_and_not_the_end_of_its_running_tool(ad
     outcome = run(task, controller, adapter)
     first = "scoped_gateway_deadline_exceeded" if tool_fails_first else "native_build_cancelled_or_deadline"
     assert (outcome.status, outcome.reason) == ("CANCELLED", first)
+
+
+@pytest.mark.parametrize("ends", ["CANDIDATE", "FAILED"])
+def test_a_build_without_space_on_the_disk_names_that_reason(admitted, monkeypatch, ends):
+    """Whatever the native program makes of the stopped tool afterwards."""
+    task, controller = admitted
+    adapter = NativeTransportFixture(controller.workspace.parent.parent, controller)
+    adapter.tool_fails, adapter.ends = True, ends
+    monkeypatch.setattr("panestria.sandbox.runner.FREE_DISK_BYTES", 1 << 60)
+    outcome = run(task, controller, adapter)
+    assert (outcome.status, outcome.reason) == ("UNAVAILABLE", "scoped_gateway_disk_space_low")
+
+
+def test_a_native_result_that_is_no_candidate_is_named_as_such(admitted):
+    task, controller = admitted
+    adapter = NativeTransportFixture(controller.workspace.parent.parent, controller)
+    adapter.ends = "FAILED"
+    outcome = run(task, controller, adapter)
+    assert (outcome.status, outcome.reason) == ("UNAVAILABLE", "native_build_not_candidate")
 
 
 def test_quota_unavailable_finishes_attempt_without_retry_storm(admitted):
