@@ -25,7 +25,8 @@ is detected by the next fresh observation and by those locked boundaries.
 Expiry uses the actual database clock. Missing, invalid or stalled observations
 still stop work. No retry, provider fallback or capacity release is added.
 
-Only the edit authority explicitly opts into the gateway observation protocol.
+Only the edit authority and, since #378, the authority of registered checks
+explicitly opt into the gateway observation protocol.
 Other durable/custom authorities retain their existing `check` implementations;
 inheriting a generic base must not bypass a subclass's additional policy checks.
 

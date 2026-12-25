@@ -80,8 +80,8 @@ waiting behind another commit hit that limit. The worker stopped with
 `database_statement_timeout`. Its partner then broke the fixture barrier 10 s
 later. That was 1 STOPPED run in 59. Those gate transactions now use the owner
 Build bounds: a 2 s statement timeout and a 1 s lock timeout. Read-only monitor
-snapshots keep 300 ms, and so do registered checks. That cause produces an 11 s
-failure, not the 30 s seen in CI.
+snapshots keep 300 ms. Registered checks have the same bounds since #378. That
+cause produces an 11 s failure, not the 30 s seen in CI.
 
 The longer limits exposed a deadlock with the owner's plan cancel. The cancel
 locked the goal row `FOR UPDATE`, then waited for the goal's task rows. A
