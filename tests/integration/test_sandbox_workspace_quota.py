@@ -14,6 +14,7 @@ from panestria.sandbox import runner
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox, workspace_usage
 
+pytestmark = pytest.mark.usefixtures("docker_way")
 QUOTA = 4 * 1024**2
 
 
