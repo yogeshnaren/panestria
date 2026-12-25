@@ -124,16 +124,27 @@ try {
   await expect(notice).toHaveText('The question was answered, but the answer did not reach this page, and Panestria does not keep it. Ask it again.');
   // The last answer is nowhere else, so it stays, with its question.
   await expect(answer).toHaveText('READY');await expect(ask.getByTestId('ask-asked')).toHaveText('Are my roses gone?');
+  await expect(ask.getByRole('heading',{name:'Earlier question',exact:true})).toBeVisible();
   await expect(field).toHaveValue('Is this lost?');
   assert.equal(posts,sent+1);
   await page.unroute(question);
+  // To look up another record leaves the answer alone. A key that is held in the field reads it once.
+  const old = Object.keys(states)[0], shown = ask.locator('details p',{hasText:'Record of'}).locator('code');
+  const looks = () => addresses.filter(address => receipt(new URL(address))).length;
+  await ask.getByText('Technical details',{exact:true}).click();
+  const search = ask.getByLabel('Look up a request by its ID');
+  await search.fill(old);let before = looks();
+  await page.keyboard.down('Enter');await expect(shown).toHaveText(old);
+  await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.up('Enter');
+  await page.waitForTimeout(200);assert.equal(looks(),before+1);
+  await expect(answer).toHaveText('READY');await expect(ask.getByTestId('ask-asked')).toHaveText('Are my roses gone?');
   // It never arrives. The server has no record of it, also not a moment later.
   await page.route(question,route => route.abort());
-  const reads = addresses.filter(address => receipt(new URL(address))).length;
+  const reads = looks();
   delete states[await submit('Does this arrive?')];
   const nothing = 'Panestria has no record of this question, so it was not answered. Ask it again.';
   await expect(notice).toHaveText(nothing);
-  assert.equal(addresses.filter(address => receipt(new URL(address))).length,reads+2);
+  assert.equal(looks(),reads+2);
   assert.equal(posts,sent+2);
   await page.unroute(question);
 
@@ -176,12 +187,24 @@ try {
   await expect(notice).toHaveText(`${unknown} Panestria does not answer.`);
   await page.unroute(receipt,away);
   // One look at a time, however often and long the button is pressed.
-  const looks = () => addresses.filter(address => receipt(new URL(address))).length;
-  let before = looks();
+  before = looks();
   await again.focus();await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.down('Enter');await page.keyboard.up('Enter');
   await expect(notice).toHaveText(nothing);
   assert.equal(looks(),before+2);
   await expect(field).toBeFocused();  // The button that had the focus is gone.
+
+  // Two clicks while the first look still waits for its reply: only the last look goes on.
+  await page.route(question,away);await page.route(receipt,away);
+  delete states[await submit('Is this looked for twice?')];
+  await expect(notice).toHaveText(`${unknown} Panestria does not answer.`);
+  await page.unroute(question,away);await page.unroute(receipt,away);
+  let reply;const replies = new Promise(resolve => {reply = resolve;});
+  const late = async route => {await replies;await route.fallback();};
+  await page.route(receipt,late);before = looks();
+  await again.click();await again.click();await expect.poll(looks).toBe(before+2);reply();
+  await expect(notice).toHaveText(nothing);
+  assert.equal(looks(),before+3);
+  await page.unroute(receipt,late);
 
   // While it works: a sign, the text so far, and one button to stop. The question cannot be changed, and no second one sent.
   await submit('Write this SLOWLY','CANCELLED');
@@ -216,9 +239,12 @@ try {
   };
   await page.route(receipt,running);
   await page.route(question,async route => {await route.fetch();await route.abort();});
-  await submit('Is this running?','COMPLETED');
+  const runningId = await submit('Is this running?','COMPLETED');
   await expect(notice).toHaveText('This question is not finished, but its answer cannot reach this page any more. You can stop it.');
   await expect(send).toBeDisabled();await expect(stop).toBeEnabled();
+  // A record that is looked up now is still there after the next look at the running question.
+  await search.fill(old);await search.press('Enter');await expect(shown).toHaveText(old);
+  before = looks();await expect.poll(looks,{timeout:20000}).toBeGreaterThan(before+1);await expect(shown).toHaveText(old);
   // The request to stop is lost. The page says "You can stop it", so the button works again.
   await page.route('**/v1/ask/*/cancel',away);
   await stop.click();await expect(notice).toHaveText('Stopping…');
@@ -226,7 +252,16 @@ try {
   await page.unroute('**/v1/ask/*/cancel');
   await page.unroute(receipt,running);
   await expect(notice).toContainText('The question was answered, but the answer did not reach this page');  // Without a click.
+  await expect(shown).toHaveText(runningId);  // Its own record again, because the notice can refer to it.
   await page.unroute(question);
+  // To look up a question that still runs also leaves the answer alone, and so does an ID that nobody knows.
+  await page.route(receipt,running);
+  await search.fill(old);await search.press('Enter');await expect(notice).toContainText('You can stop it.');
+  await expect(answer).toHaveText('The first partREADY');await expect(ask.getByTestId('ask-asked')).toHaveText('Finish this SLOWLY');
+  await page.unroute(receipt,running);await expect(notice).toContainText('The question was answered, but');
+  await search.fill(crypto.randomUUID());await search.press('Enter');
+  await expect(ask.getByTestId('ask-lookup-notice')).not.toHaveText('The text of the question and of the answer is not kept.');
+  await expect(shown).toHaveText(old);await expect(answer).toHaveText('The first partREADY');
 
   // A long text stays whole.
   await field.fill('');await field.focus();
