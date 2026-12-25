@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import psycopg
@@ -15,6 +17,7 @@ import pytest
 
 from migration_harness import create_template, migrated_copy
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
+from panestria.execution.native_plan import NativePlanRunner
 
 ROOT = Path(__file__).resolve().parents[2]
 R1_DSN_TEMPLATE = "postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:{port}/panestria_synthetic"
@@ -82,6 +85,22 @@ def r1_database() -> Iterator[str]:
         subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True, check=False)
 
 
+@pytest.fixture(autouse=True)
+def results_of_builds_are_shown() -> Iterator[None]:
+    """pytest shows the log of a test that fails. Most of them look only at the status, not at the reason."""
+    run = NativePlanRunner.run
+
+    def shown(self: NativePlanRunner, *args: Any, **options: Any) -> dict[str, Any]:
+        result = run(self, *args, **options)
+        logging.getLogger("panestria.tests").warning("The Build ended with %s", result)
+        return result
+
+    # Not with the fixture ``monkeypatch``: a test's own patches would then only be undone after its other fixtures.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(NativePlanRunner, "run", shown)
+        yield
+
+
 @pytest.fixture
 def r1_task(r1_database: str) -> dict[str, str]:
     return _seed_r1_task(r1_database)
@@ -143,6 +162,20 @@ def offline_model(tmp_path_factory: pytest.TempPathFactory) -> Iterator[object]:
         yield runtime
     finally:
         runtime.stop()
+
+
+@pytest.fixture
+def loads_early() -> None:
+    """For tests of the early loading of the model."""
+
+
+@pytest.fixture(autouse=True)
+def _model_loads_with_the_first_question(request: pytest.FixtureRequest) -> Iterator[None]:
+    """Most tests count what the model gets for a question, so they do without the server's head start."""
+    with pytest.MonkeyPatch.context() as patch:
+        if "loads_early" not in request.fixturenames:
+            patch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: False)
+        yield
 
 
 @pytest.fixture(autouse=True)

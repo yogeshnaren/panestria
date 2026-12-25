@@ -208,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ask/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load Model
+         * @description The owner begins to write a question. Load the model now, so that the answer comes sooner.
+         */
+        post: operations["load_model_v1_ask_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/ask/{request_id}": {
         parameters: {
             query?: never;
@@ -1409,6 +1429,14 @@ export interface components {
              */
             storage_status_enabled: boolean;
         };
+        /** ModelLoading */
+        ModelLoading: {
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "LOADING" | "IN_USE";
+        };
         /** ModelManifest */
         ModelManifest: {
             /** Bridge Sha256 */
@@ -2595,13 +2623,34 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The complete answer. With `Accept: text/event-stream`, events as soon as there is text: a `text` with `{"text": "..."}` for each new part, and at the end one `answer` with the complete answer, or one `error` with an error body. A stream without one of these two is incomplete. A request that ends before there is any text gets the ordinary reply. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["AskAnswer"];
+                    "text/event-stream": string;
+                };
+            };
+        };
+    };
+    load_model_v1_ask_load_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelLoading"];
                 };
             };
         };

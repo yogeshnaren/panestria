@@ -7,6 +7,7 @@ const project = "12345678-1234-1234-1234-123456789abc";
 function harness() {
   const nodes = new Map(), listeners = new Map(), timers = new Map(), pending = [];
   let counter = 0;
+  const clock = {now: 0};
   function element() {
     return { value: "", textContent: "", children: [], hidden: false, disabled: false, listeners: {},
       replaceChildren() { this.children = []; }, append(child) { this.children.push(child); }, focus() {},
@@ -15,7 +16,7 @@ function harness() {
   const context = vm.createContext({
     document: { getElementById(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); }, createElement: element },
     window: { addEventListener(name, callback) { listeners.set(name, callback); } },
-    crypto: webcrypto, TextEncoder, AbortController, AbortSignal: { timeout: () => new AbortController().signal },
+    performance: {now: () => clock.now}, crypto: webcrypto, TextEncoder, TextDecoder, AbortController, AbortSignal: { timeout: () => new AbortController().signal },
     setTimeout(callback, delay) { const id = ++counter; timers.set(id, { callback, delay }); return id; },
     clearTimeout(id) { timers.delete(id); },
     fetch(path, options) { return new Promise((resolve, reject) => pending.push({path, options, resolve, reject})); }
@@ -26,10 +27,25 @@ function harness() {
   const reply = (status, body, raw) => {
     assert(pending.length, "expected HTTP request");
     const request = pending.shift();
-    request.resolve({status, ok: status >= 200 && status < 300, text: async () => raw === undefined ? JSON.stringify(body) : raw});
+    request.resolve({status, ok: status >= 200 && status < 300, headers: json, text: async () => raw === undefined ? JSON.stringify(body) : raw});
     return request;
   };
-  const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
+  const json = {get: () => "application/json"};
+  // A reply that arrives in the portions that the test sends: bytes, null for its end, or an error.
+  const stream = () => {
+    const waiting = [], sent = [], state = {cancelled: false};
+    const next = () => { while (waiting.length && sent.length) {
+      const [resolve, reject] = waiting.shift(), value = sent.shift();
+      if (value instanceof Error) reject(value); else resolve(value === null ? {done: true} : {done: false, value});
+    } };
+    const request = pending.shift();
+    request.resolve({status: 200, ok: true, headers: {get: () => "text/event-stream; charset=utf-8"}, body: {getReader: () => ({
+      read: () => new Promise((resolve, reject) => { waiting.push([resolve, reject]); next(); }),
+      cancel: async () => { state.cancelled = true; } })}});
+    const send = async value => { sent.push(value); next(); await flush(); };
+    return {request, state, send, event: (name, body) => send(new TextEncoder().encode(`event: ${name}\ndata: ${JSON.stringify(body)}\n\n`))};
+  };
+  const flush = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); };
   async function pair() {
     node("pair-code").value = "ABCD1234";
     const job = submit("pair-form");
@@ -48,6 +64,7 @@ function harness() {
   }
   function erased() {
     assert.equal(node("answer").textContent, ""); assert.equal(node("question").value, "");
+    assert.equal(node("draft-text").textContent, ""); assert.equal(node("draft").hidden, true);
     assert.equal(node("receipt").textContent, ""); assert.equal(node("sources").children.length, 0);
     assert.equal(node("send").disabled, true); assert.equal(node("result").hidden, true);
   }
@@ -56,7 +73,21 @@ function harness() {
     assert(item, "paired page must monitor session"); timers.delete(item[0]);
     const job = item[1].callback(); await flush(); return {job};
   }
-  return {node, listeners, timers, pending, submit, reply, flush, pair, answer, erased, checkSession};
+  async function begin(text) {
+    node("question").value = "PUBLIC fixture";
+    const job = submit("ask-form"), reply = stream();
+    await reply.event("text", {text});
+    assert.equal(reply.request.options.headers.Accept, "text/event-stream");
+    assert.equal(node("draft").hidden, false); assert.equal(node("draft-text").textContent, text);
+    assert.equal(node("draft-title").textContent, "Answer, still being written");
+    assert.equal(node("result").hidden, true); assert.equal(node("answer").textContent, "");
+    return {job, ...reply};
+  }
+  function marked(text) {
+    assert.equal(node("draft-text").textContent, text); assert.equal(node("draft").hidden, false);
+    assert.equal(node("draft-title").textContent, "Incomplete answer, not confirmed"); assert.equal(node("answer").textContent, "");
+  }
+  return {node, clock, listeners, timers, pending, submit, reply, flush, begin, marked, pair, answer, erased, checkSession};
 }
 async function run() {
   for (const status of [401, 403]) {
@@ -69,7 +100,7 @@ async function run() {
     const answer = h.submit("ask-form"), request = h.pending.shift();
     h.listeners.get("pagehide")(); h.erased();
     // Simulate a response already buffered when abort/pagehide occurred.
-    request.resolve({status:200,ok:true,text:async () => JSON.stringify({text:"LATE_PRIVATE",sources:[]})});
+    request.resolve({status:200,ok:true,headers:{get:()=>"application/json"},text:async () => JSON.stringify({text:"LATE_PRIVATE",sources:[]})});
     await answer; h.erased(); assert.equal(h.timers.size, 0);
   }
   {
@@ -99,6 +130,60 @@ async function run() {
     oldRequest.resolve({status:401,ok:false,text:async () => JSON.stringify({code:"unauthorized"})});
     await oldCheck; assert.equal(h.node("send").disabled, false, "old denial cannot erase a new paired scope");
   }
-  process.stdout.write("7 session scenarios passed\n");
+  {
+    // The model gets a head start when the owner begins to write, but not at every key and not before pairing.
+    const h = harness(), write = () => h.node("question").listeners.input();
+    write(); assert.equal(h.pending.length, 0);
+    await h.pair(); assert.equal(h.pending.length, 0, "a page that is only open does not load the model");
+    write(); write();
+    assert.deepEqual(h.pending.map(r => [r.path, r.options.method, r.options.headers["X-Panestria-CSRF"]]),
+      [["/v1/ask/load", "POST", "synthetic-csrf"]]);
+    h.reply(503, {code: "unavailable"}); await h.flush();
+    assert.match(h.node("status").textContent, /^Connected\./, "nobody waits for a head start");
+    h.clock.now = 119000; write(); assert.equal(h.pending.length, 0);
+    h.clock.now = 121000; write(); assert.equal(h.pending.length, 1);
+  }
+  {
+    // The text appears while the model writes, and the complete answer replaces it.
+    const h = harness(); await h.pair(); const a = await h.begin("Gr");
+    const bytes = new TextEncoder().encode('event: text\ndata: {"text": "öße 👩"}\n\nevent: later\ndata: {}\n\n');
+    for (const byte of bytes) await a.send(new Uint8Array([byte]));
+    assert.equal(h.node("draft-text").textContent, "Größe 👩");
+    await a.event("answer", {text: "Größe 👩.", state: "COMPLETED", privacy_label: "RESTRICTED", sources: [], usage: {finish_reason: "length"}});
+    await a.job; assert.equal(h.node("answer").textContent, "Größe 👩."); assert.equal(h.node("result").hidden, false);
+    assert.equal(h.node("draft").hidden, true); assert.equal(h.node("draft-text").textContent, "");
+    assert.match(h.node("status").textContent, /cut because it reached its maximum length/);
+    assert(a.state.cancelled); assert.equal(h.node("send").disabled, false);
+  }
+  for (const [end, said] of [
+    [a => a.send(null), /answer_stream_incomplete/],
+    [a => a.send(new Error("network")), /local_connection_unavailable/],
+    [a => a.event("error", {code: "database_or_resource_unavailable"}), /database_or_resource_unavailable/],
+  ]) {
+    // Text that never became an answer stays, but says so. The next question removes it.
+    const h = harness(); await h.pair(); const a = await h.begin("Half an ans");
+    await end(a); await a.job; h.marked("Half an ans");
+    assert.match(h.node("status").textContent, said); assert.equal(h.node("send").disabled, false);
+    await h.begin("Next");
+  }
+  for (const code of ["unauthorized", "csrf_denied"]) {
+    const h = harness(); await h.pair(); const a = await h.begin("PRIVATE_DRAFT");
+    await a.event("error", {code}); await a.job; h.erased(); assert.equal(h.timers.size, 0);
+    assert.match(h.node("connection").textContent, /^Session access ended/);
+  }
+  for (const [status, body, gone] of [[200, {state: "CANCELLED"}, true], [500, {code: "unavailable"}, false]]) {
+    const h = harness(); await h.pair(); const a = await h.begin("Half an ans");
+    const cancel = h.node("cancel").listeners.click(); h.marked("Half an ans");
+    await a.event("text", {text: " and more"}); h.marked("Half an ans");
+    h.reply(status, body); await cancel; await a.send(new Error("aborted")); await a.job;
+    if (gone) assert.equal(h.node("draft").hidden, true); else h.marked("Half an ans");
+  }
+  {
+    const h = harness(); await h.pair(); const a = await h.begin("PRIVATE_DRAFT");
+    h.listeners.get("pagehide")(); h.erased();
+    await a.event("text", {text: "LATE_PRIVATE"}); h.erased();
+    await a.event("answer", {text: "LATE_PRIVATE", sources: []}); await a.job; h.erased();
+  }
+  process.stdout.write("17 session scenarios passed\n");
 }
 run().catch(error => { process.stderr.write(error.stack + "\n"); process.exitCode = 1; });

@@ -77,6 +77,15 @@ async def add_memory(request: Request) -> JSONResponse:
     return await _write(request, MemorySubmissionV2, lambda u, a, d: asdict(_SERVICE.add(u, a, d)))
 
 
+@router.get("/memory")
+async def list_memory(request: Request, item_id: str = "", before: str | None = None, limit: int = 20) -> JSONResponse:
+    """The newest texts first, forgotten ones included. ``item_id`` may be the beginning of one."""
+    return await _read(
+        request,
+        lambda u, a: _VIEW.page(u, a, item_id=item_id, before=before, limit=limit).model_dump(mode="json"),
+    )
+
+
 @router.get("/memory/search")
 async def search_memory(request: Request, q: str, limit: int = 10) -> JSONResponse:
     return await _read(request, lambda u, a: {"hits": _VIEW.search(u, a, q, limit=limit)})

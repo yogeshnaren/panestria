@@ -32,6 +32,7 @@ from panestria.contracts.research_synthesis import (
 )
 from panestria.execution.research_brief import RetainedBrief
 from panestria.execution.research_sources import SourceStore
+from panestria.fsutil import make_private_folders
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import MODEL, MODEL_DIGEST, ModelRuntime, threads_for
 from panestria.inference.shared import generate_shared
@@ -166,7 +167,7 @@ class LocalDraftModel:
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":
             raise InferenceUnavailable(decision.reasons[0])
-        settings.runtime_directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        make_private_folders(settings.runtime_directory)
         info = settings.runtime_directory.stat()
         if settings.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
             raise InferenceUnavailable("private_synthesis_runtime_required")

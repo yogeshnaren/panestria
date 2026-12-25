@@ -20,7 +20,7 @@ Nothing else can be asked this way. One connection carries one request with the 
 
 ## The queue
 
-Only one command at a time stands in the queue of the app's questions. The others wait behind it, up to eight of them, so a question always finds a place in the queue. A command waits for up to a minute. If it ends while it waits, its place is free at once. The app then checks memory, disk space and power supply, as it does for a question.
+Only one command at a time stands in the queue of the app's questions. The others wait behind it, up to eight of them, so commands take at most one of the queue's places. A command waits for up to a minute. If it ends while it waits, its place is free at once. The app then checks memory, disk space and power supply, as it does for a question.
 
 A long plan can take the model for a minute. A question that arrives then waits for five seconds and is refused with `queued_deadline_exceeded`, like a second question today.
 
@@ -44,7 +44,7 @@ Planning and research allow 4,096 tokens for a request, a question by default 2,
 |---|---|
 | The command ends, or its connection breaks | The app stops the model's work and gives the place to the next one. The program beside the model notices this at once before the first word of an answer, and otherwise at the next word. So the next request waits for up to a second for it. This also helps a question right after a cancelled one |
 | The app stops | The command stops with `model_timeout_or_response_unknown`. It does not try again by itself, because the model may have got its text |
-| The app was killed | Its socket and its model container are left, but nobody answers. The command starts no second model beside that container and stops with `existing_model_service_preserved`, as before. The app does not start either, with the same reason, until somebody removes the container. Item 1.20 of the [production readiness plan](../project/PRODUCTION-READINESS-PLAN.md) is about this |
+| The app was killed | Its socket and its model container are left, but nobody answers. The next command removes the container, because its controller is provably dead, and starts its own model. So does the next start of the app; see [after a crash](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
 
 ## What the command trusts
 

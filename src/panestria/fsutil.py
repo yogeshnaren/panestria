@@ -31,18 +31,18 @@ def make_private_folders(path: Path) -> None:
     """Create ``path`` and every missing folder above it, each with the mode 0700.
 
     ``mkdir(parents=True, mode=0o700)`` gives the ones above the mode of the umask. One of them can be the folder of
-    another part of Panestria, which then refuses it.
+    another part of Panestria, which then refuses it. Folders that exist keep their mode.
     """
-    missing = [folder for folder in (path, *path.parents) if not folder.exists()]
-    for folder in reversed(missing):
-        folder.mkdir(mode=0o700, exist_ok=True)
+    missing = [folder for folder in path.parents if not folder.exists()]
+    for folder in (*reversed(missing), path):
+        folder.mkdir(mode=0o700, exist_ok=True)  # Another process may have been faster. A file is an error.
 
 
 def private_dir(path: Path) -> Path:
     """Create ``path`` 0700 if missing; require it resolved, owner-owned and private."""
     if path.is_symlink():
         raise LocalStateUnavailable("unsafe_demo_root")
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    make_private_folders(path)
     if path.resolve() != path or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o077:
         raise LocalStateUnavailable("private_demo_root_required")
     return path

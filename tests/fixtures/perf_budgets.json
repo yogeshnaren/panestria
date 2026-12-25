@@ -33,13 +33,13 @@
     "Readiness check: queries": {"limit": 1, "counts": "SQL statements of that check."},
     "POST /v1/ask with the token: new connections": {"limit": 0, "counts": "Connections opened, after the first request."},
     "POST /v1/ask with the token: connections used": {"limit": 4, "counts": "Connections used, new or not, for one answer: prepare, claim, finish and receipt."},
-    "POST /v1/ask with the token: queries": {"limit": 58, "counts": "SQL statements, for one answer that uses two memories."},
+    "POST /v1/ask with the token: queries": {"limit": 42, "counts": "SQL statements, for one answer that uses two memories."},
     "Snapshot of 12 files: git processes": {"limit": 6, "counts": "git processes that `materialize` starts for 12 files in three folders."},
     "Capture of 12 files: git processes": {"limit": 7, "counts": "git processes that `capture_candidate` starts for the same files, one of them changed.", "reason": "One `git update-ref` names the candidate, so that Git never deletes it. It takes about 2 ms."},
     "One sandbox command: docker processes": {"limit": 10, "counts": "docker processes that `DockerSandbox.run` starts for one command that succeeds, without repeated questions whether it still runs."},
     "panestria version: third-party packages": {"limit": 3, "counts": "Packages that the command has loaded when it ends."},
     "panestria ask --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
-    "panestria db status --help: third-party packages": {"limit": 26, "counts": "Packages that the command has loaded when it ends."},
+    "panestria db status --help: third-party packages": {"limit": 16, "counts": "Packages that the command has loaded when it ends."},
     "Server start: third-party packages": {"limit": 23, "counts": "Packages that the server's code and the preparation of its readiness check load."},
     "Dashboard files: kB": {"limit": 290, "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
   }

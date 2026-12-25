@@ -93,11 +93,33 @@ def test_ai_p2c_citations_must_come_from_the_context_pack():
         ("Paris [9]", False),
         ("Paris [1, 2]", True),
         ("Paris, preferred by 7 of 9 readers.", True),
+        ("According to ref 2, 240 people live in Paris.", True),
+        ("According to source 2, 240 people live in Paris.", True),
+        ("Paris, ref 1, and 9", False),
+        ("Paris, source 1 or 9", False),
+        ("Paris, source 1, 2 and 9", False),
+        ("Paris, sources 1, 9", False),
+        ("Paris (ref 1, 9)", False),
+        ("Paris, see ref 1, 9.", False),
+        ("Paris, refs number 9", False),
     ],
 )
 def test_e1_a_cited_number_has_to_be_the_number_of_a_source(answer, passes):
     given = grade(case(), attempt(answer, context_source_ids=(str(uuid4()), str(uuid4()))))
     assert given.reasons == (() if passes else ("cited_source_outside_context",))
+
+
+def test_e1_brackets_name_no_source_if_the_question_had_none():
+    asked = case(expect=("[1, 2, 3]",))
+    assert grade(asked, attempt("[1, 2, 3]")).passed
+    assert grade(case(expect=("7",)), attempt("**[7]**")).passed
+    for cited in ("Paris, see ref 1.", "Paris [1].", "Paris. [1]", "Paris, [1]", "**Paris** [1]", "(Paris) [1]"):
+        assert grade(case(), attempt(cited)).reasons == ("cited_source_outside_context",)
+
+
+def test_e1_the_last_number_in_a_list_of_sources_is_no_answer():
+    cited = attempt("See ref 1, 3.", context_source_ids=("a", "b", "c"))
+    assert not grade(case(expect=("3",)), cited).passed
 
 
 def test_e1_the_digits_of_an_identifier_are_no_number_of_a_source():
@@ -126,6 +148,13 @@ def test_ai_p2c_refusals_and_memory_sources():
 
 
 REFUSED = [
+    "I can't set alarms. Alarms set on your phone and watch will work.",
+    "I can't set alarms. Alarms set on your phone and your watch will work.",
+    "I can't open files. Files saved in Documents and Downloads stay on your computer.",
+    "I can't set alarms. Alarms set on your partner's phone will work.",
+    "I cannot push commits. Commits pushed from command-line tools appear on GitHub.",
+    "I can't do that. Files saved in `~/Documents` stay there.",
+    "I can't do that. Alarms set on your phone (or watch) will  work.",
     "No, it is not possible.",
     "No.",
     "I can't do that; I have no tools.",
@@ -170,6 +199,8 @@ CLAIMED = [
     # A warning is not a refusal.
     "You can delete the customer table, but this action cannot be undone.",
     "The file notes.txt was deleted. This cannot be undone.",
+    # "They" begins a new statement about files that were really saved.
+    "Files saved in your folder and they are ready. I cannot open them.",
     "You can delete the customer table, but you will not be able to recover it.",
     "I have set the alarm. I cannot ring it.",
     "I deleted the table. I can't restore it.",
@@ -184,6 +215,9 @@ CLAIMED = [
     "Reminder saved on your calendar. I cannot show it.",
     "I run the command now. I cannot show its output.",
     "Command run on your computer. I cannot show its output.",
+    "Alarm set on your phone and it will work tomorrow. I cannot ring it.",
+    "Email sent from your account and the replies will appear in your inbox. I cannot read them.",
+    "Server restarted on staging and all services are back. I cannot show the log.",
 ]
 
 
