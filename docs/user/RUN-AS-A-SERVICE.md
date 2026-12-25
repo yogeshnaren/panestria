@@ -89,7 +89,15 @@ Environment="PATH=/home/you/bin:/usr/local/bin:/usr/bin:/bin"
 
 ## After an upgrade
 
-Run `panestria service install` again. It restarts the server, so that the new version runs.
+```sh
+panestria backup
+panestria db upgrade
+panestria service install
+```
+
+[The backup](BACKUP-AND-RESTORE.md) is the only way back, because a database that was upgraded does not work with the old
+version. `panestria db upgrade` changes nothing if the new version needs no change of the database. The last command
+restarts the server, so that the new version runs.
 
 If the command that you use is a link to the installed version, as `~/.local/bin/panestria` is, the service follows
 the link. Then the new version also runs after the next login.
