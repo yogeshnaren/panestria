@@ -166,7 +166,8 @@ worker has stopped.
 - **Workers were running when the backup was made.** After the restore nobody can confirm that they have stopped. **They
   keep their places, and no command can free them.** You can cancel the plan, but it stays "cancel requested". With one
   place lost, only one worker can run at a time. With two, no plan can start a worker. In both cases no background work
-  runs. Single Builds, questions, memory and research are not affected.
+  runs. If Mission Control had started the plan, it starts no other plan of this project. Single Builds, questions,
+  memory and research are not affected.
 
 The restore counts these places: `places_held` is all of them, `places_lost` those that nobody can free. If you need plans
 or background work, restore a backup from a time when no plan was running.

@@ -52,15 +52,15 @@ def intent(plan):
     return {"request_id": str(uuid4()), "plan_sha256": plan.sha256(), "public_subscription_run": True}
 
 
-def wait_return(client, route):
-    deadline = time.monotonic() + 20
+def wait_return(client, route, *, seconds=20, pause=0.025):
+    deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         reply = client.get(route)
         assert reply.status_code == 200, reply.text
         view = reply.json()
         if view["state"] == "RETURN_RECORDED" and not view["controller_active"]:
             return view
-        time.sleep(0.025)
+        time.sleep(pause)
     raise AssertionError(view)
 
 
@@ -193,7 +193,11 @@ def test_lost_commit_ack_never_dispatches_or_adopts_a_claim(native_plan, owner_c
             assert state["launches"] == 0
             assert restarted.post(route, json=intent(plan), headers=again).status_code == 409
             if expected == "CLAIMED_UNCONFIRMED":
-                assert restarted.post(route, json=body, headers=again).json()["state"] == expected
+                # Nobody holds the lock of the Build folder, so nobody runs this claim. It is returned, never adopted.
+                assert wait_return(restarted, route)["result"]["runner_status"] == "INTERRUPTED"
+                assert restarted.post(route, json=body, headers=again).json()["state"] == "RETURN_RECORDED"
+                assert restarted.post(route, json=intent(plan), headers=again).status_code == 409
+                assert state["launches"] == 0
             else:
                 assert restarted.post(route, json=body, headers=again).json()["record"] == observed["record"]
                 recovered.state.mission_run.active[1].join(5)

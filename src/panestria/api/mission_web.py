@@ -204,6 +204,7 @@ class BuildRun:
 
         @asynccontextmanager
         async def run_lifecycle(_: FastAPI) -> AsyncIterator[None]:
+            service.start()
             try:
                 yield
             finally:

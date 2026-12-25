@@ -323,6 +323,19 @@ def test_newer_files_in_a_folder_are_named(saved: SimpleNamespace) -> None:
     assert str(newer) in told and newer.read_text() == "later"
 
 
+def test_the_note_of_a_running_plan_is_in_no_backup(small: Installation, tmp_path: Path) -> None:
+    """It goes when the plan ends. Then the folder would no longer have every file of the backup."""
+    build, file = Build(small), tmp_path / "panestria.zip"
+    note = build.root / "runs" / str(uuid4())
+    note.parent.mkdir(mode=0o700)
+    note.write_text("{}")
+    small.backup(file, "--build-config", build.config)
+    note.unlink()
+    small.drop_database()
+    done = small.run("restore", file, *build.places)
+    assert done.returncode == 0, done.stderr
+
+
 def test_the_same_folder_by_two_names_is_locked_once(saved: SimpleNamespace) -> None:
     link = saved.installed.home.parent / "link"
     link.symlink_to(saved.installed.home)

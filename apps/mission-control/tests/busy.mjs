@@ -42,15 +42,14 @@ try {
   await expect(freshness).toContainText('Confirmed');
 
   // A question that the server refuses was never there: no ID, nothing to cancel, no second attempt, and its text stays.
-  const ask = page.getByRole('region',{name:'Offline Ask'}), question = ask.getByLabel('Question',{exact:true});
+  const ask = page.getByRole('region',{name:'Ask',exact:true}), question = ask.getByLabel('Question',{exact:true});
   await page.route('**/v1/ask',r => r.fulfill({status:429,headers:{'Retry-After':'4'},json:{code:'rate_limited'}}));
   await question.fill('Say READY'); sent.length = 0;
-  await ask.getByRole('button',{name:'Ask offline',exact:true}).click();
+  await ask.getByRole('button',{name:'Ask',exact:true}).click();
   await expect(ask.getByTestId('ask-notice')).toHaveText('Question not submitted. The server is busy. Try again in 4 seconds.');
   await expect(question).toHaveValue('Say READY');
   await expect(ask.getByTestId('ask-id')).toHaveCount(0);
-  await expect(ask.getByRole('button',{name:'Cancel request',exact:true})).toHaveCount(0);
-  await expect(ask.getByLabel('Recover receipt by request ID')).toHaveValue('');
+  await expect(ask.getByRole('button',{name:'Stop',exact:true})).toHaveCount(0);
   // This refusal is about all requests of the page.
   await expect(wait).toHaveText(/^The server is busy\. This page waits [1-4] seconds before it reads again\.$/);
   const mark = sent.length;
@@ -59,7 +58,7 @@ try {
   await expect(wait).toHaveCount(0);
   assert.equal(sent.filter(r => r==='POST /v1/ask').length,1);
   await page.unroute('**/v1/ask');
-  await ask.getByRole('button',{name:'Ask offline',exact:true}).click();
+  await ask.getByRole('button',{name:'Ask',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('COMPLETED');
   console.log(JSON.stringify({answered:await ask.getByTestId('ask-id').textContent()}));
   await program.dispose(); await context.close();

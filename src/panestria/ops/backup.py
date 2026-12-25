@@ -39,8 +39,9 @@ NOT_IN_A_BACKUP = (
     *("certificates", "native_binary", "native_config", "skills_archive"),
     *("model_cache", "model_manifest_file"),
 )
-# Copies of the project that a Build makes again. The last four are from older versions. See docs/design/124.
-_WORKING_FOLDERS = {"bases", "workspaces", "attempts", "plan-attempts", "plan-integration", "plan-inventory"}
+# Copies of the project that a Build makes again, and which process of this computer runs a plan now. The last four are
+# from older versions. See docs/design/124.
+_WORKING_FOLDERS = {"bases", "workspaces", "runs", "attempts", "plan-attempts", "plan-integration", "plan-inventory"}
 _NO_KEY = "The encrypted profile is in the backup, but its key is not. The key stays in the keyring of this computer."
 
 # Research has a configuration for each of its parts. All of them name the same folder, in which it keeps its files.
