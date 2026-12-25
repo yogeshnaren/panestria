@@ -44,11 +44,20 @@ class LocalApplicationSettings(BaseModel):
         return f"http://{host}:{self.bind_port}"
 
 
+def require_database_for(settings: Path) -> None:
+    """The stored address belongs to the settings of the installation.
+
+    For other settings the owner has to name the database, or two installations would be mixed.
+    """
+    # Not Path.resolve: that has another kind of error for a link to itself.
+    if uses_stored_database() and os.path.realpath(settings) != os.path.realpath(settings_file()):
+        raise LocalApplicationRejected("database_address_required_for_these_settings")
+
+
 def chosen_settings(given: Path | None, *, with_database: bool = False) -> Path:
     """The settings file that the owner names, or the one of this computer's installation.
 
-    ``with_database``: for a command that also opens the database. The stored address belongs to the settings of the
-    installation. For other settings the owner has to name the database, or two installations would be mixed.
+    ``with_database``: for a command that also opens the database.
     """
     try:
         path = settings_file()
@@ -57,8 +66,8 @@ def chosen_settings(given: Path | None, *, with_database: bool = False) -> Path:
             return given
         raise LocalApplicationRejected(str(error)) from None
     if given is not None:
-        if with_database and uses_stored_database() and given.resolve() != path.resolve():
-            raise LocalApplicationRejected("database_address_required_for_these_settings")
+        if with_database and not os.path.islink(given):  # Whoever reads a link refuses it, and says why.
+            require_database_for(given)
         return given
     if not path.exists():
         raise LocalApplicationRejected("setup_required")
