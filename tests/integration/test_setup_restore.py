@@ -418,6 +418,10 @@ def test_only_what_a_restore_has_marked_is_deleted(home: Path) -> None:
     # If the owner says no, nothing is noted either: later, something else can have such a name.
     refused = uninstall("--delete-data", answer="no")
     assert refused.exit_code == 2 and (home / ".build.restoring/file").exists() and not (home / RECORD).exists()
+    (home / ".build.restoring").chmod(0)  # Then nobody can see the mark, and files of a backup would stay unnoticed.
+    refused = uninstall("--delete-data")
+    assert refused.exit_code == 2 and f"chmod u+rwx {home}/.build.restoring" in refused.stderr
+    (home / ".build.restoring").chmod(0o700)
     with restore._only_restore_in({home}):
         assert "Another restore" in uninstall("--delete-data").stderr and (home / ".build.restoring/file").exists()
     result = uninstall("--delete-data")

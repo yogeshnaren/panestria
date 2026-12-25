@@ -581,6 +581,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
             copies = [copy for copy, is_mine in unfinished if is_mine]
             copies_of_others = [copy for copy, is_mine in unfinished if not is_mine]
         doomed += [f"database  {copy}: what a killed restore has left on your server" for copy in copies]
+        folder.require_open(*folder.path.glob(".*.restoring"))  # Otherwise nobody can say whether a restore left it.
         left = left_in(folder.path)
         doomed += _files_to_delete(folder, left)
         # Also those that an unfinished restore has put there: the owner can have gone on with them in another way.

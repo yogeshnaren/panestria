@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shlex
 import shutil
 import stat
 from collections.abc import Iterator
@@ -131,15 +132,25 @@ class Folder:
         """Whether this address of a database is from setup, and not from the owner."""
         return _sha256(address) in self._record.addresses
 
+    def require_open(self, *folders: Path) -> None:
+        """Whether this user may see and delete what is in them. An empty one goes without that."""
+        for folder in folders:
+            if folder.is_symlink() or not folder.is_dir() or os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+                continue
+            if os.access(folder, os.R_OK | os.X_OK) and not any(folder.iterdir()):
+                continue
+            is_mine, name = folder.lstat().st_uid == os.geteuid(), shlex.quote(str(folder))
+            command = f"chmod u+rwx {name}" if is_mine else f"sudo chown -R {os.geteuid()} {name}"
+            found = f"You may not delete what is in {folder}, so nothing was removed"
+            whose = "" if is_mine else "It belongs to another user. "
+            raise SetupStopped("file_not_usable", found, f"{whose}Run `{command}`, then the same command again.")
+
     def require_deletable(self) -> None:
         """For ``uninstall``, before it deletes the database. After that, it is too late to stop."""
         for path in self.made():
             whole = [Path(inside, name) for inside, names, _ in os.walk(path) for name in names]
             folders = [path, *whole] if self.goes_whole(path) else []
-            for folder in folders if path.is_dir() else [path.parent]:
-                if not folder.is_symlink() and not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
-                    found = f"You may not delete what is in {folder}, so nothing was removed"
-                    raise SetupStopped("file_not_usable", found, f"See whose it is with `ls -ld '{folder}'`. {AGAIN}")
+            self.require_open(*(folders if path.is_dir() else [path.parent]))
 
     def delete_made(self) -> list[Path]:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
