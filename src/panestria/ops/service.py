@@ -8,20 +8,26 @@ from __future__ import annotations
 
 import hashlib
 import os
+import shlex
 import socket
 import subprocess
 import sys
 import sysconfig
+import time
 from contextlib import suppress
 from pathlib import Path
 from shutil import which
 from typing import Any
+from urllib.parse import urlsplit
+
+import httpx2 as httpx
 
 from panestria.fsutil import make_private_folders
 
 UNIT = "panestria.service"
 _FIRST_LINE = '# Written by "panestria service install". Change it with "systemctl --user edit panestria". sha256:'
 _STOP_SECONDS = 120
+_ANSWER_SECONDS = 20
 _NO_SYSTEMD = (
     "There is no systemd for your user here (for example in a container, or in WSL without systemd), "
     "so Panestria cannot run as a service; start it with `panestria serve`."
@@ -30,6 +36,7 @@ _FAILED = (
     "It failed too often and is not started again. See `panestria service logs`, then run "
     "`systemctl --user reset-failed panestria` and `systemctl --user start panestria`."
 )
+_NO_ANSWER = "The server does not answer yet. See `panestria service logs`, and later `panestria service status`."
 _AT_LOGIN = (
     "Panestria starts when you log in and stops when you log out. "
     "To have it from the start of the computer on, run once: loginctl enable-linger"
@@ -113,7 +120,12 @@ def unit_text(command: Path, home: Path, arguments: list[str]) -> str:
         command=" ".join(words),
         stop_seconds=_STOP_SECONDS,
     )
-    return _FIRST_LINE + hashlib.sha256(body.encode()).hexdigest() + "\n" + body
+    return _first_line(body) + "\n" + body
+
+
+def _first_line(body: str) -> str:
+    # Of the bytes in the file, so that a terminal with another character set finds the same.
+    return _FIRST_LINE + hashlib.sha256(os.fsencode(body)).hexdigest()
 
 
 def _quoted(text: str) -> str:
@@ -121,6 +133,12 @@ def _quoted(text: str) -> str:
     if not text.isprintable():
         raise ServiceRejected("service_path_unsupported", "A path has a character that a unit cannot name.")
     return '"' + text.replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%") + '"'
+
+
+def _words(unit: str, setting: str) -> list[str]:
+    """What ``_quoted`` got for one setting of a unit that this module wrote."""
+    line = next(line for line in unit.splitlines() if line.startswith(setting + "="))
+    return [word.replace("%%", "%") for word in shlex.split(line.partition("=")[2])]
 
 
 def unit_file() -> Path:
@@ -133,13 +151,15 @@ def _own_unit() -> str | None:
     path = unit_file()
     if not os.path.lexists(path):
         return None
-    with suppress(OSError, UnicodeDecodeError):
-        text = "" if path.is_symlink() else path.read_text()
+    with suppress(OSError):
+        text = "" if path.is_symlink() else os.fsdecode(path.read_bytes())
         first, _, body = text.partition("\n")
-        if first == _FIRST_LINE + hashlib.sha256(body.encode()).hexdigest():
+        if first == _first_line(body):
             return text
     raise ServiceRejected(
-        "service_file_not_ours", f"{path} was not written by this command, or was changed since. Move it away first."
+        "service_file_not_ours",
+        f"{path} was not written by this command, or was changed since. "
+        "Run `systemctl --user disable --now panestria`, then move the file away.",
     )
 
 
@@ -161,19 +181,46 @@ def _systemctl(*arguments: str) -> str:
     return done.stdout
 
 
-def _require_systemd() -> None:
+def _properties() -> dict[str, str]:
+    names = "ActiveState,SubState,UnitFileState,FragmentPath,NRestarts,ExecMainCode,ExecMainStatus"
     try:
-        _systemctl("show", "--property=Version")
+        lines = _systemctl("show", f"--property={names}", UNIT).splitlines()
     except ServiceRejected as error:
         if error.code != "systemd_refused":
             raise
         raise ServiceRejected("systemd_unavailable", _NO_SYSTEMD) from None
-
-
-def _properties() -> dict[str, str]:
-    names = "ActiveState,SubState,UnitFileState,NRestarts,ExecMainStatus"
-    lines = _systemctl("show", f"--property={names}", UNIT).splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def _look() -> tuple[str | None, dict[str, str]]:
+    """Our unit, or None if there is none, and what systemd knows. Refused if systemd runs anything but our unit."""
+    found, unit, path = _properties(), _own_unit(), unit_file()
+    used = found.get("FragmentPath", "")
+    if used and os.path.realpath(used) != os.path.realpath(path):
+        raise ServiceRejected(
+            "service_file_elsewhere",
+            f"systemd has this service from {used}, and this command would use {path}. "
+            "If XDG_CONFIG_HOME is set only in this terminal, unset it here.",
+        )
+    if unit is None and found.get("ActiveState", "inactive") not in {"inactive", "failed"}:
+        raise ServiceRejected(
+            "service_file_missing",
+            f"The service runs, but {path} is gone. Run `systemctl --user stop panestria` first.",
+        )
+    return unit, found
+
+
+def _require_same_installation(unit: str, home: Path) -> None:
+    if (other := _installation(unit)) != str(home):
+        raise ServiceRejected(
+            "service_of_another_installation",
+            f"The service runs the installation in {other}. To remove it, run "
+            f"`PANESTRIA_HOME={shlex.quote(other)} panestria service uninstall`.",
+        )
+
+
+def _installation(unit: str) -> str:
+    return _words(unit, "Environment")[0].removeprefix("PANESTRIA_HOME=")
 
 
 def _lingers() -> bool:
@@ -185,22 +232,38 @@ def _lingers() -> bool:
     return False
 
 
-def _somebody_listens(address: tuple[str, int]) -> bool:
-    with suppress(OSError), socket.create_connection(address, timeout=2):
+def _somebody_listens(origin: str) -> bool:
+    address = urlsplit(origin)
+    with suppress(OSError), socket.create_connection((address.hostname, address.port), timeout=2):
         return True
     return False
 
 
-def install(home: Path, arguments: list[str], address: tuple[str, int]) -> dict[str, Any]:
-    """Write the unit, start it now and at every login. ``address`` is the one of the server."""
-    _require_systemd()
-    text, old, path = unit_text(program(), home, arguments), _own_unit(), unit_file()
-    if old is not None and _quoted(f"PANESTRIA_HOME={home}") not in old:
-        raise ServiceRejected(
-            "service_of_another_installation",
-            "The service runs another installation. Remove it with `panestria service uninstall` first.",
-        )
-    if _properties().get("ActiveState") != "active" and _somebody_listens(address):
+def _answers(origin: str) -> bool:
+    """Whether the server answers within about 20 seconds. Stops as soon as systemd says that it has ended."""
+    deadline = time.monotonic() + _ANSWER_SECONDS
+    while time.monotonic() < deadline and _properties().get("ActiveState") == "active":
+        with suppress(httpx.HTTPError):  # It has the port from the beginning, but answers only when it has started.
+            httpx.get(origin + "/healthz", timeout=1, trust_env=False)
+            return True
+        time.sleep(0.2)
+    return False
+
+
+def install(home: Path, arguments: list[str] | None, origin: str) -> dict[str, Any]:
+    """Write the unit, and start the server now and at every login. Without ``arguments`` it keeps those it has."""
+    old, found = _look()
+    path, notices = unit_file(), []
+    if old is not None:
+        _require_same_installation(old, home)
+    if arguments is None and old is not None:
+        arguments = [word.replace("$$", "$") for word in _words(old, "ExecStart")[2:]]
+        if arguments:
+            notices.append(f"Build stays on, with {arguments[-1]}. To run without Build, uninstall and install again.")
+    text = unit_text(program(), home, arguments or [])
+    if found.get("ActiveState") == "active":
+        notices.append("Panestria was running and has been restarted.")
+    elif _somebody_listens(origin):
         raise ServiceRejected(
             "server_already_running", "Something uses the port of Panestria. Stop the server in your terminal first."
         )
@@ -208,31 +271,40 @@ def install(home: Path, arguments: list[str], address: tuple[str, int]) -> dict[
     try:
         _systemctl("daemon-reload")
         _systemctl("enable", UNIT)
-        _systemctl("start" if text == old else "restart", UNIT)
+        with suppress(ServiceRejected):  # Refused if systemd has not loaded it yet.
+            _systemctl("reset-failed", UNIT)  # Else it stays FAILED after too many starts.
+        _systemctl("restart", UNIT)  # Always: the text is the same after an upgrade, but not the program.
     except ServiceRejected:
-        # As it was before, so that the owner can try again.
+        # As it was before, so that the owner can try again. A file that somebody else wrote meanwhile stays.
+        if old is None:
+            with suppress(ServiceRejected):
+                _systemctl("disable", "--now", UNIT)
         with suppress(ServiceRejected):
             if old is None:
-                _systemctl("disable", "--now", UNIT)
-        if old is None:
-            path.unlink(missing_ok=True)
-        else:
-            _write(path, old, text)
+                _remove()
+            else:
+                _write(path, old, text)
         with suppress(ServiceRejected):
             _systemctl("daemon-reload")
         raise
-    return {**status(), "status": "INSTALLED", "unit": str(path), "installation": str(home)}
+    answers, answer = _answers(origin), status()
+    if not answers:
+        notices.append(_NO_ANSWER)
+        if answer["status"] == "RUNNING":
+            answer["status"] = "STARTING"
+    return {**answer, "unit": str(path), "notices": notices + answer["notices"]}
 
 
 def _write(path: Path, text: str, old: str | None) -> None:
-    """Complete or not at all. If there was none, one that somebody has written meanwhile stays."""
+    """Complete or not at all. A file that somebody else has written meanwhile stays."""
     unfinished = path.with_name(f".{UNIT}.{os.getpid()}")  # systemd does not read this name.
     try:
         make_private_folders(path.parent)
-        unfinished.write_text(text)
+        unfinished.write_bytes(os.fsencode(text))
         if old is None:
             os.link(unfinished, path)
         else:
+            _own_unit()
             os.replace(unfinished, path)
     except OSError:
         raise ServiceRejected("service_file_unavailable", f"{path} cannot be written.") from None
@@ -240,13 +312,19 @@ def _write(path: Path, text: str, old: str | None) -> None:
         unfinished.unlink(missing_ok=True)
 
 
-def uninstall() -> dict[str, Any]:
-    """Stop it and remove the unit. The installation and its data stay."""
-    _require_systemd()
-    if _own_unit() is None:
-        return {"status": "NOT_INSTALLED"}
-    _systemctl("disable", "--now", UNIT)
+def _remove() -> None:
+    _own_unit()  # Once more: systemd may have needed minutes, and somebody else has written a file meanwhile.
     unit_file().unlink(missing_ok=True)
+
+
+def uninstall(home: Path) -> dict[str, Any]:
+    """Stop it and remove the unit. The installation and its data stay."""
+    unit, _ = _look()
+    if unit is None:
+        return {"status": "NOT_INSTALLED"}
+    _require_same_installation(unit, home)
+    _systemctl("disable", "--now", UNIT)
+    _remove()
     _systemctl("daemon-reload")
     with suppress(ServiceRejected):  # Refused if it has not failed.
         _systemctl("reset-failed", UNIT)
@@ -254,10 +332,9 @@ def uninstall() -> dict[str, Any]:
 
 
 def status() -> dict[str, Any]:
-    _require_systemd()
-    if _own_unit() is None:
+    unit, found = _look()
+    if unit is None:
         return {"status": "NOT_INSTALLED"}
-    found = _properties()
     restarts = int(found.get("NRestarts") or 0)
     again = restarts > 0 or found.get("SubState") == "auto-restart"  # Also in the pause before it.
     state = {
@@ -270,10 +347,12 @@ def status() -> dict[str, Any]:
     lingers = _lingers()
     return {
         "status": state,
+        "installation": _installation(unit),
         "starts_at_login": found.get("UnitFileState") == "enabled",
         "starts_without_login": lingers and found.get("UnitFileState") == "enabled",
         "restarts": restarts,
-        "last_exit_code": int(found.get("ExecMainStatus") or 0),
+        # Only code 1 (CLD_EXITED) means that it ended by itself. Else the number is a signal, or nothing yet.
+        "last_exit_code": int(found["ExecMainStatus"]) if found.get("ExecMainCode") == "1" else None,
         "notices": ([_FAILED] if state == "FAILED" else []) + ([] if lingers else [_AT_LOGIN]),
     }
 

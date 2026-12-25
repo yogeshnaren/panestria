@@ -122,6 +122,18 @@ def value(unit: str, name: str) -> list[str]:
     return [word.replace("%%", "%").replace("$$", "$") for word in shlex.split(line.partition("=")[2])]
 
 
+def installed_unit(commands: Path, environment: dict[str, str], installation: Path) -> str:
+    """What ``panestria service install`` writes. ``commands`` is a folder of the PATH."""
+    (commands / "systemctl").write_text("#!/bin/sh\nexit 0\n")
+    (commands / "systemctl").chmod(0o700)
+    command = [SCRIPT, "service", "install"]
+    environment = {**environment, "PANESTRIA_HOME": str(installation)}
+    done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60, check=False)
+    # This systemctl starts nothing, and the command says so.
+    assert done.returncode == 1 and json.loads(done.stdout)["status"] == "UNKNOWN", done.stderr
+    return (Path(environment["HOME"]) / ".config/systemd/user/panestria.service").read_text()
+
+
 def free_port() -> int:
     with socket.socket() as free:
         free.bind(("127.0.0.1", 0))
@@ -149,20 +161,9 @@ def service(r1_database: str, tmp_path_factory: pytest.TempPathFactory) -> Servi
     for name, text in (("index.html", '<div id="root"></div>'), ("mission.js", ";"), ("mission.css", "*{}")):
         (home / "dashboard" / name).write_text(text)
     (site / "sitecustomize.py").write_text(SYNTHETIC)
-    (commands / "systemctl").write_text("#!/bin/sh\nexit 0\n")
-    (commands / "systemctl").chmod(0o700)
 
     plain = {"HOME": str(home), "PATH": f"{commands}:{os.environ['PATH']}", "LANG": "C.UTF-8"}
-    done = subprocess.run(
-        [SCRIPT, "service", "install"],
-        env={**plain, "PANESTRIA_HOME": str(installation)},
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert done.returncode == 0, done.stderr
-    unit = (home / ".config/systemd/user/panestria.service").read_text()
+    unit = installed_unit(commands, plain, installation)
     name, _, chosen = value(unit, "Environment")[0].partition("=")
     environment = {**plain, name: chosen, "PYTHONPATH": str(site), "SYNTHETIC_MODEL": str(home)}
     return Service(home, port, value(unit, "ExecStart"), environment, int(value(unit, "TimeoutStopSec")[0]))

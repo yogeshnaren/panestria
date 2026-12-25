@@ -20,15 +20,16 @@ service_app = typer.Typer(
 )
 
 
-def _run(command: Callable[[], dict[str, Any]]) -> None:
+def _run(command: Callable[[], dict[str, Any]]) -> dict[str, Any]:
     try:
-        typer.echo(json.dumps(command()))
+        answer = command()
     except ServiceRejected as error:
         typer.echo(json.dumps({"code": error.code, "message": error.message}), err=True)
-    except LocalApplicationRejected as error:
-        typer.echo(json.dumps({"code": error.code}), err=True)
+    except (LocalApplicationRejected, installation.NoFolder) as error:
+        typer.echo(json.dumps({"code": str(error)}), err=True)
     else:
-        return
+        typer.echo(json.dumps(answer))
+        return answer
     raise typer.Exit(2)
 
 
@@ -44,13 +45,13 @@ def _install(build_config: Path | None) -> dict[str, Any]:
             "database_address_not_stored",
             f"Write the address of the database into {installation.database_file()}, readable only by you (mode 600).",
         )
-    arguments = []
+    arguments = None
     if build_config is not None:
         build_file = Path(os.path.abspath(build_config))
         if not build_file.is_file():
             raise ServiceRejected("build_configuration_unavailable", f"{build_file} is not a file.")
         arguments = ["--build-config", str(build_file)]
-    return service.install(installation.folder(), arguments, (settings.bind_host, settings.bind_port))
+    return service.install(installation.folder(), arguments, settings.origin)
 
 
 @service_app.command("install")
@@ -60,13 +61,14 @@ def install_command(
     ] = None,
 ) -> None:
     """Start Panestria now and at every login. Again after an upgrade or to change an option."""
-    _run(lambda: _install(build_config))
+    if _run(lambda: _install(build_config))["status"] != "RUNNING":
+        raise typer.Exit(1)
 
 
 @service_app.command("uninstall")
 def uninstall_command() -> None:
     """Stop the service and remove it. Your data stays."""
-    _run(service.uninstall)
+    _run(lambda: service.uninstall(installation.folder()))
 
 
 @service_app.command("status")
