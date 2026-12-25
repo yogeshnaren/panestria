@@ -41,8 +41,8 @@ class DurableToolAuthority:
     # it may wait for a lock is set by the caller's connection. Claims and launch
     # records append task events, so they wait for the database-wide
     # event-sequence lock until the transaction holding it commits. Scoped Bash
-    # allows 1 s for that. Registered checks keep 300 ms, so a longer wait there
-    # still ends as an unconfirmed launch.
+    # and registered checks allow 1 s for that. After a longer wait, the launch
+    # ends as unconfirmed.
     def __init__(self, connect: Callable[[], psycopg.Connection[Any]], actor: Actor, invocation_id: str) -> None:
         self.connect, self.actor, self.identity = connect, actor, invocation_id
         self.service = InvocationService()

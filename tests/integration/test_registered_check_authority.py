@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -21,8 +22,11 @@ from panestria.contracts.native_tools import ToolScope
 from panestria.execution.registered_checks import RegisteredCheckController, RegisteredCheckUnavailable
 from panestria.kernel.build import BuildEvidenceStore
 from panestria.kernel.goals import Actor
+from panestria.kernel.invocations import InvocationService
 from panestria.kernel.leases import LeaseService
 from panestria.kernel.policy import PolicyService
+from panestria.kernel.repositories.tasks import EVENT_LOCK
+from panestria.kernel.sandbox_launches import SandboxLaunchService
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.profiles import CertificateStore
 from panestria.sandbox.native_tool_gateway import ReviewedCommand
@@ -399,6 +403,44 @@ def test_authority_loss_after_report_storage_never_publishes_completion(configur
     monkeypatch.setattr(controller.reports, "write_report", revoke_after_write)
     assert run(controller, cancel).outcome == ("CANCELLED" if revoke == "cancel" else "UNKNOWN")
     assert rows(task) == [("UNKNOWN", None)]
+
+
+@pytest.mark.parametrize("step", ["claim", "launch", "receipt"])
+def test_each_step_waits_for_another_commit_on_the_event_sequence_lock(configured, monkeypatch, step):
+    # As in Scoped Bash. Two controllers at once on a slow computer were enough to make both UNKNOWN.
+    task, args = configured
+    controller = RegisteredCheckController(*args)
+    service, name = {
+        "claim": (InvocationService, "claim"),
+        "launch": (SandboxLaunchService, "record"),
+        "receipt": (InvocationService, "finish"),
+    }[step]
+    original, holders = getattr(service, name), []
+
+    def behind_a_slow_commit(self, uow, *values):
+        waiter, held = uow.connection.info.backend_pid, threading.Event()
+
+        def hold():
+            with psycopg.connect(controller.dsn) as other:
+                other.execute("SELECT pg_advisory_xact_lock(%s, %s)", EVENT_LOCK)
+                held.set()
+                deadline = time.monotonic() + 10
+                while not other.execute("SELECT pg_backend_pid()=ANY(pg_blocking_pids(%s))", (waiter,)).fetchone()[0]:
+                    assert time.monotonic() < deadline, "the step did not reach the event lock"
+                    time.sleep(0.01)
+                time.sleep(0.5)  # Past the former 300 ms limit, inside the 1 s lock limit.
+
+        holders.append(threading.Thread(target=hold))
+        holders[-1].start()
+        assert held.wait(5)
+        return original(self, uow, *values)
+
+    monkeypatch.setattr(service, name, behind_a_slow_commit)
+    receipt = run(controller)
+    for holder in holders:
+        holder.join()
+    assert len(holders) == 1 and receipt.outcome == "COMPLETED"
+    assert rows(task) == [("RETURNED", receipt.report_sha256)]
 
 
 def test_two_reconstructed_controllers_have_one_actual_dispatch(configured):

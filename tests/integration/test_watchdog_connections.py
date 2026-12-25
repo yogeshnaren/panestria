@@ -273,7 +273,7 @@ def test_every_connection_of_a_job_has_its_limits(r1_database, owner):
 
 def test_every_check_gives_up_after_three_seconds(r1_database):
     job = SimpleNamespace(dsn=r1_database, connect=None, actor=None)
-    for pool in (ScopedBashController.observations(job), _ReadAuthority(job, "check").checks):
+    for pool in (ScopedBashController.observations(job), _ReadAuthority(job, "check").observations):
         with closing(pool), pool.open() as connection:
             assert connection.patience == 3
 
