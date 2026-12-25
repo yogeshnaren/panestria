@@ -7,10 +7,10 @@ import re
 import secrets
 import stat
 from pathlib import Path
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError, model_validator
 
 from panestria.installation import NoFolder, settings_file, uses_stored_database
 
@@ -34,9 +34,16 @@ class LocalApplicationSettings(BaseModel):
     assistant_charter: bool = False
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
-    # Observed battery is always refused. Unknown power (no mains supply visible:
-    # a desktop without a battery, a VM) runs unless this requires observed AC power.
+    # On battery, Ask answers only if ``allow_battery`` is set. Unknown power (no mains supply visible: a desktop
+    # without a battery, a VM) runs unless ``require_ac_power`` requires observed AC power.
     require_ac_power: bool = False
+    allow_battery: bool = False
+
+    @model_validator(mode="after")
+    def one_rule_for_power(self) -> Self:
+        if self.require_ac_power and self.allow_battery:
+            raise ValueError("power_settings_contradict")
+        return self
 
     @property
     def origin(self) -> str:
