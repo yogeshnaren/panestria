@@ -98,8 +98,9 @@ Add `--model EXACT_MODEL_REF` for a model-specific limit or `--window weekly`
 for a separate weekly query; do not infer either from the session report.
 `--provider` defaults toclaude-subscription and is only metadata. The client
 rejects DNS names, non-loopback addresses and redirects and ignores proxy
-environment variables. LocalAPI failures yield onlyquota_input_or_api_unavailable
-and exit2; success emits validated JSON with OBSERVATION_ONLY and exit0. It does
+environment variables. Local API failures yield only
+`{"code": "quota_input_or_api_unavailable"}` on stderr and
+[exit code](CLI_EXIT_CODES.md) 2; success emits validated JSON with OBSERVATION_ONLY and exit0. It does
 not print arbitrary server error text or the token. Use the API's historical ID
 for exact replay; the CLI never invents a replacement submission after failure.
 

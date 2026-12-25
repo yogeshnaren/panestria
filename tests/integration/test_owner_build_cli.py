@@ -147,7 +147,7 @@ def owner_cli(tmp_path, r1_database, monkeypatch, request):
 def invoke(fixture, *args, expected=0):
     result = CliRunner().invoke(app, ["build", args[0], "--config", str(fixture.config), *args[1:]])
     assert result.exit_code == expected, (result.stdout, result.exception)
-    return json.loads(result.stdout)
+    return json.loads(result.stdout or result.stderr)  # A result, or the one line of an error.
 
 
 def prepare(fixture):
