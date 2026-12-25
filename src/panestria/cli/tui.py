@@ -500,7 +500,7 @@ class AskTerminal:
                         answer += ["", *wrapped(CUT, max(1, cols - 3))]
                     if v.sources:
                         answer += ["", "Context source IDs:", *v.sources]
-                    # The solution stands at the end of a notice, so all of it is shown. The answer gets the other lines.
+                    # The solution stands at the end of a notice, so all of it is shown. The answer gets the rest.
                     notice = textwrap.wrap(literal(v.notice), max(1, cols - 3))[: max(1, rows - 15)] or [""]
                     extra = len(notice) - 1
                     visible = rows - 15 - extra
