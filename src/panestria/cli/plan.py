@@ -308,20 +308,25 @@ def integrate_plan(
     epoch: int,
 ) -> None:
     """Combine verified completed nodes and run full final-tree checks; stop at owner review."""
-    from contextlib import suppress
+    import shutil
     from uuid import uuid4
 
     from panestria.cli.build import _finish, _service
-    from panestria.execution.build_files import attempt_folder, base_copies, build_files
+    from panestria.execution.build_files import attempt_folder, base_copies, begin_attempt, build_files
     from panestria.execution.build_plan import BuildIntegrator
+    from panestria.execution.interrupted_builds import CONTROLLER, RETURNED, leave_to_owner
     from panestria.kernel.build import BuildEvidenceService
 
     def run() -> dict[str, Any]:
         owner = _service(config)
         result = BuildIntegrator(owner.connect, owner.actor, BuildEvidenceService(owner.reports), owner.certificates)
-        with build_files(owner.settings, owner.connect):
+        with build_files(owner.settings, owner.connect) as files_lock:
             folder = attempt_folder(owner.settings.root, attempt_id)
+            # Another process may work on it. Or the owner gave the number of another attempt.
+            ours = not (folder / CONTROLLER).exists() or (folder / RETURNED).exists()
             try:
+                if ours:
+                    begin_attempt(owner.settings.root, attempt_id, files_lock)
                 outcome = result.verify_for_review(
                     plan_id,
                     attempt_id,
@@ -333,8 +338,10 @@ def integrate_plan(
                     bases=base_copies(owner.settings.root),
                 )
             finally:
-                with suppress(OSError):
-                    folder.rmdir()  # Only if it is empty: this attempt was refused, and perhaps does not even exist.
+                if ours and {path.name for path in folder.iterdir()} <= {CONTROLLER}:
+                    shutil.rmtree(folder)  # This attempt was refused, and perhaps does not even exist.
+                elif ours:
+                    leave_to_owner(folder)
         payload: dict[str, Any] = {"status": outcome.status, "report_sha256": outcome.report_sha256}
         if outcome.review is not None:
             review = outcome.review

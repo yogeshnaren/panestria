@@ -23,6 +23,7 @@ from panestria.contracts.build import canonical_sha256
 from panestria.contracts.goal import load_contract
 from panestria.contracts.invocation import InvocationBinding
 from panestria.contracts.native_tools import ToolScope
+from panestria.execution.interrupted_builds import launch_records
 from panestria.execution.scoped_bash import BuildReview
 from panestria.execution.worker_authority import WorkerAuthority
 from panestria.kernel.build import BuildEvidenceService
@@ -363,6 +364,7 @@ class BuildIntegrator:
             deadline=deadline,
             plan_scope=scope,
             before_check=self._authorize if self.authority is not None else None,
+            launches=launch_records(staging.parent),
         )
         for raw in verified.reports:
             self.evidence.store.write_report(raw)

@@ -71,6 +71,9 @@ class _StubRun:
 
     root: Path = FIXED
 
+    def start(self) -> None:
+        pass
+
     def observe(self, view: PlanRunView) -> PlanRunView:
         return view
 
