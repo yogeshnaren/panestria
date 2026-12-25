@@ -366,6 +366,15 @@ class AskService:
         LearningRecorder().outcome(uow, actor, request_id)
         return state
 
+    def unfinished(self, uow: UnitOfWork, actor: Actor) -> dict[str, float]:
+        """The requests without a final state, each with the seconds until its deadline."""
+        rows = uow.execute(
+            "SELECT id::text,EXTRACT(EPOCH FROM deadline_at-clock_timestamp()) FROM panestria.ask_request"
+            " WHERE owner_id=%s AND project_id=%s AND state IN ('PREPARED','RUNNING')",
+            (actor.owner_id, actor.project_id),
+        )
+        return {row[0]: float(row[1]) for row in rows}
+
     def receipt(self, uow: UnitOfWork, actor: Actor, request_id: str) -> dict[str, object]:
         row = uow.execute(
             "SELECT a.state,a.model_ref,a.context_pack_id::text,a.trace_id,a.metadata,a.code,a.response_sha256,"

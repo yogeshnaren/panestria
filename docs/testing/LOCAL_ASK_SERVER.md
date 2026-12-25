@@ -58,8 +58,9 @@ uv run --frozen panestria local serve --config /ABSOLUTE/PRIVATE/DIRECTORY/local
 `STARTING` means startup began. The command stays in the foreground while you
 use Ask from another terminal. Ctrl+C gracefully stops its owned model/container
 and socket. Other listeners, models, DBs and the preserved demo are not stopped.
-Port conflicts fail as `local_bind_unavailable` before a model starts. An existing
-primary controller/model is preserved and admission fails rather than reaping it.
+Port conflicts fail as `local_bind_unavailable` before a model starts. The model of
+a program that still runs is preserved, and the server does not start beside it.
+What a killed server left is removed; see [after a crash](#after-a-crash).
 Do not use reload/multiple workers or expose/forward this loopback port publicly.
 
 5. Ask from a second terminal using the same project UUID and token file:
@@ -104,6 +105,39 @@ not a full A-1, browser/phone trial, measured resource peak or R1/G1/R3 pass.
 uv run --frozen pytest tests/integration/test_local_server.py -q
 PANESTRIA_PROFILE_TEST_MODEL_CACHE=/ABSOLUTE/PUBLIC/OLLAMA/CACHE \
   uv run --frozen pytest tests/integration/test_local_server_live.py -m live -q
+```
+
+## After a crash
+
+If the server is killed, or the computer loses power, start the same command again.
+There is nothing to remove by hand. This holds for `panestria serve` and
+`panestria local serve`. The new server first cleans up:
+
+- **The model container of the killed server, and its socket.** The container names the
+  process that started it, the time when that process began, and the start of the
+  computer (Linux's boot ID). The server removes the container only if it holds the
+  lock of the model, the container belongs to the same user, and that process has
+  ended. A process ID that another program has now does not matter.
+- **Questions without an answer.** They end as `UNAVAILABLE` with the code
+  `server_stopped_before_answer`, and get the same outcome record as every other
+  question. If you repeat a request with its old ID, you get this receipt; the
+  question is not asked again. Ask it with a new ID.
+
+| Refusal | Meaning |
+|---|---|
+| `primary_in_use` | Another Panestria program of this user runs the model right now |
+| `existing_model_service_preserved` | There is a model container whose controller still runs, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
+| `model_socket_directory_not_private_or_busy` | The folder `model` in `runtime_directory` is open to other users, or something else is at the place of the socket |
+
+If the database is on another computer, a server there could still be answering. Then
+only questions more than ten seconds past their deadline end at once, and the others
+as soon as they are. An address such as `127.0.0.1` counts as this computer, so do not
+run two servers for one project through a tunnel.
+
+The tests kill real servers with synthetic models in real containers:
+
+```sh
+uv run --frozen pytest tests/integration/test_ask_crash_recovery.py -m "not live" -q
 ```
 
 ## Resource admission

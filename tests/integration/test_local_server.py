@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import socket
 import tempfile
 import threading
@@ -146,18 +147,73 @@ def test_owned_listener_reserves_port_before_model_start(tmp_path):
             local_server.owned_listener(config)
 
 
-def test_preserve_existing_runtime_never_inspects_or_reaps_a_container(tmp_path, monkeypatch):
-    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", preserve_existing=True, threads=MIN_MODEL_THREADS)
+def model_container(**changes):
+    """What Docker says about a container whose controller has ended: the computer has started again since then."""
+    runtime = uuid4().hex
+    labels = {
+        "purpose": "local-model",
+        "runtime": runtime,
+        "owner_uid": str(os.getuid()),
+        "controller_pid": "1",
+        "controller_ticks": "1",
+        "controller_boot": str(uuid4()),
+    }
+    name = changes.pop("name", f"/panestria-model-{runtime}")
+    user = changes.pop("user", f"{os.getuid()}:{os.getgid()}")
+    labels = {f"panestria.{key}": value for key, value in {**labels, **changes}.items()}
+    return {"Id": "left", "Name": name, "Config": {"Labels": labels, "User": user}, "Mounts": []}
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"owner_uid": "0"},
+        {"user": ""},
+        {"runtime": "similar"},
+        {"name": "/similar"},
+        {"controller_pid": ""},
+        {"controller_pid": "01"},
+        {"controller_ticks": ""},
+        {"controller_boot": "yesterday"},
+    ],
+    ids=str,
+)
+def test_a_start_never_removes_a_container_without_a_complete_proof(tmp_path, monkeypatch, preserve, change):
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=preserve, threads=MIN_MODEL_THREADS)
     calls = []
 
     def docker(args):
-        calls.append(args)
-        return "preexisting-controller\n"
+        calls.append(args[0])
+        return "left\n" if args[0] == "ps" else json.dumps([model_container(**change)])
 
     monkeypatch.setattr(runtime, "_docker", docker)
-    with pytest.raises(InferenceUnavailable, match="existing_model_service_preserved"):
+    code = "existing_model_service_preserved" if preserve else "model_orphan_(identity_invalid|owner_unknown)"
+    with pytest.raises(InferenceUnavailable, match=f"^{code}$"):
         runtime._reap_orphans()
-    assert calls == [["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]]
+    assert calls == ["ps", "inspect"]
+
+
+@pytest.mark.parametrize("fails", ["inspect", "rm"])
+def test_a_start_waits_for_the_removal_that_a_killed_server_began(tmp_path, monkeypatch, fails):
+    """``docker rm`` goes on without the server. Until it ends, Docker refuses another one."""
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=True, threads=MIN_MODEL_THREADS)
+    removing = [True, True, True, False]
+
+    def docker(args):
+        if args[0] == "ps":
+            return "left\n" if removing.pop(0) else ""
+        if args[0] == fails:
+            raise InferenceUnavailable("model_runtime_operation_failed")
+        return json.dumps([model_container()])
+
+    monkeypatch.setattr(runtime, "_docker", docker)
+    monkeypatch.setattr("panestria.inference.runtime.time.sleep", lambda seconds: None)
+    runtime._reap_orphans()
+    assert not removing
+    removing = [True] * 100
+    with pytest.raises(InferenceUnavailable, match="^model_runtime_operation_failed$"):
+        runtime._reap_orphans()
 
 
 class ModelFixture(ModelRuntime):

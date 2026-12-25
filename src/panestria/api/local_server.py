@@ -10,10 +10,11 @@ import os
 import resource
 import socket
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 import psycopg
 import uvicorn
@@ -41,6 +42,7 @@ from panestria.fsutil import make_private_folders
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.inference.shared import ModelShare
+from panestria.kernel.ask import AskService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
@@ -50,6 +52,7 @@ from panestria.resources.admission import admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
 SCHEMA_HEAD = "0044_activity_page_indexes"
+_LATE_SECONDS = 10.0  # A running server ends each question much sooner than this after its deadline.
 
 
 def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor: bool = False) -> PolicyContext:
@@ -58,6 +61,27 @@ def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor
         if c.execute("SELECT version_num FROM alembic_version").fetchall() != [(SCHEMA_HEAD,)]:
             raise KernelDenied("local_schema_migration_required")
         return ask_policy(UnitOfWork(c), actor, accept_successor=accept_successor)
+
+
+def end_lost_questions(settings: ValidatedSettings, actor: Actor, *, alone: bool) -> float:
+    """End the questions that a server left without an answer when it was killed. Each gets its event, like every other.
+
+    ``alone`` says that no other server runs on this computer. But if the database is on another one, a server there
+    may still work on a question. So only questions that are long past their deadline are lost for sure.
+    Returns the seconds until this can be said of the remaining ones, or 0 if none remain.
+    """
+    url = settings.database_url.get_secret_value()
+    host = urlsplit(url).hostname or ""
+    alone = alone and (host in {"localhost", "::1"} or host.startswith("127."))
+    remaining = [0.0]
+    with open_database(url) as c:
+        uow, service = UnitOfWork(c), AskService()
+        for identity, seconds in service.unfinished(uow, actor).items():
+            if alone or seconds <= -_LATE_SECONDS:
+                service.stop(uow, actor, identity, cancelled=False, code="server_stopped_before_answer")
+            else:
+                remaining.append(seconds + _LATE_SECONDS)
+    return max(remaining)
 
 
 def owned_listener(config: LocalApplicationSettings) -> socket.socket:
@@ -195,6 +219,12 @@ class LocalAskRuntime:
         # Ask answers only while the owned model's socket does.
         app.state.health.require(model_socket=model.socket_path)
         base_lifespan = app.router.lifespan_context
+        later: list[asyncio.Task[None]] = []
+
+        async def end_later(seconds: float) -> None:
+            await asyncio.sleep(seconds)
+            with suppress(DatabaseUnavailable, psycopg.Error):  # The next start tries again.
+                await asyncio.to_thread(end_lost_questions, settings, actor, alone=False)
 
         @asynccontextmanager
         async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -216,6 +246,10 @@ class LocalAskRuntime:
                     provider.bind_manifest(descriptor, model.require_first_engine)
                 share = ModelShare(model, ask.governor, ask.require_capacity)
                 async with base_lifespan(application), share.open():
+                    # The lock and the look for other model containers prove that no other server runs here.
+                    alone = model.primary.descriptor is not None
+                    if seconds := await asyncio.to_thread(end_lost_questions, settings, actor, alone=alone):
+                        later.append(asyncio.create_task(end_later(seconds)))
                     ask.load_early()
                     yield
             except (KernelDenied, InferenceUnavailable, LocalApplicationRejected) as exc:
@@ -229,7 +263,11 @@ class LocalAskRuntime:
                 raise LocalApplicationRejected("local_runtime_unavailable") from None
             finally:
                 ask.governor.stop_admissions()
-                active: list[asyncio.Task[Any]] = [*ask.active.values(), *([ask.loading] if ask.loading else [])]
+                active: list[asyncio.Task[Any]] = [
+                    *ask.active.values(),
+                    *later,
+                    *([ask.loading] if ask.loading else []),
+                ]
                 for task in active:
                     task.cancel()
                 await asyncio.gather(*active, return_exceptions=True)
