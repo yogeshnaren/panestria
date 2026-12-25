@@ -7,11 +7,12 @@ import re
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
+from unittest.mock import Mock
 from uuid import uuid4
 
 import psycopg
 import pytest
-from test_owner_sessions import SESSION_SCOPES, _session
+from test_owner_sessions import SESSION_SCOPES, Session, _session
 from test_perf_request_budgets import Served, database, server  # noqa: F401  (fixtures)
 
 from panestria.api import auth, event_stream, security
@@ -206,21 +207,52 @@ def test_an_open_stream_ends_when_its_session_does(server: Served, monkeypatch: 
     assert response.elapsed < timedelta(seconds=5)
 
 
-def test_a_cookie_that_the_database_refuses_buys_no_requests(server: Served) -> None:  # noqa: F811
-    client, name = server.owner.client(), _session(server.owner, "activity").headers()["Cookie"].partition("=")[0]
-    made_up = {"Cookie": f"{name}={'x' * 43}"}
-    answers = [client.get("/v1/activity", headers=made_up).status_code for _ in range(security.STRANGER_REQUESTS + 1)]
-    assert answers == [401] * security.STRANGER_REQUESTS + [429]
-    # Whoever pairs now has a budget from the first request on, and an old session of another scope takes none away.
-    paired = _session(server.owner, "activity").headers()
-    both = {"Cookie": f"{paired['Cookie']}; {_session(server.owner, 'build').headers()['Cookie']}"}
-    assert client.get("/v1/activity", headers=paired).status_code == 200
+@pytest.mark.parametrize("database_answers", [True, False], ids=["refused", "not checked"])
+def test_a_cookie_that_the_database_did_not_accept_buys_no_requests(
+    server: Served,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    database_answers: bool,
+) -> None:
+    session = _session(server.owner, "activity")
+    if not database_answers:
+        monkeypatch.setattr(SessionService, "authenticate", Mock(side_effect=DatabaseUnavailable))
+    assert _strangers(server, session.cookie_name) == [401 if database_answers else 503] * 60 + [429]
+
+
+def test_a_session_has_its_own_requests_from_pairing_until_it_is_refused(server: Served) -> None:  # noqa: F811
+    client = server.owner.client()
+
+    def status(path: str, *sessions: Session) -> int:
+        cookies = "; ".join(session.headers()["Cookie"] for session in sessions)
+        return client.get(path, headers={"Cookie": cookies}).status_code
+
+    activity, build = "/v1/activity", f"/v1/mission/build/plans/{uuid4()}"
+    _strangers(server, "panestria_owner_activity_x")
+    first, second = _session(server.owner, "activity"), _session(server.owner, "build")
+    assert (status(activity, first), status(build, second)) == (200, 404)
     with server.database.connect() as c:
-        c.execute(
-            WITHDRAWALS["revoked"] + " WHERE id=(SELECT id FROM panestria.browser_session ORDER BY expires_at LIMIT 1)"
-        )
-    assert client.get("/v1/mission/build/plans/" + str(uuid4()), headers=both).status_code == 401
-    assert client.get("/v1/activity", headers=paired).status_code == 200
+        newest = " WHERE created_at=(SELECT max(created_at) FROM panestria.browser_session)"
+        assert c.execute(WITHDRAWALS["revoked"] + newest).rowcount == 1
+    # The first cookie pays, and the second one is refused. That ends only the second one's budget.
+    assert status(build, first, second) == 401
+    assert (status(activity, first), status(build, second)) == (200, 429)
+
+
+def test_a_session_is_known_again_after_its_first_request_to_a_new_server(server: Served) -> None:  # noqa: F811
+    client, session = server.owner.client(), _session(server.owner, "activity")
+    layer = server.owner.app.middleware_stack
+    while not isinstance(layer, security.BrowserSecurity):
+        layer = layer.app
+    layer._sessions.clear()
+    assert client.get("/v1/activity", headers=session.headers()).status_code == 200
+    _strangers(server, session.cookie_name)
+    assert client.get("/v1/activity", headers=session.headers()).status_code == 200
+
+
+def _strangers(server: Served, name: str) -> list[int]:  # noqa: F811
+    """The answers to as many requests with a made-up cookie as one address has, and one more."""
+    client, made_up = server.owner.client(), {"Cookie": f"{name}={'x' * 43}"}
+    return [client.get("/v1/activity", headers=made_up).status_code for _ in range(61)]
 
 
 def test_a_wrong_token_does_not_use_up_the_requests_of_the_owner(server: Served) -> None:  # noqa: F811

@@ -264,8 +264,11 @@ def test_many_sessions_and_strangers_do_not_fill_the_memory(clients):
         clients.send(OWNER["session"])
         _run(client=f"10.0.1.{n}", middleware=clients.security, app=clients.app)
     assert len(clients.security._sessions) == len(clients.security.limits._buckets) == 128
+    for n in range(127):  # The one that was used last is the last one to be forgotten.
+        clients.now += 2
+        clients.send([(b"cookie", b"panestria_x=%d" % n)])
     clients.send(WRONG["session"], times=security.STRANGER_REQUESTS)
-    assert clients.send(OWNER["session"]) == (200, None)  # It was in use all the time, so it is still known.
+    assert clients.send(OWNER["session"]) == (200, None)
 
 
 def test_the_limits_are_the_documented_ones():

@@ -81,6 +81,12 @@ try {
   await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0,{timeout:25000});
   await expect(page.getByRole('region',{name:'Goal timeline'})).toHaveCount(0);
   const paired = await step('REPAIR');
+  // Too many attempts: the code was not looked at, and the page says when to try again.
+  await page.route('**/v1/session/pair',r => r.fulfill({status:429,headers:{'Retry-After':'30'},json:{code:'rate_limited'}}),{times:1});
+  await page.getByLabel('One-use pairing code from your terminal').fill('00000000');
+  await page.getByRole('button',{name:'Pair',exact:true}).click();
+  await expect(page.getByText('Not paired. The server is busy. Try again in 30 seconds.',{exact:true})).toBeVisible();
+  await expect(page.getByTestId('server-wait')).toHaveCount(0);
   await page.getByLabel('One-use pairing code from your terminal').fill(paired.code);
   // The page's own reads of the activity and of the reviews, still open at the logout, are refused just after the
   // logout is shown. That must not replace the logout's notice. All answers come from the server; only their
