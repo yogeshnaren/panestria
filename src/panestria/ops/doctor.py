@@ -48,7 +48,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
-from panestria.ops.folder import NO_FOLDER, RECORD, ROOT
+from panestria.ops.folder import NO_FOLDER, OWN_FOLDER, RECORD, ROOT
 from panestria.resources.admission import admit
 from panestria.resources.hardware import read_host_capacity
 from panestria.resources.primary import lease_holder, state_directory
@@ -70,10 +70,6 @@ ANSWER_SECONDS, ALL_SECONDS = 5.0, 8.0
 
 RUNNING = "Panestria is running"  # The beginning of what the port check finds then.
 SETUP = "Run `panestria setup`."
-OWN_FOLDER = (
-    "See `ls -ld '{}'`, or choose another folder with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in "
-    "`~/.profile`."
-)
 INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'

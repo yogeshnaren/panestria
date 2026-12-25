@@ -33,6 +33,7 @@ NO_FOLDER = {
 }  # fmt: skip
 ROOT = "You are root", "Log in as a normal user and run the command without `sudo`."
 _BY = "with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in `~/.profile`"
+OWN_FOLDER = f"See `ls -ld '{{}}'`, or choose another folder {_BY}."
 
 
 class SetupStopped(Exception):
@@ -170,8 +171,8 @@ def open_folder(*, create: bool = True) -> Iterator[Folder]:
         if info.st_mode & 0o022:
             path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
     except PermissionError:
-        advice = f"See `ls -ld '{path}'`, or choose another folder {_BY}."
-        raise SetupStopped("installation_folder_not_yours", f"You may not write to {path}", advice) from None
+        found = f"You may not write to {path}"
+        raise SetupStopped("installation_folder_not_yours", found, OWN_FOLDER.format(path)) from None
     with ExitStack() as held:
         try:
             held.enter_context(exclusive_lock(path / LOCK))
