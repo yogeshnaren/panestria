@@ -114,8 +114,9 @@ pull gets up to four attempts with 10, 20 and 40 second waits, because a
 registry timeout is transient. On 2026-12-11 one such timeout failed the
 worker-image step in three nightly lanes and all 506 database-backed tests in
 a fourth, while other lanes pulled the same images seconds apart. An attempt
-is stopped after 90 seconds, and both images share a three-minute budget, a
-tenth of the 30 minutes that a test lane has. A long outage therefore fails this step
+is stopped after 90 seconds, and both images share a three-minute budget, a small
+part of the 45 minutes that a test lane has. The slowest lane takes 19 to 30 minutes,
+depending on the runner. A long outage therefore fails this step
 with its own line instead of the job being cut off part-way through the tests.
 The tool reads the database image from `tests/integration/conftest.py` and
 `tests/fixtures/compose.r0-tests.yaml` and refuses to run if they name
