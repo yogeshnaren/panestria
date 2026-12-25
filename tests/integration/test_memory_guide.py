@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-from test_memory_cli import Installed, home, panestria  # noqa: F401  (fixtures)
+from test_memory_cli import Installed, home, in_a_terminal, panestria  # noqa: F401  (fixtures)
 from test_owner_serve import owner_setup  # noqa: F401  (a fixture)
 
 from panestria.memory import service
@@ -54,6 +54,10 @@ def test_the_commands_of_the_guide_do_what_it_says(
     assert len(steps) > 15
     for command, output in steps:
         shell = ["bash", "-c", command]
+        question, answered, result = output.partition("[y/N]: y\n")
+        if answered:  # Somebody sits at the terminal and types y.
+            assert in_a_terminal("y\n", shell, cwd=folder, env=environment) == (0, question + answered, result)
+            continue
         done = subprocess.run(shell, cwd=folder, env=environment, capture_output=True, text=True, timeout=60)
         assert (done.returncode, done.stderr) == (0, ""), command
         if output:
