@@ -733,7 +733,8 @@ try {
     for (let i = 0, gone = false; !gone; i++) {  // It is one of several that the answer used.
       let purged;  // Read here, because the browser may forget the content of a response at any time.
       await page.route(/\/v2\/memory\?item_id=/,async route=>{
-        const response = await route.fetch();({purged} = await response.json());await route.fulfill({response});},{times:1});
+        const response = await route.fetch(), body = await response.json();
+        await route.fulfill({response});({purged} = body);},{times:1});
       await press(opened.nth(i));
       await expect.poll(()=>purged,{timeout:15000}).toBeDefined();
       gone = purged.length===1;
