@@ -121,7 +121,8 @@ class AskTerminal:
                 continue
             if isinstance(result, TerminalUnavailable):
                 if result.clear:
-                    why = explain(result.code)
+                    # The view of the activity has another server and one line for the notice, so it keeps the code.
+                    why = None if self.metadata_only else explain(result.code)
                     self.generation += 1
                     self.busy.clear()
                     self.view = TerminalView(
@@ -500,7 +501,8 @@ class AskTerminal:
                         answer += ["", *wrapped(CUT, max(1, cols - 3))]
                     if v.sources:
                         answer += ["", "Context source IDs:", *v.sources]
-                    # The solution stands at the end of a notice, so all of it is shown. The answer gets the rest.
+                    # The solution stands at the end of a notice, so it gets as many lines as it needs, up to all but
+                    # one. The answer gets the rest.
                     notice = textwrap.wrap(literal(v.notice), max(1, cols - 3))[: max(1, rows - 15)] or [""]
                     extra = len(notice) - 1
                     visible = rows - 15 - extra
@@ -611,9 +613,9 @@ class AskTerminal:
                 elif key in {curses.KEY_F6, "c"} and v.request_id:
                     self.cancel()
                 elif key == curses.KEY_NPAGE:
-                    v.scroll += max(1, rows - 15)
+                    v.scroll += max(1, rows - 15 - extra)
                 elif key == curses.KEY_PPAGE:
-                    v.scroll = max(0, v.scroll - max(1, rows - 15))
+                    v.scroll = max(0, v.scroll - max(1, rows - 15 - extra))
         finally:
             self.close()
             screen.erase()
