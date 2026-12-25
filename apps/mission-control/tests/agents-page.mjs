@@ -19,7 +19,7 @@ const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></d
 const browser = await chromium.launch({headless:true});
 
 // What the server knows is in `s`; `s.hook` can answer first, and returns true when it did.
-async function open(s, viewport={width:1100,height:1400}) {
+async function open(s, viewport={width:1100,height:1400}, pair=true) {
   Object.assign(s,{waiting:[],known:[],entries:{},orders:[],decisions:[],session:true,...s});
   const page = await (await browser.newContext({viewport})).newPage(), wrong = [];
   page.on('pageerror',error=>wrong.push(error.message));
@@ -37,6 +37,7 @@ async function open(s, viewport={width:1100,height:1400}) {
     if(path.startsWith('/v1/activity')) return reply({...about,view_authority:'READ_ONLY_METADATA',acceptance_authority:'NONE',entries:[],reviews:[],observed_at:now(),next_before:null});
     if(path==='/v1/mission/capabilities') return reply({build_review_enabled:false,offline_ask_enabled:true,research_intake_enabled:false,build_intake_enabled:false,plan_acceptance_enabled:false,build_run_enabled:false,dispatch_authority:'NONE',session_scopes:['agents','activity','ask']});
     if(path.startsWith('/v1/agents') && !s.session) return reply({code:'unauthorized'},401);
+    if(path==='/v1/agents/threads') {const made = thread({...body,state:'CLOSED',started:false,can_start:true}); s.threads.unshift(made); return reply(made);}
     if(path==='/v1/agents') return reply({...about,observed_at:now(),running:1,may_run:s.may_run ?? 0,running_limit:6,agents:[{agent:'codex',reason:''}],threads:s.threads,more_threads:false,
       waiting:s.waiting.map(({id,thread_id,expires_at})=>({id,thread_id,expires_at})),more_waiting:s.more_waiting ?? false});
     const [,,,kind,id,action] = path.split('/');
@@ -53,12 +54,14 @@ async function open(s, viewport={width:1100,height:1400}) {
     return reply({code:'session_scope_denied'},403);
   });
   await page.goto(ORIGIN+'/');
-  await page.getByRole('region',{name:'Agents session',exact:true}).getByRole('textbox').fill('ABCDEF12');
-  await page.getByRole('button',{name:'Pair Agents'}).click();
+  if(pair) {
+    await page.getByRole('region',{name:'Agents session',exact:true}).getByRole('textbox').fill('ABCDEF12');
+    await page.getByRole('button',{name:'Pair Agents'}).click();
+  }
   await expect(page.getByText(/of 6 agents running/)).toBeVisible();
   return {page,close:async()=>{assert.deepEqual(wrong,[]); await page.context().close();},
     article:title=>page.getByRole('article',{name:'Request of '+title}),allow:title=>page.getByRole('article',{name:'Request of '+title}).getByRole('button',{name:'Allow this once'}),
-    show:()=>page.getByRole('button',{name:'Open',exact:true}).first().click(),field:page.locator('#agent-message'),send:page.getByRole('button',{name:'Send',exact:true})};
+    show:()=>page.locator('[data-thread] button').first().click(),field:page.locator('#agent-message'),send:page.getByRole('button',{name:'Send',exact:true})};
 }
 const enabled = button => expect(button).toHaveAttribute('aria-disabled','false');
 const middle = async button => {const box = await button.boundingBox(); return [box.x+box.width/2,box.y+box.height/2];};
@@ -138,6 +141,21 @@ const tests = {
     await enabled(refuse); await page.keyboard.press('Enter'); await expect(page.getByRole('article')).toHaveCount(1);
     await expect(page.getByRole('heading',{name:'Agents',exact:true})).toBeFocused(); await close();
   },
+  async 'one field begins a thread, and its words are sent once'() {
+    let full = true; const s = {threads:[],hook:async({path,reply})=>{if(path.endsWith('/run')) {
+      if(full) {await reply({code:'fleet_full'},409); return true;} Object.assign(s.threads[0],{state:'IDLE',started:true,can_start:false});}}};
+    const {page,close,field} = await open(s), first = page.getByRole('textbox',{name:'What should an agent do?'}), words = '\u202e Fix the login\nof the page';
+    await expect(first).toBeFocused(); await expect(page.getByRole('textbox')).toHaveCount(1);
+    await first.press('Enter'); await first.pressSequentially('one'); await first.press('Shift+Enter'); await expect(first).toHaveValue('one\n'); assert.equal(s.threads.length,0);
+    await first.fill(words); await first.press('Enter');
+    // There is no free place: nothing is sent, and the words stay.
+    await expect(page.getByRole('heading',{name:'Fix the login',exact:true})).toBeVisible(); await expect(page.getByRole('alert')).toBeVisible();
+    await expect(field).toHaveValue(words); assert.deepEqual([s.orders.length,s.threads.length,s.threads[0].title],[0,1,'Fix the login']);
+    full = false; await page.getByRole('button',{name:'Start and send'}).click(); await expect(field).toHaveValue('');
+    assert.deepEqual(s.orders.map(({kind,text})=>[kind,text]),[['MESSAGE',words]]);
+    await page.getByRole('button',{name:'All threads'}).click(); await expect(first).toBeFocused(); await expect(first).toHaveValue('');
+    await page.locator('[data-thread] button').click(); await expect(field).toHaveValue(''); await page.waitForTimeout(300); assert.equal(s.orders.length,1); await close();
+  },
   async 'an opened thread comes into view'() {
     const s = {threads:Array.from({length:120},(_,i)=>thread({title:'Thread '+i}))}, {page,close,show} = await open(s,{width:360,height:740}); await show();
     const title = page.getByRole('heading',{name:'Thread 0'}); await expect(title).toBeFocused(); await expect(title).toBeInViewport(); await close();
@@ -145,24 +163,27 @@ const tests = {
   async 'after a logout, or when the page is left, no text of a thread stays'() {
     let down = false; const one = thread({title:'Secret title'}), s = {threads:[one],entries:{[one.id]:[said(1,'Secret text')]},hook:async({path,reply})=>{
       if(down && path.startsWith('/v1/agents')) {await reply({code:'rate_limited'},429,{'Retry-After':'45'}); return true;} if(path.endsWith('/logout')) down = true;}};
-    for(const leave of [page=>page.evaluate(()=>window.dispatchEvent(new Event('pagehide'))),page=>page.getByRole('button',{name:'Log out of Agents'}).click()]) {
+    for(const leave of [page=>page.evaluate(()=>window.dispatchEvent(new Event('pagehide'))),async page=>{await page.getByText('More',{exact:true}).click(); await page.getByRole('button',{name:'Log out of Agents'}).click();}]) {
       const {page,close,show} = await open(s); await show(); await expect(page.getByText('Secret text')).toBeVisible();
       await leave(page);
       for(const text of ['Secret text','Secret title']) await expect(page.getByText(text)).toHaveCount(0,{timeout:1500}); await close();
     }
   },
   async 'without a session, no text of a thread stays'() {
-    const one = thread({title:'Secret title'}), s = {threads:[one]}, {page,close} = await open(s); await expect(page.getByText('Secret title')).toBeVisible();
-    s.session = false; await expect(page.getByText('Secret title')).toHaveCount(0); await close();
+    for(const pair of [true,false]) {  // After a reload, the page reads without having been paired.
+      const s = {threads:[thread({title:'Secret title'})]}, {page,close} = await open(s,undefined,pair); await expect(page.getByText('Secret title')).toBeVisible();
+      s.session = false; await expect(page.getByText('Secret title')).toHaveCount(0); await close();
+    }
   },
   async 'the page says what is not known'() {
     let down = false; const one = thread({title:'Lost',state:'UNKNOWN'}), two = thread({title:'Past',state:'CLOSED'}), s = {threads:[one,two],may_run:2,more_waiting:true,waiting:[wish(one)],
       hook:async({route,path})=>{if(down && path.startsWith('/v1/')) {await route.abort(); return true;}}};
     s.entries = {[one.id]:[told(1,'First','UNKNOWN'),told(2,'Second','REFUSED','stopped'),told(3,'Third','DONE')]};
-    const {page,close,show} = await open(s), row = title => page.getByRole('row').filter({hasText:title}); await show();
+    const {page,close,show} = await open(s), row = title => page.locator('[data-thread]').filter({hasText:title});
     await expect(row('Lost')).toContainText('Contact lost. Nobody knows what it finished · its program may still run'); await expect(row('Past')).toContainText('Ended · its program may still run');
     await expect(page.getByText('1 of 6 agents running. 2 more ended, but nobody has confirmed')).toBeVisible();
     await expect(page.getByText('Only the oldest 1 requests are shown.')).toBeVisible();
+    await show();
     await expect(page.locator('[data-seq="1"]')).toContainText('nobody knows whether it arrived. It is not sent again'); await expect(page.locator('[data-seq="2"]')).toContainText('not delivered, because your stop came first');
     await expect(page.locator('[data-seq="3"]')).not.toContainText('deliver');
     down = true; await expect(page.getByText('Not confirmed. The server did not answer; trying again…')).toBeVisible(); await expect(page.getByText(/of 6 agents running/)).toHaveCount(0);

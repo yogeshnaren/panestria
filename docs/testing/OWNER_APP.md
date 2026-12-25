@@ -170,16 +170,18 @@ execute goals.
 `panestria serve` does not show it yet. It appears when the server has a launcher for
 agents, and that comes with the isolated container
 ([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names
-`agents`, the page leads with it, and everything else is folded away. Pair it with
+`agents`, and the page has only four things. Pair it with
 `panestria pair-code --scope agents`.
 
-- **Waiting for you** has the requests of all agents, the oldest first. With more than 100,
+- **Needs you** has the requests of all agents, the oldest first. With more than 100,
   it says that there are more. "Allow this once" is for exactly the text that is shown, and
   the page says when you have to scroll to read all of it. A button that has just moved does
   nothing for a second, so that a click cannot hit another request.
-- **Threads** has all of them: those that need an answer first, then the newest.
-- **The open thread** has its history, and a field for messages. If its program has ended,
-  a message starts it again.
+- **One field.** Choose an agent, write what it should do and press Enter. That starts a
+  thread, and its first line is the name. Shift+Enter begins a new line.
+- **Your threads**: those that need an answer first, then the newest. A click opens one, with
+  its history and a field for messages. If its program has ended, a message starts it again.
+- **More** has the rest: the sessions with their logout, Ask, memory, builds and activity.
 
 An agents session lasts eight hours. It can start and stop agents and answer them, so only
 the page that you paired and the token of this server have it. No agent does.

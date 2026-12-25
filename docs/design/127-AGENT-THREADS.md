@@ -131,6 +131,9 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 `Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
 all of it.
 
+- The page has only what is needed to run agents: what needs the owner, one field that starts
+  or answers a thread, and the threads. Everything else is behind "More". A new panel needs a
+  reason that concerns the agents.
 - A request is shown complete, or it cannot be allowed. When a part of it is out of sight,
   the page says so. Characters that are invisible or that change the order of the text are
   written out, such as `⟨U+202E⟩`, and no letter changes the order of the others. A request

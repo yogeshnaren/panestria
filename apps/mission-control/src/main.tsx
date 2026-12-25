@@ -18,7 +18,7 @@ const phoneMode = root?.phoneObserver === 'true';
 const SCOPES: Scope[] = ['agents','activity','ask','build'];
 const ownerScopes = (root?.sessionScopes ?? '').split(' ').filter(Boolean) as Scope[];
 const owner = ownerScopes.length > 0;
-// With agents, the page leads with them, and everything else is folded away.
+// With agents, the page is only about them, and everything else is behind one word.
 const agentsFirst = ownerScopes.includes('agents');
 const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && ownerScopes.indexOf(scope) === i) &&
   (!owner || (!phoneMode && ownerScopes.includes('ask')));
@@ -78,10 +78,6 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
     return () => controller.abort();
   }, [goal, scope?.owner_id, scope?.project_id]);
   return view;
-}
-// Its content stays on the page while it is folded, so nothing that was typed is lost.
-function Folded({fold, title, children}: {fold:boolean, title:string, children:ReactNode}) {
-  return fold ? <details className="more"><summary>{title}</summary>{children}</details> : <>{children}</>;
 }
 function Dashboard() {
   if (!ownerModeValid) throw new Error('Unconfirmed owner mode.');
@@ -249,27 +245,7 @@ function Dashboard() {
                 pattern="[0-9A-F]{8}" maxLength={8} minLength={8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
                 <button disabled={busy}>Pair {scopeName[scope]}</button></div></form>}
         </section>;});
-  return <main className={phoneMode?'phone-observer':undefined}>
-    <header><p className="eyebrow">PANESTRIA · {owner?[ownerScopes.includes('agents')&&'AGENTS','ASK',ownerScopes.includes('build')&&'BUILD'].filter(Boolean).join(' · ').replace(/^ASK · BUILD$/,'ASK AND BUILD'):phoneMode?'PRIVATE PHONE OBSERVER':storageMode?'OWNER HOST STORAGE':buildRunMode?'EXPLICIT PUBLIC BUILD':askMode?'OFFLINE ASK':researchMode?'PUBLIC DELEGATE STAGING':planAcceptanceMode?'PUBLIC PLAN REVIEW':buildIntakeMode?'PUBLIC BUILD PLAN STAGING':'LOCAL OBSERVER'}</p><h1>Mission Control</h1>
-      <p>{owner ? ownerScopes.includes('agents') ? 'All your agents in one place, on this computer.' : 'Your private assistant on this computer.' : <>Canonical project activity and goal timelines. {buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</>}</p></header>
-    <section aria-label="Connection"><p role="status">{notice===confirmed && !listCurrent ? 'Checking the project again…' : notice}</p>
-      {/* Not a status: a screen reader would read it out every second. */}
-      {quietSeconds()>0 && <p data-testid="server-wait">The server is busy. This page waits {quietSeconds()} seconds before it reads again.</p>}
-      {phoneMode && <p className="muted" data-testid="last-observed">Workstation last confirmed: {lastObserved??'not yet observed'}. This time describes the last successful read, not current availability.</p>}
-      {phoneMode && <p className="muted">Swipe tables sideways to inspect all columns. Decisions and work stay on the workstation.</p>}
-      {owner && <div className="scopes">{sessionBoxes(agentsFirst ? ['agents'] : ['ask','activity','build'])}</div>}
-      {agentsFirst && <Folded fold title="Other sessions: Ask, activity and Build"><div className="scopes">{sessionBoxes(['ask','activity','build'])}</div></Folded>}
-      {!owner && (!authenticated || !csrf) && <form onSubmit={pair}><label htmlFor="pair">One-use pairing code from your terminal</label>
-        <div className="actions"><input id="pair" value={code} onChange={e=>setCode(e.target.value.toUpperCase())}
-          className={phoneMode?'phone-code':undefined} pattern={phoneMode?'[0-9A-F]{32}':'[0-9A-F]{8}'} maxLength={phoneMode?32:8} minLength={phoneMode?32:8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
-          <button disabled={busy}>Pair</button></div></form>}
-      {!owner && csrf && <button onClick={()=>void logout()} disabled={busy}>Log out</button>}
-      <p className="muted">{owner?'Never enter passwords or access tokens on this page.':askMode?'Write questions only in Ask and facts only in Memory below. Never enter passwords or access tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
-    </section>
-    {authenticated && activity && <>
-      {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
-      {ownerScopes.includes('agents') && <Agents key={`agents:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('agents')} now={now} deny={lost('agents')}/>}
-      <Folded fold={agentsFirst} title="Ask, memory, builds and activity">
+  const panels = (activity: Activity) => <>
       {askMode && <OfflineAsk key={`ask:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
         deleted={deletedMemory} openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
       {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deleted={setDeletedMemory} deny={denyFor('ask')}/>}
@@ -299,9 +275,44 @@ function Dashboard() {
       </section>}
       {goal && reviewMode && <BuildReview key={`review:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')}/>}
       {goal && <BuildEvidence key={`evidence:${goal}`} goal={goal} owner={activity.owner_id} project={activity.project_id} paused={leaving} deny={denied}/>}
-      </Folded>
+  </>;
+  const ownerFooter = `This page works only on this computer. Each session opens and ends on its own.${ownerScopes.includes('build')?' The last step of a Build, the merge, is a command in the terminal.':''}`;
+  if(agentsFirst) {
+    // Only the agents, what they need, and one field. A code is asked for when it is missing, and a notice shown when something is wrong.
+    const agents = live('agents')!==undefined;
+    return <main className="fleet"><header><h1>Panestria</h1></header>
+      {!agents && <div className="scopes">{sessionBoxes(['agents'])}</div>}
+      {notice!==confirmed && notice!==closed && <p role="status">{notice}</p>}
+      {quietSeconds()>0 && <p data-testid="server-wait">The server is busy. This page waits {quietSeconds()} seconds before it reads again.</p>}
+      {authenticated && activity && <Agents key={`agents:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('agents')} now={now} deny={lost('agents')}/>}
+      <details className="more"><summary>More</summary>
+        <div className="scopes">{sessionBoxes(agents ? SCOPES : SCOPES.filter(scope=>scope!=='agents'))}</div>
+        <p className="muted">Never enter passwords or access tokens on this page.</p>
+        {authenticated && activity && panels(activity)}
+        <footer>{ownerFooter}</footer></details>
+    </main>;
+  }
+  return <main className={phoneMode?'phone-observer':undefined}>
+    <header><p className="eyebrow">PANESTRIA · {owner?ownerScopes.includes('build')?'ASK AND BUILD':'ASK':phoneMode?'PRIVATE PHONE OBSERVER':storageMode?'OWNER HOST STORAGE':buildRunMode?'EXPLICIT PUBLIC BUILD':askMode?'OFFLINE ASK':researchMode?'PUBLIC DELEGATE STAGING':planAcceptanceMode?'PUBLIC PLAN REVIEW':buildIntakeMode?'PUBLIC BUILD PLAN STAGING':'LOCAL OBSERVER'}</p><h1>Mission Control</h1>
+      <p>{owner ? 'Your private assistant on this computer.' : <>Canonical project activity and goal timelines. {buildRunMode?'Explicit PUBLIC plan review and finite subscription execution':askMode?'Explicit offline Ask input':researchMode?'Explicit PUBLIC question staging':planAcceptanceMode?'Explicit PUBLIC plan review and acceptance':buildIntakeMode?'Explicit PUBLIC Build plan staging':reviewMode?'Explicit PUBLIC Build review and consent records':'Read-only metadata'} · release acceptance authority: NONE.</>}</p></header>
+    <section aria-label="Connection"><p role="status">{notice===confirmed && !listCurrent ? 'Checking the project again…' : notice}</p>
+      {/* Not a status: a screen reader would read it out every second. */}
+      {quietSeconds()>0 && <p data-testid="server-wait">The server is busy. This page waits {quietSeconds()} seconds before it reads again.</p>}
+      {phoneMode && <p className="muted" data-testid="last-observed">Workstation last confirmed: {lastObserved??'not yet observed'}. This time describes the last successful read, not current availability.</p>}
+      {phoneMode && <p className="muted">Swipe tables sideways to inspect all columns. Decisions and work stay on the workstation.</p>}
+      {owner && <div className="scopes">{sessionBoxes(SCOPES)}</div>}
+      {!owner && (!authenticated || !csrf) && <form onSubmit={pair}><label htmlFor="pair">One-use pairing code from your terminal</label>
+        <div className="actions"><input id="pair" value={code} onChange={e=>setCode(e.target.value.toUpperCase())}
+          className={phoneMode?'phone-code':undefined} pattern={phoneMode?'[0-9A-F]{32}':'[0-9A-F]{8}'} maxLength={phoneMode?32:8} minLength={phoneMode?32:8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
+          <button disabled={busy}>Pair</button></div></form>}
+      {!owner && csrf && <button onClick={()=>void logout()} disabled={busy}>Log out</button>}
+      <p className="muted">{owner?'Never enter passwords or access tokens on this page.':askMode?'Write questions only in Ask and facts only in Memory below. Never enter passwords or access tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
+    </section>
+    {authenticated && activity && <>
+      {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
+      {panels(activity)}
     </>}
-    <footer>{owner?`This page works only on this computer. Each session opens and ends on its own.${ownerScopes.includes('build')?' The last step of a Build, the merge, is a command in the terminal.':''}`:phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
+    <footer>{owner?ownerFooter:phoneMode?'Private read-only status. Work runs on the workstation. Background views are cleared and rechecked on return. No background push or remote approvals.':<>Local desktop only. {buildRunMode?'Exact PUBLIC plans can be staged, accepted and explicitly run once. Final merge uses the existing separate owner CLI. Phone access and full R3 acceptance remain unfinished.':askMode?'Ask is available here. Delegate, Build intake and phone access remain separate R3 work.':researchMode?'PUBLIC questions can be staged here. Delegate execution, Build intake and phone access remain separate R3 work.':planAcceptanceMode?'Plans can be staged, reviewed and explicitly accepted here. Worker execution, final merge and phone access remain separate workflows.':buildIntakeMode?'PUBLIC plans can be staged here. Plan acceptance, execution, effect dispatch and phone access remain separate workflows.':reviewMode?'Consent records do not execute a merge. Job intake, effect dispatch and phone access remain separate R3 work.':'Job submission, approvals, evidence content and phone access remain separate unfinished R3 work.'}</>}</footer>
   </main>;
 }
 class Boundary extends Component<{children: ReactNode},{failed:boolean}> {
