@@ -58,19 +58,22 @@ class ThreadRun:
 
 
 @dataclass(frozen=True)
-class Order:
-    id: str
-    kind: OrderKind
-    text: str
-
-
-@dataclass(frozen=True)
 class Answer:
     """What the program is told. `sha256` is the digest that the program itself knows the request by."""
 
     request_id: str
     sha256: str
     allow: bool
+
+
+@dataclass(frozen=True)
+class Order:
+    """A stop also answers every open request with no. Tell the program that too, because it can refuse the stop."""
+
+    id: str
+    kind: OrderKind
+    text: str
+    answers: tuple[Answer, ...] = ()
 
 
 def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str) -> str:
@@ -198,8 +201,8 @@ def order(uow: UnitOfWork, actor: Actor, thread_id: str, *, order_id: str, kind:
 def take_order(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> Order | None:
     """The next order, now marked as handed over. Commit before the program is told.
 
-    A stop goes first. It also stops what waited before it: those messages are refused, and no request can be allowed
-    any more. What the owner orders after the stop stays.
+    A stop goes first. It also stops what waited before it: those messages are refused, and the open requests get a no.
+    What the owner orders after the stop stays.
     """
     if not _look(uow, actor, run, "agent_thread_order w WHERE w.state='WAITING'")[0]:
         return None
@@ -213,11 +216,18 @@ def take_order(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> Order | None:
     if row is None:
         return None
     stopped: list[_Entry] = []
+    answers: tuple[Answer, ...] = ()
     if row[1] in ("INTERRUPT", "CLOSE"):
         stopped = _refuse_waiting(uow, run, "stopped", before=row[3])
-        _withdraw(uow, run)
+        requests = uow.execute(
+            "UPDATE panestria.agent_thread_request SET state='WITHDRAWN',delivered_at=clock_timestamp()"
+            " WHERE thread_id=%s AND run=%s AND delivered_at IS NULL AND state<>'WITHDRAWN'"
+            " RETURNING request_id,sha256",
+            (run.thread_id, run.number),
+        ).fetchall()
+        answers = tuple(Answer(request_id, sha256, False) for request_id, sha256 in sorted(requests))
     _append(uow, actor, run, [*stopped, (None, row[0], None)])
-    return Order(*row[:3])
+    return Order(row[0], row[1], row[2], answers)
 
 
 def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *, refused: str | None = None) -> None:

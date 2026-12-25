@@ -94,7 +94,8 @@ Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
 | `agent_thread_request` | One question of the agent, and the owner's answer |
 
 A line of the history names its order or request, and does not repeat it. Triggers refuse
-to delete a row, to empty a table, and to change what is over.
+to delete a row and to change what is over. They do not hold against the owner of the
+database, who can empty a table or remove a trigger, as in the rest of the kernel.
 
 - **One program at a time.** The database allows one open run per thread. A new run starts
   only when every earlier program is confirmed as gone. A program that was given up cannot
@@ -105,8 +106,9 @@ to delete a row, to empty a table, and to change what is over.
   An answer that was handed over stays as the owner gave it, although nobody knows whether
   it arrived. The thread is `UNKNOWN` then.
 - **A stop** goes before all messages. It also stops what waited before it: those messages
-  are refused with the reason `stopped`, and open requests can no longer be allowed. What
-  the owner orders after the stop stays. Waiting messages never keep a stop out.
+  are refused with the reason `stopped`, and every open request gets a no. The program is
+  told that too, because it can refuse the stop. What the owner orders after the stop
+  stays. Waiting messages never keep a stop out.
 - **Nothing disappears.** `waiting_orders` has what no program got yet. Everything else is
   in the history, also an order that was refused, with the reason.
 - **An answer** counts for one request, by its digest, until its end time (30 minutes, if
