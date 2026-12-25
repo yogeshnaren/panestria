@@ -24,6 +24,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 from panestria.memory.context import ContextCompiler
+from panestria.memory.reclassification import ReclassificationService
 from panestria.memory.service import MemoryService
 from panestria.resources.hardware import HardwareProbe
 
@@ -125,9 +126,10 @@ def test_ai_p2b_v2_http_unsuppress(r1_task, tmp_path):
     assert calls == []
 
 
-@pytest.mark.parametrize("second", ["correct", "suppress", "unsuppress"])
-def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, second):
-    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+@pytest.mark.parametrize("second", ["correct", "suppress", "unsuppress", "propose"])
+def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, tmp_path, second):
+    actor, _ = initialize(r1_task, tmp_path)
+    service = MemoryService()
     document = MemorySubmission(body="I drink water.", label="CONFIDENTIAL")
     with psycopg.connect(r1_task["dsn"]) as c:
         ref = service.add(UnitOfWork(c), actor, MemorySubmission(body="I drink tea.", label="CONFIDENTIAL"))
@@ -137,6 +139,9 @@ def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, second):
             with pytest.raises(KernelDenied) as refused:
                 if second == "correct":
                     service.correct(UnitOfWork(c), actor, ref.item_id, 0, document)
+                elif second == "propose":
+                    public = document.model_copy(update={"label": "PUBLIC"})
+                    ReclassificationService().propose(UnitOfWork(c), actor, ref.item_id, 0, public)
                 else:
                     getattr(service, second)(UnitOfWork(c), actor, ref.item_id, 0)
             return refused.value.code
