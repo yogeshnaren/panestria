@@ -61,10 +61,22 @@ panestria tui
 panestria pair-code --scope ask
 ```
 
-What you give explicitly comes first: `--config`, or `PANESTRIA_DATABASE_URL` in the environment. `panestria ask`
-uses the installation only without `--project`, `--base-url` and `--token-file`, so a question never goes to
-a mixture of two servers. Without an installation these commands answer `setup_required`. An address file that
-others can read is not used, and a notice says so.
+What you give explicitly comes first:
+
+- `PANESTRIA_DATABASE_URL` in the environment replaces the stored address. An empty value means no database.
+- `--config` names other settings. It does not choose the database. If the settings are not those of the
+  installation, `panestria serve` needs `PANESTRIA_DATABASE_URL` too, or it answers
+  `database_address_required_for_these_settings`.
+- `panestria ask` uses the installation only without `--project`, `--base-url` and `--token-file`, so a
+  question never goes to a mixture of two servers.
+
+**If you develop Panestria on the same computer:** every command without `PANESTRIA_DATABASE_URL` uses the stored
+database, also from a checkout. `panestria db upgrade`, `local init` and `local setup` print the notice
+`stored_database_address_used` with the folder before they change it. Migrations only go forward. To keep your
+installation out of reach, export the address of a test database, or set `PANESTRIA_HOME` to another folder.
+
+Without an installation these commands answer `setup_required`. An address file that others can read is not
+used, and a notice says so. `PANESTRIA_HOME` has to be an absolute path.
 
 ## Browser sessions
 

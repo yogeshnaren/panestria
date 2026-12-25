@@ -9,6 +9,16 @@
       "finding": "EFFICIENCY-PLAN E2"
     },
     {
+      "match": "added denial_codes[LocalApplicationRejected:database_address_required_for_these_settings]",
+      "reason": "serve and local serve refuse the stored database address together with the settings of another installation. Both are new in this change, so no existing use is refused.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:project_and_token_file_required]",
+      "reason": "panestria ask names the options that are missing. Typer refused the missing option before.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
       "match": "added denial_codes[LocalApplicationRejected:setup_required]",
       "reason": "A command without --config on a computer without an installation answers setup_required. It used to refuse the missing option.",
       "finding": "PRODUCTION-READINESS-PLAN 3.2"

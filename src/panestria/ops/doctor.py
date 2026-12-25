@@ -64,6 +64,7 @@ OLDEST_DOCKER = 25
 # Docker and the database get less than the whole, so that their own line can say what is wrong.
 ANSWER_SECONDS, ALL_SECONDS = 5.0, 8.0
 
+RUNNING = "Panestria is running"  # The beginning of what the port check finds then.
 SETUP = "Run `panestria setup`."
 INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
@@ -71,6 +72,15 @@ INSTALL_DOCKER = (
 )
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
 INSTALL_OLLAMA = "Install Ollama with `curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.7.1 sh`."
+# What to say and to do if there is no place for an installation, for each code of installation.NoFolder.
+NO_FOLDER = {
+    "panestria_home_must_be_absolute": (
+        "PANESTRIA_HOME does not begin with /", "Run `unset PANESTRIA_HOME`, or give it the whole path of the folder."
+    ),
+    "home_folder_unknown": (
+        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`."
+    ),
+}  # fmt: skip
 INSTALL_CLAUDE = f"Only for Builds: `curl -fsSL https://claude.ai/install.sh | bash -s {CLAUDE_VERSION}`."
 
 
@@ -122,7 +132,7 @@ def own_settings() -> LocalApplicationSettings | None:
     """The settings of this installation. None if there are none, or if they are damaged; ``files`` says which."""
     try:
         return LocalApplicationSettings.model_validate_json(read_private(installation.settings_file(), 8192))
-    except (LocalApplicationRejected, ValidationError):
+    except (LocalApplicationRejected, ValidationError, installation.NoFolder):
         return None
 
 
@@ -256,6 +266,9 @@ def _memory() -> Check:
     found = f"{free} GiB of {whole:.1f} GiB of memory available"
     if _allowed(ram_available_gib=free):
         return Check("memory", "OK", found)
+    # A model that runs already has its memory.
+    if (settings := own_settings()) is not None and port_check(settings).found.startswith(RUNNING):
+        return Check("memory", "OK", f"{found}, and Panestria is running")
     if whole < 6:
         return Check("memory", "PROBLEM", found, "Use a computer with 8 GiB of memory or more.")
     return Check("memory", "PROBLEM", found, "Close other programs until 4.5 GiB are available; see `free -h`.")
@@ -322,9 +335,14 @@ def _files() -> Check:
         return Check("files", "PROBLEM", "Panestria is not set up yet", SETUP)
     try:
         installation.stored_database()
+    except ValueError:
+        file = installation.database_file()
+        advice = f"Move it away with `mv '{file}' '{file}.old'`, then run `panestria setup`."
+        return Check("files", "PROBLEM", f"There is no address of a database in {file}", advice)
+    try:
         settings, _ = load_local_settings(installation.settings_file())
-    except (LocalApplicationRejected, ValueError) as error:
-        code = error.code if isinstance(error, LocalApplicationRejected) else str(error)
+    except LocalApplicationRejected as error:
+        code = error.code
         if code != "dedicated_model_cache_required":  # The line of the model says this.
             advice = (
                 f"Bring `{folder}/local` back from a backup, or move it away and start anew with `panestria setup`."
@@ -359,7 +377,13 @@ def _look_into_database(url: str, actor: Actor | None) -> str:
 
 def _database() -> Check:
     address, settings = os.environ.get(installation.DATABASE_URL), own_settings()
-    if not address:
+    if address == "":
+        found = "PANESTRIA_DATABASE_URL is empty, which means no database"
+        return Check("database", "PROBLEM", found, "Run `unset PANESTRIA_DATABASE_URL`.")
+    if address is None:
+        if os.path.lexists(installation.database_file()):
+            found = "Its stored address was refused"
+            return Check("database", "PROBLEM", found, "First repair the files, then run `panestria doctor` again.")
         return Check("database", "PROBLEM", "There is no database yet", SETUP)
     try:
         own = address == installation.stored_database()
@@ -409,7 +433,7 @@ def port_check(settings: LocalApplicationSettings | None, wanted: int = PORT) ->
             return Check("port", "OK", f"Port {port} is free for `panestria serve`")
     # This question needs no token, so no other program can get it.
     if os.getuid() in _users_listening(port) and _is_panestria(host, port):
-        return Check("port", "OK", f"Panestria is running on port {port}")
+        return Check("port", "OK", f"{RUNNING} on port {port}")
     advice = f"End the program that uses it; `ss -ltnp 'sport = :{port}'` shows its name."
     if settings is None:
         advice = f"Choose another one with `panestria setup --port {port + 1}`."
@@ -484,6 +508,8 @@ def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> l
     def look(name: str, check: Callable[[], Check]) -> None:
         try:
             result = check()
+        except installation.NoFolder as error:
+            result = Check(name, "PROBLEM", *NO_FOLDER[str(error)])
         except Exception as error:  # Its text could contain something private.
             result = Check(name, "PROBLEM", f"Not known ({type(error).__name__})", "Run `panestria doctor` again.")
         found.setdefault(name, result)

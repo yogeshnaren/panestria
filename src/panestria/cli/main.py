@@ -104,9 +104,9 @@ def main(
     ),
 ) -> None:
     """Panestria local process commands."""
-    if not installation.use_stored_database():
+    if refused := installation.use_stored_database():
         # Only a notice: `version` and `doctor` need no database, and the others then say that they have none.
-        typer.echo(json.dumps({"notice": "stored_database_address_not_private_or_invalid"}), err=True)
+        typer.echo(json.dumps({"notice": refused}), err=True)
 
 
 def version_command() -> None:
