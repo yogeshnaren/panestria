@@ -41,6 +41,7 @@
       },
       "probes": {
         "GET /": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -60,12 +61,14 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -79,6 +82,7 @@
           "status": 200
         },
         "POST /v1/session/pair (foreign origin)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -155,6 +159,7 @@
       },
       "probes": {
         "GET /": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -174,12 +179,14 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -193,6 +200,7 @@
           "status": 200
         },
         "POST /v1/session/pair (foreign origin)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -336,6 +344,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -360,7 +369,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -551,6 +561,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -575,7 +586,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -763,6 +775,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -787,7 +800,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -862,7 +876,9 @@
     },
     "connection-reviews": {
       "browser": null,
-      "middleware": [],
+      "middleware": [
+        "TransportLimits"
+      ],
       "openapi": {
         "operations": {
           "GET /healthz": "healthz_healthz_get -> 200",
@@ -907,6 +923,7 @@
       },
       "probes": {
         "GET /": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -926,12 +943,14 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -945,6 +964,7 @@
           "status": 200
         },
         "POST /v1/session/pair (foreign origin)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1064,6 +1084,7 @@
       },
       "probes": {
         "GET /": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1090,6 +1111,7 @@
           "status": 401
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1103,6 +1125,7 @@
           "status": 200
         },
         "POST /v1/session/pair (foreign origin)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1231,6 +1254,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1238,6 +1262,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1254,7 +1279,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1387,6 +1413,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1394,6 +1421,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1410,7 +1438,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1562,6 +1591,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1569,6 +1599,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1585,7 +1616,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1718,6 +1750,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1725,6 +1758,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1741,7 +1775,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1875,6 +1910,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1882,6 +1918,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -1898,7 +1935,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2029,6 +2067,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2036,6 +2075,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2052,7 +2092,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2183,6 +2224,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2190,6 +2232,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2206,7 +2249,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2330,6 +2374,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2337,6 +2382,7 @@
           "status": 404
         },
         "GET /v1/local/status (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2353,7 +2399,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2560,6 +2607,7 @@
           "status": 401
         },
         "GET /v1/goals/{id} (anonymous)": {
+          "code": "not_found",
           "headers": {
             "content-type": "application/json"
           },
@@ -2584,7 +2632,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2788,7 +2837,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403

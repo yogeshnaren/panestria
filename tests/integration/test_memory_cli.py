@@ -635,7 +635,12 @@ def test_without_a_server_nothing_is_saved_and_the_command_says_so(owner_setup: 
 @pytest.mark.parametrize(
     "lost",
     # The database can also be lost after it has saved the change, and then the server knows no more than that.
-    [httpx.ReadTimeout("synthetic"), TerminalUnavailable("database_unavailable"), json.JSONDecodeError("", "", 0)],
+    [
+        httpx.ReadTimeout("synthetic"),
+        TerminalUnavailable("database_unavailable"),
+        TerminalUnavailable("internal_error"),
+        json.JSONDecodeError("", "", 0),
+    ],
 )
 def test_a_change_without_an_answer_is_reported_as_uncertain(
     panestria: Installed, monkeypatch: pytest.MonkeyPatch, lost: Exception

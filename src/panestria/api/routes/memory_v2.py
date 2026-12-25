@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
 from panestria.api.auth import LoopbackDenied, error_body, read_capped_body
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, unavailable
 from panestria.api.routes.ask import _configured, _status, _transaction
 from panestria.api.routes.memory import Correction, ReviewDecision, Suppression
 from panestria.contracts.classification import resolve_classification
@@ -208,8 +208,8 @@ def _purge(database_url: str, actor: Actor, item_id: str, forgotten: dict[str, o
     try:
         with open_database(database_url) as connection:
             result = _PURGE.purge(UnitOfWork(connection), actor, item_id, int(str(forgotten["row_version"])))
-    except psycopg.Error:
-        raise DatabaseUnavailable from None
+    except UNAVAILABLE as exc:
+        raise unavailable(exc) from None
     try:
         with open_database(database_url) as connection:
             return {**result, "old_copies_removed": remove_old_copies(connection)}
