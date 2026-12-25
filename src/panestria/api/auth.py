@@ -15,13 +15,11 @@ from fastapi import Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.db import DatabaseUnavailable, open_database, run_database
+from panestria.api.limits import MAX_BODY_BYTES
 from panestria.api.sessions import BrowserAccess, holds_other_scope, selected_access
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 
-MAX_BODY_BYTES = 65536
-MAX_HEADER_LINE_BYTES = 8192
-MAX_HEADER_BYTES = 32768
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
