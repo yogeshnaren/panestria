@@ -9,6 +9,8 @@ export class Denied extends Error {
   constructor(readonly code = 'denied') {super('Pairing required or access denied.');}
 }
 export class NotCommitted extends Error {}
+// A refusal of a memory request, before anything was saved. Only the fixed code is kept; the view has a sentence for it.
+export class Refused extends Error {constructor(readonly code: string) {super('Request refused.');}}
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
 export function cursor(value: unknown): value is string {
   return typeof value === 'string' && decimal.test(value) && BigInt(value) <= 9223372036854775807n;
@@ -58,6 +60,7 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
        [409,422].includes(response.status) && response.headers.get('X-Panestria-Mutation')==='NOT_COMMITTED')
       throw new NotCommitted('This request was rejected before commit.');
+    if (path.startsWith('/v2/memory') && [404,422,429].includes(response.status)) throw new Refused((await denial(response)).code);
     throw new Error('Server unavailable or request denied.');
   }
   return response;
