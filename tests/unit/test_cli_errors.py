@@ -608,11 +608,14 @@ def test_a_command_works_without_an_open_stdout(owner: Callable[..., Any]) -> No
     assert (result.returncode, result.stderr) == (0, b"")
 
 
-def test_text_on_a_terminal_is_not_confirmed_by_the_answer_to_another_question(
-    owner: Callable[..., Any], server: _Server, tmp_path: Path
+@pytest.mark.parametrize(
+    "answer", [b'{"request_id": "another", "text": "Half"}', b'{"request_id": "REQUEST", "text": 5}']
+)
+def test_text_on_a_terminal_is_not_confirmed_by_an_answer_that_does_not_fit(
+    owner: Callable[..., Any], server: _Server, tmp_path: Path, answer: bytes
 ) -> None:
     server.headers = {"Content-Type": "text/event-stream"}
-    server.answer = (200, b'event: text\ndata: {"text": "Half"}\n\nevent: answer\ndata: {"text": "Half"}\n\n')
+    server.answer = (200, b'event: text\ndata: {"text": "Half"}\n\nevent: answer\ndata: ' + answer + b"\n\n")
     screen, terminal = pty.openpty()
     try:
         child = _start("ask", COMMANDS["ask"], stdout=terminal, port=server.port, token=tmp_path / "token")
