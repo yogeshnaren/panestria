@@ -527,6 +527,28 @@ def test_a_change_without_an_answer_is_reported_as_uncertain(
     assert [memory["body"] for memory in panestria.listed()] == ["I drink tea."]  # Sent once, and it was saved.
 
 
+def test_ctrl_c_after_the_text_was_sent_says_that_it_may_be_saved(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bounded = memory_client.MemoryClient._bounded
+
+    async def stopped(self: Any, method: str, route: str, *request: Any) -> dict[str, Any]:
+        answer = await bounded(self, method, route, *request)
+        if method == at or route.startswith(at):
+            raise KeyboardInterrupt
+        return answer
+
+    with monkeypatch.context() as patched:
+        patched.setattr(memory_client.MemoryClient, "_bounded", stopped)
+        at = "POST"
+        assert "may or may not be saved" in panestria.run("memory", "add", "I drink tea.", status=130).stderr
+        at = "GET"
+        assert "saved" not in panestria.run("memory", "list", status=130).stderr
+        at = "/v2/memory/search"  # That is only for a warning, after the text was saved.
+        assert "Saved as" in panestria.run("memory", "add", "I like blue.").stdout
+    assert {memory["body"] for memory in panestria.listed()} == {"I drink tea.", "I like blue."}
+
+
 def test_a_change_that_waits_too_long_for_another_one_is_uncertain(panestria: Installed) -> None:
     item_id = panestria.saved("I drink tea.")
     with psycopg.connect(panestria.owner.task["dsn"]) as c:

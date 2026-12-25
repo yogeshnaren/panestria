@@ -110,6 +110,29 @@ class _Output:
         raise SystemExit(1)
 
 
+class _Errors:
+    """stderr of a command. If it is full or closed, the command still ends with its own code."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        try:
+            return self._stream.write(text)
+        except OSError:
+            self._stream = open(os.devnull, "w")
+            return len(text)
+
+    def flush(self) -> None:
+        try:
+            self._stream.flush()
+        except OSError:
+            self._stream = open(os.devnull, "w")
+
+
 class _Commands(TyperGroup):
     """Loads one command to run it, and all of them for the help and for a name that does not exist."""
 
@@ -136,6 +159,8 @@ class _Commands(TyperGroup):
         """Runs a command. An error that the command did not handle becomes one line instead of a traceback."""
         if sys.stdout is not None:  # None if the caller closed it.
             sys.stdout = cast(TextIO, _Output(sys.stdout))
+        if sys.stderr is not None:
+            sys.stderr = cast(TextIO, _Errors(sys.stderr))
         try:
             return super().main(*args, **extra)
         except Exception as error:

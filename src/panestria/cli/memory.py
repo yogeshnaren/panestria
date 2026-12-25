@@ -133,6 +133,10 @@ def _server(config: Path | None, as_json: bool) -> Iterator[MemoryClient]:
     except TerminalUnavailable as exc:
         code, status = exc.code, 2 if exc.code in _NOT_ASKED else 1
         sentence = f"Panestria refused this ({code}); look at the memory with: panestria memory list"
+    except KeyboardInterrupt as stopped:
+        if not stopped.args:
+            raise
+        code, status, sentence = stopped.args[0], 130, ""
     sentence = _SENTENCES.get(code, sentence)
     typer.echo(json.dumps({"code": code, "message": sentence}) if as_json else sentence, err=True)
     raise typer.Exit(status)
@@ -235,7 +239,7 @@ def _warning(server: MemoryClient, item_id: str, text: str, *, counts_now: bool)
     try:
         # A question with the words of the text itself. Every search also returns all pins.
         hits = server.search(text.encode()[:_WORDS_LIMIT].decode(errors="ignore"))
-    except TerminalUnavailable:
+    except (TerminalUnavailable, KeyboardInterrupt):
         return None  # The text is saved, so this must not look like a refusal.
     if not fits(*(hit["body"] for hit in hits if hit["pinned"]), text):
         return "memory_no_room_beside_pins"

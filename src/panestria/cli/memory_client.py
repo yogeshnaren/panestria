@@ -44,6 +44,10 @@ class MemoryClient(LocalAskClient):
             RecursionError,
         ):  # Panestria always answers with a JSON object. Another program with its port does not.
             lost = TerminalUnavailable("memory_answer_unusable")
+        except KeyboardInterrupt:
+            if method == "GET":
+                raise
+            raise KeyboardInterrupt("memory_change_unconfirmed") from None
         if method == "GET":
             raise lost
         # The change may be saved. The database, too, can be lost after it has saved one.

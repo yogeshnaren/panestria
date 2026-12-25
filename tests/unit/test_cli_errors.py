@@ -631,7 +631,10 @@ def test_a_result_that_does_not_fit_on_the_disk_gives_one_reason(printing: Calla
     assert (error["code"], error["error"]) == ("operating_system_error", "ENOSPC")
 
 
-@pytest.mark.parametrize(("command", "exit_code"), [("version", 1), ("db status", 2)])
+@pytest.mark.parametrize(
+    ("command", "exit_code"),
+    [("version", 1), ("db status", 2), ("goal status " + ID + " --base-url http://127.0.0.1:1 --token t", 1)],
+)
 def test_the_exit_code_counts_also_when_nothing_can_be_written(
     owner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, command: str, exit_code: int
 ) -> None:
