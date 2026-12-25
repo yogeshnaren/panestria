@@ -253,6 +253,18 @@ class SideEffectService:
             payload={"effect_id": claim.effect_id, "state": state},
         )
 
+    def hold(self, uow: UnitOfWork, actor: Actor, effect_id: str) -> None:
+        """Never dispatch an open effect: a restored database cannot know whether it has happened since the backup."""
+        _goal_id, task_id, row = self._lock(uow, actor, effect_id)
+        if row[0] not in {"PREPARED", "EXECUTING"}:
+            raise KernelDenied("effect_not_dispatchable")
+        epoch = int(str(row[1])) + 1  # Whoever had claimed it can no longer finish it.
+        uow.execute(
+            "UPDATE panestria.side_effect SET state='EXECUTING',dispatch_epoch=%s WHERE id=%s", (epoch, effect_id)
+        )
+        claim = DispatchClaim(effect_id, task_id, epoch, str(row[2]), str(row[3]), str(row[4]).strip(), str(row[5]))
+        self.finish(uow, actor, claim, None)
+
     def begin_reconciliation(self, uow: UnitOfWork, actor: Actor, effect_id: str) -> DispatchClaim:
         goal_id, task_id, row = self._lock(uow, actor, effect_id)
         if row[0] == "EXECUTING" and row[8] is not True:

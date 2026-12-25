@@ -70,6 +70,8 @@ COMMANDS = {
     "background show": f"--config {{file}} {ID}",
     "background withdraw": f"--config {{file}} {ID} {SHA}",
     "background work": "--config {file} --ticks 1",
+    "backup": "--config {file} --output {new}",
+    "backup verify": "{file}",
     "build approve": f"--config {{file}} {ID} {SHA} 1 key",
     "build cancel": f"--config {{file}} {ID} 1",
     "build capture-reference": f"--config {{file}} {ID}",
@@ -192,6 +194,7 @@ COMMANDS = {
     "research review-draft": f"{ID} --config {{file}}",
     "research stage": f"{SCOPE} --contract {{file}} --question {{file}} --limits {{file}} --store {{file}} --key key",
     "research synthesize": f"{ID} --config {{file}} --key key --output {{new}}",
+    "restore": "{file}",
     "sandbox prepare-image": "",
     "serve": "--config {file}",
     "service install": "",
@@ -227,9 +230,9 @@ FILES: dict[str, Callable[[Path], object]] = {
 
 def _leaves(command: Any, path: str = "") -> Iterator[tuple[str, Any]]:
     commands = getattr(command, "commands", None)
-    if commands is None:
+    if commands is None or command.invoke_without_command:  # `backup` is a command and has one.
         yield path, command
-    else:
+    if commands is not None:
         for name, found in commands.items():
             yield from _leaves(found, f"{path} {name}".strip())
 

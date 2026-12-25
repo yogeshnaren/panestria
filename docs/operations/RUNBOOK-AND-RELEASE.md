@@ -1,6 +1,6 @@
 # Operational implementation and release runbook
 
-Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria service` runs the server in the background with systemd: see [run as a service](../user/RUN-AS-A-SERVICE.md). Operator `backup`, `restore`, `upgrade` and `rollback` commands are planned in the [remediation plan](../project/R3-REMEDIATION-PLAN.md) and are not available yet.
+Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria backup` and `panestria restore` are available: see [backup and restore](../user/BACKUP-AND-RESTORE.md) and [what a restore ends](#what-a-restore-ends). `panestria service` runs the server in the background with systemd: see [run as a service](../user/RUN-AS-A-SERVICE.md). `panestria db upgrade` upgrades the database, and the way back is to restore a backup; there is no `rollback` command.
 
 | Situation | Observe | Safe action | Prohibited shortcut |
 |---|---|---|---|
@@ -29,10 +29,13 @@ Requires Docker Engine 25 or newer and the Compose v2 plugin (2.20.2 or newer), 
 docker compose -f compose.yaml -p panestria-s3 up -d --wait
 export PANESTRIA_DATABASE_URL='postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:55432/panestria_synthetic'
 uv run --frozen alembic -c migrations/alembic.ini upgrade head
-docker compose -f compose.yaml -p panestria-s3 down -v
+docker compose -f compose.yaml -p panestria-s3 down
 ```
 
-From an installed wheel, `panestria db upgrade` does the same with the migrations the package ships, and `panestria db status` reports the current revision and head; see [migration safety](../testing/MIGRATION_SAFETY.md#installed-package-panestria-db). `panestria health` exits 0 once the database answers at that head, and a server's `/readyz` is 200 once the dependencies it uses are ready as well; see [readiness](../testing/READINESS.md). `upgrade head` applies every migration in `migrations/versions` through the current head, `0045_memory_purge`; check with `uv run --frozen alembic -c migrations/alembic.ini heads`. Migrations are forward-only ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md)): every downgrade refuses to discard data, so take a backup before upgrading a database that holds real data and restore it to roll back. A migration blocked by live traffic stops after a 5 s lock timeout and changes nothing; retry while the server is idle. Before upgrading to `0043_side_table_event_seq`, stop every other Panestria process that uses this database. That includes `panestria connections serve`, `python -m panestria.api.serve`, any `panestria mission serve` started with `--research-intake`, and an open `panestria research guide`; let a running `panestria research collect` or `panestria research stage` finish. These write research and connection-review rows and do not check the schema revision when they start. An older process left running saves none of those rows after the upgrade. The connection server answers 503 `database_unavailable` with `"retryable": true`, and `panestria research guide --collection-config` could search and use up one-use fetch reservations before its save fails. Start them again from the upgraded release. See [migration safety](../testing/MIGRATION_SAFETY.md). `down -v` removes only the Compose project volume `panestria_s3_pgdata`. The reset helper refuses any other volume name and refuses a symlink data directory.
+`down` stops the database and keeps its data. **`down -v` also deletes the volume with all data.** Use it only for a
+database that you do not need any more.
+
+From an installed wheel, `panestria db upgrade` does the same with the migrations the package ships, and `panestria db status` reports the current revision and head; see [migration safety](../testing/MIGRATION_SAFETY.md#installed-package-panestria-db). `panestria health` exits 0 once the database answers at that head, and a server's `/readyz` is 200 once the dependencies it uses are ready as well; see [readiness](../testing/READINESS.md). `upgrade head` applies every migration in `migrations/versions` through the current head, `0045_memory_purge`; check with `uv run --frozen alembic -c migrations/alembic.ini heads`. Migrations are forward-only ([ADR 0016](../../adr/0016-self-hosted-release-1-scope.md)): every downgrade refuses to discard data, so take a [backup](../user/BACKUP-AND-RESTORE.md) before upgrading a database that holds real data and restore it to roll back. `panestria db status` advises it when an upgrade is pending and the database holds data; `panestria db upgrade` repeats the advice and goes on, because scripts use it. A migration blocked by live traffic stops after a 5 s lock timeout and changes nothing; retry while the server is idle. Before upgrading to `0043_side_table_event_seq`, stop every other Panestria process that uses this database. That includes `panestria connections serve`, `python -m panestria.api.serve`, any `panestria mission serve` started with `--research-intake`, and an open `panestria research guide`; let a running `panestria research collect` or `panestria research stage` finish. These write research and connection-review rows and do not check the schema revision when they start. An older process left running saves none of those rows after the upgrade. The connection server answers 503 `database_unavailable` with `"retryable": true`, and `panestria research guide --collection-config` could search and use up one-use fetch reservations before its save fails. Start them again from the upgraded release. See [migration safety](../testing/MIGRATION_SAFETY.md). `down -v` removes only the Compose project volume `panestria_s3_pgdata`. The reset helper refuses any other volume name and refuses a symlink data directory.
 
 After `uv sync --frozen --group dev` has populated the cache, `UV_OFFLINE=1 uv sync --frozen --group dev` reinstalls without network. That check is not a fresh-machine bootstrap.
 
@@ -226,6 +229,33 @@ address of the database, so you can show it to others. It does contain the names
 | `port` | It is free, or the server of this installation runs. Its server holds the lock `local/runtime/primary.lock`, so another installation is not mistaken for it |
 | `dashboard` | The package contains it |
 | `claude` | Claude Code has the version that Builds need. It is not started |
+
+## What a restore ends
+
+A restored database is a database after a power cut, only older: what it calls unfinished may have finished since.
+`panestria restore` therefore settles it (`src/panestria/kernel/restored.py`) before it gets its name. The events
+of ended attempts and approvals have the cause `restored_from_backup`.
+
+| In the backup | After the restore |
+|---|---|
+| Prepared or dispatched effect | Held: the effect is `UNKNOWN` and its task `RECONCILING`. It is never dispatched again; the target is asked |
+| Running attempt and its lease (task `LEASED`, `RUNNING` or `VERIFYING`) | `LOST`; the task is `RETRY_WAIT` with a new epoch, so an old worker is refused |
+| Attempt of a task in any other state, for example after an integration conflict | Unchanged. Nothing runs, and `plan release-returned` and `plan revise` need it |
+| Claim of a plan worker | Unchanged. The restore reports all active claims (`places_held`) and those that no command can release (`places_lost`): a worker was called, and its confirmed return is missing or its attempt was running. See [stop a plan](../testing/PLAN_LIFECYCLE.md) |
+| Pending or approved, unused approval | `EXPIRED` or `REVOKED`; it can be requested again. In a project without a policy the kernel cannot revoke an approved one: the restore counts and reports it |
+| Policy review, and a memory review without an answer | `DENIED`. An approved memory review or a connection review ends by itself after at most 15 minutes |
+| Running Ask | Stopped as interrupted |
+| Session and pairing code | Revoked or used |
+| Unfinished DBOS workflow | Cancelled in DBOS |
+| Background queue | Unchanged. The restore reports how many items wait |
+
+The files get their names before the database does, and the database gets its name in one transaction. After that nothing
+removes the files. So a restore that is killed never leaves a database without its files. Before the files are unpacked,
+the restore locks every folder into which it writes, and looks again whether the files that were already there are still
+the ones of the backup.
+
+The restore also needs the role of the database to create and rename a database. `pg_dump` and `pg_restore` are the ones
+of the image in `compose.yaml`; they run in a container of their own on the network of the host, and nothing is pulled.
 
 ## Trial record
 
