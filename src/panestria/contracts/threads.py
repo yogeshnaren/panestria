@@ -17,9 +17,10 @@ ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED",
 TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
 
 OrderKind = Literal["MESSAGE", "STEER", "INTERRUPT", "CLOSE"]
+CAN_ADD: frozenset[AgentKind] = frozenset({"codex"})  # Who takes a message during a turn. A test compares the adapters.
 # TAKEN: handed to the program, not yet confirmed. UNKNOWN: it may have arrived, and it is never sent again.
 OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
-# WITHDRAWN: no answer counts any more: too late, the turn or the program ended, or the policy changed.
+# WITHDRAWN: no answer counts any more: a stop, too late, the turn or the program ended, or the policy changed.
 AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
@@ -118,6 +119,7 @@ class ThreadSummary(ThreadContract):
     state: ThreadState
     started: StrictBool  # False: no program has run for it yet.
     can_start: StrictBool  # False while a program runs, or while an old one is not confirmed as gone.
+    can_add: StrictBool  # Whether this agent takes a message during a turn.
     waiting_requests: StrictInt
     events: StrictInt
     created_at: datetime
@@ -163,3 +165,55 @@ class StoredRequest(ThreadContract):
     sha256: str
     state: AnswerState
     expires_at: datetime
+
+
+class AgentStatus(ThreadContract):
+    """Whether this computer can start threads of this vendor. `reason` is a code, and empty if it can."""
+
+    agent: AgentKind
+    reason: str = Field(max_length=128)
+
+
+class FleetView(ThreadContract):
+    """The home screen: all threads, and everything that waits for the owner."""
+
+    owner_id: str
+    project_id: str
+    observed_at: datetime
+    running: StrictInt
+    running_limit: StrictInt
+    agents: tuple[AgentStatus, ...]
+    threads: tuple[ThreadSummary, ...]
+    more_threads: StrictBool  # There are older ones that this view leaves out.
+    waiting: tuple[WaitingRequest, ...]
+
+
+class ThreadPage(ThreadContract):
+    """One thread and a part of its history, oldest first. Without older entries, `before` is None."""
+
+    owner_id: str
+    project_id: str
+    thread: ThreadSummary
+    entries: tuple[ThreadEntry, ...]
+    before: StrictInt | None
+    waiting_orders: tuple[WaitingOrder, ...]
+
+
+class NewThread(ThreadContract):
+    agent: AgentKind
+    title: str = Field(min_length=1, max_length=200)
+
+
+class NewOrder(ThreadContract):
+    """`order_id` is chosen by the page, so that a repeated request is one order."""
+
+    order_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    kind: OrderKind
+    text: str = Field(default="", max_length=MESSAGE_CHARS)
+
+
+class RequestDecision(ThreadContract):
+    """`sha256` names exactly what the owner saw."""
+
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    allow: StrictBool

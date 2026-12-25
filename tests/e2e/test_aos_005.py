@@ -1141,6 +1141,9 @@ def _openapi_document() -> dict[str, Any]:
         from panestria.api.routes.mission_run import router as mission_run_router
 
         app.include_router(mission_run_router)
+        from panestria.api.routes.agents import router as agents_router
+
+        app.include_router(agents_router)
         document = app.openapi()
     finally:
         app.state.health.shutdown()

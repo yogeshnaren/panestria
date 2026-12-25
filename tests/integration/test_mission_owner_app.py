@@ -20,6 +20,9 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+import test_acp_threads as acp
+from test_codex_threads import TURN_STARTS, command, ended, item
+from test_fleet import Stage
 from test_local_provider import transport, valid_frames
 from test_owner_serve import Owner, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
@@ -115,7 +118,7 @@ def test_browser_pairs_uses_and_logs_out_each_scope_alone(
         (SESSION_SECONDS["activity"], True),
         (SESSION_SECONDS["ask"], True),
     ]
-    assert SESSION_SECONDS == {"activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
+    assert SESSION_SECONDS == {"agents": 8 * 3600, "activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
     target = os.environ.get("PANESTRIA_MISSION_SCREENSHOT")
     if target:
         import shutil
@@ -195,5 +198,39 @@ def test_browser_refuses_a_server_whose_build_features_differ_from_its_scopes(
 ) -> None:
     # The page and capabilities agree on "activity ask", but Build is mounted and
     # reports its features: the dashboard trusts neither and shows nothing.
-    monkeypatch.setattr(owner, "mounted_scopes", lambda build_run: ("activity", "ask"))
+    monkeypatch.setattr(owner, "mounted_scopes", lambda build_run, launcher: ("activity", "ask"))
     assert _journey(owner_setup, monkeypatch, tmp_path, mismatch="build") == {"mismatch": "build"}
+
+
+@pytest.mark.requires_browser
+def test_browser_runs_two_agents_and_answers_them_from_the_home_screen(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "agents"
+    folder.mkdir()
+    owner_setup.launcher = stage = Stage(folder)
+    stage.agents.add("cursor")
+    hidden = "rm -rf build\u202e # tset ekam"
+    done = item("completed", type="agentMessage", text="Login fixed.")
+    stage.script(*TURN_STARTS, command(command=hidden, reason="It is harmless"), ["expect", None], done, ended())
+    asked = [acp.tool(command="make test"), acp.ask(), ["expect", None]]
+    stage.scripts.append([*acp.NEW, acp.GO, *asked, acp.said("Tests added."), acp.ended()])
+    outcome = _journey(owner_setup, monkeypatch, tmp_path, "agents.mjs")
+    assert outcome == {"allowed": 1, "refused": 1}
+    assert stage.sent(0)[4]["result"]["decision"] == "accept" and stage.sent(1)[4] == acp.chose("reject-once")
+    told = stage.sent(0)[3]["params"]["input"], stage.sent(1)[3]["params"]["prompt"]
+    assert [parts[0]["text"] for parts in told] == ["Fix it", "Add tests"]
+    with psycopg.connect(owner_setup.task["dsn"]) as db:
+        found = db.execute(
+            "SELECT t.title,t.state,r.end_reason FROM panestria.agent_thread t JOIN panestria.agent_thread_run r"
+            " ON r.thread_id=t.id ORDER BY t.created_at"
+        ).fetchall()
+    # The first was ended by the owner on the page, the second by the end of the server.
+    assert found == [("Fix the login", "CLOSED", "closed_by_owner"), ("Add tests", "CLOSED", "closed_by_owner")]
+    target = os.environ.get("PANESTRIA_AGENTS_SCREENSHOT")
+    if target:
+        import shutil
+
+        shutil.copyfile(tmp_path / "owner-app.png", target)

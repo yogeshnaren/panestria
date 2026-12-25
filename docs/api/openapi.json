@@ -339,6 +339,33 @@
         "title": "ActivityTimeline",
         "type": "object"
       },
+      "AgentStatus": {
+        "additionalProperties": false,
+        "description": "Whether this computer can start threads of this vendor. `reason` is a code, and empty if it can.",
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex",
+              "cursor",
+              "copilot"
+            ],
+            "title": "Agent",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 128,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "agent",
+          "reason"
+        ],
+        "title": "AgentStatus",
+        "type": "object"
+      },
       "ApprovalList": {
         "additionalProperties": false,
         "properties": {
@@ -1563,6 +1590,113 @@
         "title": "EventRow",
         "type": "object"
       },
+      "FileChange": {
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "enum": [
+              "add",
+              "update",
+              "delete"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "diff": {
+            "maxLength": 65536,
+            "title": "Diff",
+            "type": "string"
+          },
+          "outside_the_project": {
+            "default": false,
+            "title": "Outside The Project",
+            "type": "boolean"
+          },
+          "path": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Path",
+            "type": "string"
+          },
+          "replaces_a_file": {
+            "default": false,
+            "title": "Replaces A File",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "path",
+          "change",
+          "diff"
+        ],
+        "title": "FileChange",
+        "type": "object"
+      },
+      "FleetView": {
+        "additionalProperties": false,
+        "description": "The home screen: all threads, and everything that waits for the owner.",
+        "properties": {
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentStatus"
+            },
+            "title": "Agents",
+            "type": "array"
+          },
+          "more_threads": {
+            "title": "More Threads",
+            "type": "boolean"
+          },
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "running": {
+            "title": "Running",
+            "type": "integer"
+          },
+          "running_limit": {
+            "title": "Running Limit",
+            "type": "integer"
+          },
+          "threads": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadSummary"
+            },
+            "title": "Threads",
+            "type": "array"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingRequest"
+            },
+            "title": "Waiting",
+            "type": "array"
+          }
+        },
+        "required": [
+          "owner_id",
+          "project_id",
+          "observed_at",
+          "running",
+          "running_limit",
+          "agents",
+          "threads",
+          "more_threads",
+          "waiting"
+        ],
+        "title": "FleetView",
+        "type": "object"
+      },
       "GoalStatus": {
         "additionalProperties": false,
         "properties": {
@@ -1716,6 +1850,7 @@
             "default": [],
             "items": {
               "enum": [
+                "agents",
                 "activity",
                 "ask",
                 "build"
@@ -3500,6 +3635,498 @@
         "title": "StoredPlan",
         "type": "object"
       },
+      "StoredRequest": {
+        "additionalProperties": false,
+        "description": "A request as the owner sees it. `sha256` goes back with the answer.",
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "request": {
+            "$ref": "#/components/schemas/ThreadRequest"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "WAITING",
+              "ALLOWED",
+              "REFUSED",
+              "WITHDRAWN"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "request",
+          "sha256",
+          "state",
+          "expires_at"
+        ],
+        "title": "StoredRequest",
+        "type": "object"
+      },
+      "ThreadEntry": {
+        "additionalProperties": false,
+        "description": "One line of a thread's history: what the agent did, or an order of the owner.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "event": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadEvent"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "MESSAGE",
+                  "STEER",
+                  "INTERRUPT",
+                  "CLOSE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order"
+          },
+          "order_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Reason"
+          },
+          "order_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "WAITING",
+                  "TAKEN",
+                  "DONE",
+                  "REFUSED",
+                  "UNKNOWN"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order State"
+          },
+          "request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request Id"
+          },
+          "request_state": {
+            "anyOf": [
+              {
+                "enum": [
+                  "WAITING",
+                  "ALLOWED",
+                  "REFUSED",
+                  "WITHDRAWN"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Request State"
+          },
+          "run": {
+            "title": "Run",
+            "type": "integer"
+          },
+          "seq": {
+            "title": "Seq",
+            "type": "integer"
+          },
+          "text": {
+            "default": "",
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seq",
+          "run",
+          "at"
+        ],
+        "title": "ThreadEntry",
+        "type": "object"
+      },
+      "ThreadEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "title": "Files",
+            "type": "array"
+          },
+          "kind": {
+            "enum": [
+              "TURN_STARTED",
+              "MESSAGE",
+              "COMMAND",
+              "FILES",
+              "REQUEST",
+              "REQUEST_CLOSED",
+              "NOTICE",
+              "TURN_ENDED",
+              "STOPPED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreadRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "result": {
+            "anyOf": [
+              {
+                "enum": [
+                  "DONE",
+                  "INTERRUPTED",
+                  "FAILED",
+                  "SIGN_IN_NEEDED",
+                  "LIMIT_REACHED"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result"
+          },
+          "seq": {
+            "minimum": 1.0,
+            "title": "Seq",
+            "type": "integer"
+          },
+          "shortened": {
+            "default": false,
+            "title": "Shortened",
+            "type": "boolean"
+          },
+          "still_running": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Still Running",
+            "type": "integer"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Text",
+            "type": "string"
+          },
+          "turn_id": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Id"
+          }
+        },
+        "required": [
+          "seq",
+          "kind"
+        ],
+        "title": "ThreadEvent",
+        "type": "object"
+      },
+      "ThreadPage": {
+        "additionalProperties": false,
+        "description": "One thread and a part of its history, oldest first. Without older entries, `before` is None.",
+        "properties": {
+          "before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/ThreadEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "owner_id": {
+            "title": "Owner Id",
+            "type": "string"
+          },
+          "project_id": {
+            "title": "Project Id",
+            "type": "string"
+          },
+          "thread": {
+            "$ref": "#/components/schemas/ThreadSummary"
+          },
+          "waiting_orders": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingOrder"
+            },
+            "title": "Waiting Orders",
+            "type": "array"
+          }
+        },
+        "required": [
+          "owner_id",
+          "project_id",
+          "thread",
+          "entries",
+          "before",
+          "waiting_orders"
+        ],
+        "title": "ThreadPage",
+        "type": "object"
+      },
+      "ThreadRequest": {
+        "additionalProperties": false,
+        "description": "One thing the agent asks for, complete. An answer is for this request alone.\n\n`reason` is the agent's own text and can be false.",
+        "properties": {
+          "can_leave_agent_sandbox": {
+            "title": "Can Leave Agent Sandbox",
+            "type": "boolean"
+          },
+          "command": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Command",
+            "type": "string"
+          },
+          "files": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/FileChange"
+            },
+            "maxItems": 200,
+            "title": "Files",
+            "type": "array"
+          },
+          "folder": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Folder",
+            "type": "string"
+          },
+          "folder_is_told": {
+            "default": true,
+            "title": "Folder Is Told",
+            "type": "boolean"
+          },
+          "item_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Item Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "COMMAND",
+              "FILES"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "reason": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Reason",
+            "type": "string"
+          },
+          "reason_shortened": {
+            "default": false,
+            "title": "Reason Shortened",
+            "type": "boolean"
+          },
+          "request_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Request Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "turn_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Turn Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "thread_id",
+          "turn_id",
+          "item_id",
+          "kind",
+          "can_leave_agent_sandbox"
+        ],
+        "title": "ThreadRequest",
+        "type": "object"
+      },
+      "ThreadSummary": {
+        "additionalProperties": false,
+        "description": "One line of the home screen.",
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex",
+              "cursor",
+              "copilot"
+            ],
+            "title": "Agent",
+            "type": "string"
+          },
+          "can_add": {
+            "title": "Can Add",
+            "type": "boolean"
+          },
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "IDLE",
+              "WORKING",
+              "NEEDS_YOU",
+              "STILL_RUNNING",
+              "FAILED",
+              "CLOSED",
+              "UNKNOWN"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "waiting_requests": {
+            "title": "Waiting Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "title",
+          "state",
+          "started",
+          "can_start",
+          "can_add",
+          "waiting_requests",
+          "events",
+          "created_at",
+          "changed_at"
+        ],
+        "title": "ThreadSummary",
+        "type": "object"
+      },
       "ValidatedDAG": {
         "additionalProperties": false,
         "properties": {
@@ -3602,6 +4229,62 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "WaitingOrder": {
+        "additionalProperties": false,
+        "description": "An order that no program has yet. In the history it appears when it is handed over or refused.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "MESSAGE",
+              "STEER",
+              "INTERRUPT",
+              "CLOSE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "text"
+        ],
+        "title": "WaitingOrder",
+        "type": "object"
+      },
+      "WaitingRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "thread_id",
+          "expires_at"
+        ],
+        "title": "WaitingRequest",
         "type": "object"
       },
       "WorkerInventory": {
@@ -3936,6 +4619,358 @@
           }
         },
         "summary": "Storage Status"
+      }
+    },
+    "/v1/agents": {
+      "get": {
+        "operationId": "home_v1_agents_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Home"
+      }
+    },
+    "/v1/agents/requests/{request_id}": {
+      "get": {
+        "operationId": "asked_v1_agents_requests__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Asked"
+      }
+    },
+    "/v1/agents/requests/{request_id}/decision": {
+      "post": {
+        "operationId": "decide_v1_agents_requests__request_id__decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "`sha256` names exactly what the owner saw.",
+                "properties": {
+                  "allow": {
+                    "title": "Allow",
+                    "type": "boolean"
+                  },
+                  "sha256": {
+                    "pattern": "^[0-9a-f]{64}$",
+                    "title": "Sha256",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sha256",
+                  "allow"
+                ],
+                "title": "RequestDecision",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StoredRequest"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide"
+      }
+    },
+    "/v1/agents/threads": {
+      "post": {
+        "operationId": "create_v1_agents_threads_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "agent": {
+                    "enum": [
+                      "claude-code",
+                      "codex",
+                      "cursor",
+                      "copilot"
+                    ],
+                    "title": "Agent",
+                    "type": "string"
+                  },
+                  "title": {
+                    "maxLength": 200,
+                    "minLength": 1,
+                    "title": "Title",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "agent",
+                  "title"
+                ],
+                "title": "NewThread",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Create"
+      }
+    },
+    "/v1/agents/threads/{thread_id}": {
+      "get": {
+        "operationId": "thread_v1_agents_threads__thread_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 9223372036854775807,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Thread"
+      }
+    },
+    "/v1/agents/threads/{thread_id}/orders": {
+      "post": {
+        "operationId": "order_v1_agents_threads__thread_id__orders_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "`order_id` is chosen by the page, so that a repeated request is one order.",
+                "properties": {
+                  "kind": {
+                    "enum": [
+                      "MESSAGE",
+                      "STEER",
+                      "INTERRUPT",
+                      "CLOSE"
+                    ],
+                    "title": "Kind",
+                    "type": "string"
+                  },
+                  "order_id": {
+                    "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                    "title": "Order Id",
+                    "type": "string"
+                  },
+                  "text": {
+                    "default": "",
+                    "maxLength": 32768,
+                    "title": "Text",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "order_id",
+                  "kind"
+                ],
+                "title": "NewOrder",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Order"
+      }
+    },
+    "/v1/agents/threads/{thread_id}/run": {
+      "post": {
+        "description": "Start the agent's program for this thread, or a new one that continues it.",
+        "operationId": "run_v1_agents_threads__thread_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run"
       }
     },
     "/v1/approvals": {

@@ -1,0 +1,269 @@
+import {useEffect, useRef, useState, type FormEvent} from 'react';
+import {flushSync} from 'react-dom';
+import {Busy, Denied, Faulted, Refused, json, poll} from './client';
+import {exact, prose} from './visible';
+import type {components} from './schema';
+
+type Home = components['schemas']['FleetView'];
+type Page = components['schemas']['ThreadPage'];
+type Thread = components['schemas']['ThreadSummary'];
+type Entry = components['schemas']['ThreadEntry'];
+type Asked = components['schemas']['StoredRequest'];
+type Agent = Thread['agent'];
+const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
+const SETTLE_MS = 1000;  // After the list of requests has moved. A click then meant another one.
+const live = (thread: Thread) => ['IDLE','WORKING','NEEDS_YOU','STILL_RUNNING'].includes(thread.state) && !thread.can_start;
+const inTurn = (thread: Thread) => live(thread) && ['WORKING','NEEDS_YOU'].includes(thread.state);
+const clock = (value: string) => new Date(value).toLocaleString();
+function says(thread: Thread): string {
+  switch(thread.state) {
+    case 'IDLE': return 'Ready for your message';
+    case 'WORKING': return 'Working';
+    case 'NEEDS_YOU': return 'Needs your answer';
+    case 'STILL_RUNNING': return 'Finished its turn, but a command it started still runs';
+    case 'FAILED': return 'Could not start';
+    case 'CLOSED': return thread.started ? 'Ended' : 'Not started yet';
+    case 'UNKNOWN': return 'Contact lost. Nobody knows what it finished';
+  }
+}
+const failed = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted
+  ? error.message : 'The server gave no clear answer. Look at the thread before you repeat this.';
+
+export function Agents({owner, project, csrf, now, deny}: {owner:string, project:string, csrf:string|null, now:number, deny:(reason:Denied)=>void}) {
+  const [home,setHome] = useState<Home|null>(null), [stale,setStale] = useState(false), [closed,setClosed] = useState(false);
+  const [open,setOpen] = useState<string|null>(null);
+  const [movedAt,setMovedAt] = useState(-Infinity), order = useRef('');
+  const denyRef = useRef(deny); denyRef.current = deny;
+  const paired = useRef(csrf), homeRef = useRef(home); paired.current = csrf; homeRef.current = home;
+  function refused(reason: Denied) {
+    setHome(null); setOpen(null); setClosed(true);
+    if(paired.current) denyRef.current(reason);
+  }
+  useEffect(()=>{  // Private text does not stay in a page that the browser keeps for "back".
+    const hide = () => flushSync(()=>{setHome(null);setOpen(null);});
+    window.addEventListener('pagehide',hide);
+    return () => window.removeEventListener('pagehide',hide);
+  },[]);
+  useEffect(()=>{  // A cookie outlives a reload, so this page can read before it can act.
+    const controller = new AbortController(); setClosed(false);
+    const read = async () => {
+      try {
+        const value = await json<Home>('/v1/agents',controller.signal,undefined,undefined,8000,1<<20);
+        if(controller.signal.aborted) return;
+        if(value.owner_id!==owner || value.project_id!==project || !Array.isArray(value.threads) || !Array.isArray(value.waiting))
+          throw new Error('Unconfirmed agents.');
+        const ids = value.waiting.map(request=>request.id).join(' ');
+        if(ids!==order.current) {order.current = ids; setMovedAt(performance.now());}
+        setHome(value); setStale(false);
+      } catch(error) {
+        if(controller.signal.aborted) return;
+        if(error instanceof Denied) {controller.abort(); refused(error);} else setStale(true);
+      }
+    };
+    void poll(read,controller.signal,()=>homeRef.current?.running ? 2000 : 10000);
+    return () => controller.abort();
+  },[csrf,owner,project]);
+  const title = (id: string) => home?.threads.find(thread=>thread.id===id);
+  if(closed || !home) return <section aria-label="Agents"><h2>Agents</h2>
+    <p role="status">{closed ? 'Pair Agents above to see your threads.' : stale ? 'The server did not answer. Trying again…' : 'Reading your threads…'}</p></section>;
+  return <section aria-label="Agents"><h2>Agents</h2>
+    <p role="status">{stale ? 'Not confirmed. The server did not answer; trying again…' : `${home.running} of ${home.running_limit} agents running.`}</p>
+    {!csrf && <p>You can look, but not act: pair Agents above first.</p>}
+    {home.waiting.length>0 && <section aria-label="Waiting for you"><h3>Waiting for you ({home.waiting.length})</h3>
+      {home.waiting.map(request=><Question key={request.id} id={request.id} thread={title(request.thread_id)} csrf={csrf} now={now} movedAt={movedAt} deny={refused}
+        open={()=>setOpen(request.thread_id)}/>)}</section>}
+    <NewThread csrf={csrf} home={home} deny={refused} open={setOpen}/>
+    <h3>Threads</h3>
+    {!home.threads.length && <p>No threads yet. Start the first one above.</p>}
+    {home.threads.length>0 && <div className="scroll"><table><thead><tr><th>Thread</th><th>Agent</th><th>State</th><th>Last change</th><th>Open</th></tr></thead><tbody>
+      {home.threads.map(thread=><tr key={thread.id} data-thread={thread.id} aria-current={thread.id===open || undefined}><td>{prose(thread.title)}</td><td>{vendor[thread.agent]}</td>
+        <td>{says(thread)}</td><td>{clock(thread.changed_at)}</td>
+        <td><button onClick={()=>setOpen(thread.id===open ? null : thread.id)} aria-expanded={thread.id===open}>{thread.id===open ? 'Close view' : 'Open'}</button></td></tr>)}
+    </tbody></table></div>}
+    {home.more_threads && <p className="muted">Only the newest {home.threads.length} threads are shown.</p>}
+    {open && <OpenThread key={open} id={open} csrf={csrf} deny={refused}/>}
+  </section>;
+}
+
+function NewThread({csrf, home, deny, open}: {csrf:string|null, home:Home, deny:(reason:Denied)=>void, open:(id:string)=>void}) {
+  const usable = home.agents.filter(agent=>!agent.reason);
+  const [agent,setAgent] = useState<Agent|''>(''), [title,setTitle] = useState(''), [busy,setBusy] = useState(false), [notice,setNotice] = useState('');
+  const chosen = agent || usable[0]?.agent;
+  async function create(event: FormEvent) {
+    event.preventDefault(); if(!csrf || busy || !chosen || !title.trim()) return; setBusy(true); setNotice('');
+    try {
+      const thread = await json<Thread>('/v1/agents/threads',AbortSignal.timeout(8000),{agent:chosen,title:title.trim()},csrf);
+      setTitle(''); open(thread.id);
+    } catch(error) {if(error instanceof Denied) deny(error); else setNotice(failed(error));}
+    finally {setBusy(false);}
+  }
+  if(!usable.length) return <p>No agent can be used on this computer yet.</p>;
+  return <form onSubmit={event=>void create(event)} aria-label="New thread">
+    <label htmlFor="agent-title">New thread</label>
+    <div className="actions"><select aria-label="Agent" value={chosen} onChange={event=>setAgent(event.target.value as Agent)}>
+        {usable.map(({agent})=><option key={agent} value={agent}>{vendor[agent]}</option>)}</select>
+      <input id="agent-title" className="receipt-id" placeholder="What is it about?" value={title} maxLength={200} required onChange={event=>setTitle(event.target.value)} autoComplete="off"/>
+      <button disabled={!csrf || busy || !title.trim()}>Create</button></div>
+    {notice && <p role="alert">{notice}</p>}</form>;
+}
+
+// One request, complete and as it is. Everything in it was written by the agent.
+function Question({id, thread, csrf, now, movedAt, deny, open}: {id:string, thread:Thread|undefined, csrf:string|null, now:number, movedAt:number, deny:(reason:Denied)=>void, open:()=>void}) {
+  const {asked,notice:reading} = useAsked(id,deny);
+  const [busy,setBusy] = useState(false), [notice,setNotice] = useState(''), [sent,setSent] = useState<boolean|null>(null);
+  async function decide(allow: boolean) {
+    if(!csrf || !asked || busy || performance.now()-movedAt < SETTLE_MS) return; setBusy(true); setNotice('');
+    try {
+      await json(`/v1/agents/requests/${id}/decision`,AbortSignal.timeout(8000),{sha256:asked.sha256,allow},csrf,8000,32<<20);
+      setSent(allow);
+    } catch(error) {if(error instanceof Denied) deny(error); else setNotice(failed(error));}
+    finally {setBusy(false);}
+  }
+  const left = asked ? Date.parse(asked.expires_at)-now : 0, settled = performance.now()-movedAt >= SETTLE_MS;
+  return <article aria-label={`Request of ${thread ? prose(thread.title) : 'a thread'}`} data-request={id}>
+    <h4>{thread ? <>{vendor[thread.agent]} · {prose(thread.title)}</> : 'A thread that is not in this list'}</h4>
+    {!asked && <p role="status">{reading}</p>}
+    {asked && <><Request asked={asked}/>
+      <p className="muted">{left>0 ? `Without an answer in ${Math.max(1,Math.ceil(left/60000))} min, it counts as a no.` : 'Its time is over.'}</p>
+      {sent!==null ? <p role="status">{sent ? 'Allowed, once.' : 'Refused.'}</p> :
+        <div className="actions"><button onClick={()=>void decide(false)} disabled={!csrf || busy || left<=0 || !settled}>Refuse</button>
+          <button onClick={()=>void decide(true)} disabled={!csrf || busy || left<=0 || !settled}>Allow this once</button>
+          <button onClick={open}>Open thread</button></div>}</>}
+    {notice && <p role="alert">{notice}</p>}</article>;
+}
+
+function useAsked(id: string|null, deny: (reason:Denied)=>void) {
+  const [asked,setAsked] = useState<Asked|null>(null), [notice,setNotice] = useState('Reading the request…');
+  const denyRef = useRef(deny); denyRef.current = deny;
+  useEffect(()=>{
+    if(!id) return;
+    const controller = new AbortController();
+    const read = async () => {
+      try {
+        const value = await json<Asked>(`/v1/agents/requests/${id}`,controller.signal,undefined,undefined,30000,32<<20);
+        if(value.id!==id || !/^[0-9a-f]{64}$/.test(value.sha256)) throw new Error('Unconfirmed request.');
+        setAsked(value); controller.abort();  // It never changes.
+      } catch(error) {
+        if(controller.signal.aborted) return;
+        if(error instanceof Denied) {controller.abort(); denyRef.current(error);}
+        else setNotice('The request cannot be shown, so it cannot be answered. Trying again…');
+      }
+    };
+    void poll(read,controller.signal);
+    return () => controller.abort();
+  },[id]);
+  return {asked, notice};
+}
+
+function Request({asked:{request}}: {asked:Asked}) {
+  const lines = (text: string) => text.split('\n').length;
+  return <>
+    {request.kind==='COMMAND' ? <>{request.folder_is_told ? <p>It wants to run a command in <code>{exact(request.folder)}</code>:</p> :
+        <p>It wants to run a command. The project is in <code>{exact(request.folder)}</code>, but <strong>this agent does not say in which folder the command runs</strong>:</p>}
+      <pre>{exact(request.command)}</pre>
+      {(lines(request.command)>12 || request.command.length>1000) && <p><strong>This command has {lines(request.command)} lines and {request.command.length} characters. Scroll in it to read all of it.</strong></p>}</> :
+      <><p>It wants to change {request.files.length===1 ? 'one file' : `${request.files.length} files`}:</p>
+        {request.files.map((file,index)=><div key={index}><p><strong>{{add:'New file',update:'Change',delete:'Delete'}[file.change]}</strong> <code>{exact(file.path)}</code>
+          {file.replaces_a_file && <strong> · replaces a file that exists</strong>}{file.outside_the_project && <strong> · outside the project</strong>}</p>
+          {file.diff && <pre>{exact(file.diff)}</pre>}</div>)}</>}
+    {request.reason && <p>The agent says why. Nobody has checked it: <q>{exact(request.reason)}</q>{request.reason_shortened && ' (shortened)'}</p>}
+    {request.can_leave_agent_sandbox && <p>If you allow it, the agent may run it more than once, and outside the agent's own sandbox.</p>}
+  </>;
+}
+
+function OpenThread({id, csrf, deny}: {id:string, csrf:string|null, deny:(reason:Denied)=>void}) {
+  const [page,setPage] = useState<Page|null>(null), [older,setOlder] = useState<Entry[]>([]), [before,setBefore] = useState<number|null|undefined>(undefined);
+  const [stale,setStale] = useState(false), [busy,setBusy] = useState(false), [notice,setNotice] = useState('');
+  const [text,setText] = useState(''), next = useRef<{id:string,text:string,kind:string}|null>(null);
+  const denyRef = useRef(deny), pageRef = useRef(page); denyRef.current = deny; pageRef.current = page;
+  const read = (path: string, signal: AbortSignal) => json<Page>(`/v1/agents/threads/${id}${path}`,signal,undefined,undefined,8000,4<<20);
+  useEffect(()=>{
+    const controller = new AbortController();
+    void poll(async () => {
+      try {
+        const value = await read('',controller.signal);
+        if(controller.signal.aborted) return;
+        if(value.thread.id!==id || !Array.isArray(value.entries)) throw new Error('Unconfirmed thread.');
+        // What the last page showed and this one does not is older now.
+        const first = value.entries[0]?.seq ?? 0, known = pageRef.current;
+        setOlder(prior=>{
+          const gone = [...prior,...(known?.entries ?? [])].filter(entry=>entry.seq<first), last = gone.at(-1)?.seq;
+          return last===undefined || last===first-1 ? gone : [];  // With a gap, start again from this page.
+        });
+        if(!known || (known.entries.at(-1)?.seq ?? 0) < first-1) setBefore(value.before);
+        setPage(value); setStale(false);
+      } catch(error) {
+        if(controller.signal.aborted) return;
+        if(error instanceof Denied) {controller.abort(); denyRef.current(error);} else setStale(true);
+      }
+    },controller.signal,()=>pageRef.current && live(pageRef.current.thread) ? 2000 : 10000);
+    return () => controller.abort();
+  },[id]);
+  async function act(work: () => Promise<void>) {
+    if(!csrf || busy) return; setBusy(true); setNotice('');
+    try {await work();} catch(error) {if(error instanceof Denied) deny(error); else setNotice(failed(error));}
+    finally {setBusy(false);}
+  }
+  const post = (path: string, body: object) => json<Thread>(`/v1/agents/threads/${id}/${path}`,AbortSignal.timeout(15000),body,csrf ?? undefined,15000);
+  const start = () => post('run',{});
+  const say = (kind: string, words: string) => {
+    // The same message keeps its id until the server has taken it, so a repeated click sends it once.
+    if(next.current?.text!==words || next.current.kind!==kind) next.current = {id:crypto.randomUUID(),text:words,kind};
+    return post('orders',{order_id:next.current.id,kind,text:words}).then(()=>{next.current = null;});
+  };
+  const showOlder = () => void act(async () => {
+    const value = await read(`?before=${before}`,AbortSignal.timeout(8000));
+    setOlder(prior=>[...value.entries,...prior]); setBefore(value.before);
+  });
+  if(!page) return <section aria-label="Open thread"><p role="status">{stale ? 'The server did not answer. Trying again…' : 'Reading the thread…'}</p></section>;
+  const {thread} = page, running = live(thread), entries = [...older,...page.entries];
+  const busyAgent = running && inTurn(thread) && !thread.can_add;
+  return <section aria-label="Open thread"><h3>{prose(thread.title)}</h3>
+    <p role="status">{vendor[thread.agent]} · {says(thread)}{stale ? ' · not confirmed' : ''}</p>
+    {!running && !thread.can_start && <p>Its last program is not confirmed as gone yet. Panestria keeps looking, and it can start again after that.</p>}
+    {before!=null && <button onClick={showOlder} disabled={busy}>Show older entries</button>}
+    <ol className="history" aria-label="History">{entries.map(entry=><li key={entry.seq} data-seq={entry.seq}><Line entry={entry} deny={deny}/></li>)}</ol>
+    {page.waiting_orders.length>0 && <ul aria-label="Not delivered yet">{page.waiting_orders.map(order=><li key={order.id}>
+      Waiting for the agent: {order.text ? <pre className="prose">{prose(order.text)}</pre> : order.kind==='CLOSE' ? 'end the program' : 'stop the turn'}</li>)}</ul>}
+    <form onSubmit={event=>{event.preventDefault(); void act(async () => {
+        const words = text; if(!words.trim()) return;
+        if(!running) await start();
+        await say(running && inTurn(thread) ? 'STEER' : 'MESSAGE',words); setText('');
+      });}}>
+      <label htmlFor="agent-message">{busyAgent ? 'Your next message. This agent takes it when its turn has ended' : running ? inTurn(thread) ? 'Add something to what it is doing' : 'Your message' : thread.started ? 'Your message. It starts the agent again, with what it remembers of this thread' : 'Your message. It starts the agent'}</label>
+      <textarea id="agent-message" rows={3} value={text} maxLength={32768} onChange={event=>setText(event.target.value)}/>
+      <div className="actions"><button disabled={!csrf || busy || busyAgent || !text.trim() || (!running && !thread.can_start)}>{running ? 'Send' : 'Start and send'}</button>
+        {inTurn(thread) && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('INTERRUPT',''))}>Stop this turn</button>}
+        {running && <button type="button" disabled={!csrf || busy} onClick={()=>void act(()=>say('CLOSE',''))}>End the program</button>}</div>
+    </form>
+    {notice && <p role="alert">{notice}</p>}
+  </section>;
+}
+
+const answer = {WAITING:'It waits for your answer.',ALLOWED:'You allowed it, once.',REFUSED:'You refused it.',WITHDRAWN:'No answer counted.'};
+const unsent: Record<string,string> = {stopped:'not delivered, because your stop came first',run_ended:'not delivered, because the program ended'};
+const outcome = {DONE:'Finished its turn.',INTERRUPTED:'The turn was stopped.',FAILED:'The turn failed.',SIGN_IN_NEEDED:'The agent is not signed in.',LIMIT_REACHED:'The limit of your subscription is reached.'};
+function Line({entry, deny}: {entry:Entry, deny:(reason:Denied)=>void}) {
+  const [shown,setShown] = useState(false), {asked,notice} = useAsked(shown ? entry.request_id ?? null : null,deny);
+  const at = <span className="muted"> · {clock(entry.at)}</span>;
+  if(entry.order) {
+    const state = {DONE:'',WAITING:'',TAKEN:' · being delivered',REFUSED:` · ${unsent[entry.order_reason ?? ''] ?? `the agent refused it (${prose(entry.order_reason ?? 'no reason')})`}`,UNKNOWN:' · nobody knows whether it arrived. It is not sent again'}[entry.order_state ?? 'DONE'];
+    if(entry.order==='INTERRUPT' || entry.order==='CLOSE') return <p>You {entry.order==='CLOSE' ? 'ended the program' : 'stopped the turn'}{state}{at}</p>;
+    return <><p><strong>You</strong>{state}{at}</p><pre className="prose">{prose(entry.text)}</pre></>;
+  }
+  const event = entry.event; if(!event) return null;
+  const text = prose(event.text), cut = event.shortened ? ' (shortened)' : '';
+  switch(event.kind) {
+    case 'MESSAGE': return <><p><strong>Agent</strong>{cut}{at}</p><pre className="prose">{text}</pre></>;
+    case 'COMMAND': return <details><summary>{event.exit_code==null ? 'A command, without a result' : event.exit_code===0 ? 'Ran a command, it succeeded' : `Ran a command, it ended with ${event.exit_code}`}{cut}{at}</summary><pre>{text}</pre></details>;
+    case 'FILES': return <details><summary>Files: {event.files.length || 'none named'} · {text}{cut}{at}</summary><ul>{event.files.map((file,index)=><li key={index}><code>{exact(file)}</code></li>)}</ul></details>;
+    case 'REQUEST': return <><p>Asked for your permission. {entry.request_state && answer[entry.request_state]}{at}</p>
+      {entry.request_id && <button onClick={()=>setShown(!shown)} aria-expanded={shown}>{shown ? 'Hide what it asked' : 'Show what it asked'}</button>}
+      {shown && (asked ? <Request asked={asked}/> : <p role="status">{notice}</p>)}</>;
+    case 'REQUEST_CLOSED': return <p className="muted">A request is closed.{at}</p>;
+    case 'TURN_STARTED': return <p className="muted">Began to work.{at}</p>;
+    case 'TURN_ENDED': return <><p>{event.result ? outcome[event.result] : 'The turn ended.'}{event.still_running>0 && ` ${event.still_running} of its commands still run.`}{at}</p>{text && <pre className="prose">{text}</pre>}</>;
+    case 'STOPPED': return <p>The program ended ({text}).{at}</p>;
+    case 'NOTICE': return <p className="muted">Note: {text}{cut}{at}</p>;
+  }
+}

@@ -16,6 +16,7 @@ from typing import Any, LiteralString
 from uuid import UUID, uuid4
 
 from panestria.contracts.threads import (
+    CAN_ADD,
     MESSAGE_CHARS,
     AgentKind,
     OrderKind,
@@ -567,7 +568,7 @@ def _summary(row: tuple[Any, ...]) -> ThreadSummary:
         "created_at",
         "changed_at",
     )
-    return ThreadSummary(**dict(zip(names, row, strict=True)))
+    return ThreadSummary(**dict(zip(names, row, strict=True)), can_add=row[1] in CAN_ADD)
 
 
 def _json(value: object) -> str:

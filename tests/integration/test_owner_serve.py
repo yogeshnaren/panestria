@@ -56,6 +56,7 @@ class Owner:
     assets: Path
     build: Path
     task: dict[str, str]
+    launcher: Any = None
 
     def app(self, *, build: bool = False) -> Any:
         settings = Settings(database_url=self.task["dsn"]).validate_profile()
@@ -175,7 +176,12 @@ def running(owner_setup: Owner, monkeypatch: pytest.MonkeyPatch) -> Iterator[uvi
 
     def run() -> None:
         try:
-            serve_owner(owner_setup.path, build_run=owner_setup.build, assets=owner_setup.assets)
+            serve_owner(
+                owner_setup.path,
+                build_run=owner_setup.build,
+                assets=owner_setup.assets,
+                launcher=owner_setup.launcher,
+            )
         except BaseException as exc:  # Reported below.
             failures.append(exc)
 

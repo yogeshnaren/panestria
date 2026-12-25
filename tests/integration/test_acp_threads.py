@@ -10,6 +10,8 @@ from test_codex_threads import FAKE, stops, until
 from panestria.brokers.harness import acp_threads
 from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
 from panestria.brokers.harness.agent_thread import AgentLaunch, ThreadProtocolError
+from panestria.brokers.harness.codex_threads import CAPABILITIES
+from panestria.contracts.threads import CAN_ADD
 
 ID, PROMPT = "session-1", 4
 OFFER = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": [{"id": "cursor_login"}]}
@@ -182,6 +184,7 @@ def test_the_owner_answers_a_command(play, allow, command):
     with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
         thread.answer(asked.request_id, asked.sha256(), allow)
     assert play.sent(5)[4] == chose("allow-once" if allow else "reject-once")
+    # Whoever refused it must hear when it ran all the same.
     closed, ran, end = until(thread, "TURN_ENDED")
     assert (closed.kind, ran.kind, ran.text, ran.exit_code, ran.shortened) == (
         "REQUEST_CLOSED",
@@ -191,6 +194,30 @@ def test_the_owner_answers_a_command(play, allow, command):
         False,
     )
     assert end.still_running == 0
+
+
+@pytest.mark.parametrize("what", ["the owner", "a stop", "the adapter"])
+@pytest.mark.parametrize("kind", ["execute", "edit"])
+def test_what_was_refused_did_not_happen(play, what, kind):
+    asked = ask() if kind == "execute" else ask(title="Delete `a`", kind="edit")
+    if what == "the adapter":
+        asked = ask(title="Something", kind=kind)
+    steps = [["expect", None], tool_ended(), ended()]
+    thread = play.turn(
+        tool(kind, command="make", path="a"),
+        asked,
+        *([["expect", "session/cancel"]] if what == "a stop" else []),
+        *steps,
+    )
+    if what != "the adapter":
+        request = request_of(thread)
+        if what == "a stop":
+            thread.interrupt()
+        else:
+            thread.answer(request.request_id, request.sha256(), False)
+    seen = until(thread, "TURN_ENDED")
+    assert not {"COMMAND", "FILES"} & {event.kind for event in seen}
+    assert seen[-1].still_running == 0 and thread.state == "IDLE"
 
 
 def test_a_command_that_nobody_confirmed_may_be_shortened(play):
@@ -403,6 +430,11 @@ def test_what_the_owner_cannot_do(play):
             thread.send(text)
     with pytest.raises(ThreadProtocolError, match="thread_already_open"):
         thread.open()
+
+
+def test_the_owner_is_told_who_takes_a_message_during_a_turn():
+    for one in (CURSOR.capabilities, CAPABILITIES):
+        assert one.steer == (one.agent in CAN_ADD)
 
 
 def test_a_large_change_is_compared_in_one_pass(play):

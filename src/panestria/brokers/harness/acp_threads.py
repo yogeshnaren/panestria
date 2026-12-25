@@ -108,6 +108,7 @@ class _Tool:
     command: str
     path: str
     confirmed: bool = False
+    refused: bool = False
 
 
 @dataclass(frozen=True)
@@ -166,6 +167,7 @@ class AcpThread(AgentThread):
             waiting = list(self._waiting.values())
             for one in waiting:
                 self._close_request(one.request.request_id)
+                self._refuse(one.request.item_id)
             session = self._thread_id
         self._write({"method": "session/cancel", "params": {"sessionId": session}})
         for one in waiting:  # The protocol wants an answer to each.
@@ -175,6 +177,8 @@ class AcpThread(AgentThread):
         """Answer one request, once. The agent also offers to allow later requests; that is never sent."""
         waiting = self._take_request(request_id, request_sha256)
         assert isinstance(waiting, _Asked)
+        if not allow:
+            self._refuse(waiting.request.item_id)
         self._select(waiting.number, waiting.allow if allow else waiting.decline)
 
     # The connection.
@@ -323,6 +327,9 @@ class AcpThread(AgentThread):
             return
         told = update.get("rawOutput")
         told = told if isinstance(told, dict) else {}
+        if tool.refused and not told and not update.get("content"):
+            del self._tools[tool_id]  # Cursor calls also this completed. It only says that nothing happened.
+            return
         if tool.kind == "execute":
             code = told.get("exitCode")
             text, shortened = _text(tool.command)
@@ -370,9 +377,17 @@ class AcpThread(AgentThread):
                 self._become("NEEDS_YOU")
                 self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                 return
+            self._refuse(_name(_object(params.get("toolCall")).get("toolCallId")))
         # Not something the owner can see completely, so it is not something the owner can allow.
         self._select(number, decline)
         self._refused(method)
+
+    def _refuse(self, tool_id: str) -> None:
+        """A refused command does not run, unless the agent reports a result of it."""
+        with self._changed:
+            self._commands.discard(tool_id)
+            if tool := self._tools.get(tool_id):
+                tool.refused = True
 
     def _refused(self, method: str) -> None:
         with self._changed:

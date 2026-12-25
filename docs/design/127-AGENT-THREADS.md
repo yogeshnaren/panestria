@@ -42,8 +42,8 @@ bypassed permissions) are never used.
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04, adapter with a stand-in; not run with an account |
-| Copilot | `copilot --acp`, the same protocol | not installed, not examined. GitHub calls it a [public preview](https://docs.github.com/en/copilot/reference/acp-server) |
+| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04, adapter with a stand-in; not run with an account. `--print` has write and shell tools and no way to ask was found, so it is not used |
+| Copilot | `copilot --acp`, the same protocol | not examined; only the starter that VS Code brings is installed. GitHub calls it a [public preview](https://docs.github.com/en/copilot/reference/acp-server) |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
 
@@ -83,7 +83,7 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 
 ## What is stored
 
-Migration 0046 and `kernel/threads.py`. Nothing in the product uses them yet.
+Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
 
 | Table | One row is |
 |---|---|
@@ -115,9 +115,32 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   nothing else is set) and under the policy that the run began with. Too late, or under
   another policy, means no.
 - **Who calls what.** Only the owner's signed-in requests may reach `order` and `decide`.
-  This module cannot check that itself. The API step has to, with a test.
+  `kernel/threads.py` cannot check that itself. The API does (`api/routes/agents.py`), and
+  a test tries every address without the right session.
+- **The service.** `execution/fleet.py` runs the programs, up to six at a time. It stores
+  first and then acts. It checks about every five seconds, and at once after `wake`,
+  whether there is something to hand over. Without a database it stops the program and
+  stores the end when the database is back. A program that is not confirmed as gone keeps
+  its place, and the service looks again until it is. What starts the program is a
+  `Launcher`. The product has none before step 3.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
+
+## The home screen
+
+`Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
+all of it.
+
+- A request is shown complete, or it cannot be answered. Characters that are invisible or
+  that change the order of the text are written out, such as `⟨U+202E⟩`. The reason is
+  marked as the agent's claim. What an approval can cause is said next to the buttons.
+- An answer carries the digest of the request that the page showed. When the list of
+  requests moves, no button works for one second.
+- A message has an id that the page chooses, so a repeated click sends it once. A message
+  that no program took stays visible, and the page says why it was not delivered.
+- The history says what became of every order and request. "Nobody knows" is one of the
+  answers.
+- After a logout, or when the page is left, no text of a thread stays on it.
 
 ## Order of work
 
@@ -193,11 +216,15 @@ without network and account, and the rest was read in its program, version 2026.
   the request has all of it, in its title, which is read back in the one possible way. A
   request in any other form is declined. In the history, a command that no request confirmed
   is marked as shortened.
+- **A refused command** is reported as completed too, only without a result. The adapter
+  remembers the refusal, so the history does not say that it ran. A command that was
+  announced and never ended counts as still running.
 - **The folder** of a command is not reported. The request says so (`folder_is_told`), and
   every screen that shows it must say so too.
 - **Never sent:** "allow always". A question with several answers is declined, as are web
   access and MCP tools.
-- **Not possible:** adding a message to a running turn, and reading the quota.
+- **Not possible:** adding a message to a running turn, and reading the quota. The home
+  screen offers only a stop while such an agent works.
 - **The version** is not reported either. Whoever launches the program has to check it.
 - **Sign-in.** The adapter asks Cursor to use the sign-in that it has. Without one, Cursor
   tries to open a browser. In the container there is none, so the thread fails.
