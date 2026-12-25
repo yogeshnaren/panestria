@@ -113,8 +113,8 @@ folder again.
    own addresses work only for a published release. Then publish it.
 
 The release is not public before step 5, but two other things are. The signatures are in a public and
-permanent log, with the names and hashes of the files, the commit and the workflow. And people with an account on GitHub
-can download the files that the workflow keeps for 30 days. If you reject a draft, its files stay validly
+permanent log, with the names and hashes of the files, the commit and the workflow. And people with an
+account on GitHub can download the files that the workflow keeps for 30 days. If you reject a draft, its files stay validly
 signed, so use a new version for the next try.
 
 Started by hand (`workflow_dispatch`), the workflow only builds and tests. It signs and drafts nothing.
