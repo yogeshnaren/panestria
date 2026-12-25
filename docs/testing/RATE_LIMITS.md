@@ -9,15 +9,19 @@ Each of these has its own budget:
 | Each paired browser session | 600 |
 | Everybody else on one address, with a session cookie that is not (or not yet) known to be good | 60 |
 | Everybody else on one address, with a wrong token or without any | 60 |
-| Pairing attempts from one address, for all scopes together | 5 |
-| Health checks, the page and its files, and unknown addresses, from one address | 120 |
+| Pairing attempts for all scopes together: each paired session, and everybody else on one address | 5 |
+| Health checks, the page and its files, and unknown addresses: each paired session, and everybody else on one address | 120 |
 
 So a program with an old token does not slow down the dashboard, and neither
 does a monitor that asks for `/healthz`. The phone server also takes at most 10
 pairing attempts per minute from all phones together.
 
-A session belongs to the third row until the server has accepted it once. That
-is one request after pairing or after a restart of the server.
+A session has its own budgets from the moment it is paired until the server
+refuses it. The server remembers the 128 sessions that it used last, and only
+in memory. So after a restart, a session belongs to the third row until its
+first request is accepted. If other programs have used up that row, the page
+waits for the next minute. The first pairing of a browser counts together with
+everybody else on its address, too.
 
 ## Why 600
 
@@ -27,15 +31,17 @@ changes all the time. A hidden tab sends nothing.
 | View | At most | Requests per minute |
 |---|---|---|
 | Project list and capabilities | 2 requests every 2 seconds | 60 |
-| Open goal: snapshot and event stream | 2 requests every second | 120 |
+| Open goal, once its history is there: snapshot and event stream | 2 requests every second | 120 |
 | Pending reviews | 1 every 2 seconds | 30 |
 | Run of a plan | 1 every 2 seconds | 30 |
 | Build progress and Build review | 1 each every 10 seconds | 12 |
 | Together | | 252 |
 
 When nothing changes, the same page sends about 50. Two such windows side by
-side need 504. The rest is for a person: a click on another goal sends 2
-requests, so 48 clicks still fit into the same minute.
+side need 504, which leaves 96 for a person. A click on another goal reads its
+history in pages of 50 events. It sends 2 requests, and one more for every 50
+events: 4 for a Build with 100 events, so 24 such clicks fit into the same
+minute. A goal with 2,000 events needs 42.
 
 If you add a view that polls, or make one poll faster, update this table.
 
@@ -43,11 +49,17 @@ If you add a view that polls, or make one poll faster, update this table.
 
 The answer is `429` with the code `rate_limited`, `"retryable": true`, and the
 header `Retry-After` with the seconds until the next window. The dashboard shows
-that time, and none of its views reads before it is over. The Ask page also
-waits that long before it checks its session again. Both do the same for `503`
-with this header, which the server sends while it has too many connections
+that time under "Connection", and none of its views reads before it is over.
+Then each view reads at its usual time. Only a refused pairing attempt stops
+nothing else, because it has a budget of its own. The Ask page also waits that
+long before it checks its session again. Both do the same for `503` with this
+header, which the server sends while it has too many connections
 ([errors](API_ERRORS.md)).
 
+A question that is refused like this was never submitted. Both pages say so and
+keep its text, and nothing sends it again by itself. The terminal app says that
+the question was not sent, and `panestria ask` prints the code and ends.
+
 Tests: `tests/unit/test_browser_security.py`, `tests/integration/test_session_checks.py`
-and, for the pages, `apps/mission-control/tests/poll.mjs` and
-`tests/fixtures/ask_session_checks.cjs`.
+and, for the pages, `poll.mjs`, `busy.mjs` and `journey.mjs` in
+`apps/mission-control/tests` and `tests/fixtures/ask_session_checks.cjs`.
