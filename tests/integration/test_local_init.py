@@ -96,6 +96,23 @@ def test_first_run_explicit_intent_private_directory_and_cache_required(first_ru
     assert (directory / "PRIVATE_SENTINEL").read_text() == "keep me" and not (directory / "local.json").exists()
 
 
+def test_an_interrupted_first_run_goes_on(first_run, tmp_path):
+    """It leaves a token, and perhaps files that have not got their name yet. The settings come last."""
+    directory, _, args = first_run
+    directory.mkdir(mode=0o700)
+    (directory / "local.token").write_text("t" * 43)
+    (directory / "local.token").chmod(0o600)
+    for name in (".local.json.new", ".local.token.new"):
+        (directory / name).write_text("half a fi")
+    assert CliRunner().invoke(app, args).exit_code == 0
+    assert (directory / "local.token").read_text() == "t" * 43
+    assert {path.name for path in directory.iterdir()} == {
+        ".init.lock", "local.json", "local.token", ".local.token.new"
+    }  # fmt: skip
+    config, _ = load_local_settings(directory / "local.json")
+    assert config.token_file == directory / "local.token"
+
+
 def test_first_run_lock_and_missing_or_symlink_token_never_replace_identity(first_run, tmp_path):
     directory, cache, args = first_run
     with first_run_files(directory, cache, 8768):
