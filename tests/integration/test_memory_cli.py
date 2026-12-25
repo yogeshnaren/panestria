@@ -122,6 +122,10 @@ def test_a_saved_fact_is_used_until_it_is_corrected_or_forgotten(panestria: Inst
     for named in (source, answer["sources"][0]["revision_id"]):
         assert f"Memory {item_id}: active\n" in panestria.run("memory", "show", named).stdout
 
+    # A person gets the short id, with a command that shows the memory.
+    named = panestria.run("ask", "Do I drink coffee?").stdout.splitlines()[-1]
+    assert named == f"Memory 1: {short[1]} | panestria memory show {short[1]}"
+
     changed = panestria.run("memory", "correct", short[1], "I drink coffee again, but no tea.").stdout
     assert changed == f"Corrected {short[1]}. Ask uses it for questions that share a word with it.\n"
     prompt, answer = panestria.ask("Do I drink coffee?")
@@ -295,6 +299,14 @@ def test_a_purge_that_has_begun_has_to_be_finished(panestria: Installed, monkeyp
         patch.setattr(memory_v2._PURGE, "purge", broken)
         panestria.run("memory", "purge", item_id, "--yes", status=1)
     assert panestria.listed()[0]["state"] == "SUPPRESSED"
+    go_on = (
+        f"The deletion of {item_id[:8]} has begun, but is not finished. Its text is still there. "
+        f"Go on with: panestria memory purge {item_id[:8]}\n"
+    )
+    row = f"{item_id[:8]}  deleting   no      I drink tea.\n"
+    assert panestria.run("memory", "list").stdout.endswith(row + go_on)
+    assert panestria.run("memory", "show", item_id).stdout.startswith(f"Memory {item_id}: deleting\n{go_on}Details:")
+    assert json.loads(panestria.run("memory", "show", item_id, "--json").stdout)["purging"] is True
     assert panestria.refused("memory", "restore", item_id) == "memory_purge_begun"
     assert "Deleted for good" in panestria.run("memory", "purge", item_id, "--yes").stdout
 

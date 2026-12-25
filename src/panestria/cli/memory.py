@@ -181,7 +181,9 @@ def _when(moment: datetime) -> str:
     return moment.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
-def _state(memory: MemoryRecord) -> str:
+def _state(memory: MemoryRecord, purging: bool = False) -> str:
+    if purging:
+        return "deleting"
     if memory.state == "SUPPRESSED":
         return "forgotten"
     if memory.validity != "CURRENT":
@@ -198,6 +200,13 @@ def _use(pinned: bool, label: str = _LABEL, begin: datetime | None = None) -> st
     else:
         sentence = "Ask uses it for questions that share a word with it."
     return f"It counts from {_when(begin)} on. {sentence}" if begin else sentence
+
+
+def _go_on(item_id: str) -> str:
+    return (
+        f"The deletion of {item_id[:8]} has begun, but is not finished. Its text is still there. "
+        f"Go on with: panestria memory purge {item_id[:8]}"
+    )
 
 
 def _use_of(memory: MemoryRecord) -> str:
@@ -317,7 +326,9 @@ def list_command(
         if not page.memories:
             typer.echo('Nothing is saved here. Save a fact with: panestria memory add "I drink tea, not coffee."')
             return
-        _print_rows([(memory.item_id, _state(memory), memory.pinned, memory.body) for memory in page.memories])
+        _print_rows([(m.item_id, _state(m, m.item_id in page.purging), m.pinned, m.body) for m in page.memories])
+        for item_id in page.purging:
+            typer.echo(_go_on(item_id))
         if page.next_cursor:
             typer.echo(f"There are more: panestria memory list --limit {limit} --before {page.next_cursor}")
 
@@ -363,12 +374,12 @@ def show(memory_id: Id, config: Config = None, as_json: Json = False) -> None:
             typer.echo(f"Memory {memory.item_id}: deleted for good, {_when(memory.purged_at)}")
             typer.echo("With it went: " + "; ".join(_parts(memory.model_dump())))
             return
-        revisions = server.revisions(memory)
+        revisions, purging = server.revisions(memory), server.purge_has_begun(memory)
         if as_json:
-            typer.echo(json.dumps({**memory.model_dump(mode="json"), "revisions": revisions}))
+            typer.echo(json.dumps({**memory.model_dump(mode="json"), "purging": purging, "revisions": revisions}))
             return
-        typer.echo(f"Memory {memory.item_id}: {_state(memory)}{', pinned' if memory.pinned else ''}")
-        typer.echo(_use_of(memory))
+        typer.echo(f"Memory {memory.item_id}: {_state(memory, purging)}{', pinned' if memory.pinned else ''}")
+        typer.echo(_go_on(memory.item_id) if purging else _use_of(memory))
         details = [f"kind {memory.kind}", f"label {memory.label}"]
         if memory.conflict_key is not None:
             details.append(f"key {_line(memory.conflict_key)}")

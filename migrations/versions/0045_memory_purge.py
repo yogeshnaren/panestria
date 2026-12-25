@@ -158,7 +158,6 @@ def upgrade() -> None:
         "CREATE INDEX ix_context_pack_question ON panestria.context_pack"
         "(owner_id,project_id,(metadata->>'question_sha256'))"
     )
-    op.execute("ALTER INDEX panestria.ix_context_pack_question ALTER COLUMN 3 SET STATISTICS 0")
 
     op.execute(f"""CREATE FUNCTION panestria.guard_memory_tombstone() RETURNS trigger LANGUAGE plpgsql {_FIXED} AS $fn$
         BEGIN
@@ -235,10 +234,11 @@ def upgrade() -> None:
 
     # Copies often differ in case, line breaks, quotation marks or the way an accent is stored. So only the words
     # count, with one space between two of them. Whole words, or "tea" would be found in "steam".
+    # A Greek word ends in ς, but in capital letters it has the same Σ everywhere, and lower() makes that σ.
     op.execute(rf"""CREATE FUNCTION panestria.plain_words(p_text text) RETURNS text
         LANGUAGE sql IMMUTABLE STRICT {_FIXED} AS $fn$
         SELECT btrim(regexp_replace(regexp_replace(
-            normalize(lower(normalize(regexp_replace(p_text,'[{_INVISIBLE}]+','','g'),NFKC)),NFKC),
+            translate(normalize(lower(normalize(regexp_replace(p_text,'[{_INVISIBLE}]+','','g'),NFKC)),NFKC),'ς','σ'),
             '((?![{_THEIR_MARKS}{_BETWEEN_WORDS}])[{_WITHOUT_SPACES}][{_THEIR_MARKS}]*)',' \1 ','g'),
             '[{_BETWEEN_WORDS}]+',' ','g')) $fn$""")
     op.execute(f"""CREATE FUNCTION panestria.words_of_memory(p_item uuid) RETURNS text[]
@@ -368,12 +368,16 @@ def upgrade() -> None:
         op.execute(f"ALTER TABLE panestria.{table} " + ",".join(changes))
         targets = [f"ALTER COLUMN {c.split()[0]} SET STATISTICS 0" for c in columns]
         op.execute(f"ALTER TABLE panestria.{table} " + ",".join(targets))
+    # After the loop: an index that is built anew because of the type of its column loses this setting.
+    op.execute("ALTER INDEX panestria.ix_context_pack_question ALTER COLUMN 3 SET STATISTICS 0")
 
     op.execute(f"""CREATE FUNCTION panestria.purge_memory(
             p_item uuid,p_owner uuid,p_project uuid,p_row_version bigint,p_answers integer)
         RETURNS panestria.memory_tombstone LANGUAGE plpgsql SECURITY DEFINER {_FIXED} AS $fn$
         -- The first call begins, whatever p_answers is; with 0 it does no more. Each further one works on up to
         -- p_answers answers. When none is left, the next call deletes the memory, and purged_at says so.
+        -- Commit the first call on its own, before any other. Until it is saved, others still see an active memory,
+        -- and each question with it waits for this transaction. With all of the work in one, questions would fail.
         DECLARE
             tombstone panestria.memory_tombstone;
             item panestria.memory_item;

@@ -71,6 +71,8 @@ panestria pair-code --scope ask
 ```
 
 [Memories](../user/MEMORY.md) explains the `panestria memory` commands.
+In a terminal, `pair-code` prints the code and where to enter it. In a script it prints one JSON object with `code`,
+`scope`, `expires_in_seconds` and `origin`.
 
 What you give explicitly comes first:
 

@@ -656,15 +656,43 @@ def test_a_long_purge_goes_on_where_it_stopped_and_is_not_called_done_before(tas
             assert (shown["state"], shown["texts"], shown["answers"], shown["corrections"]) == ("PURGING", 1, 5, 1)
             history = CanonicalMemoryView().history(uow, task.actor, lost.item_id)
             assert history["state"] == "SUPPRESSED" and history["revisions"]
-            assert CanonicalMemoryView().page(uow, task.actor, item_id=lost.item_id).purged == ()
+            for page in (CanonicalMemoryView().page(uow, task.actor, item_id=each) for each in ("", lost.item_id)):
+                assert (page.purged, page.purging) == ((), (lost.item_id,))
     assert "zwiebelfisch" in dump(task)  # That is why it is not called purged.
     with psycopg.connect(task.dsn) as c:
         done = MemoryPurge().purge(c, task.actor, lost.item_id, 0, seconds=0)
+        assert CanonicalMemoryView().page(UnitOfWork(c), task.actor).purging == ()
     assert (done["state"], done["answers"], done["corrections"]) == ("PURGED", 5, 1)
     assert "zwiebelfisch" not in dump(task)
 
 
 # Digests
+
+
+def test_every_unfinished_purge_on_a_page_is_named_there(task):
+    """There can be more of them than one answer names, so those of the page come first."""
+    items = [add(task, f"Fact {number}.").item_id for number in range(25)]
+    with psycopg.connect(task.dsn) as c:
+        for item_id in reversed(items):  # So the purge of the oldest memory begins last.
+            with c.transaction():
+                MemoryPurge().begin(UnitOfWork(c), task.actor, item_id, 0)
+        newest = CanonicalMemoryView().page(UnitOfWork(c), task.actor, limit=2)
+        assert newest.purging[:2] in ((items[24], items[23]), (items[23], items[24]))
+        assert len(newest.purging) == 22 and items[0] in newest.purging
+        stranger = str(uuid4())
+        c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (stranger, task.actor.owner_id))
+        other = Actor(task.actor.owner_id, stranger)
+        assert CanonicalMemoryView().page(UnitOfWork(c), other).purging == ()
+
+
+def test_a_portion_is_neither_so_large_that_questions_fail_nor_so_small_that_it_never_ends(task, monkeypatch):
+    """A question waits for up to 2 seconds. A portion of 500 takes half a second, and each one is saved on its own."""
+    lost, portions = add(task), []
+    step = MemoryPurge._step
+    monkeypatch.setattr(MemoryPurge, "_step", lambda *args: (portions.append(args[-1]), step(*args))[1])
+    ask(task)
+    assert purge(task, lost.item_id)["answers"] == 1
+    assert len(portions) == 2 and all(200 <= portion <= 1000 for portion in portions)
 
 
 def test_a_question_or_an_answer_that_is_exactly_the_text_keeps_no_digest(task):
@@ -698,6 +726,47 @@ def test_a_question_or_an_answer_that_is_exactly_the_text_keeps_no_digest(task):
         # The correction says nothing of the text, so it stays.
         (output,) = c.execute("SELECT output_sha256 FROM panestria.user_correction WHERE id=%s", (said,)).fetchone()
         assert output == NO_DIGEST
+
+
+def test_the_same_question_or_answer_in_another_project_stays(task):
+    """Its records are not for this purge to change. If it tried, the triggers would refuse, and it could never end."""
+    lost = add(task)
+    asked, _ = ask(task, submission=question(task, NEW), answer=NEW)
+    stranger = str(uuid4())
+    copies = []
+    with psycopg.connect(task.dsn) as c:
+        c.execute("INSERT INTO panestria.principal(id,display_name) VALUES (%s,'another owner')", (stranger,))
+        for owner in (task.actor.owner_id, stranger):
+            project, request, pack = (str(uuid4()) for _ in range(3))
+            c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (project, owner))
+            for table, key, new in (
+                ("context_pack", "request_id", {"id": pack, "request_id": request}),
+                ("ask_request", "id", {"id": request, "context_pack_id": pack, "trace_id": uuid4().hex}),
+            ):
+                c.execute(
+                    f"INSERT INTO panestria.{table} SELECT n.* FROM panestria.{table} o,"
+                    f" jsonb_populate_record(o,%s::jsonb) n WHERE o.{key}=%s",
+                    (json.dumps({**new, "owner_id": owner, "project_id": project}), asked),
+                )
+            copies.append((pack, request))
+
+    def rows(c):
+        return [
+            c.execute(
+                "SELECT to_jsonb(c),to_jsonb(a) FROM panestria.context_pack c JOIN panestria.ask_request a"
+                " ON a.context_pack_id=c.id WHERE (c.id,a.id)=(%s,%s)",
+                each,
+            ).fetchone()
+            for each in copies
+        ]
+
+    with psycopg.connect(task.dsn) as c:
+        before = rows(c)
+        assert all(pack["metadata"]["question_sha256"] == sha256(NEW) for pack, _ in before)
+        assert all(request["response_sha256"] == sha256(NEW) for _, request in before)
+    assert purge(task, lost.item_id)["state"] == "PURGED"
+    with psycopg.connect(task.dsn) as c:
+        assert rows(c) == before
 
 
 def test_a_version_has_to_be_named(task):
@@ -863,6 +932,8 @@ def test_a_purge_that_is_not_done_says_so(api, task, monkeypatch):
         ("чай", "чайник", 1),
         ("γάλα", "Πίνω γάλα!", 2),
         ("γάλα", "γάλατα", 1),
+        ("Νίκος Παπάς", "ΤΟΝ ΛΈΝΕ ΝΊΚΟΣ ΠΑΠΆΣ.", 2),  # A capital Σ does not tell that the word ends.
+        ("ΝΊΚΟΣ", "Ο Νίκος;", 2),
         ("Öl", "Kein Öl?", 2),
         ("Öl", "Heizöl", 1),
         ("Öl", "Ölung", 1),
@@ -907,6 +978,7 @@ def test_words_of_all_scripts(task):
     points = [n for n in points if unicodedata.category(chr(n)) != "Cn" and not 0x16FE0 <= n < 0x1B300]
     # A sign that only stands for others is replaced by them first.
     points = [n for n in points if unicodedata.normalize("NFKC", f"a{chr(n)}a").lower() == f"a{chr(n)}a"]
+    points.remove(ord("ς"))  # It counts as σ.
     with psycopg.connect(task.dsn) as c:
         rows = c.execute(
             "SELECT n,panestria.plain_words('a'||chr(n)||'a') FROM unnest(%s::int[]) n", (points,)

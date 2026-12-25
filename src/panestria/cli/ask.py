@@ -65,6 +65,17 @@ def _send(url: str, token: str, submission: AskSubmission, live: _LiveText | Non
             return events.end() if streamed else (response.status_code == 200, json.loads(b"".join(chunks)))
 
 
+def _source(number: int, source: dict[str, object], here: bool) -> str:
+    """Name a text that the answer used. A memory gets the short name that `panestria memory list` shows, too.
+
+    ``here``: the installation of this computer has answered, so `panestria memory` knows the memory.
+    """
+    item = source.get("item_id")
+    if isinstance(item, str) and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", item):
+        return f"Memory {number}: {item[:8]}" + (f" | panestria memory show {item[:8]}" if here else "")
+    return literal(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
+
+
 def ask_command(
     question: str | None = typer.Argument(None),
     project: str | None = typer.Option(None, "--project"),
@@ -79,7 +90,8 @@ def ask_command(
     Without --project, --base-url and --token-file it asks the app of this computer's installation.
     """
     try:
-        if project is None and base_url is None and token_file is None:
+        here = project is None and base_url is None and token_file is None
+        if here:
             settings, _ = load_local_settings(chosen_settings(None))
             project, base_url, token_file = str(settings.project_id), settings.origin, settings.token_file
         elif project is None or token_file is None:
@@ -123,7 +135,7 @@ def ask_command(
                 "privacy_label": privacy,
             }
         )
-        live = _LiveText() if sys.stdout.isatty() and not json_output else None
+        live = _LiveText() if sys.stdout and sys.stdout.isatty() and not json_output else None
         try:
             answered, body = _send(f"{base_url}/v1/ask", token, submission, live)
             if not isinstance(body, dict) or (answered and body.get("request_id") != submission.request_id):
@@ -146,9 +158,9 @@ def ask_command(
             typer.echo(json.dumps(body))
         else:
             lines = [] if live else [text]
-            lines.append(f"Request: {body.get('request_id')} | {body.get('state')} | offline")
+            lines.append(literal(f"Request: {body.get('request_id')} | {body.get('state')} | offline"))
             for number, source in enumerate(body.get("sources", []), 1):  # The answer cites these numbers.
-                lines.append(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
+                lines.append(_source(number, source, here))
             if live and was_cut(body):
                 lines.append(CUT)
             typer.echo("\n".join(lines))  # At once: an error in a source leaves stdout empty.

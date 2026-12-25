@@ -27,7 +27,8 @@ _TEXT_TABLES = (
     "curated_example_review",
     "curated_example_withdrawal",
 )
-# These hold only digests of it, and grow with every question, so nobody should have to wait for a rewrite.
+# These hold only digests of it, and grow with every question, so nobody should have to wait for a rewrite. A plain
+# VACUUM frees the place of the old rows, but does not overwrite it: the bytes of a digest stay until a new row does.
 _DIGEST_TABLES = ("context_pack", "ask_request", "ask_profile_context", "learning_record", "memory_use_event")
 _TOMBSTONE = (
     "SELECT item_id::text,texts,answers,corrections,examples,purged_by::text,purged_at"
@@ -56,6 +57,17 @@ def find_purged(uow: UnitOfWork, actor: Actor, item_id: str, *, limit: int = 20)
     )
     names = [column.name for column in found.description or ()]
     return tuple(PurgedMemory(**dict(zip(names, row, strict=True))) for row in found.fetchall())
+
+
+def find_purging(uow: UnitOfWork, actor: Actor, shown: list[str]) -> tuple[str, ...]:
+    """The memories whose purge has begun, but is not done, so their text is still there. Each of ``shown`` that is
+    one of them, and then others, the newest first."""
+    found = uow.execute(
+        "SELECT item_id::text FROM panestria.memory_tombstone WHERE owner_id=%s AND project_id=%s AND purged_at IS NULL"
+        " ORDER BY item_id=ANY(%s::uuid[]) DESC,working_at DESC,item_id LIMIT %s",
+        (actor.owner_id, actor.project_id, shown, len(shown) + 20),
+    )
+    return tuple(row[0] for row in found.fetchall())
 
 
 def purge_has_begun(uow: UnitOfWork, item_id: str) -> bool:
@@ -169,6 +181,7 @@ def remove_old_copies(
     connection: psycopg.Connection[Any], *, seconds: float = 15.0, rewrite: bool = False
 ) -> OldCopies | None:
     """Remove what PostgreSQL still keeps of the rows that a purge has deleted. None if nothing of a text is left.
+    Bytes of digests can be left in freed space, see ``_DIGEST_TABLES``.
 
     A deleted row stays in the files of the database until a VACUUM. Autovacuum may never come to tables this small:
     it waits for 50 changed rows and more. And a plain VACUUM only marks the place as free, and keeps the words in the
