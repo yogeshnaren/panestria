@@ -2,6 +2,8 @@
 
 import asyncio
 import json
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -189,8 +191,8 @@ class Clients:
     async def answer(self, scope, receive, send):
         await receive()
         cookie = dict(scope["headers"]).get(b"cookie", b"").decode().rpartition("=")[2]
-        if cookie in self.good:
-            scope.setdefault("state", {})["session"] = cookie  # As ``authorize`` does.
+        if cookie:  # As ``BrowserAccess.authenticate`` does.
+            scope.setdefault("state", {})["session" if cookie in self.good else "ended_session"] = cookie
         bearer = dict(scope["headers"]).get(b"authorization") == OWNER["token"][0][1]
         status = 200 if cookie in self.good or bearer or not scope["path"].startswith("/v1/") else 401
         await send({"type": "http.response.start", "status": status, "headers": []})
@@ -244,6 +246,50 @@ def test_a_session_that_ended_has_no_budget_of_its_own(clients):
     clients.good.clear()
     assert clients.send(OWNER["session"], times=security.STRANGER_REQUESTS) == (401, None)
     assert clients.send(OWNER["session"])[0] == 429
+
+
+def test_a_refusal_forgets_the_session_that_was_refused_and_no_other(clients):
+    clients.send(OWNER["session"])
+    # The first of these two cookies pays, and the route asks for the second one, which has ended.
+    assert clients.send([(b"cookie", b"panestria_x=paired; panestria_y=expired")]) == (401, None)
+    assert clients.send(OWNER["session"], times=security.OWNER_REQUESTS - 1) == (200, None)
+
+
+def test_many_sessions_and_strangers_do_not_fill_the_memory(clients):
+    clients.good.update(str(n) for n in range(300))
+    for n in range(300):
+        clients.now += 2
+        assert clients.send([(b"cookie", b"panestria_x=%d" % n)]) == (200, None)
+        clients.send([], "/healthz")
+        clients.send(OWNER["session"])
+        _run(client=f"10.0.1.{n}", middleware=clients.security, app=clients.app)
+    assert len(clients.security._sessions) == len(clients.security.limits._buckets) == 128
+    clients.send(WRONG["session"], times=security.STRANGER_REQUESTS)
+    assert clients.send(OWNER["session"]) == (200, None)  # It was in use all the time, so it is still known.
+
+
+def test_the_limits_are_the_documented_ones():
+    text = (Path(__file__).resolve().parents[2] / "docs/testing/RATE_LIMITS.md").read_text()
+    for who, limit in (
+        ("The bearer token", 600),
+        ("Each paired browser session", 600),
+        ("Everybody else on one address, with a session cookie", 60),
+        ("Everybody else on one address, with a wrong token", 60),
+        ("Pairing attempts", 5),
+        ("Health checks", 120),
+    ):
+        assert re.search(rf"^\| {who}[^|]*\| {limit} \|$", text, re.MULTILINE), who
+    limits = security.OWNER_REQUESTS, security.STRANGER_REQUESTS, security.OPEN_REQUESTS, security.PAIRINGS
+    assert limits == (600, 60, 120, 5)
+
+
+@pytest.mark.parametrize(("path", "limit"), [("/", security.OPEN_REQUESTS), ("/v1/session/pair", security.PAIRINGS)])
+def test_a_stranger_keeps_a_known_session_neither_from_the_page_nor_from_pairing(clients, path, limit):
+    clients.send(OWNER["session"])
+    clients.send([], path, times=limit)
+    assert clients.send([], path)[0] == clients.send(WRONG["session"], path)[0] == 429
+    known = clients.send(OWNER["session"], path, times=limit)
+    assert known[1] is None and clients.send(OWNER["session"], path)[0] == 429
 
 
 @pytest.mark.parametrize("path", ["/healthz", "/readyz", "/", "/ui/mission.js", "/ui/ask.css"])

@@ -96,7 +96,6 @@ def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any
         except UNAVAILABLE as exc:
             unavailable(exc)
             raise LoopbackDenied("database_unavailable", 503) from None
-        request.state.session = request.cookies[access.cookie_name]  # ``BrowserSecurity`` gives it its own budget.
     return actor
 
 

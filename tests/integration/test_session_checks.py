@@ -206,6 +206,23 @@ def test_an_open_stream_ends_when_its_session_does(server: Served, monkeypatch: 
     assert response.elapsed < timedelta(seconds=5)
 
 
+def test_a_cookie_that_the_database_refuses_buys_no_requests(server: Served) -> None:  # noqa: F811
+    client, name = server.owner.client(), _session(server.owner, "activity").headers()["Cookie"].partition("=")[0]
+    made_up = {"Cookie": f"{name}={'x' * 43}"}
+    answers = [client.get("/v1/activity", headers=made_up).status_code for _ in range(security.STRANGER_REQUESTS + 1)]
+    assert answers == [401] * security.STRANGER_REQUESTS + [429]
+    # Whoever pairs now has a budget from the first request on, and an old session of another scope takes none away.
+    paired = _session(server.owner, "activity").headers()
+    both = {"Cookie": f"{paired['Cookie']}; {_session(server.owner, 'build').headers()['Cookie']}"}
+    assert client.get("/v1/activity", headers=paired).status_code == 200
+    with server.database.connect() as c:
+        c.execute(
+            WITHDRAWALS["revoked"] + " WHERE id=(SELECT id FROM panestria.browser_session ORDER BY expires_at LIMIT 1)"
+        )
+    assert client.get("/v1/mission/build/plans/" + str(uuid4()), headers=both).status_code == 401
+    assert client.get("/v1/activity", headers=paired).status_code == 200
+
+
 def test_a_wrong_token_does_not_use_up_the_requests_of_the_owner(server: Served) -> None:  # noqa: F811
     client, session = server.owner.client(), _session(server.owner, "activity").headers()
     wrong = {"Authorization": "Bearer " + "x" * 43}

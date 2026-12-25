@@ -88,31 +88,33 @@ class BrowserSecurity:
         """Whose budget this request uses, and its size. Only a credential that is known to be good has one of its
         own. Everybody else on the same address shares one, so guessing does not buy more requests."""
         path, client = str(scope.get("path", "")), str(scope.get("client", ("local",))[0])
-        if path in _PAIRING_PATHS:  # One budget across every scope's pair route.
-            return f"{client}:pair", PAIRINGS
-        if not path.startswith(("/v1/", "/v2/")):  # Health, the page and its files need no credential.
-            return f"{client}:open", OPEN_REQUESTS
-        api = getattr(getattr(scope.get("app"), "state", None), "goal_api", None)
-        if isinstance(api, GoalApi) and holds_token(values.get(b"authorization", ""), api):
-            return "token", OWNER_REQUESTS
         cookies = cookie_parser(values.get(b"cookie", "")).items()
         sessions = [_hash(value) for name, value in cookies if name.startswith("panestria_")]
         known = next((session for session in sessions if session in self._sessions), None)
+        if path in _PAIRING_PATHS:  # One budget across every scope's pair route.
+            return f"{known or client}:pair", PAIRINGS
+        if not path.startswith(("/v1/", "/v2/")):  # Health, the page and its files need no credential.
+            return f"{known or client}:open", OPEN_REQUESTS
+        api = getattr(getattr(scope.get("app"), "state", None), "goal_api", None)
+        if isinstance(api, GoalApi) and holds_token(values.get(b"authorization", ""), api):
+            return "token", OWNER_REQUESTS
         if known is not None:
             return known, OWNER_REQUESTS
         # After a restart no session is known until its first request. A program with a wrong token must not prevent
         # that, so browsers have a budget apart from it.
         return f"{client}:{'session' if sessions else 'other'}", STRANGER_REQUESTS
 
-    def _learn(self, scope: Scope, status: int, payer: str) -> None:
-        session = scope.get("state", {}).get("session")  # Set once the database has accepted it.
-        if session is not None:
+    def _learn(self, scope: Scope) -> None:
+        """What the database said about the sessions of this request (``BrowserAccess.authenticate``)."""
+        state = scope.get("state", {})
+        session, ended = state.get("session"), state.get("ended_session")
+        if ended is not None:
+            self._sessions.pop(_hash(ended), None)
+        elif session is not None:
             self._sessions[_hash(session)] = None
             self._sessions.move_to_end(_hash(session))
             while len(self._sessions) > 128:
                 self._sessions.popitem(last=False)
-        elif status == 401:
-            self._sessions.pop(payer, None)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "websocket":
@@ -122,11 +124,9 @@ class BrowserSecurity:
             await self.app(scope, receive, send)
             return
 
-        payer = ""
-
         async def secured(message: Message) -> None:
             if message["type"] == "http.response.start":
-                self._learn(scope, message["status"], payer)
+                self._learn(scope)
                 original = message.get("headers", [])
                 names = {key.encode() for key in _SECURITY_HEADERS}
                 ours = dict(_SECURITY_HEADERS)
