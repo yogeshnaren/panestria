@@ -1,5 +1,7 @@
 # Panestria build entrypoint
 
+This page is for people who develop Panestria. To install and use it, read [Getting started](user/GETTING-STARTED.md).
+
 **Active planning revision:** 3, 2026-10-15. **Main build document:** [phased implementation plan, MVP through SOTA](PANESTRIA_PHASED_IMPLEMENTATION_PLAN.md).
 
 R0 is COMPLETE/G0 PASS for its recorded accepted candidate. R1 is IN_PROGRESS/G1 NOT_RUN. R2/R3 scope is drafted and code/live acceptance remains pending. MVP ends at R3: 156-case pretrial readiness, the 14-day trial/owner decision in AOS-030-TC04, and all 157 cases for final G3/owner acceptance. R4–R7 implementation requires a separate owner decision.
