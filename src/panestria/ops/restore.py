@@ -92,6 +92,7 @@ def restore(
                 settled = settle(UnitOfWork(connection))
             settled["workflows_ended"] = _end_workflows(database)
             with database.connect() as connection:
+                _close_to_everyone(connection)
                 connection.execute("ANALYZE")  # Without it, PostgreSQL plans its first queries blindly.
             with files.unpacked(), _without_interruption():
                 with files.in_place(database):
@@ -253,6 +254,16 @@ def _require_empty(url: str) -> None:
             found = sql.SQL("SELECT 1 FROM {} LIMIT 1").format(sql.Identifier(schema, table))
             if schema not in {"panestria", "dbos"} or connection.execute(found).fetchone() is not None:
                 raise BackupRejected("restore_database_not_empty")
+
+
+def _close_to_everyone(connection: psycopg.Connection[Any]) -> None:
+    """A backup names no roles, so it has no rights either, and PostgreSQL lets everyone call a new function. One that
+    works with the rights of its owner is only for its owner, as after a migration."""
+    for (function,) in connection.execute(
+        "SELECT p.oid::regprocedure::text FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace"
+        " WHERE p.prosecdef AND n.nspname='panestria'"
+    ).fetchall():
+        connection.execute(sql.SQL("REVOKE ALL ON FUNCTION {} FROM PUBLIC").format(sql.SQL(function)))
 
 
 def _end_workflows(database: _Database) -> int:
