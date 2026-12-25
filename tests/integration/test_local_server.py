@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import socket
 import tempfile
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -33,13 +34,14 @@ from panestria.config_local import (
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS
 from panestria.inference import shared
-from panestria.inference.runtime import ModelRuntime
+from panestria.inference.runtime import ModelRuntime, _socket_is_taken
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.resources.hardware import HardwareProbe
 from panestria.resources.primary import PrimaryLease
 
+BOOT = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
 
 
@@ -146,18 +148,143 @@ def test_owned_listener_reserves_port_before_model_start(tmp_path):
             local_server.owned_listener(config)
 
 
-def test_preserve_existing_runtime_never_inspects_or_reaps_a_container(tmp_path, monkeypatch):
-    runtime = ModelRuntime(tmp_path / "models", tmp_path / "socket", preserve_existing=True, threads=MIN_MODEL_THREADS)
+def model_container(running=False, **changes):
+    """What Docker says about a container whose controller has ended: the computer has started again since then."""
+    runtime = uuid4().hex
+    labels = {
+        "purpose": "local-model",
+        "runtime": runtime,
+        "owner_uid": str(os.getuid()),
+        "controller_pid": "1",
+        "controller_ticks": "1",
+        "controller_boot": str(uuid4()),
+        "controller_pid_namespace": os.readlink("/proc/self/ns/pid"),
+    }
+    name = changes.pop("name", f"/panestria-model-{runtime}")
+    user = changes.pop("user", f"{os.getuid()}:{os.getgid()}")
+    labels = {f"panestria.{key}": value for key, value in {**labels, **changes}.items() if value is not None}
+    config = {"Labels": labels, "User": user}
+    return {"Id": "left", "Name": name, "State": {"Running": running}, "Config": config, "Mounts": []}
+
+
+@pytest.mark.parametrize("preserve", [True, False])
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"owner_uid": "0"},
+        {"user": ""},
+        {"runtime": "similar"},
+        {"name": "/similar"},
+        {"controller_pid": ""},
+        {"controller_pid": "01"},
+        {"controller_ticks": ""},
+        {"controller_boot": "yesterday"},
+        {"running": True},  # No model runs after a restart. So this one is of another computer with the same Docker.
+        {"running": True, "controller_boot": None, "controller_pid_namespace": None},  # Older versions named neither.
+        {"controller_boot": BOOT, "controller_pid_namespace": "pid:[1]"},  # Its controller is in another container.
+        {"controller_boot": BOOT, "controller_pid_namespace": None},
+    ],
+    ids=str,
+)
+def test_a_start_never_removes_a_container_without_a_complete_proof(tmp_path, monkeypatch, preserve, change):
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=preserve, threads=MIN_MODEL_THREADS)
     calls = []
 
     def docker(args):
-        calls.append(args)
-        return "preexisting-controller\n"
+        calls.append(args[0])
+        if args[0] == "ps":
+            return "proven\nleft\n"
+        return json.dumps([model_container() if args[1] == "proven" else model_container(**change)])
 
     monkeypatch.setattr(runtime, "_docker", docker)
-    with pytest.raises(InferenceUnavailable, match="existing_model_service_preserved"):
+    code = "existing_model_service_preserved" if preserve else "model_orphan_(identity_invalid|owner_unknown)"
+    with pytest.raises(InferenceUnavailable, match=f"^{code}$"):
         runtime._reap_orphans()
-    assert calls == [["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]]
+    assert calls == ["ps", "inspect", "inspect"]  # All are looked at before the first one would be removed.
+
+
+@pytest.mark.parametrize("fails", ["inspect", "rm"])
+def test_a_start_waits_for_the_removal_that_a_killed_server_began(tmp_path, monkeypatch, fails):
+    """``docker rm`` goes on without the server. Until it ends, Docker refuses another one."""
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=True, threads=MIN_MODEL_THREADS)
+    removing = [True, True, True, False]
+
+    def docker(args):
+        if args[0] == "ps":
+            return "left\n" if removing.pop(0) else ""
+        if args[0] == fails:
+            raise InferenceUnavailable("model_runtime_operation_failed")
+        return json.dumps([model_container()])
+
+    monkeypatch.setattr(runtime, "_docker", docker)
+    monkeypatch.setattr("panestria.inference.runtime.time.sleep", lambda seconds: None)
+    runtime._reap_orphans()
+    assert not removing
+    removing = [True] * 100
+    with pytest.raises(InferenceUnavailable, match="^model_runtime_operation_failed$"):
+        runtime._reap_orphans()
+
+
+def bound(path, kind=socket.SOCK_STREAM):
+    """A socket that is bound to this path, however long its name is."""
+    here, bound = os.open(path.parent, os.O_PATH), socket.socket(socket.AF_UNIX, kind)
+    bound.bind(f"/proc/self/fd/{here}/{path.name}")
+    os.close(here)
+    return bound
+
+
+@pytest.mark.parametrize("folder", ["short", "x" * 120])
+def test_only_a_socket_on_which_nobody_listens_is_removed(tmp_path, folder):
+    path = tmp_path / folder / "model.sock"
+    path.parent.mkdir()
+    assert not _socket_is_taken(path)
+    bound(path).close()
+    assert path.is_socket() and not _socket_is_taken(path) and not os.path.lexists(path)
+    with bound(path) as listener:
+        listener.listen()
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    with bound(path) as busy, ExitStack() as clients:
+        busy.listen(0)
+        here = os.open(path.parent, os.O_PATH)
+        clients.callback(os.close, here)
+        with pytest.raises(BlockingIOError):
+            while True:  # Until its queue is full.
+                client = clients.enter_context(socket.socket(socket.AF_UNIX))
+                client.setblocking(False)
+                client.connect(f"/proc/self/fd/{here}/{path.name}")
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    with bound(path, socket.SOCK_DGRAM):
+        assert _socket_is_taken(path) and path.is_socket()
+    path.unlink()
+    path.write_text("not a socket")
+    assert _socket_is_taken(path) and path.read_text() == "not a socket"
+    path.unlink()
+    other = path.with_name("other.sock")
+    path.symlink_to(other)
+    assert _socket_is_taken(path) and path.is_symlink()  # A link to nothing.
+    bound(other).close()
+    assert _socket_is_taken(path) and path.is_symlink() and other.is_socket()
+
+
+def test_the_socket_of_a_removed_container_stays_if_somebody_listens(tmp_path, monkeypatch):
+    runtime = ModelRuntime(tmp_path / "models", tmp_path, preserve_existing=True, threads=MIN_MODEL_THREADS)
+    bridge = tmp_path / "bridge"
+    bridge.mkdir(mode=0o700)
+    left = {**model_container(), "Mounts": [{"Source": str(bridge), "Destination": "/bridge"}]}
+    monkeypatch.setattr(runtime, "_docker", lambda args: "")
+    path = bridge / "model.sock"
+    with bound(path) as listener:
+        listener.listen()
+        runtime._remove_orphan(left)
+        assert path.is_socket()
+    runtime._remove_orphan(left)
+    assert not path.exists()
+    path.write_text("not a socket")
+    with pytest.raises(InferenceUnavailable, match="^model_orphan_socket_invalid$"):
+        runtime._remove_orphan(left)
+    assert path.read_text() == "not a socket"
 
 
 class ModelFixture(ModelRuntime):

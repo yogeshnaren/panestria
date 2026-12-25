@@ -297,6 +297,11 @@
       "match": "added import_graph[sandbox -> (top-level)]",
       "reason": "The compiled library makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
       "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
+      "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.20"
     }
   ]
 }
