@@ -9,6 +9,36 @@
       "finding": "EFFICIENCY-PLAN E2"
     },
     {
+      "match": "added denial_codes[LocalApplicationRejected:database_address_required_for_these_settings]",
+      "reason": "serve and local serve refuse the stored database address together with the settings of another installation. Both are new in this change, so no existing use is refused.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:project_and_token_file_required]",
+      "reason": "panestria ask names the options that are missing. Typer refused the missing option before.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:setup_required]",
+      "reason": "A command without --config on a computer without an installation answers setup_required. It used to refuse the missing option.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "changed cli/commands/ask/params#1",
+      "reason": "--project of panestria ask is optional. Without --project, --base-url and --token-file it asks the app of this computer's installation.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "changed cli/commands/ask/params#3",
+      "reason": "--token-file of panestria ask is optional, as --project is. One of them alone is refused.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
+      "match": "changed cli/commands/tui/params#0",
+      "reason": "--config of panestria tui is optional and defaults to the settings of this computer's installation.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.2"
+    },
+    {
       "match": "added denial_codes[PreviewRejected:invalid_preview_destination]",
       "reason": "Approval requests now bound preview destination to printable ASCII and expiry to 366 days; new deny code, existing codes unchanged.",
       "finding": "R3-REMEDIATION-PLAN 1.5 / SEC-L1"
