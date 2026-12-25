@@ -33,7 +33,7 @@ _PASSWORD = "placeholder-not-a-secret"
 @pytest.fixture(autouse=True)
 def _environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for key in list(os.environ):
-        if key.startswith("PANESTRIA_"):
+        if key.startswith("PANESTRIA_") and key != "PANESTRIA_HOME":
             monkeypatch.delenv(key, raising=False)
     monkeypatch.setenv("PANESTRIA_READINESS_BUDGET_MS", _BUDGET_MS)
     yield

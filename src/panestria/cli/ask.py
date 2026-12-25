@@ -39,8 +39,9 @@ def ask_command(
             settings, _ = load_local_settings(chosen_settings(None))
             project, base_url, token_file = str(settings.project_id), settings.origin, settings.token_file
         elif project is None or token_file is None:
-            raise ValueError("project_and_token_file_required")
-        base_url = base_url or "http://127.0.0.1:8766"
+            raise LocalApplicationRejected("project_and_token_file_required")
+        elif base_url is None:  # Not an empty one: that is a mistake, and the question must not go elsewhere.
+            base_url = "http://127.0.0.1:8766"
         parts = urlsplit(base_url)
         if (
             parts.scheme != "http"

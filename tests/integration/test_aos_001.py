@@ -166,7 +166,7 @@ def _case_metadata(
     if request.node.name == "test_fresh_host_loopback":
         return
     for key in list(os.environ):
-        if key.startswith("PANESTRIA_") or key in PROVIDER_KEYS:
+        if (key.startswith("PANESTRIA_") and key != "PANESTRIA_HOME") or key in PROVIDER_KEYS:
             monkeypatch.delenv(key, raising=False)
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()

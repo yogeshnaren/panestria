@@ -66,6 +66,17 @@ def _no_installation_of_the_developer(tmp_path_factory: pytest.TempPathFactory) 
         yield
 
 
+@pytest.fixture(autouse=True)
+def _no_stored_address_for_the_next_test() -> Iterator[None]:
+    """A command puts the stored address into its process. In a test, that is the process of all tests."""
+    before = os.environ.get("PANESTRIA_DATABASE_URL")
+    yield
+    if before is None:
+        os.environ.pop("PANESTRIA_DATABASE_URL", None)
+    else:
+        os.environ["PANESTRIA_DATABASE_URL"] = before
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _no_model_of_the_running_app(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
     """Planning and research ask the app that is open on this computer. A test must not use the developer's."""

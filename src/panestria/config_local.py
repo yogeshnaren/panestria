@@ -12,7 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError
 
-from panestria.installation import settings_file
+from panestria.installation import NoFolder, settings_file, uses_stored_database
 
 
 class LocalApplicationRejected(Exception):
@@ -44,11 +44,22 @@ class LocalApplicationSettings(BaseModel):
         return f"http://{host}:{self.bind_port}"
 
 
-def chosen_settings(given: Path | None) -> Path:
-    """The settings file that the owner names, or the one of this computer's installation."""
+def chosen_settings(given: Path | None, *, with_database: bool = False) -> Path:
+    """The settings file that the owner names, or the one of this computer's installation.
+
+    ``with_database``: for a command that also opens the database. The stored address belongs to the settings of the
+    installation. For other settings the owner has to name the database, or two installations would be mixed.
+    """
+    try:
+        path = settings_file()
+    except NoFolder as error:
+        if given is not None:
+            return given
+        raise LocalApplicationRejected(str(error)) from None
     if given is not None:
+        if with_database and uses_stored_database() and given.resolve() != path.resolve():
+            raise LocalApplicationRejected("database_address_required_for_these_settings")
         return given
-    path = settings_file()
     if not path.exists():
         raise LocalApplicationRejected("setup_required")
     return path
