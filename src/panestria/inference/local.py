@@ -111,11 +111,16 @@ class LocalProvider:
     def generate(self, request: InferenceRequest) -> InferenceResult:
         return asyncio.run(self.agenerate(request))
 
-    async def agenerate(self, request: InferenceRequest) -> InferenceResult:
+    async def agenerate(
+        self, request: InferenceRequest, on_text: Callable[[str], None] | None = None
+    ) -> InferenceResult:
+        """The complete answer. ``on_text`` gets each piece as soon as it is there, also of an answer that fails."""
         terminal = None
         async for event in self.stream(request):
             if isinstance(event, InferenceResult):
                 terminal = event
+            elif on_text is not None:
+                on_text(event.text)
         if terminal is None:
             raise InferenceUnavailable("model_output_incomplete")
         return terminal

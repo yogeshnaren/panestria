@@ -7,9 +7,11 @@ Claude, connect to the database, accept its own plan or approve a merge.
 Use a private checkout with frozen dependencies, Docker/the existing pinned image
 and the already provisioned dedicated local model cache. No model is downloaded.
 The initial model is `qwen2.5:1.5b-instruct`, pinned by its existing digest. Keep
-at least the configured foreground CPU/RAM/disk/power reserves. If another owner
-model service is present, this command refuses and preserves it; it does not stop
-that service or silently use a different provider.
+at least the configured foreground CPU/RAM/disk/power reserves. If another model
+service of the owner may still be in use, this command refuses and preserves it; it
+does not stop that service or silently use a different provider. It removes only the
+model container of a program that provably ended without cleaning up; see
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash).
 
 Create an owner-only0600 JSON configuration outside Git. Replace each path/UUID
 with your existing setup's values:
