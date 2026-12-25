@@ -74,7 +74,7 @@ panestria uninstall                # --yes; --delete-data also deletes the data
 `setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
 after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
 `sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped; `--json` then gives a `code`, what was
-`found`, and an `advice`. This holds for all three commands. None of them runs as root.
+`found`, and an `advice`. The other two commands stop with 2 as well. None of the three runs as root.
 
 1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once. Too little free memory
    and a battery do not stop it: the server starts, and only refuses questions. Setup says so at the end (`notes` in JSON).
