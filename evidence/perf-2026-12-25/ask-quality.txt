@@ -44,4 +44,3 @@ golden-all
   - continents: How many continents are there by the common seven-continent model? Answer using just the numeral.
       now [expected_text_missing] There are seven continents by the common seven-continent model.
       was [expected_text_missing] There are seven continents by the common seven-continent model.
-

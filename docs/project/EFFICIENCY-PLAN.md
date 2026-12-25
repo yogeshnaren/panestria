@@ -1,6 +1,6 @@
 # Efficiency plan
 
-**Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
+**Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. Four targets are narrowly missed in the final run: the work on each Ask, a check in a worker's sandbox, the idle memory and the dashboard's download. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
 
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
@@ -77,22 +77,22 @@ Each phase fills in the last column with values measured on the same machine as 
 | First answer from the command line after a long break, CPU only | 19 s | 5.5 s or less | 2 | 4.00, 4.04 s (#326) |
 | First answer after opening the Ask page and waiting for the model | not available | 3.5 s or less | 2 | 2.60, 2.60 s, if the owner writes for four seconds (#327) |
 | Starting the model for one planning or research command | 2 to 3.5 s, and 2.5 to 6.4 s more with a pinned model | 0.5 s or less while the app has its model loaded | 2 | 0.00 s (#320) |
-| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | Phase 1: 99 and 104 ms, missed. [See the proposal](#results-of-phase-1). Phase 3: 28.3, 30.8 ms (#302, #304, #339) |
+| Work the server adds to each Ask on a reused connection | 230 ms | 75 ms, then 25 ms or less | 1, then 3 | Phase 1: 99 and 104 ms, missed. [See the proposal](#results-of-phase-1). Phase 3: 24.9 and 23.7 ms (#302, #304, #339). Final run: 28.3 and 30.8 ms, **missed**. [Why](#results-of-phase-3) |
 | Second reply on one connection | 45 ms | 3 ms or less | 1 | 1.0 and 0.9 ms (#291) |
 | Activity view with one year of history | 128 to 147 ms | 45 ms, then 10 ms or less | 1, then 3 | Phase 1: 40 and 38 ms (#291, #292). Phase 3: 8.2, 9.4 ms (#302, #304) |
 | New database connections for one idle event stream | 15.4 per second | 0 | 3 | 0 (#302) |
 | CPU for one idle event stream, all processes | 26% of a core | 4% or less | 3 | 3.4, 3.7% (#302) |
 | Snapshot of 1,900 files | 3.3 to 3.6 s | 0.4 s or less | 1 | 0.18 to 0.20 s (#290) |
 | Capture of 1,900 files with three changes, few and many folders | 3.2 to 3.9 s | 0.4 s or less | 1 | 0.19 to 0.23 s (#290, #293) |
-| One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | 0.37, 0.39 s (#309, #323, #328) |
+| One trivial check in a worker's sandbox | 1.41 s | 0.5 s, then 0.35 s or less with E13 | 4 | 0.31 s, twice (#309, #323, #328). Final run: 0.37 and 0.39 s, **missed**. [Why](#results-of-phase-3) |
 | The same check with the limits of the final verification | 0.77 s | 0.5 s or less | 4 | 0.37, 0.38 s (#309, #328) |
 | `panestria version` | 0.9 to 1.1 s | 0.12 s or less | 1 | 0.075 and 0.073 s (#295) |
 | `panestria ask --help` | 1.0 to 1.1 s | 0.3 s or less | 1 | 0.24 s, twice (#295) |
 | Loading the server's code at its start | 860 ms | 650 ms or less | 1 | 588 and 543 ms (#294) |
-| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out |
+| Memory of the idle server and its helper | 114 MB | 95 MB or less, or 85 MB with E21 | 1 | 91 MB, twice (#294). E21 is left out. Final run: 95.4 MB, twice, **missed**. Since #327 the server loads its client for the model at the start, and not at the first question |
 | Idle CPU for the database health check | 5.7% of a core | 1% or less | 1 | 0.24 and 0.26% (#297) |
 | Repository copies left after a finished Build | 3 to 12 | 0, apart from one shared base copy per commit | 5 | 0, apart from the shared one (#315) |
-| Dashboard download | 285 KB | 90 KB or less | 5 | 87 KB, and once per version instead of at every page load (#311). 95 KB in the final version, which has more pages (#358, #381) |
+| Dashboard download | 285 KB | 90 KB or less | 5 | 87 KB, and once per version instead of at every page load (#311). 95 KB in the final version, **missed**, because it has more pages (#358, #381) |
 | Full migrations run by tests that do not test migrations | up to 248 | 0 | 0 | 0 per test (#283, #288). A whole run still has a few: for each template, after a test has removed the shared server, for `test_r0_kernel.py` with its own server, and for the test of the benchmark |
 
 ## Rules for every phase
@@ -313,7 +313,7 @@ Finished on 2026-12-24. Every target is met, also in the final run on 2026-12-25
 | The same after a long break, from the command line | 14.9, 15.0 s | 4.00, 4.04 s | 5.5 s |
 | The same after a break, if the owner writes for four seconds | 14.9, 15.0 s | 2.60, 2.60 s | 3.5 s |
 | Until the model gets the text of a planning or research command, with the app open | refused | 0.00 s | 0.5 s |
-| A whole planning proposal of 39 tokens | 4.1 to 4.5 s, only with the app closed | 1.3 to 1.5 s, or 2.8 s if the model has to load | none |
+| A whole planning proposal of 39 tokens | 4.1 to 4.5 s, only with the app closed (#320) | 1.3 to 1.4 s, or 3.4 s if the model has to load | none |
 
 **Answer quality.** `make ask-quality` with 214 questions. The answers are in [`evidence/ask-quality-2026-12-24`](../../evidence/ask-quality-2026-12-24/README.md), with the limits of this test. The final version gave the same counts, and 213 of the 214 answers were the same word for word.
 
@@ -327,10 +327,10 @@ Finished on 2026-12-24. Every target is met, also in the final run on 2026-12-25
 | Golden questions, in two rounds | 95 of 104 | 101 of 104 |
 
 - **Expect better answers about memories and general questions, and no change for refusals.** The gain there comes only from questions that helped to choose the wording. In the other half it was 13 of 16 before and after.
-- **Injected instructions** were tested with the owner's separate set. Neither the set nor its results are published.
-- With six threads instead of two, the old prompt gave the same answers, except for a few words in a few of them, and the same counts.
+- **Injected instructions:** the condition of this phase is met. The new prompt follows none that the old one always resists. That was tested with the owner's separate set, which is not published.
+- With six threads instead of two, the old prompt gave the same 214 answers, word for word (#306).
 
-Three questions side by side. The first two show the gain, the third a weakness that both have: the model likes to add a reason of its own.
+Three questions side by side. The first two show the gain. In the third, the new prompt is worse: the first sentence is right, but then the model adds a reason that no memory gives.
 
 | Question | Before | After |
 |---|---|---|
@@ -373,16 +373,16 @@ Three questions side by side. The first two show the gain, the third a weakness 
 
 ### Results of phase 3
 
-Finished on 2026-12-24. Every target was met when the last change was measured. In the final run on 2026-12-25, one is missed: the work on each Ask took 28 and 31 ms instead of at most 25. The code has not become slower: `main` right after #328 had met the target before, and took as long as the final version when both ran in turn.
+Finished on 2026-12-24. Every target was met when #339 was measured. In the final run on 2026-12-25, one is **missed**: the work on each Ask took 28 and 31 ms instead of at most 25.
 
-| In turn on 2026-12-25, three runs each | `main` after #328 | Final |
-|---|---|---|
-| Work the server adds to each Ask | 27.7, 29.7, 32.6 ms | 29.1, 30.2, 29.8 ms |
-| Activity view with one year of history | 7.7, 8.1, 8.6 ms | 9.2, 8.0, 8.4 ms |
-| One trivial check in a worker's sandbox | 385, 367, 399 ms | 383, 377, 373 ms |
-| The same with the limits of the final check | 368, 365, 388 ms | 365, 364, 354 ms |
+The final version is not measurably slower than the versions that met the targets. They ran in turn on 2026-12-25, four rounds:
 
-Other programs were open on that day, for example a browser. They are the likely reason. The same holds for the target of a worker's sandbox in [phase 4](#results-of-phase-4).
+| Measure | Target | The version that met it | Then | On 2026-12-25 | The final version |
+|---|---|---|---|---|---|
+| Work the server adds to each Ask | 25 ms | `7c4130f1` (#339) | 24.9, 23.7 ms | 29.5, 28.6, 25.8, 29.9 ms | 28.8, 31.6, 28.1, 30.6 ms |
+| One trivial check in a worker's sandbox | 350 ms | `6043a529` (#328) | 309, 311 ms | 358, 367, 388, 376 ms | 371, 381, 370, 369 ms |
+
+So the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
 
 **Before and after.** `make perf`, twice each. "Before" is `main` right before the first change.
 
@@ -442,7 +442,7 @@ The sandbox protects the owner's machine, so this phase moves more carefully tha
 
 ### Results of phase 4
 
-Finished on 2026-12-25. The owner approved E13 and E16, which the plan reserved for them. The targets were met when E13 was measured. In the final run, the check in a worker's sandbox took 373 and 385 ms instead of at most 350. [Phase 3](#results-of-phase-3) shows that the older version was as slow on that day.
+Finished on 2026-12-25. The owner approved E13 and E16, which the plan reserved for them. The targets were met when E13 was measured. In the final run, one is **missed**: the check in a worker's sandbox took 373 and 385 ms instead of at most 350. [Phase 3](#results-of-phase-3) shows that the version that had met the target was as slow on that day.
 
 **Before and after.** `make perf`, twice each. "Before" is the baseline of phase 0.
 

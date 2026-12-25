@@ -1,3 +1,4 @@
+Measured at 9b95c682 with a stand-in for Claude Code. One line for each row: after so many Builds.
 after Build, copies MB, files in copies, Git MB, evidence MB
 (1, 1.6, 402, 0.18, 0.02)
 (4, 1.6, 402, 0.2, 0.1)
