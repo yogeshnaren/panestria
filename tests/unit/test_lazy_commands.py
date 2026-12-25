@@ -36,6 +36,7 @@ def test_a_command_loads_without_the_modules_of_the_others(command: str, module:
     # Some modules use a part of another one. None may bring all of them back.
     others = {f"panestria.cli.{name}" for _, name, _ in _COMMANDS} - {"panestria.cli.main"}
     assert len(loaded & others) <= 3, loaded
+    assert "panestria.cli.failure" not in loaded  # Only after an error.
     # The web server takes longer to load than most commands take to run. Only `phone` still always loads it.
     assert command == "phone" or not loaded & SERVER
 

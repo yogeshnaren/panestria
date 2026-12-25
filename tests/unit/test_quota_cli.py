@@ -95,7 +95,7 @@ def test_nonliteral_or_nonloopback_origins_never_open_client_or_send_token(files
     result = CliRunner().invoke(
         app, ["quota", "report", "--input-file", str(source), "--token-file", str(token), "--base-url", origin]
     )
-    assert result.exit_code == 2 and result.output.strip() == "quota_input_or_api_unavailable"
+    assert result.exit_code == 2 and result.output.strip() == '{"code": "quota_input_or_api_unavailable"}'
     assert SENTINEL not in result.output
 
 
@@ -132,7 +132,7 @@ def test_unsafe_token_sources_fail_before_http_and_never_echo_content(files, mon
 
     monkeypatch.setattr(quota.httpx, "Client", forbidden)
     result = invoke((token, *files[1:]))
-    assert result.exit_code == 2 and result.output.strip() == "quota_input_or_api_unavailable"
+    assert result.exit_code == 2 and result.output.strip() == '{"code": "quota_input_or_api_unavailable"}'
 
 
 def test_changed_held_token_is_denied_before_sending(files, monkeypatch):
@@ -178,7 +178,7 @@ def test_hostile_api_results_cannot_echo_credentials_or_promote_unknown(files, m
 
     transport(monkeypatch, handle)
     result = invoke(files)
-    assert result.exit_code == 2 and result.output.strip() == "quota_input_or_api_unavailable"
+    assert result.exit_code == 2 and result.output.strip() == '{"code": "quota_input_or_api_unavailable"}'
 
 
 def test_current_preserves_empty_unknown_and_denies_mixed_scope_or_duplicate_sources(files, monkeypatch):

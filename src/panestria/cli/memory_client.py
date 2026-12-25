@@ -32,6 +32,8 @@ class MemoryClient(LocalAskClient):
         body: dict[str, Any] | None = None,
         on_text: Callable[[str], None] | None = None,
     ) -> dict[str, Any]:
+        # Only a purge is safe to repeat, so it has a sentence of its own.
+        unconfirmed = "memory_purge_unconfirmed" if route.endswith("/purge") else "memory_change_unconfirmed"
         try:
             return asyncio.run(self._bounded(method, route, body, on_text))
         except httpx.ConnectError:
@@ -45,12 +47,19 @@ class MemoryClient(LocalAskClient):
                 raise
         except (TimeoutError, httpx.HTTPError, OSError):
             lost = TerminalUnavailable("memory_unanswered")
-        except ValueError:  # Panestria always answers with a JSON object. Another program with its port does not.
+        except (
+            ValueError,
+            RecursionError,
+        ):  # Panestria always answers with a JSON object. Another program with its port does not.
             lost = TerminalUnavailable("memory_answer_unusable")
+        except KeyboardInterrupt:
+            if method == "GET":
+                raise
+            raise KeyboardInterrupt(unconfirmed) from None
         if method == "GET":
             raise lost
         # The change may be saved. The database, too, can be lost after it has saved one.
-        raise TerminalUnavailable("memory_change_unconfirmed")
+        raise TerminalUnavailable(unconfirmed)
 
     def page(self, *, item_id: str = "", before: str | None = None, limit: int = 20) -> MemoryPage:
         query = {"limit": limit, "item_id": item_id, **({"before": before} if before else {})}
@@ -137,12 +146,7 @@ class MemoryClient(LocalAskClient):
     def purge(self, memory: MemoryRecord | PurgedMemory) -> dict[str, Any]:
         """Irreversible. For a deleted memory it only tries again to remove old copies."""
         version = memory.row_version if isinstance(memory, MemoryRecord) else 0
-        try:
-            return self._request("POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version})
-        except TerminalUnavailable as exc:
-            if exc.code != "memory_change_unconfirmed":
-                raise
-            raise TerminalUnavailable("memory_purge_unconfirmed") from None
+        return self._request("POST", f"/v2/memory/{memory.item_id}/purge", {"expected_version": version})
 
     def use(self, memory: MemoryRecord, *, wanted: bool) -> dict[str, Any]:
         route = f"/v2/memory/{memory.item_id}/" + ("unsuppress" if wanted else "suppress")

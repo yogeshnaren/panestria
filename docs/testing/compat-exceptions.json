@@ -347,6 +347,86 @@
       "match": "changed openapi_sha256",
       "reason": "GET /v1/memory/{id} and GET /v2/memory/{id} leave out the texts of a forgotten (suppressed) memory: body and its digests (sha256, and in version 2 classification.source_sha256) are null, and text_omitted is true. The new parameter include_text=true returns them as before. The answer for a memory in use is unchanged. New: GET and POST /v2/memory/{id}/purge. GET /v2/memory has the new field purged, which is empty unless item_id names a purged memory; the history of one has the state PURGED and no revisions. docs/api/openapi.json does not describe the memory routes, so this entry only declares the change.",
       "finding": "PRODUCTION-READINESS-PLAN 1.22"
+    },
+    {
+      "match": "changed cli/commands/approvals/params#1",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/approvals/params#2",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/approve/params#5",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/approve/params#6",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/deny/params#5",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/deny/params#6",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/artifact/commands/show/params#2",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/artifact/commands/show/params#3",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/submit/params#3",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/submit/params#4",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/status/params#2",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/status/params#3",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/events/params#3",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/events/params#4",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "changed cli/commands/goal/commands/cancel/params#4",
+      "reason": "--token is no longer required, because the token can also come from --token-file or PANESTRIA_TOKEN. A call that gives --token works as before.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
+    },
+    {
+      "match": "added cli/commands/goal/commands/cancel/params#5",
+      "reason": "New --token-file names a private file with the token, so that the token does not show in the process list.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.15"
     }
   ]
 }
