@@ -22,14 +22,19 @@ def test_actual_registered_controller_never_starts_after_uncertain_intent_or_rev
 ):
     task, args = configured
     controller = checks.RegisteredCheckController(*args)
-    calls, captured = [], {}
-    actual_docker = DockerSandbox._docker
+    calls, captured, started = [], {}, []
+    actual_docker, actual_execute = DockerSandbox._docker, DockerSandbox._execute
 
     def trace(self, argv, **kwargs):
         calls.append(argv[0])
         return actual_docker(self, argv, **kwargs)
 
+    def execute(self, container_id, *values, **kwargs):
+        started.append(container_id)
+        return actual_execute(self, container_id, *values, **kwargs)
+
     monkeypatch.setattr(DockerSandbox, "_docker", trace)
+    monkeypatch.setattr(DockerSandbox, "_execute", execute)
     if fault == "intent-ack":
         original = checks._ReadAuthority.record_launch
 
@@ -67,7 +72,7 @@ def test_actual_registered_controller_never_starts_after_uncertain_intent_or_rev
 
         monkeypatch.setattr(checks._ReadAuthority, "runner_factory", factory)
     result = run(controller)
-    assert result.outcome == "UNKNOWN" and "start" not in calls
+    assert result.outcome == "UNKNOWN" and started == []
     assert calls.count("create") == (0 if fault == "intent-ack" else 1)
     authority = captured["authority"]
     with controller.connect() as c:
