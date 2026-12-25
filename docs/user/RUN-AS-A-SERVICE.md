@@ -108,12 +108,13 @@ There is also only one service for each user. If you have two installations, `st
 | `systemd_unavailable` | There is no systemd for your user, for example in a container, or in WSL without systemd. Use `panestria serve` |
 | `setup_required` | Set up Panestria first |
 | `database_address_not_stored` | The service does not see `PANESTRIA_DATABASE_URL` of your terminal. Write the address into `database.url` in the folder of Panestria, and run `chmod 600` on it |
-| `build_configuration_unavailable` | The file that you named with `--build-config` does not exist |
-| `server_already_running` | Panestria runs in a terminal. Stop it there first |
+| `build_configuration_unavailable` | The configuration of Build is gone: the one that you named with `--build-config`, or the one of the last `install`. Name the right one. To run without Build, uninstall and install again |
+| `server_already_running` | Another program uses the port, for example `panestria serve` in a terminal. Stop it, then install again. If the service was running, it is stopped now |
 | `service_program_unavailable` | The program `panestria` is missing in its installation, or cannot be run. Install Panestria again |
 | `service_file_not_ours` | There is a `panestria.service` that this command did not write, or that somebody changed. It is never overwritten. Run `systemctl --user disable --now panestria` first, and only then move the file away. Without its file, the server would run on |
 | `service_file_missing` | Somebody moved the file away while the server was running. Run `systemctl --user stop panestria` |
 | `service_file_elsewhere` | systemd has a `panestria.service` in another folder. The usual reason is an `XDG_CONFIG_HOME` that is set only in this terminal: run `unset XDG_CONFIG_HOME` |
+| `service_file_appeared` | Somebody wrote the file at the same moment, for example a second `install`. Look at `panestria service status` |
 | `service_file_unavailable` | The file cannot be written. Is the disk full, or does the folder belong to somebody else? |
 | `service_of_another_installation` | The service runs another `PANESTRIA_HOME`. The message has the command that uninstalls it |
 | `service_path_unsupported` | systemd cannot start a program with a quote or a backslash in its path |

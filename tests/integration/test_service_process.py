@@ -31,6 +31,7 @@ from test_local_server import configuration
 
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
+from panestria.ops.service import _has_port
 from panestria.resources.hardware import HardwareProbe
 
 SCRIPT = Path(sys.executable).parent / "panestria"
@@ -237,6 +238,9 @@ def test_after_a_crash_the_same_command_starts_again(owner: Installation) -> Non
 def test_a_second_server_is_refused_and_the_first_goes_on(service: Service, r1_database: str) -> None:
     with service.started() as process:
         service.wait_until_ready(process)
+        # This is how `service install` knows that the answer came from its own server.
+        origin = f"http://127.0.0.1:{service.port}"
+        assert _has_port(str(process.pid), origin) and not _has_port(str(os.getpid()), origin)
         # Nothing may listen twice on the port of the installation.
         assert service.refusal() == "local_bind_unavailable"
         # With another port, the lock of the model says no.

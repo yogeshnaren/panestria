@@ -45,12 +45,7 @@ def _install(build_config: Path | None) -> dict[str, Any]:
             "database_address_not_stored",
             f"Write the address of the database into {installation.database_file()}, readable only by you (mode 600).",
         )
-    arguments = None
-    if build_config is not None:
-        build_file = Path(os.path.abspath(build_config))
-        if not build_file.is_file():
-            raise ServiceRejected("build_configuration_unavailable", f"{build_file} is not a file.")
-        arguments = ["--build-config", str(build_file)]
+    arguments = None if build_config is None else ["--build-config", os.path.abspath(build_config)]
     return service.install(installation.folder(), arguments, settings.origin)
 
 

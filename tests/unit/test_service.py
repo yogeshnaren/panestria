@@ -36,6 +36,7 @@ echo "$@" >> calls
 [ -e refuse-$2 ] && { echo "Failed to $2 unit: synthetic" >&2; exit 1; }
 case $2 in
 show) cat state;;
+stop) cp stopped state; rm -f restarted; while [ -e listening ]; do sleep 0.01; done;;
 restart) cp started state; touch restarted;;
 esac
 exit 0
@@ -56,6 +57,7 @@ class Fake:
             (folder / name).chmod(0o700)
         (folder / "linger").write_text("no\n")
         self.state(file="")
+        self.state(when="stopped")
         self.state("active", "running", when="started")
 
     def state(
@@ -66,11 +68,13 @@ class Fake:
         ended: tuple[int, int] = (0, 0),
         file: Path | str | None = None,
         when: str = "state",
+        process: int | None = None,
     ) -> None:
         """Now, or after the next start (``started``). ``ended``: ExecMainCode and ExecMainStatus."""
+        process = process or (os.getpid() if active == "active" else 0)  # The server is a thread of the test.
         file = service.unit_file() if file is None else file
         text = f"ActiveState={active}\nSubState={sub}\nUnitFileState=enabled\nFragmentPath={file}\n"
-        text += f"NRestarts={restarts}\nExecMainCode={ended[0]}\nExecMainStatus={ended[1]}\n"
+        text += f"NRestarts={restarts}\nMainPID={process}\nExecMainCode={ended[0]}\nExecMainStatus={ended[1]}\n"
         (self.folder / when).write_text(text)
 
     def meanwhile(self, command: str, shell: str) -> None:
@@ -94,6 +98,7 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     monkeypatch.setenv("PATH", f"{commands}:/usr/bin:/bin")
     monkeypatch.setenv("SERVICE_FAKE", str(commands))
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:1")  # Nothing here may ask it.
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     monkeypatch.delenv("PANESTRIA_DATABASE_URL", raising=False)
     return Fake(commands)
@@ -110,13 +115,15 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: Fake) -> Iterato
     home = tmp_path / FOLDER
     for folder in ("local", "models/blobs", "models/manifests"):
         (home / folder).mkdir(parents=True)
-    server = HTTPServer(("127.0.0.1", 0), Quiet, bind_and_activate=False)
-    server.server_bind()  # Nobody else gets the port, and nobody can connect yet.
+    reserved = socket.socket()  # Nobody else gets the port, and nobody can connect yet.
+    reserved.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    reserved.bind(("127.0.0.1", 0))
+    address = reserved.getsockname()
     settings = {
         "schema_version": 1,
         "owner_id": str(uuid4()),
         "project_id": str(uuid4()),
-        "bind_port": server.server_port,
+        "bind_port": address[1],
         "token_file": str(home / "local/token"),
         "model_cache": str(home / "models"),
         "runtime_directory": str(home / "local/runtime"),
@@ -131,19 +138,24 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fake: Fake) -> Iterato
         (home / name).chmod(0o600)
     monkeypatch.setenv("PANESTRIA_HOME", str(home))
 
+    started, listening, over = fake.folder / "restarted", fake.folder / "listening", threading.Event()
+
     def serve() -> None:
-        while not (fake.folder / "restarted").exists():
-            time.sleep(0.01)
-        server.server_activate()
-        server.serve_forever(poll_interval=0.01)
+        while not over.wait(0.01):
+            if started.exists():
+                with HTTPServer(address, Quiet) as server:
+                    server.timeout = 0.02
+                    listening.touch()
+                    while started.exists() and not over.is_set():
+                        server.handle_request()
+                listening.unlink()
 
     thread = threading.Thread(target=serve)
     thread.start()
     yield home
-    (fake.folder / "restarted").touch()
-    server.shutdown()
+    over.set()
     thread.join()
-    server.server_close()
+    reserved.close()
 
 
 def run(*arguments: str) -> tuple[int, dict[str, Any]]:
@@ -196,7 +208,8 @@ def test_install_writes_the_unit_and_starts_it(home: Path, fake: Fake, tmp_path:
 
     # Again after an upgrade. The unit names a link, so its text is the same, but the program is another one.
     code, answer = run("install")
-    assert code == 0 and unit.read_text() == text and fake.changes() == started
+    assert code == 0 and unit.read_text() == text
+    assert fake.changes() == ["stop panestria.service", *started]
     # It says that it has interrupted the server, and that Build is still there.
     assert ["restarted" in notice for notice in answer["notices"]] == [False, True]
     assert str(build) in answer["notices"][0] and "uninstall" in answer["notices"][0]
@@ -232,6 +245,11 @@ def test_to_run_without_build_it_is_installed_anew(home: Path, fake: Fake) -> No
 def test_a_build_configuration_has_to_be_a_file(home: Path, fake: Fake) -> None:
     assert refused("install", "--build-config", str(home)) == "build_configuration_unavailable"
     assert not service.unit_file().exists()
+    # Also the one of the last install. The server could not start again, so it is not stopped.
+    text = written(home, "--build-config", str(home / "gone.json")).read_text()
+    fake.state("active", "running")
+    assert refused("install") == "build_configuration_unavailable"
+    assert service.unit_file().read_text() == text and fake.changes() == []
 
 
 @pytest.mark.parametrize(
@@ -240,6 +258,7 @@ def test_a_build_configuration_has_to_be_a_file(home: Path, fake: Fake) -> None:
         ({"active": "activating", "sub": "auto-restart", "ended": (1, 2)}, "RESTARTING", 2),
         ({"active": "failed", "sub": "failed", "restarts": 9, "ended": (1, 2)}, "FAILED", 2),
         ({"active": "active", "sub": "running"}, "STARTING", None),
+        ({"active": "active", "sub": "running", "process": os.getppid()}, "STARTING", None),
     ],
 )
 def test_install_says_so_if_the_server_does_not_run(
@@ -250,10 +269,11 @@ def test_install_says_so_if_the_server_does_not_run(
     status: str,
     exit_code: int | None,
 ) -> None:
-    """It ended at once, or it has the port and does not answer. The service stays, and systemd tries again."""
+    """It ended at once, or it does not answer, or another process does. The service stays, and systemd tries again."""
     fake.state(**now, when="started")
     monkeypatch.setattr(service, "_ANSWER_SECONDS", 2 if status == "STARTING" else 60)
-    monkeypatch.setattr(Quiet, "handle", lambda self: time.sleep(1.2))
+    if "process" not in now:
+        monkeypatch.setattr(Quiet, "handle", lambda self: time.sleep(1.2))
     before = time.monotonic()
     code, answer = run("install")
     assert time.monotonic() - before < 20
@@ -309,7 +329,7 @@ def test_a_file_that_appears_before_the_first_write_stays(
     if not before:
         unit.unlink()
     monkeypatch.setattr(service, "_somebody_listens", lambda origin: bool(unit.write_text("theirs")) and False)
-    assert refused("install") == ("service_file_not_ours" if before else "service_file_unavailable")
+    assert refused("install") == ("service_file_not_ours" if before else "service_file_appeared")
     assert unit.read_text() == "theirs" and [path.name for path in unit.parent.iterdir()] == [unit.name]
     assert fake.changes() == []
 
@@ -361,8 +381,12 @@ def test_the_service_of_another_installation_stays(home: Path, fake: Fake, monke
     assert run("uninstall") == (0, {"status": "UNINSTALLED"}) and not unit.exists()
 
 
-def test_a_terminal_with_another_character_set_knows_the_unit(home: Path, fake: Fake) -> None:
+def test_a_terminal_with_another_character_set_knows_the_unit(
+    home: Path, fake: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "hömé"))
     unit = written(home)
+    fake.state("active", "running")  # Its answer has the name of the file.
     environment = {**os.environ, "LC_ALL": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
     command = [SCRIPT, "service", "uninstall"]
     done = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60, check=False)
@@ -389,11 +413,35 @@ def test_a_refused_install_leaves_everything_as_it_was(home: Path, fake: Fake, c
     assert list(service.unit_file().parent.iterdir()) == [service.unit_file()]
 
 
-def test_it_does_not_start_beside_a_server_in_a_terminal(home: Path, fake: Fake) -> None:
+@pytest.mark.parametrize(
+    "before", [("inactive", "dead"), ("active", "running"), ("activating", "auto-restart"), ("deactivating", "stop")]
+)
+def test_it_does_not_start_beside_another_program_on_its_port(home: Path, fake: Fake, before: tuple[str, str]) -> None:
+    """It could take the answer of that program for its own. The service itself may have the port until it stops."""
+    text = written(home).read_text()
+    fake.state(*before)
     port = json.loads((home / "local/local.json").read_text())["bind_port"]
     with socket.create_server(("127.0.0.1", port)):
-        assert refused("install") == "server_already_running"
-        assert not service.unit_file().exists() and fake.changes() == []
+        code, answer = run("install")
+    assert code == 2 and answer["code"] == "server_already_running"
+    ran = before[0] != "inactive"
+    assert fake.changes() == ["stop panestria.service"] * ran
+    assert ("The service is stopped now." in answer["message"]) == ran
+    assert service.unit_file().read_text() == text
+
+
+@pytest.mark.parametrize("before", [("activating", "auto-restart"), ("deactivating", "stop-sigterm")])
+def test_install_waits_until_the_old_server_has_the_port_no_more(
+    home: Path, fake: Fake, before: tuple[str, str]
+) -> None:
+    written(home)
+    (fake.folder / "restarted").touch()
+    while not (fake.folder / "listening").exists():
+        time.sleep(0.01)
+    fake.state(*before)
+    code, answer = run("install")
+    assert (code, answer["status"]) == (0, "RUNNING") and "restarted" not in str(answer["notices"])
+    assert fake.changes()[0] == "stop panestria.service"
 
 
 def test_the_address_has_to_be_stored(home: Path, fake: Fake, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -409,7 +457,7 @@ def test_the_address_has_to_be_stored(home: Path, fake: Fake, monkeypatch: pytes
     (home / "local/local.json").unlink()
     assert refused("install") == "setup_required"
     monkeypatch.setenv("PANESTRIA_HOME", "relative")
-    assert refused("install") == "panestria_home_must_be_absolute"
+    assert refused("install") == refused("uninstall") == "panestria_home_must_be_absolute"
 
 
 @pytest.mark.parametrize("missing", ["program", "bus"])
