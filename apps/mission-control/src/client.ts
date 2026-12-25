@@ -9,6 +9,23 @@ export class Denied extends Error {
   constructor(readonly code = 'denied') {super('Pairing required or access denied.');}
 }
 export class NotCommitted extends Error {}
+// The server took nothing from this request and says when to come back.
+export class Busy extends Error {
+  constructor(readonly seconds: number) {super(`The server is busy. Try again in ${seconds} seconds.`);}
+}
+let quietUntil = -Infinity;
+const quiet = () => Math.max(0, quietUntil - performance.now());
+// For how long no view of this page reads anything.
+export const quietSeconds = () => Math.ceil(quiet() / 1000);
+// Every view of this page waits as long: the server counts their requests together. Only attempts to pair have a budget
+// of their own, so a refused one says nothing about the others.
+function busy(response: Response, path: string): Busy | undefined {
+  const seconds = Number(response.headers.get('Retry-After'));
+  if (![429,503].includes(response.status) || !(seconds >= 1 && seconds <= 3600)) return undefined;
+  if (response.status === 503 || !/^\/v1\/session\/(?:[a-z]+\/)?pair$/.test(path))
+    quietUntil = Math.max(quietUntil, performance.now() + seconds * 1000);
+  return new Busy(Math.ceil(seconds));
+}
 // A refusal of a memory request, before anything was saved. Only the fixed code is kept; the view has a sentence for it.
 export class Refused extends Error {constructor(readonly code: string) {super('Request refused.');}}
 const decimal = /^(0|[1-9][0-9]{0,18})$/;
@@ -55,6 +72,7 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]), headers: {
       ...(body ? {'Content-Type': 'application/json', ...(csrf ? {'X-Panestria-CSRF': csrf} : {})} : {}), ...(accept ? {Accept: accept} : {})},
     body: body ? JSON.stringify(body) : undefined});
+  const wait = busy(response, path); if (wait) throw wait;
   if (response.status === 401 || response.status === 403) throw await denial(response);
   if (!response.ok) {
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
@@ -128,7 +146,7 @@ const page = new EventTarget();
 // The open goal has changed or this page sent something, so everything on the page may be out of date.
 export function noticeChange(): void {page.dispatchEvent(new Event('change'));}
 // Waits `ms`, or less if `signal` aborts or, with `early`, if the page changed or is shown again.
-function pause(ms: number, signal: AbortSignal, early = false): Promise<void> {
+export function pause(ms: number, signal: AbortSignal, early = false): Promise<void> {
   return new Promise(resolve => {
     const done = () => {clearTimeout(timer); signal.removeEventListener('abort', done);
       page.removeEventListener('change', done); document.removeEventListener('visibilitychange', shown); resolve();};
@@ -140,14 +158,15 @@ function pause(ms: number, signal: AbortSignal, early = false): Promise<void> {
   });
 }
 // A hidden tab reads nothing. Its last view goes stale as usual, and is read again at once when the tab is shown.
-export async function whenVisible(signal: AbortSignal): Promise<void> {
-  while (hidden() && !signal.aborted) await pause(3600000, signal, true);
+// Nor does any tab while the server wants none of it.
+export async function whenReadable(signal: AbortSignal): Promise<void> {
+  while ((hidden() || quiet()) && !signal.aborted) await pause(hidden() ? 3600000 : quiet(), signal, hidden());
 }
 const FLOOR = 2000;
 // Reads now, and again after `next()` ms or as soon as the page changed, but never twice within `floor` ms.
 export async function poll(read: () => Promise<void>, signal: AbortSignal, next: () => number = () => 10000, floor = FLOOR): Promise<void> {
   for (;;) {
-    await whenVisible(signal); if (signal.aborted) return;
+    await whenReadable(signal); if (signal.aborted) return;
     let changed = false; const mark = () => {changed = true;}; page.addEventListener('change', mark);
     try {await read(); await pause(floor, signal);} finally {page.removeEventListener('change', mark);}
     if (!changed) await pause(Math.max(0, next() - floor), signal, true);
@@ -166,6 +185,7 @@ export async function waitForChange(path: string, after: string, signal: AbortSi
   try {
     const response = await fetch(`${path}?after=${after}`, {credentials: 'same-origin', cache: 'no-store',
       headers: {Accept: 'text/event-stream'}, signal: AbortSignal.any([signal, timeout.signal])});
+    const wait = busy(response, path); if (wait) throw wait;
     if (response.status === 401 || response.status === 403) throw await denial(response);
     if (!response.ok || !streams(response)) throw new Error('Event connection unavailable.');
     for await (const frame of frames(response, 131072)) {

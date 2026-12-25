@@ -31,7 +31,8 @@ starts it at every login instead. A startup failure prints one fixed code, such 
 server was killed, just start it again; see
 [after a crash](LOCAL_ASK_SERVER.md#after-a-crash). What a running server
 refuses, and what it writes to stderr when something fails, is in
-[errors of the HTTP servers](API_ERRORS.md).
+[errors of the HTTP servers](API_ERRORS.md). How many requests it takes per minute
+is in [limits on requests](RATE_LIMITS.md).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of

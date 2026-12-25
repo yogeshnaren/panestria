@@ -58,8 +58,12 @@ try {
       if (route.request().method()!=='POST') return route.fallback();
       sent++;await route.fetch();await route.abort();
     };
-    await page.route('**/v2/memory',lose);
     await memory.getByLabel('New memory').fill('My train leaves at eight.');
+    await page.route('**/v2/memory',lose);
+    // A busy server took nothing.
+    await page.route('**/v2/memory',r => r.fulfill({status:429,headers:{'Retry-After':'1'},json:{code:'rate_limited'}}),{times:1});
+    await press(memory.getByRole('button',{name:'Save memory',exact:true}));
+    await expect(notice).toHaveText('Nothing was saved. The server is busy. Try again in 1 seconds.');
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
     await expect(notice).toHaveText(/^UNCONFIRMED\./);
     await expect(memory.getByLabel('New memory')).toHaveValue('My train leaves at eight.');

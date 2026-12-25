@@ -51,8 +51,10 @@ function forgetSession() {
   ui.scope.textContent = "No project loaded.";
   controls();
 }
-function monitorSession(epoch) {
+const CONNECTED = "Connected to this workstation. Reload requires a fresh code.";
+function monitorSession(epoch, delay = 5000) {
   clearTimeout(sessionTimer);
+  let next = 5000;
   sessionTimer = setTimeout(async () => {
     if (!project || epoch !== sessionEpoch) return;
     try {
@@ -61,13 +63,14 @@ function monitorSession(epoch) {
       if (status.project_id !== project || status.profiles !== "DISABLED") {
         forgetSession();
         ui.connection.textContent = "Session scope changed. Pair again.";
-      }
+      } else ui.connection.textContent = CONNECTED;
     } catch (error) {
+      next = Math.max(next, (error.seconds || 0) * 1000);
       if (epoch === sessionEpoch && project) ui.connection.textContent = `Session check unavailable: ${reason(error)}.`;
     } finally {
-      if (project && epoch === sessionEpoch) monitorSession(epoch);
+      if (project && epoch === sessionEpoch) monitorSession(epoch, next);
     }
-  }, 5000);
+  }, delay);
 }
 function safeCode(body) {
   return typeof body?.code === "string" && /^[a-z0-9_]{1,80}$/.test(body.code) ? body.code : "local_api_unavailable";
@@ -121,7 +124,11 @@ async function api(path, {body, signal, onText} = {}) {
   const text = await response.text();
   if (text.length > 1024 * 1024) throw new Error("response_size_limit");
   const result = JSON.parse(text);
-  if (!response.ok) throw new Error(safeCode(result));
+  if (!response.ok) {
+    const error = new Error(safeCode(result)), seconds = Number(response.headers.get("Retry-After"));
+    if (seconds >= 1 && seconds <= 3600) error.seconds = seconds;  // The server says when to come back.
+    throw error;
+  }
   return result;
 }
 let headStart = -Infinity;
@@ -133,7 +140,8 @@ function loadModel() {
   api("/v1/ask/load", {body: {}}).catch(() => {});
 }
 function reason(error) {
-  return error instanceof Error && /^[a-z0-9_]{1,80}$/.test(error.message) ? error.message : "local_connection_unavailable";
+  if (!(error instanceof Error) || !/^[a-z0-9_]{1,80}$/.test(error.message)) return "local_connection_unavailable";
+  return error.seconds ? `${error.message}, try again in ${error.seconds} seconds` : error.message;
 }
 
 ui.question.addEventListener("input", loadModel);
@@ -153,7 +161,7 @@ ui["pair-form"].addEventListener("submit", async (event) => {
     project = status.project_id;
     ui["pair-code"].value = "";
     ui.scope.textContent = `Project ${project}. Local read-only scope; runtime certification is pending.`;
-    ui.connection.textContent = "Connected to this workstation. Reload requires a fresh code.";
+    ui.connection.textContent = CONNECTED;
     ui.status.textContent = "Connected. Ask uses the local model and this project’s approved memory.";
     ui.question.disabled = false;
     ui.question.focus();
@@ -205,7 +213,9 @@ ui["ask-form"].addEventListener("submit", async (event) => {
   } catch (error) {
     if (!request.cancelled && request.epoch === sessionEpoch) {
       markDraft();
-      ui.status.textContent = `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
+      // With a time to come back, the server refused the question before it looked at it, so there is no receipt.
+      ui.status.textContent = error.seconds ? `Question not submitted: ${reason(error)}.`
+        : `Request stopped: ${reason(error)}. Receipt ID: ${request.id}. No retry or cloud fallback was started.`;
     }
   } finally {
     clearTimeout(deadline);
