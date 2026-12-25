@@ -5,6 +5,64 @@ column acceptance_check id uuid NO
 column acceptance_check required bool NO
 column acceptance_check verifier_spec jsonb NO
 column acceptance_check verifier_type text NO
+column agent_thread agent text NO
+column agent_thread changed_at timestamptz NO
+column agent_thread created_at timestamptz NO
+column agent_thread events int8 NO
+column agent_thread id uuid NO
+column agent_thread owner_id uuid NO
+column agent_thread project_id uuid NO
+column agent_thread runs int4 NO
+column agent_thread state text NO
+column agent_thread title text NO
+column agent_thread vendor_thread_id text YES
+column agent_thread_event body json YES
+column agent_thread_event created_at timestamptz NO
+column agent_thread_event order_id uuid YES
+column agent_thread_event owner_id uuid NO
+column agent_thread_event project_id uuid NO
+column agent_thread_event request_id uuid YES
+column agent_thread_event run int4 NO
+column agent_thread_event seq int8 NO
+column agent_thread_event thread_id uuid NO
+column agent_thread_order created_at timestamptz NO
+column agent_thread_order id uuid NO
+column agent_thread_order kind text NO
+column agent_thread_order owner_id uuid NO
+column agent_thread_order place int8 NO
+column agent_thread_order project_id uuid NO
+column agent_thread_order reason text YES
+column agent_thread_order run int4 NO
+column agent_thread_order settled_at timestamptz YES
+column agent_thread_order state text NO
+column agent_thread_order taken_at timestamptz YES
+column agent_thread_order text text NO
+column agent_thread_order thread_id uuid NO
+column agent_thread_request body json NO
+column agent_thread_request created_at timestamptz NO
+column agent_thread_request decided_at timestamptz YES
+column agent_thread_request decided_by uuid YES
+column agent_thread_request delivered_at timestamptz YES
+column agent_thread_request expires_at timestamptz NO
+column agent_thread_request id uuid NO
+column agent_thread_request owner_id uuid NO
+column agent_thread_request project_id uuid NO
+column agent_thread_request request_id text NO
+column agent_thread_request run int4 NO
+column agent_thread_request sha256 bpchar NO
+column agent_thread_request state text NO
+column agent_thread_request thread_id uuid NO
+column agent_thread_run agent_version text NO
+column agent_thread_run end_reason text YES
+column agent_thread_run end_state text YES
+column agent_thread_run ended_at timestamptz YES
+column agent_thread_run gone_at timestamptz YES
+column agent_thread_run owner_id uuid NO
+column agent_thread_run policy_ref text NO
+column agent_thread_run project_id uuid NO
+column agent_thread_run run int4 NO
+column agent_thread_run started_at timestamptz NO
+column agent_thread_run thread_id uuid NO
 column approval_consumption approval_request_id uuid NO
 column approval_consumption consumed_at timestamptz NO
 column approval_consumption consumed_by uuid NO
@@ -705,6 +763,53 @@ constraint panestria.acceptance_check f FOREIGN KEY (contract_id) REFERENCES pan
 constraint panestria.acceptance_check p PRIMARY KEY (id)
 constraint panestria.acceptance_check u UNIQUE (contract_id, check_key)
 constraint panestria.acceptance_check u UNIQUE (id, contract_id)
+constraint panestria.agent_thread c CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
+constraint panestria.agent_thread c CHECK (((char_length(vendor_thread_id) >= 1) AND (char_length(vendor_thread_id) <= 128)))
+constraint panestria.agent_thread c CHECK ((agent = ANY (ARRAY['claude-code'::text, 'codex'::text, 'cursor'::text, 'copilot'::text])))
+constraint panestria.agent_thread c CHECK ((events >= 0))
+constraint panestria.agent_thread c CHECK ((runs >= 0))
+constraint panestria.agent_thread c CHECK ((state = ANY (ARRAY['IDLE'::text, 'WORKING'::text, 'NEEDS_YOU'::text, 'STILL_RUNNING'::text, 'FAILED'::text, 'CLOSED'::text, 'UNKNOWN'::text])))
+constraint panestria.agent_thread f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
+constraint panestria.agent_thread p PRIMARY KEY (id)
+constraint panestria.agent_thread u UNIQUE (agent, vendor_thread_id)
+constraint panestria.agent_thread u UNIQUE (id, owner_id, project_id)
+constraint panestria.agent_thread_event c CHECK (((body IS NULL) <> (order_id IS NULL)))
+constraint panestria.agent_thread_event c CHECK (((request_id IS NULL) OR (body IS NOT NULL)))
+constraint panestria.agent_thread_event c CHECK ((seq >= 1))
+constraint panestria.agent_thread_event f FOREIGN KEY (order_id, thread_id) REFERENCES panestria.agent_thread_order(id, thread_id)
+constraint panestria.agent_thread_event f FOREIGN KEY (request_id, thread_id) REFERENCES panestria.agent_thread_request(id, thread_id)
+constraint panestria.agent_thread_event f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
+constraint panestria.agent_thread_event f FOREIGN KEY (thread_id, run) REFERENCES panestria.agent_thread_run(thread_id, run)
+constraint panestria.agent_thread_event p PRIMARY KEY (thread_id, seq)
+constraint panestria.agent_thread_order c CHECK (((char_length(reason) >= 1) AND (char_length(reason) <= 200)))
+constraint panestria.agent_thread_order c CHECK (((kind = ANY (ARRAY['MESSAGE'::text, 'STEER'::text])) = (text <> ''::text)))
+constraint panestria.agent_thread_order c CHECK ((char_length(text) <= 32768))
+constraint panestria.agent_thread_order c CHECK ((kind = ANY (ARRAY['MESSAGE'::text, 'STEER'::text, 'INTERRUPT'::text, 'CLOSE'::text])))
+constraint panestria.agent_thread_order c CHECK ((state = ANY (ARRAY['WAITING'::text, 'TAKEN'::text, 'DONE'::text, 'REFUSED'::text, 'UNKNOWN'::text])))
+constraint panestria.agent_thread_order f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
+constraint panestria.agent_thread_order f FOREIGN KEY (thread_id, run) REFERENCES panestria.agent_thread_run(thread_id, run)
+constraint panestria.agent_thread_order p PRIMARY KEY (id)
+constraint panestria.agent_thread_order u UNIQUE (id, thread_id)
+constraint panestria.agent_thread_request c CHECK (((char_length(request_id) >= 1) AND (char_length(request_id) <= 128)))
+constraint panestria.agent_thread_request c CHECK (((decided_by IS NOT NULL) OR (state <> ALL (ARRAY['ALLOWED'::text, 'REFUSED'::text]))))
+constraint panestria.agent_thread_request c CHECK (((decided_by IS NULL) = (decided_at IS NULL)))
+constraint panestria.agent_thread_request c CHECK (((decided_by IS NULL) OR (decided_by = owner_id)))
+constraint panestria.agent_thread_request c CHECK ((sha256 ~ '^[0-9a-f]{64}$'::text))
+constraint panestria.agent_thread_request c CHECK ((state = ANY (ARRAY['WAITING'::text, 'ALLOWED'::text, 'REFUSED'::text, 'WITHDRAWN'::text])))
+constraint panestria.agent_thread_request f FOREIGN KEY (decided_by) REFERENCES panestria.principal(id)
+constraint panestria.agent_thread_request f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
+constraint panestria.agent_thread_request f FOREIGN KEY (thread_id, run) REFERENCES panestria.agent_thread_run(thread_id, run)
+constraint panestria.agent_thread_request p PRIMARY KEY (id)
+constraint panestria.agent_thread_request u UNIQUE (id, thread_id)
+constraint panestria.agent_thread_request u UNIQUE (thread_id, run, request_id)
+constraint panestria.agent_thread_run c CHECK ((((ended_at IS NULL) = (end_state IS NULL)) AND ((ended_at IS NULL) = (end_reason IS NULL))))
+constraint panestria.agent_thread_run c CHECK (((char_length(agent_version) >= 1) AND (char_length(agent_version) <= 64)))
+constraint panestria.agent_thread_run c CHECK (((char_length(end_reason) >= 1) AND (char_length(end_reason) <= 200)))
+constraint panestria.agent_thread_run c CHECK (((gone_at IS NULL) OR (ended_at IS NOT NULL)))
+constraint panestria.agent_thread_run c CHECK ((end_state = ANY (ARRAY['FAILED'::text, 'CLOSED'::text, 'UNKNOWN'::text])))
+constraint panestria.agent_thread_run c CHECK ((run >= 1))
+constraint panestria.agent_thread_run f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
+constraint panestria.agent_thread_run p PRIMARY KEY (thread_id, run)
 constraint panestria.approval_consumption c CHECK ((effect_digest ~ '^[0-9a-f]{64}$'::text))
 constraint panestria.approval_consumption f FOREIGN KEY (approval_request_id) REFERENCES panestria.approval_request(id)
 constraint panestria.approval_consumption f FOREIGN KEY (consumed_by) REFERENCES panestria.principal(id)
@@ -1340,6 +1445,10 @@ constraint panestria.workflow_link p PRIMARY KEY (task_id, attempt_id)
 constraint panestria.workflow_link u UNIQUE (dbos_workflow_id)
 index CREATE INDEX curated_example_current ON panestria.curated_example_review USING btree (owner_id, project_id, content_sha256, seq DESC)
 index CREATE INDEX fetch_connection_budget ON panestria.fetch_plan USING btree (connection_grant_id, connection_grant_version) WHERE (connection_grant_id IS NOT NULL)
+index CREATE INDEX ix_agent_thread_newest ON panestria.agent_thread USING btree (owner_id, project_id, changed_at, id)
+index CREATE INDEX ix_agent_thread_order_open ON panestria.agent_thread_order USING btree (thread_id, run, place) WHERE (state = ANY (ARRAY['WAITING'::text, 'TAKEN'::text]))
+index CREATE INDEX ix_agent_thread_request_open ON panestria.agent_thread_request USING btree (thread_id, run) WHERE ((delivered_at IS NULL) AND (state <> 'WITHDRAWN'::text))
+index CREATE INDEX ix_agent_thread_run_not_gone ON panestria.agent_thread_run USING btree (owner_id, project_id) WHERE (gone_at IS NULL)
 index CREATE INDEX ix_approvals_owner_pending ON panestria.approval_request USING btree (owner_id, state, expires_at)
 index CREATE INDEX ix_ask_request_project_newest ON panestria.ask_request USING btree (owner_id, project_id, created_at, id)
 index CREATE INDEX ix_attempt_expiry ON panestria.task_attempt USING btree (lease_expires_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'RUNNING'::text]))
@@ -1359,6 +1468,16 @@ index CREATE INDEX quota_scope_latest ON panestria.quota_observation USING btree
 index CREATE UNIQUE INDEX acceptance_check_contract_id_check_key_key ON panestria.acceptance_check USING btree (contract_id, check_key)
 index CREATE UNIQUE INDEX acceptance_check_id_contract_id_key ON panestria.acceptance_check USING btree (id, contract_id)
 index CREATE UNIQUE INDEX acceptance_check_pkey ON panestria.acceptance_check USING btree (id)
+index CREATE UNIQUE INDEX agent_thread_agent_vendor_thread_id_key ON panestria.agent_thread USING btree (agent, vendor_thread_id)
+index CREATE UNIQUE INDEX agent_thread_event_pkey ON panestria.agent_thread_event USING btree (thread_id, seq)
+index CREATE UNIQUE INDEX agent_thread_id_owner_id_project_id_key ON panestria.agent_thread USING btree (id, owner_id, project_id)
+index CREATE UNIQUE INDEX agent_thread_order_id_thread_id_key ON panestria.agent_thread_order USING btree (id, thread_id)
+index CREATE UNIQUE INDEX agent_thread_order_pkey ON panestria.agent_thread_order USING btree (id)
+index CREATE UNIQUE INDEX agent_thread_pkey ON panestria.agent_thread USING btree (id)
+index CREATE UNIQUE INDEX agent_thread_request_id_thread_id_key ON panestria.agent_thread_request USING btree (id, thread_id)
+index CREATE UNIQUE INDEX agent_thread_request_pkey ON panestria.agent_thread_request USING btree (id)
+index CREATE UNIQUE INDEX agent_thread_request_thread_id_run_request_id_key ON panestria.agent_thread_request USING btree (thread_id, run, request_id)
+index CREATE UNIQUE INDEX agent_thread_run_pkey ON panestria.agent_thread_run USING btree (thread_id, run)
 index CREATE UNIQUE INDEX approval_consumption_pkey ON panestria.approval_consumption USING btree (approval_request_id)
 index CREATE UNIQUE INDEX approval_consumption_side_effect_id_key ON panestria.approval_consumption USING btree (side_effect_id)
 index CREATE UNIQUE INDEX approval_request_pkey ON panestria.approval_request USING btree (id)
@@ -1503,6 +1622,7 @@ index CREATE UNIQUE INDEX task_event_seq_key ON panestria.task_event USING btree
 index CREATE UNIQUE INDEX task_id_contract_id_key ON panestria.task USING btree (id, contract_id)
 index CREATE UNIQUE INDEX task_id_goal_id_key ON panestria.task USING btree (id, goal_id)
 index CREATE UNIQUE INDEX task_pkey ON panestria.task USING btree (id)
+index CREATE UNIQUE INDEX uq_agent_thread_open_run ON panestria.agent_thread_run USING btree (thread_id) WHERE (ended_at IS NULL)
 index CREATE UNIQUE INDEX user_correction_pkey ON panestria.user_correction USING btree (id)
 index CREATE UNIQUE INDEX user_correction_request_id_owner_id_project_id_version_key ON panestria.user_correction USING btree (request_id, owner_id, project_id, version)
 index CREATE UNIQUE INDEX worker_invocation_attempt_id_invocation_key_key ON panestria.worker_invocation USING btree (attempt_id, invocation_key)

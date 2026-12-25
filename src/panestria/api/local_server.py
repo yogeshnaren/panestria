@@ -54,7 +54,7 @@ from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
-SCHEMA_HEAD = "0045_memory_purge"
+SCHEMA_HEAD = "0046_agent_threads"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
 
 
