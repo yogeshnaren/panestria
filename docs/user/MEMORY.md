@@ -222,8 +222,11 @@ control your terminal. If Ask cannot use a text that you just saved, the output 
 | Exit code | Meaning |
 |---|---|
 | 0 | It worked. |
-| 1 | Panestria refused it, or you answered a question with no. The message says why. |
-| 2 | The input or the settings are wrong, or Panestria did not answer. After a change without an answer, the message says that it may or may not be saved. |
+| 1 | Panestria refused it, or you answered a question with no. The message says why. After a change it can also mean that it may or may not be saved: Panestria did not confirm it, and the message says so, or the result could not be written, as in `panestria memory add … \| true`. Look at `panestria memory list` before you repeat it. |
+| 2 | The input or the settings are wrong, or Panestria did not answer. Nothing was changed. |
+| 130 | You stopped the command with Ctrl+C. If a change may already be saved, a sentence says so. |
+
+The [exit codes of all commands](../testing/CLI_EXIT_CODES.md) follow the same rules.
 
 ## What is stored where
 

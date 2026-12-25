@@ -94,7 +94,7 @@ class LocalAskClient:
         """``on_text`` gets the text of an answer while the model writes it."""
         try:
             return asyncio.run(self._bounded(method, route, body, on_text))
-        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+        except (TimeoutError, httpx.HTTPError, OSError, ValueError, RecursionError):
             # A failed POST can already exist durably. Never replay it here.
             raise TerminalUnavailable("connection_unconfirmed_check_receipt") from None
 
