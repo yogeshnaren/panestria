@@ -12,6 +12,8 @@ import pytest
 from native_bootstrap_support import assert_owned_cleanup, record_sandbox_runs, synthetic_pin
 from panestria.brokers.harness import native_bootstrap as bootstrap
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def test_synthetic_metadata_observes_actual_offline_secret_free_envelope_and_cleanup(
     tmp_path, monkeypatch, record_property

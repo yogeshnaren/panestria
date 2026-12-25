@@ -3,9 +3,13 @@
 import json
 import os
 
+import pytest
+
 from panestria.brokers.research.pdf_bundle import PYPDF_VERSION, stage_pdf_bundle, verify_pdf_bundle
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile
 from panestria.sandbox.runner import DockerSandbox
+
+pytestmark = pytest.mark.usefixtures("docker_way")
 
 
 def test_pinned_pdf_dependency_imports_only_from_readonly_runtime_bundle(tmp_path, record_property):
