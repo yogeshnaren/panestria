@@ -284,6 +284,17 @@ def test_the_history_names_a_request_and_its_answer(fleet: Threads) -> None:
     assert fleet.history(run.thread_id)[0].request_state == "ALLOWED" == fleet.request(asked.id).state
 
 
+def test_the_database_itself_allows_one_open_program(fleet: Threads) -> None:
+    run = fleet.started()
+    with pytest.raises(psycopg.errors.UniqueViolation, match="uq_agent_thread_open_run"):
+        fleet.sql(
+            "INSERT INTO panestria.agent_thread_run(thread_id,run,owner_id,project_id,agent_version,policy_ref)"
+            " SELECT thread_id,run+1,owner_id,project_id,agent_version,policy_ref FROM panestria.agent_thread_run"
+            " WHERE thread_id=%s",
+            run.thread_id,
+        )
+
+
 def test_a_request_that_changed_in_the_database_is_not_shown(fleet: Threads) -> None:
     asked = fleet.asked(fleet.started())
     fleet.sql("ALTER TABLE panestria.agent_thread_request DISABLE TRIGGER ALL")
