@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
 from panestria.contracts.classification import classification_rank
-from panestria.contracts.memory import MemoryObservation, MemorySubmission
+from panestria.contracts.memory import MemoryObservation, MemoryPage, MemoryRecord, MemorySubmission
 from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -41,6 +42,24 @@ _SEARCH = (
     f" UNION ALL {_SCOPED} AND NOT i.pinned AND r.owner_id=%s AND r.project_id=%s"
     " AND r.search_document @@ %s::tsquery) scoped"
     " ORDER BY pinned DESC,10 DESC,id LIMIT %s"
+)
+
+# Forgotten and ended items too: whoever wants one back has to find it. An answer names the source of the text
+# that it used, so the id of any source of an item finds it as well.
+_PAGE = (
+    "SELECT i.id::text AS item_id,r.id::text AS revision_id,i.current_revision AS revision,i.row_version,"
+    " r.source_id::text,r.sha256,r.body,s.privacy_label AS label,i.kind,i.pinned,i.conflict_key,s.source_uri,"
+    " i.status AS state,CASE WHEN i.valid_from>clock_timestamp() THEN 'LATER'"
+    " WHEN LEAST(i.valid_until,i.retain_until)<=clock_timestamp() THEN 'ENDED' ELSE 'CURRENT' END AS validity,"
+    " i.valid_from,i.valid_until,i.retain_until,r.created_at AS written_at"
+    " FROM panestria.memory_item i JOIN panestria.memory_revision r"
+    " ON r.item_id=i.id AND r.version=i.current_revision"
+    " JOIN panestria.memory_source s ON s.id=r.source_id"
+    " WHERE i.owner_id=%s AND i.project_id=%s"
+    " AND (starts_with(i.id::text,%s) OR EXISTS (SELECT 1 FROM panestria.memory_revision h"
+    " WHERE h.item_id=i.id AND starts_with(h.source_id::text,%s)))"
+    " AND (%s::timestamptz IS NULL OR (r.created_at,r.id)<(%s::timestamptz,%s::uuid))"
+    " ORDER BY r.created_at DESC,r.id DESC LIMIT %s"
 )
 
 
@@ -333,6 +352,42 @@ class MemoryService:
             )
             for r in rows
         ]
+
+    def page(
+        self, uow: UnitOfWork, actor: Actor, *, item_id: str = "", before: str | None = None, limit: int = 20
+    ) -> MemoryPage:
+        """The newest texts first. ``item_id`` may be the beginning of an id.
+
+        ``before`` names the last revision of the page before: unlike an item, a revision never moves.
+        """
+        self._project(uow, actor)
+        if (
+            re.fullmatch(r"[0-9a-f-]{0,36}", item_id) is None
+            or not 1 <= limit <= 20
+            or (before is not None and re.fullmatch(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", before) is None)
+        ):
+            raise KernelDenied("invalid_memory_query")
+        written_at = None
+        if before is not None:
+            anchor = uow.execute(
+                "SELECT created_at FROM panestria.memory_revision WHERE id=%s AND owner_id=%s AND project_id=%s",
+                (before, actor.owner_id, actor.project_id),
+            ).fetchone()
+            if anchor is None:
+                raise KernelDenied("not_found")
+            written_at = anchor[0]
+        found = uow.execute(
+            _PAGE,
+            (actor.owner_id, actor.project_id, item_id, item_id, written_at, written_at, before, limit + 1),
+        )
+        names = [column.name for column in found.description or ()]
+        memories = tuple(MemoryRecord(**dict(zip(names, row, strict=True))) for row in found.fetchall())
+        return MemoryPage(
+            owner_id=actor.owner_id,
+            project_id=actor.project_id,
+            memories=memories[:limit],
+            next_cursor=memories[limit - 1].revision_id if len(memories) > limit else None,
+        )
 
     def record_usage(
         self,

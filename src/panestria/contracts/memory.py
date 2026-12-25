@@ -47,6 +47,38 @@ class MemorySubmissionV2(MemorySubmission):
         return value
 
 
+class MemoryRecord(BaseModel):
+    """One memory as its owner sees it: the text that counts now, and everything a correction has to keep."""
+
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+    item_id: str
+    revision_id: str
+    revision: int
+    row_version: int
+    source_id: str
+    sha256: str
+    body: str = Field(repr=False)
+    label: DataLabel
+    kind: Literal["fact", "preference", "procedure"]
+    pinned: bool
+    conflict_key: str | None
+    source_uri: str
+    state: Literal["ACTIVE", "SUPPRESSED"]
+    validity: Literal["LATER", "CURRENT", "ENDED"]
+    valid_from: datetime
+    valid_until: datetime | None
+    retain_until: datetime | None
+    written_at: datetime
+
+
+class MemoryPage(BaseModel):
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
+    owner_id: str
+    project_id: str
+    memories: tuple[MemoryRecord, ...]
+    next_cursor: str | None
+
+
 MemoryStage = Literal["retrieved", "included", "used_by_worker", "judged_unused", "candidate_helped"]
 
 
