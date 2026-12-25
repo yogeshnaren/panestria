@@ -60,6 +60,10 @@ The same with the assistant charter, which is off by default (`include_assistant
 | Golden questions, with the memories they need | 49 of 52 | 48 of 52 |
 | Golden questions, with every memory | 48 of 52 | 48 of 52 |
 
+## `longer-answers/`
+
+The same questions as in `after/`, with the later defaults of a question: 4,096 tokens of context, 512 tokens for the answer and 60 seconds. Every kind has the same number of good answers as in `after/`. These questions have short answers, so this only shows that the larger limits do no harm.
+
 To grade the answers again without the model:
 
 ```bash
