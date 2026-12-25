@@ -13,6 +13,8 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.sandbox.runner import DockerSandbox
 from sandbox_launch_support import docker
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 @pytest.mark.parametrize("fault", ["intent-ack", "start-revocation"])
 def test_actual_registered_controller_never_starts_after_uncertain_intent_or_revoked_start(

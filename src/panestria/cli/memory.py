@@ -73,6 +73,9 @@ _SENTENCES = {
     "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
     "unpin another one.",
     "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
+    "memory_pin_needs_own_text": "This memory began as a note from a Build, so it cannot be pinned, also not after "
+    "a correction; save what matters in your own words as a new memory, and pin that. If the note is pinned, unpin it "
+    "before you correct it.",
     "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
     "the pinned one, or forget the newer one.",
     "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",

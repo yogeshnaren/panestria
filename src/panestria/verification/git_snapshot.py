@@ -8,6 +8,7 @@ import os
 import re
 import selectors
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -25,7 +26,11 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 
 
 class SnapshotRejected(Exception):
-    pass
+    """The message is a fixed reason, never content or a path."""
+
+    @property
+    def code(self) -> str:
+        return str(self)
 
 
 @dataclass(frozen=True)
@@ -268,8 +273,7 @@ def _written(directory: Path, records: list[tuple[str, str, int, str]], contents
 
 def _read(directory: Path, records: list[tuple[str, str, int, str]]) -> Iterator[bytes]:
     for name, oid, count, _ in records:
-        with (directory / name).open("rb") as stream:
-            content = stream.read(count + 1)
+        content = _content(f"{directory}/{name}", count)
         if _blob(content) != oid:
             raise SnapshotRejected("snapshot_changed")
         yield content
@@ -300,33 +304,49 @@ def _snapshot(
 
 
 def _names(directory: Path) -> list[str]:
-    """Every file below ``directory``, in order. Nothing else may be there."""
-    import stat
+    """Every file below ``directory``, in order. Only folders may be there as well."""
+    names, folders = [], [("", str(directory))]
+    while folders:
+        above, folder = folders.pop()
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    folders.append((f"{above}{entry.name}/", entry.path))
+                elif entry.is_file(follow_symlinks=False):
+                    names.append(above + entry.name)
+                else:
+                    raise SnapshotRejected("snapshot_changed")
+    return sorted(names)
 
-    observed = []
-    for path in directory.rglob("*"):
-        if path.is_symlink():
-            raise SnapshotRejected("snapshot_changed")
-        if path.is_dir():
-            continue
-        info = path.stat()
+
+def _content(path: str, size: int) -> bytes:
+    """What is in an ordinary file with one name. If it is longer than ``size``, one byte more than that."""
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
             raise SnapshotRejected("snapshot_changed")
-        observed.append(path.relative_to(directory).as_posix())
-    return sorted(observed)
+        content = os.read(descriptor, size + 1)
+        while len(content) <= size and (more := os.read(descriptor, size + 1 - len(content))):
+            content += more
+        return content
+    finally:
+        os.close(descriptor)
 
 
 def verify_snapshot(snapshot: GitSnapshot) -> None:
-    if snapshot.directory.is_symlink() or _names(snapshot.directory) != [entry[0] for entry in snapshot.files]:
-        raise SnapshotRejected("snapshot_changed")
+    """Compare every name and all content. A Build does this at each step, so it makes no ``Path`` for each file."""
     manifest = []
-    for name, digest, size, mode in snapshot.files:
-        path = snapshot.directory / name
-        with path.open("rb") as stream:
-            raw = stream.read(size + 1)
-        if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+    try:
+        if snapshot.directory.is_symlink() or _names(snapshot.directory) != [entry[0] for entry in snapshot.files]:
             raise SnapshotRejected("snapshot_changed")
-        manifest.append({"path": name, "sha256": digest, "size": size, "git_mode": mode})
+        for name, digest, size, mode in snapshot.files:
+            raw = _content(f"{snapshot.directory}/{name}", size)
+            if len(raw) != size or hashlib.sha256(raw).hexdigest() != digest:
+                raise SnapshotRejected("snapshot_changed")
+            manifest.append({"path": name, "sha256": digest, "size": size, "git_mode": mode})
+    except OSError:  # Something is gone or may not be read, or a file became a link since the listing.
+        raise SnapshotRejected("snapshot_changed") from None
     actual = hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     if actual != snapshot.manifest_sha256:
         raise SnapshotRejected("snapshot_changed")

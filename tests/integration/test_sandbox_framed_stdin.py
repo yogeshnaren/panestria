@@ -15,6 +15,8 @@ from panestria.sandbox import native_tool_input
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 from panestria.sandbox.runner import DockerSandbox
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def setup(tmp_path, *, seconds=10):
     root = tmp_path / "attempts"
@@ -110,6 +112,7 @@ print(json.dumps({'sizes':[len(frame.script),len(frame.request)],'hashes':[hashl
     removed(receipt)
 
 
+@pytest.mark.parametrize("docker_way", ["program"], indirect=True)  # Imitated here; see test_docker_socket.py.
 @pytest.mark.parametrize("client_exit", [0, 42])
 def test_failed_attach_cannot_report_an_unstarted_container_as_success(tmp_path, monkeypatch, client_exit):
     import sys
@@ -316,6 +319,7 @@ def test_actual_blocked_input_cancels_after_observed_running_state(tmp_path):
         assert not watcher.is_alive()
 
 
+@pytest.mark.parametrize("docker_way", ["program"], indirect=True)  # Imitated here; see test_docker_socket.py.
 def test_killed_actual_attach_client_cannot_hide_running_worker(tmp_path, monkeypatch):
     root, workspace, profile = setup(tmp_path, seconds=15)
     real_popen = subprocess.Popen
