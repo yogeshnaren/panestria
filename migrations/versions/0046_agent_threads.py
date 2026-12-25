@@ -3,6 +3,8 @@
 A run is one program from its start to its end. At most one run of a thread is open, and a new one begins only when
 every earlier program is confirmed as gone. All writes name their run, so a program that was given up cannot write.
 
+The event of a request names the row that has it, with the owner's answer.
+
 An event is `json` and not `jsonb`, because an agent's text can contain characters that `jsonb` refuses.
 """
 
@@ -14,7 +16,7 @@ down_revision = "0045_memory_purge"
 branch_labels = None
 depends_on = None
 
-_TABLES = ("agent_thread_request", "agent_thread_event", "agent_thread_order", "agent_thread_run", "agent_thread")
+_TABLES = ("agent_thread_event", "agent_thread_request", "agent_thread_order", "agent_thread_run", "agent_thread")
 _SCOPE = """owner_id uuid NOT NULL, project_id uuid NOT NULL"""
 _OF_RUN = """FOREIGN KEY(thread_id,owner_id,project_id) REFERENCES panestria.agent_thread(id,owner_id,project_id),
         FOREIGN KEY(thread_id,run) REFERENCES panestria.agent_thread_run(thread_id,run)"""
@@ -91,12 +93,6 @@ def upgrade() -> None:
         reason text CHECK(char_length(reason) BETWEEN 1 AND 200),
         created_at timestamptz NOT NULL DEFAULT clock_timestamp(), taken_at timestamptz, settled_at timestamptz,
         CHECK((kind IN ('MESSAGE','STEER'))=(text<>'')), UNIQUE(id,thread_id), {_OF_RUN})""")
-    op.execute(f"""CREATE TABLE panestria.agent_thread_event (
-        thread_id uuid NOT NULL, seq bigint NOT NULL CHECK(seq>=1), run integer NOT NULL, {_SCOPE},
-        body json, order_id uuid,
-        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-        PRIMARY KEY(thread_id,seq), CHECK((body IS NULL)<>(order_id IS NULL)),
-        FOREIGN KEY(order_id,thread_id) REFERENCES panestria.agent_thread_order(id,thread_id), {_OF_RUN})""")
     op.execute(f"""CREATE TABLE panestria.agent_thread_request (
         id uuid PRIMARY KEY, thread_id uuid NOT NULL, run integer NOT NULL, {_SCOPE},
         request_id text NOT NULL CHECK(char_length(request_id) BETWEEN 1 AND 128),
@@ -107,7 +103,15 @@ def upgrade() -> None:
         CHECK((decided_by IS NULL)=(decided_at IS NULL)),
         CHECK(decided_by IS NOT NULL OR state NOT IN ('ALLOWED','REFUSED')),
         CHECK(decided_by IS NULL OR decided_by=owner_id),
-        UNIQUE(thread_id,run,request_id), {_OF_RUN})""")
+        UNIQUE(id,thread_id), UNIQUE(thread_id,run,request_id), {_OF_RUN})""")
+    op.execute(f"""CREATE TABLE panestria.agent_thread_event (
+        thread_id uuid NOT NULL, seq bigint NOT NULL CHECK(seq>=1), run integer NOT NULL, {_SCOPE},
+        body json, order_id uuid, request_id uuid,
+        created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+        PRIMARY KEY(thread_id,seq), CHECK((body IS NULL)<>(order_id IS NULL)),
+        CHECK(request_id IS NULL OR body IS NOT NULL),
+        FOREIGN KEY(order_id,thread_id) REFERENCES panestria.agent_thread_order(id,thread_id),
+        FOREIGN KEY(request_id,thread_id) REFERENCES panestria.agent_thread_request(id,thread_id), {_OF_RUN})""")
     for statement in (
         "INDEX ix_agent_thread_newest ON panestria.agent_thread(owner_id,project_id,changed_at,id)",
         "UNIQUE INDEX uq_agent_thread_open_run ON panestria.agent_thread_run(thread_id) WHERE ended_at IS NULL",

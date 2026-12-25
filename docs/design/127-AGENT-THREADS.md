@@ -93,6 +93,8 @@ Migration 0046 and `kernel/threads.py`. Nothing in the product uses them yet.
 | `agent_thread_order` | One message or stop of the owner |
 | `agent_thread_request` | One question of the agent, and the owner's answer |
 
+A line of the history names its order or request, and does not repeat it.
+
 - **One program at a time.** The database allows one open run per thread. A new run starts
   only when every earlier program is confirmed as gone. A program that was given up cannot
   write any more.

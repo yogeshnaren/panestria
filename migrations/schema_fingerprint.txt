@@ -21,6 +21,7 @@ column agent_thread_event created_at timestamptz NO
 column agent_thread_event order_id uuid YES
 column agent_thread_event owner_id uuid NO
 column agent_thread_event project_id uuid NO
+column agent_thread_event request_id uuid YES
 column agent_thread_event run int4 NO
 column agent_thread_event seq int8 NO
 column agent_thread_event thread_id uuid NO
@@ -772,8 +773,10 @@ constraint panestria.agent_thread p PRIMARY KEY (id)
 constraint panestria.agent_thread u UNIQUE (agent, vendor_thread_id)
 constraint panestria.agent_thread u UNIQUE (id, owner_id, project_id)
 constraint panestria.agent_thread_event c CHECK (((body IS NULL) <> (order_id IS NULL)))
+constraint panestria.agent_thread_event c CHECK (((request_id IS NULL) OR (body IS NOT NULL)))
 constraint panestria.agent_thread_event c CHECK ((seq >= 1))
 constraint panestria.agent_thread_event f FOREIGN KEY (order_id, thread_id) REFERENCES panestria.agent_thread_order(id, thread_id)
+constraint panestria.agent_thread_event f FOREIGN KEY (request_id, thread_id) REFERENCES panestria.agent_thread_request(id, thread_id)
 constraint panestria.agent_thread_event f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
 constraint panestria.agent_thread_event f FOREIGN KEY (thread_id, run) REFERENCES panestria.agent_thread_run(thread_id, run)
 constraint panestria.agent_thread_event p PRIMARY KEY (thread_id, seq)
@@ -796,6 +799,7 @@ constraint panestria.agent_thread_request f FOREIGN KEY (decided_by) REFERENCES 
 constraint panestria.agent_thread_request f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
 constraint panestria.agent_thread_request f FOREIGN KEY (thread_id, run) REFERENCES panestria.agent_thread_run(thread_id, run)
 constraint panestria.agent_thread_request p PRIMARY KEY (id)
+constraint panestria.agent_thread_request u UNIQUE (id, thread_id)
 constraint panestria.agent_thread_request u UNIQUE (thread_id, run, request_id)
 constraint panestria.agent_thread_run c CHECK ((((ended_at IS NULL) = (end_state IS NULL)) AND ((ended_at IS NULL) = (end_reason IS NULL))))
 constraint panestria.agent_thread_run c CHECK (((char_length(agent_version) >= 1) AND (char_length(agent_version) <= 64)))
@@ -1469,6 +1473,7 @@ index CREATE UNIQUE INDEX agent_thread_id_owner_id_project_id_key ON panestria.a
 index CREATE UNIQUE INDEX agent_thread_order_id_thread_id_key ON panestria.agent_thread_order USING btree (id, thread_id)
 index CREATE UNIQUE INDEX agent_thread_order_pkey ON panestria.agent_thread_order USING btree (id)
 index CREATE UNIQUE INDEX agent_thread_pkey ON panestria.agent_thread USING btree (id)
+index CREATE UNIQUE INDEX agent_thread_request_id_thread_id_key ON panestria.agent_thread_request USING btree (id, thread_id)
 index CREATE UNIQUE INDEX agent_thread_request_pkey ON panestria.agent_thread_request USING btree (id)
 index CREATE UNIQUE INDEX agent_thread_request_thread_id_run_request_id_key ON panestria.agent_thread_request USING btree (thread_id, run, request_id)
 index CREATE UNIQUE INDEX agent_thread_run_pkey ON panestria.agent_thread_run USING btree (thread_id, run)

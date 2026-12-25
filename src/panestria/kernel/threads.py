@@ -25,6 +25,7 @@ from panestria.contracts.threads import (
     ThreadRequest,
     ThreadState,
     ThreadSummary,
+    WaitingRequest,
 )
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -40,7 +41,6 @@ _COLUMNS = """t.id::text,t.agent,t.title,t.state,t.runs>0,
     (SELECT count(*) FROM panestria.agent_thread_request q WHERE q.thread_id=t.id AND q.run=t.runs
         AND q.state='WAITING' AND q.expires_at>clock_timestamp()),
     t.events,t.created_at,t.changed_at"""
-_REQUEST = "q.id::text,q.thread_id::text,q.body::text,q.sha256,q.state,q.expires_at"
 
 
 @dataclass(frozen=True)
@@ -121,14 +121,15 @@ def record(
         raise ValueError("invalid_thread_record")
     _lock_run(uow, actor, run)
     for event in events:
-        _append(uow, actor, run, body=_json(event.model_dump(mode="json", exclude_defaults=True)))
-        if event.kind == "REQUEST" and event.request is not None:
+        stored_id = None
+        if event.request is not None:
+            stored_id = str(uuid4())
             uow.execute(
                 "INSERT INTO panestria.agent_thread_request"
                 "(id,thread_id,run,owner_id,project_id,request_id,body,sha256,expires_at)"
                 " VALUES (%s,%s,%s,%s,%s,%s,%s::json,%s,clock_timestamp()+make_interval(secs=>%s))",
                 (
-                    str(uuid4()),
+                    stored_id,
                     run.thread_id,
                     run.number,
                     actor.owner_id,
@@ -139,7 +140,9 @@ def record(
                     answer_seconds,
                 ),
             )
-        elif event.kind == "REQUEST_CLOSED":
+        body = _json(event.model_dump(mode="json", exclude_defaults=True, exclude={"request"}))
+        _append(uow, actor, run, body=body, request_id=stored_id)
+        if event.kind == "REQUEST_CLOSED":
             _withdraw(uow, run, event.text)  # Its text is the id of the request.
         elif event.kind == "TURN_ENDED":
             _withdraw(uow, run)
@@ -342,8 +345,9 @@ def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:
 
 def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, limit: int = 100) -> list[ThreadEntry]:
     rows = uow.execute(
-        "SELECT e.seq,e.run,e.created_at,e.body::text,o.kind,o.state,COALESCE(o.text,'')"
+        "SELECT e.seq,e.run,e.created_at,e.body::text,o.kind,o.state,COALESCE(o.text,''),q.id::text,q.state"
         " FROM panestria.agent_thread_event e LEFT JOIN panestria.agent_thread_order o ON o.id=e.order_id"
+        " LEFT JOIN panestria.agent_thread_request q ON q.id=e.request_id"
         " WHERE e.thread_id=%s AND e.owner_id=%s AND e.project_id=%s AND e.seq>%s ORDER BY e.seq LIMIT %s",
         (str(_uuid(thread_id)), actor.owner_id, actor.project_id, after, _bounded(limit)),
     ).fetchall()
@@ -356,31 +360,41 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
             order=kind,
             order_state=state,
             text=text,
+            request_id=request_id,
+            request_state=answer,
         )
-        for seq, run, at, body, kind, state, text in rows
+        for seq, run, at, body, kind, state, text, request_id, answer in rows
     ]
 
 
-def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[StoredRequest]:
+def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[WaitingRequest]:
     """What the owner can still answer, of all threads."""
     rows = uow.execute(
-        f"SELECT {_REQUEST} FROM panestria.agent_thread_request q"
+        "SELECT q.id::text,q.thread_id::text,q.expires_at FROM panestria.agent_thread_request q"
         " JOIN panestria.agent_thread_run r ON r.thread_id=q.thread_id AND r.run=q.run AND r.ended_at IS NULL"
         " WHERE q.owner_id=%s AND q.project_id=%s AND q.state='WAITING' AND q.expires_at>clock_timestamp()"
         " ORDER BY q.created_at,q.id LIMIT %s",
         (actor.owner_id, actor.project_id, _bounded(limit)),
     ).fetchall()
-    found = []
-    for identity, thread_id, body, sha256, state, expires_at in rows:
-        request = ThreadRequest.model_validate_json(body)
-        if request.sha256() != sha256:
-            raise KernelDenied("thread_request_corrupt")
-        found.append(
-            StoredRequest(
-                id=identity, thread_id=thread_id, request=request, sha256=sha256, state=state, expires_at=expires_at
-            )
-        )
-    return found
+    return [WaitingRequest(id=row[0], thread_id=row[1], expires_at=row[2]) for row in rows]
+
+
+def request(uow: UnitOfWork, actor: Actor, request_id: str) -> StoredRequest:
+    """The complete request, whether it still waits or not."""
+    row = uow.execute(
+        "SELECT id::text,thread_id::text,body::text,sha256,state,expires_at FROM panestria.agent_thread_request"
+        " WHERE id=%s AND owner_id=%s AND project_id=%s",
+        (str(_uuid(request_id)), actor.owner_id, actor.project_id),
+    ).fetchone()
+    if row is None:
+        raise KernelDenied("not_found")
+    identity, thread_id, body, sha256, state, expires_at = row
+    asked = ThreadRequest.model_validate_json(body)
+    if asked.sha256() != sha256:
+        raise KernelDenied("thread_request_corrupt")
+    return StoredRequest(
+        id=identity, thread_id=thread_id, request=asked, sha256=sha256, state=state, expires_at=expires_at
+    )
 
 
 def _hold_policy(uow: UnitOfWork, actor: Actor) -> str | None:
@@ -439,13 +453,19 @@ def _has(uow: UnitOfWork, actor: Actor, run: ThreadRun, what: LiteralString) -> 
 
 
 def _append(
-    uow: UnitOfWork, actor: Actor, run: ThreadRun, *, body: str | None = None, order_id: str | None = None
+    uow: UnitOfWork,
+    actor: Actor,
+    run: ThreadRun,
+    *,
+    body: str | None = None,
+    order_id: str | None = None,
+    request_id: str | None = None,
 ) -> None:
     uow.execute(
         "WITH next AS (UPDATE panestria.agent_thread SET events=events+1 WHERE id=%s RETURNING events)"
-        " INSERT INTO panestria.agent_thread_event(thread_id,seq,run,owner_id,project_id,body,order_id)"
-        " SELECT %s,events,%s,%s,%s,%s::json,%s FROM next",
-        (run.thread_id, run.thread_id, run.number, actor.owner_id, actor.project_id, body, order_id),
+        " INSERT INTO panestria.agent_thread_event(thread_id,seq,run,owner_id,project_id,body,order_id,request_id)"
+        " SELECT %s,events,%s,%s,%s,%s::json,%s,%s FROM next",
+        (run.thread_id, run.thread_id, run.number, actor.owner_id, actor.project_id, body, order_id, request_id),
     )
 
 

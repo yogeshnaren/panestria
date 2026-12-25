@@ -45,6 +45,9 @@ class Threads:
 
         return call
 
+    def waiting(self) -> list[Any]:
+        return [self.request(found.id) for found in self.waiting_requests()]
+
     def started(self, agent: str = "codex") -> threads.ThreadRun:
         return self.begin_run(self.create(agent=agent, title="Fix the login"), agent_version="0.163.0")
 
@@ -55,7 +58,7 @@ class Threads:
 
     def asked(self, run: threads.ThreadRun, number: str = "1", **kwargs: Any) -> Any:
         self.record(run, [ThreadEvent(seq=1, kind="REQUEST", turn_id="t", request=wish(number))], "NEEDS_YOU", **kwargs)
-        return next((r for r in self.waiting_requests() if r.request.request_id == number), None)
+        return next((r for r in self.waiting() if r.request.request_id == number), None)
 
 
 def configure_policy(uow: UnitOfWork, actor: Actor, version: int = 1) -> None:
@@ -137,7 +140,7 @@ def test_every_text_of_an_agent_is_stored_as_it_was(fleet: Threads, text: str) -
     request = wish(command=text)
     fleet.record(run, [said(text), ThreadEvent(seq=2, kind="REQUEST", request=request)], "NEEDS_YOU")
     assert fleet.history(run.thread_id)[0].event == said(text)
-    (waiting,) = fleet.waiting_requests()
+    (waiting,) = fleet.waiting()
     assert waiting.request == request and waiting.sha256 == request.sha256()
 
 
@@ -145,7 +148,7 @@ def test_a_request_to_change_files_is_stored_whole(fleet: Threads) -> None:
     change = FileChange(path="a", change="add", diff="+x", replaces_a_file=True, outside_the_project=True)
     asked = wish().model_copy(update={"kind": "FILES", "command": "", "folder": "", "files": (change,)})
     fleet.record(fleet.started(), [ThreadEvent(seq=1, kind="REQUEST", request=asked)], "NEEDS_YOU")
-    assert fleet.waiting_requests()[0].request == asked
+    assert fleet.waiting()[0].request == asked
 
 
 def test_what_the_owner_cannot_send(fleet: Threads) -> None:
@@ -270,6 +273,25 @@ def test_orders_need_a_running_program(fleet: Threads) -> None:
         fleet.order(thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
 
 
+def test_the_history_names_a_request_and_its_answer(fleet: Threads) -> None:
+    run = fleet.started()
+    asked = fleet.asked(run)
+    (entry,) = fleet.history(run.thread_id)
+    assert (entry.event.kind, entry.event.request, entry.request_id) == ("REQUEST", None, asked.id)
+    assert entry.request_state == "WAITING"
+    fleet.decide(asked.id, sha256=asked.sha256, allow=True)
+    fleet.take_answers(run)
+    assert fleet.history(run.thread_id)[0].request_state == "ALLOWED" == fleet.request(asked.id).state
+
+
+def test_a_request_that_changed_in_the_database_is_not_shown(fleet: Threads) -> None:
+    asked = fleet.asked(fleet.started())
+    fleet.sql("ALTER TABLE panestria.agent_thread_request DISABLE TRIGGER ALL")
+    fleet.sql("UPDATE panestria.agent_thread_request SET body=replace(body::text,'make test','make x')::json")
+    with denied("thread_request_corrupt"):
+        fleet.request(asked.id)
+
+
 @pytest.mark.parametrize("allow", [True, False])
 def test_an_answer_is_handed_over_once(fleet: Threads, allow: bool) -> None:
     run = fleet.started()
@@ -281,7 +303,7 @@ def test_an_answer_is_handed_over_once(fleet: Threads, allow: bool) -> None:
         fleet.decide(request.id, sha256=request.sha256, allow=allow)
     with denied("request_not_waiting"):
         fleet.decide(request.id, sha256=request.sha256, allow=not allow)
-    assert fleet.waiting_requests() == [] and fleet.thread(run.thread_id).waiting_requests == 0
+    assert fleet.waiting() == [] and fleet.thread(run.thread_id).waiting_requests == 0
     assert fleet.take_answers(run) == [threads.Answer("1", request.sha256, allow)]
     assert fleet.take_answers(run) == []
     fleet.record(run, [ThreadEvent(seq=2, kind="REQUEST_CLOSED", text="1"), ENDED], "IDLE")
@@ -294,7 +316,7 @@ def test_no_answer_in_time_is_a_no(fleet: Threads) -> None:
     late = fleet.asked(run, "2", answer_seconds=1)
     fleet.decide(late.id, sha256=late.sha256, allow=True)
     fleet.sql("SELECT pg_sleep(1.1)")
-    assert fleet.waiting_requests() == []
+    assert fleet.waiting() == []
     with denied("request_not_waiting"):
         fleet.decide(early.id, sha256=early.sha256, allow=True)
     assert [(a.request_id, a.allow) for a in fleet.take_answers(run)] == [("1", False), ("2", False)]
@@ -323,7 +345,7 @@ def test_a_request_that_is_over_cannot_be_answered(fleet: Threads, closing: str)
     else:
         fleet.record(run, [ThreadEvent(seq=2, kind=closing, text="1")], "IDLE")
         assert fleet.take_answers(run) == []
-    assert fleet.waiting_requests() == []
+    assert fleet.waiting() == []
     with denied("request_not_waiting"):
         fleet.decide(request.id, sha256=request.sha256, allow=True)
 
@@ -332,7 +354,7 @@ def test_closing_one_request_leaves_the_other(fleet: Threads) -> None:
     run = fleet.started()
     fleet.asked(run, "1"), fleet.asked(run, "2")
     fleet.record(run, [ThreadEvent(seq=3, kind="REQUEST_CLOSED", text="1")], "NEEDS_YOU")
-    assert [r.request.request_id for r in fleet.waiting_requests()] == ["2"]
+    assert [r.request.request_id for r in fleet.waiting()] == ["2"]
 
 
 def test_nobody_else_sees_or_changes_a_thread(fleet: Threads) -> None:
@@ -346,6 +368,7 @@ def test_nobody_else_sees_or_changes_a_thread(fleet: Threads) -> None:
         lambda: fleet.begin_run(run.thread_id, agent_version="1", actor=STRANGER),
         lambda: fleet.order(run.thread_id, order_id=str(uuid4()), kind="CLOSE", actor=STRANGER),
         lambda: fleet.decide(request.id, sha256=request.sha256, allow=True, actor=STRANGER),
+        lambda: fleet.request(request.id, actor=STRANGER),
         lambda: fleet.take_answers(run, actor=STRANGER),
         lambda: fleet.record(run, [], "IDLE", actor=STRANGER),
         lambda: fleet.lose_open_runs(actor=STRANGER),
