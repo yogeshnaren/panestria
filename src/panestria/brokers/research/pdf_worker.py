@@ -32,9 +32,9 @@ DENIED_NAMES = {"/JavaScript", "/Launch", "/Filespec", "/EmbeddedFile", "/RichMe
 ACTION_NAMES = DENIED_NAMES | {"/OpenAction", "/AA", "/JS", "/EmbeddedFiles", "/EF", "/XFA", "/RichMediaContent"}
 MAXIMUM_OBJECTS = 10_000
 # The header of an object, such as "1 0 obj", with spaces and comments between its parts. It is written backwards and
-# searched in the reversed file, because "obj" is rare in other data and digits are not.
+# searched in the reversed file, because "obj" is rare in other data and digits are not. "objections" is not a header.
 _GAP = rb"(?:[\s\0]|[\r\n][^\r\n]*%)"
-_OBJECT = re.compile(rb"jbo(?=" + _GAP + rb"*\d+" + _GAP + rb"+\d)")
+_OBJECT = re.compile(rb"(?<!ce)jbo(?=" + _GAP + rb"*\d+" + _GAP + rb"+\d)")
 _NOT_SPACE = re.compile(rb"[^\s\0]")
 
 
@@ -62,7 +62,7 @@ def _objects(reader: Any, raw: bytes, maximum: int) -> Iterator[Any]:
     from pypdf.generic import StreamObject, read_object
 
     def following(source: io.BytesIO, position: int) -> bool:
-        """Go to the next object. False if nothing follows."""
+        """Go to the next object. False if nothing follows, and then ``read_object`` refuses."""
         found = _NOT_SPACE.search(source.getbuffer(), position)
         source.seek(found.start() if found else position)
         return found is not None
@@ -71,8 +71,7 @@ def _objects(reader: Any, raw: bytes, maximum: int) -> Iterator[Any]:
     for count, header in enumerate(_OBJECT.finditer(raw[::-1])):
         if count >= MAXIMUM_OBJECTS:
             raise ValueError("pdf_object_limit")
-        if not following(file, len(raw) - header.start()):
-            raise ValueError("pdf_object")
+        following(file, len(raw) - header.start())
         item = read_object(file, reader)
         yield item
         if isinstance(item, StreamObject) and "/N" in item and "/First" in item:  # An object stream.

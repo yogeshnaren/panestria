@@ -11,6 +11,7 @@ import zlib
 
 import pytest
 
+from panestria.brokers.research.pdf_worker import ACTION_NAMES
 from panestria.brokers.research.reader import IsolatedTextReader
 
 TEXT = b"Hello static PDF"
@@ -157,6 +158,11 @@ REFUSED = {
     ),
     # This could be an object, so the reader does not guess. In a compressed page it is only text.
     "text-that-looks-like-an-object": (write(objects(content=stream(page(b"see 4 0 obj here")))), ERROR),
+    "nothing-after-a-header": (write(objects()) + b"9 0 obj\n", ERROR),
+    "an-action-further-inside-an-unused-object": (
+        write(objects(o6=b"<< /Annots [<< /A << /S /GoToR >> >>] >>")),
+        UNSUPPORTED,
+    ),
     "an-object-in-a-stream-that-the-table-does-not-name": (
         write_compressed({4: stream(page())}, {1: CATALOG, 2: PAGES, 3: PAGE, 5: FONT, 16: SCRIPT}),
         UNSUPPORTED,
@@ -178,6 +184,13 @@ def test_a_file_that_cannot_be_judged_completely_is_refused(raw, expected):
     assert read(raw) == expected
 
 
+@pytest.mark.docker_boundary
+def test_each_name_of_an_action_is_refused_by_itself():
+    assert len(ACTION_NAMES) == 13
+    for name in sorted(ACTION_NAMES):
+        assert read(write(objects(o6=b"<< %s null >>" % name.encode()))) == UNSUPPORTED, name
+
+
 old = write(objects())
 READ = {
     "plain": old,
@@ -194,6 +207,10 @@ READ = {
         objects(o6=b"<< /Title (CSS/JavaScript and /OpenAction) >>"), trailer=b"/Root 1 0 R /Info 6 0 R"
     ),
     "unused-link": write(objects(o6=b"<< /Annots [<< /A << /S /URI /URI (https://example.com) >> >>] >>")),
+    "words-that-begin-like-an-object": write(
+        objects(o6=b"<< /Title (Chapter 3 2 objectives) >>"), trailer=b"/Root 1 0 R /Info 6 0 R"
+    ),
+    "a-zero-byte-before-an-object": write(objects(o6=b"\0null")),
     "no-spaces": write(objects(catalog=b"<</Type/Catalog/Pages 2 0 R>>", font=FONT.replace(b" /", b"/"))),
 }
 

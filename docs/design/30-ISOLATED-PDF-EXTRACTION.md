@@ -20,7 +20,8 @@ layer or image page is UNSUPPORTED, not a successful empty or partial source.
 The reader refuses what it cannot judge completely:
 
 - **Every dictionary has to be complete.** If pypdf ends one before its closing
-  brackets, anywhere in the file, the result is ERROR.
+  brackets, in any object of the file, the result is ERROR, or UNSUPPORTED if the
+  file also has an action. Dictionaries inside the content of a page do not count.
 - **The trailer has to name the catalog,** and its `/Type` has to be `/Catalog`.
   The reader never looks for another catalog. A file may still contain older
   ones, as every updated PDF does.
@@ -31,8 +32,12 @@ The reader refuses what it cannot judge completely:
   version had an action is UNSUPPORTED, even if the action was removed since.
 - Uncompressed text that looks like the start of an object, such as `4 0 obj`,
   is read as one. If no object follows, the result is ERROR.
-- At most 10,000 objects, and 8 MiB of object streams, are searched. A file with
-  more is an ERROR.
+- An update that replaces both a stream and the separate object with its length is
+  an ERROR, because the older stream then no longer fits its length. No program that
+  we know writes such an update.
+- At most 10,000 objects outside of object streams, and 8 MiB of object streams, are
+  searched. A file with more is an ERROR. Near these limits a busy computer may reach
+  the time limit first, and the result is UNKNOWN.
 
 Raw input stays capped at 2 MiB; decoded streams 2 MiB each/8 MiB total; text
 512 KiB total. Page/text limits return TRUNCATED without partial complete text.
