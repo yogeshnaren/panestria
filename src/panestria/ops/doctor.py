@@ -361,7 +361,7 @@ def _power() -> Check:
     if power is None:
         found = "The power supply cannot be seen, and your settings require mains power"
         advice = f"Set `require_ac_power` to `false` in `{installation.settings_file()}`."
-        return Check("power", "PROBLEM", found, advice, stops_setup=False)
+        return Check("power", "PROBLEM", found, advice)
     advice = "Connect the charger."
     if settings is not None and not required:
         file = installation.settings_file()

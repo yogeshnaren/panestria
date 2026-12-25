@@ -292,9 +292,9 @@ def test_power(installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPa
         return look("power")
 
     unseen = look_with(None, require_ac_power=True)
-    assert unseen.status == "PROBLEM" and "require_ac_power" in unseen.advice
+    assert unseen.status == "PROBLEM" and "require_ac_power" in unseen.advice and unseen.stops_setup  # No start then.
     battery = look_with(False)
-    assert battery.status == "PROBLEM" and "Connect the charger" in battery.advice
+    assert battery.status == "PROBLEM" and "Connect the charger" in battery.advice and not battery.stops_setup
     # The advice works.
     name, value = battery.advice.split("`")[1].replace('"', "").split(": ")
     assert look_with(False, **{name: value == "true"}) == Check(
