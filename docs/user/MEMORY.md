@@ -111,8 +111,12 @@ Delete this memory for good? [y/N]: y
 Deleted for good: 5b1f0c2e. Copies outside of the database stay, for example in backups.
 ```
 
-Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The command takes some seconds, and up to
-a minute if thousands of answers used the memory. You can ask questions meanwhile.
+Only `y` or `yes` deletes. A script has no one to ask, so it needs `--yes`. The command takes some seconds. If
+thousands of answers used the memory, it takes a minute or more and says how far it is. You can ask questions meanwhile.
+
+If you stop the command, or the computer goes off, the memory is forgotten, but its text can still be there. You can no
+longer restore it. Run the same command again, and it goes on where it stopped. It is done when it says "Deleted for
+good".
 
 **This leaves the database:**
 
@@ -120,14 +124,30 @@ a minute if thousands of answers used the memory. You can ask questions meanwhil
 - each correction that you wrote to an answer that used the memory, or that has the same words;
 - each reviewed [training example](../testing/CURATED_EXAMPLES.md) with the same words;
 - the digests of answers that used the memory. A digest is a number that is computed from a text. Panestria never
-  saved the answers themselves. But whoever has the digest of a short text can guess the text and check the guess.
+  saved the answers themselves. But whoever has the digest of a short text can guess the text and check the guess;
+- the digests of a question or an answer that is exactly a text of the memory, letter by letter.
 
-**This stays:** the id, the time, the owner who deleted it, and how much went with it. `panestria memory show` prints
-that. The receipt of an old answer still names the memory. You can no longer correct such an answer.
+**This stays:**
+
+- the id, the time, the owner who deleted it, and how much went with it. `panestria memory show` prints that;
+- the receipt of an old answer. It still names the memory. You can no longer correct such an answer;
+- the digests of all other questions, also of one that says nearly the same as the memory. Panestria cannot find it,
+  because it never saved the question. Somebody who guesses such a question exactly can check the guess.
 
 "The same words" means exactly these words. Capital letters, punctuation and line breaks make no difference. Panestria
-does not find a text that says the same in other words. Another memory with the same words stays, because it is a
-memory of its own. The command names it, so that you can delete it too.
+does not find a text that says the same in other words.
+
+These stay too, and the command names them before it asks you:
+
+- another memory with the same words. It is a memory of its own, so you can delete it too;
+- a correction, an example or a memory that has the words only as a part of longer words. "Tea" is a part of "steam",
+  which means something else. Look at them yourself.
+
+Chinese, Japanese, Thai and some other languages have no spaces between words. There Panestria cannot see where a word
+ends, so it deletes wherever the same signs are.
+
+Be careful with a memory of a single word, such as "tea". Every correction and every example with that word goes,
+whatever it is about. The command warns you.
 
 **No command of Panestria reaches these copies:**
 
@@ -144,9 +164,14 @@ memory of its own. The command names it, so that you can delete it too.
 So do not save a password or another secret, although you can delete a memory.
 
 Sometimes the command says that the files of the database still have old copies. PostgreSQL only marks a deleted text at
-first. So the command also writes the tables with texts anew. It cannot do that while another program reads the
-database for a long time, or while the disk is very busy. The memory is deleted all the same, and no question and no
-search finds it. Run the command again later.
+first. So the command also writes the tables with texts anew. The memory is deleted all the same, and no question and no
+search finds it. But the old copies stay until you do what the command says:
+
+| The command says | What to do |
+|---|---|
+| Another program reads the database | Run the same command again later, when the program is done. A backup is such a program. |
+| A table is too large | Nobody can use a table while it is written anew. So the command stops after 1.5 seconds for each table. Choose a time when nobody asks anything, and run `panestria memory purge 5b1f0c2e --rewrite`. It takes up to a minute, and questions can fail during that time. |
+| It could not write them anew | Look if the disk is full. A table that is written anew needs room for a second copy of itself. |
 
 ## Pin a memory
 

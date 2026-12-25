@@ -223,14 +223,30 @@ def test_a_repeated_purge_never_deletes_another_memory(panestria: Installed, mon
     assert panestria.run("memory", "forget", "abcd").stdout.startswith("Forgotten")
 
 
-def test_old_copies_that_stay_are_told(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
-    item_id = panestria.saved("I drink tea.")
+@pytest.mark.parametrize(
+    ("reason", "warning", "advice"),
+    [
+        ("in_use", "memory_old_copies", "another program reads the database"),
+        ("too_slow", "memory_old_copies_slow", "--rewrite"),
+        ("failed", "memory_old_copies_failed", "disk is full"),
+    ],
+)
+def test_old_copies_that_stay_are_told(
+    panestria: Installed, monkeypatch: pytest.MonkeyPatch, reason: str, warning: str, advice: str
+) -> None:
+    item_id, asked = panestria.saved("I drink tea."), []
+
+    def left(_: object, *, rewrite: bool) -> str:
+        asked.append(rewrite)
+        return reason
+
     with monkeypatch.context() as patch:
-        patch.setattr(memory_v2, "remove_old_copies", lambda connection: False)
+        patch.setattr(memory_v2, "remove_old_copies", left)
         told = panestria.run("memory", "purge", item_id, "--yes").stdout
-        assert "Deleted for good" in told and "still have old copies of it" in told
-        result = json.loads(panestria.run("memory", "purge", item_id, "--json").stdout)
-        assert result["warning"]["code"] == "memory_old_copies"
+        assert "Deleted for good" in told and "still have old copies of it" in told and advice in told
+        result = json.loads(panestria.run("memory", "purge", item_id, "--rewrite", "--json").stdout)
+        assert (result["old_copies_removed"], result["old_copies_reason"]) == (False, reason)
+        assert result["warning"]["code"] == warning and asked == [False, True]
     assert "old copies" not in panestria.run("memory", "purge", item_id).stdout
 
 
@@ -252,6 +268,35 @@ def test_a_purge_may_take_long_and_without_an_answer_it_can_be_repeated(
         assert panestria.refused("memory", "purge", second, "--yes") == "memory_purge_unconfirmed"
     assert "Deleted for good" in panestria.run("memory", "purge", second, "--yes").stdout
     assert panestria.listed() == []
+
+
+def test_a_purge_goes_on_until_it_is_done(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    first, second = panestria.saved("I drink tea."), panestria.saved("I drink coffee.")
+    for _ in range(3):
+        panestria.ask("What do I drink?")
+    purge = memory_v2._PURGE.purge
+    monkeypatch.setattr("panestria.memory.purge._ANSWERS_AT_ONCE", 2)
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", lambda *args: purge(*args, seconds=0))
+        done = panestria.run("memory", "purge", first, "--yes")
+        quiet = panestria.run("memory", "purge", second, "--yes", "--json")
+    assert (quiet.stderr, json.loads(quiet.stdout)["state"]) == ("", "PURGED")
+    assert done.stderr == "Still deleting: 2 answers done.\nStill deleting: 3 answers done.\n"
+    assert done.stdout.startswith("Deleted for good") and panestria.listed() == []
+
+
+def test_a_purge_that_has_begun_has_to_be_finished(panestria: Installed, monkeypatch: pytest.MonkeyPatch) -> None:
+    item_id = panestria.saved("I drink tea.")
+
+    def broken(*_: object) -> None:
+        raise psycopg.errors.QueryCanceled("too long")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(memory_v2._PURGE, "purge", broken)
+        panestria.run("memory", "purge", item_id, "--yes", status=1)
+    assert panestria.listed()[0]["state"] == "SUPPRESSED"
+    assert panestria.refused("memory", "restore", item_id) == "memory_purge_begun"
+    assert "Deleted for good" in panestria.run("memory", "purge", item_id, "--yes").stdout
 
 
 def test_a_pinned_memory_is_part_of_every_question(panestria: Installed) -> None:

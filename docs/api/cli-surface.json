@@ -2642,6 +2642,15 @@
               "type": "boolean"
             },
             {
+              "name": "rewrite",
+              "opts": [
+                "--rewrite"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
               "name": "config",
               "opts": [
                 "--config"

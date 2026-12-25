@@ -164,7 +164,7 @@ def test_a_purged_build_note_leaves_the_database_and_does_not_return(prepared_pl
     uri = service._document(digest, 30).source_uri
     files = {p.name: p.read_bytes() for p in (f.root / "offline-results/blobs").iterdir()}
     with owner.connect() as c:
-        result = MemoryPurge().purge(UnitOfWork(c), owner.actor, saved["item_id"], 0)
+        result = MemoryPurge().purge(c, owner.actor, saved["item_id"], 0)
         c.commit()
         assert result["state"] == "PURGED" and result["texts"] == 1
         for table in ("memory_item", "memory_revision", "memory_source"):

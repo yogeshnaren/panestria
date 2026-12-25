@@ -121,7 +121,7 @@ COMMANDS = {
     "memory forget": f"--config {{file}} --json {ID}",
     "memory list": "--config {file} --json",
     "memory pin": f"--config {{file}} --json {ID}",
-    "memory purge": f"--config {{file}} --json --yes {ID}",
+    "memory purge": f"--config {{file}} --json --rewrite --yes {ID}",
     "memory restore": f"--config {{file}} --json {ID}",
     "memory search": "--config {file} --json tea",
     "memory show": f"--config {{file}} --json {ID}",

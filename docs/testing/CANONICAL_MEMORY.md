@@ -27,7 +27,9 @@ and ended ones too. `limit` is 1 to 20. `item_id` may be the beginning of an ite
 id, or of the source id that an answer names. `next_cursor` goes into `before` for
 the next page; it is a revision id, and a revision never moves, so a correction
 between two pages repeats nothing. Each entry has all fields that a correction
-must send again, because a correction replaces the whole document.
+must send again, because a correction replaces the whole document. A suppressed
+memory is in this list with its text and its digest. That is intended: the owner
+has to recognise it to restore it or to purge it.
 
 GET `/v2/memory/search?q=...` and `/v2/memory/{item_id}` return canonical primary
 labels and source classification lineage. An old PRIVATE source appears as
@@ -57,9 +59,12 @@ Correction and review routes:
   `expected_version`.
 
 - GET `/v2/memory/{item_id}/purge`: what a purge would delete now, in numbers,
-  and the ids of other memories with the same words. It changes nothing.
-- POST `/v2/memory/{item_id}/purge`: the exact `expected_version`. Irreversible.
-  The answer has the numbers of what was deleted and `old_copies_removed`.
+  and the ids of copies that would stay. It changes nothing. The state is
+  `PURGING` if a purge has begun and is not done.
+- POST `/v2/memory/{item_id}/purge`: the exact `expected_version`, and optionally
+  `rewrite`. Irreversible. The answer has the numbers of what was deleted, and
+  the state: `PURGED`, or `PURGING` if the same request has to be sent again.
+  `old_copies_removed` and `old_copies_reason` are about the files.
 
 A change that waited for another one of the same item is refused with
 `version_conflict`, and nothing is written.
@@ -73,25 +78,44 @@ how it works.
   all of it. It is SECURITY DEFINER with a fixed search path, takes the owner and
   the project with the item, and only its owner may call it, unless it is granted. The
   triggers that keep rows immutable stay in force. They let a change through only
-  while the transaction has written a tombstone, and only for rows of that memory
-  or for digests.
+  for the purge that works in the same transaction, only for a row of its memory,
+  and only if the new row is exactly what a purge has to leave.
 - `memory_tombstone` has the item id, the ids of the sources, the counts, the
-  owner and the time. It has no text, no key and no digest of a text. For a note
+  owner and the time. It has no text, no key and no digest of a text. It is
+  written when the purge begins. `purged_at` is empty until the texts are gone,
+  and only then the API calls the memory `PURGED`. A memory with a tombstone
+  never becomes active again (`memory_purge_begun`). For a note
   from a Build it keeps the address of the Build, so that the same note is not
   imported again.
 - Digests go too: of the texts, of the prompts that had them, of the answers to
   those prompts, and of records that contain one of these digests. A short text
   can be guessed, and its digest confirms the guess. A receipt then has zeros or
   null in their place, and `response_digest_mode` is `OMITTED_PURGED_MEMORY`.
-- The route works in two transactions. The first suppresses the memory. From then
-  on no question uses it, so no question waits for the second, which deletes. If
-  the second fails, the memory stays suppressed, and the request can be repeated.
-  An answer that is being written with the memory ends normally, without a digest.
-- A repeated request deletes nothing more and gives the same answer. It is also
-  the way to try the last step again: `VACUUM FULL` of the tables with texts, on a
-  connection of its own. `old_copies_removed` is false if another transaction can
-  still read the deleted rows, or if there was no time. Rows with digests get a
-  plain `VACUUM`.
+  The same holds for a question or an answer whose digest equals the one of a
+  text, although the memory was not part of it. Digests of other questions stay.
+- The route works in many transactions. The first suppresses the memory and
+  writes the tombstone. From then on no question uses it, so no question waits
+  for the others. Each of them clears 500 answers, and the last one deletes the
+  texts. After 50 seconds the route answers with the state `PURGING` and the
+  numbers so far. The same request then goes on; the command line does so by
+  itself. Its connection waits 75 seconds for one reply, not ten as others do,
+  because one step may take 60. An answer that is being written with the memory
+  ends normally, without a digest.
+- Once the purge has begun, any `expected_version` is accepted: whoever got no
+  answer sends the same request again. A purge that is done deletes nothing more
+  and gives the same answer.
+- Words are compared after NFKC and lower case, without punctuation, and only
+  as whole words. In scripts without spaces each sign counts as a word. A copy
+  only inside of longer words stays, and the preview names it (`similar`, at most
+  20, and `similar_count`). `other_memories` have the whole words and stay too.
+  `single_word` is true if a text of the memory is one word.
+- The last step is `VACUUM FULL` of the tables with texts, on a connection of its
+  own. A repeated request tries it again. `old_copies_reason` says why
+  `old_copies_removed` is false: `in_use` (another transaction still reads the
+  rows or uses the table), `too_slow` (a table needs more than 1.5 seconds, in
+  which questions wait for it) or `failed` (for example a full disk). With
+  `"rewrite": true` the tables get up to a minute together, and questions can
+  fail meanwhile. Rows with digests get a plain `VACUUM`.
 - PostgreSQL also keeps samples of column values for its planner. Migration 0045
   turns that off for columns with texts or digests.
 

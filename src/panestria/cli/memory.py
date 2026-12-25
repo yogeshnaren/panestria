@@ -67,6 +67,8 @@ _SENTENCES = {
     "memory_purged": "This memory is deleted for good; what is left of it shows: panestria memory show",
     "memory_purge_needs_yes": "Nobody can answer a question here; look at the memory first, then repeat the command "
     "with --yes.",
+    "memory_purge_begun": "The deletion of this memory has begun, so it does not come back; finish it with: panestria "
+    "memory purge",
     "memory_purge_declined": "Nothing is deleted; the memory is as it was.",
     "memory_purge_unconfirmed": "Panestria did not confirm that the memory is deleted; wait a minute, then run the "
     "same command again.",
@@ -88,14 +90,25 @@ _SENTENCES = {
 }
 # It is done, but not all of it is as its owner expects.
 _WARNINGS = {
-    "memory_old_copies": "But the files of the database still have old copies of it, because the database is busy; run "
-    "the same command again later.",
+    "memory_old_copies": "But the files of the database still have old copies of it, because another program reads "
+    "the database; run the same command again later.",
+    "memory_old_copies_slow": "But the files of the database still have old copies of it, because a table is too "
+    "large to write it anew without stopping questions; when nobody asks anything for a minute, run the same command "
+    "again with --rewrite.",
+    "memory_old_copies_failed": "But the files of the database still have old copies of it, because it could not "
+    "write them anew; look if its disk is full, then run the same command again.",
     "memory_too_long_for_ask": "But it is too long to fit beside a question, so answers will miss it; correct it to a "
     "shorter text.",
     "memory_no_room_beside_pins": "But it does not fit beside a question and the pinned memories, so answers will miss "
     "it; correct it to a shorter text, or unpin one.",
     "memory_without_words": 'But it has only words like "this" and "is", which a search ignores, so no question finds '
     "it; correct it to a text with other words, or pin it.",
+}
+# Why old copies are left, as Panestria says it.
+_OLD_COPIES = {
+    "in_use": "memory_old_copies",
+    "too_slow": "memory_old_copies_slow",
+    "failed": "memory_old_copies_failed",
 }
 # Nothing was changed, so the command can simply run again. Everything else is a refusal of the server, or a change
 # that may be saved.
@@ -471,6 +484,12 @@ def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
     if others:
         more = f" and {len(others) - 5} more" if len(others) > 5 else ""
         lines.append(f"Other memories with the same words stay: {', '.join(others[:5])}{more}")
+    if counts["similar_count"]:
+        named = [f"{each['kind']} {each['id'][:8]}" for each in counts["similar"][:5]]
+        more = f" and {counts['similar_count'] - 5} more" if counts["similar_count"] > 5 else ""
+        lines.append(f"These have it only as a part of longer words, and stay: {', '.join(named)}{more}")
+    if counts["single_word"] and (counts["corrections"] or counts["examples"]):
+        lines.append("A text of this memory is a single word. So every correction and example with that word goes.")
     # Not typer.confirm: a part of its question goes to standard output, where only the result belongs.
     typer.echo("\n".join([*lines, "It cannot be undone.", "Delete this memory for good? [y/N]: "]), nl=False, err=True)
     if sys.stdin.buffer.readline().strip().lower() not in {b"y", b"yes"}:
@@ -481,6 +500,9 @@ def _confirm_purge(memory: MemoryRecord, counts: dict[str, Any]) -> None:
 def purge(
     memory_id: Id,
     yes: Annotated[bool, typer.Option("--yes", help="Delete it without a question, as a script needs it.")] = False,
+    rewrite: Annotated[
+        bool, typer.Option("--rewrite", help="Remove old copies from large tables too. Questions can fail meanwhile.")
+    ] = False,
     config: Config = None,
     as_json: Json = False,
 ) -> None:
@@ -491,12 +513,17 @@ def purge(
             if sys.stdin is None or not sys.stdin.isatty():
                 raise TerminalUnavailable("memory_purge_needs_yes")
             _confirm_purge(memory, server.purge_preview(memory))
-        result = server.purge(memory)
+        result = server.purge(memory, rewrite=rewrite)
+        while result.get("state") == "PURGING":  # Each request does a part, if very many answers used the memory.
+            if not as_json:
+                typer.echo(f"Still deleting: {_many(result['answers'], 'answer')} done.", err=True)
+            result = server.purge(memory, rewrite=rewrite)
+        reason = result.get("old_copies_reason")
         _saved(
             result,
             f"Deleted for good: {memory.item_id[:8]}. Copies outside of the database stay, for example in backups.",
             as_json,
-            None if result.get("old_copies_removed") is True else "memory_old_copies",
+            None if result.get("old_copies_removed") is True else _OLD_COPIES.get(str(reason), "memory_old_copies"),
         )
 
 

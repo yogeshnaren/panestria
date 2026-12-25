@@ -41,7 +41,8 @@ There are eight exceptions:
 - `memory` prints a sentence for a person instead of JSON, unless you give
   `--json`. Then `message` has the sentence, next to `code`. `memory add` and
   `memory correct` ask for a missing text on stderr if you type it on a terminal.
-  `memory purge` asks there whether it should delete.
+  `memory purge` asks there whether it should delete. If that takes long, it says
+  there how far it is, but not with `--json`.
 - `setup`, `model pull` and `uninstall` say on stderr what they do. If they stop,
   they print `Stopped:` with the reason and an advice. With `--json`, which
   `uninstall` does not have, the error is the last line, and `found` and `advice`
