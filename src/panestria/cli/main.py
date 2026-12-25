@@ -58,7 +58,7 @@ _PANELS = {
         ("approve", "approvals", "approve_command", "Approve one request, by its exact digest."),
         ("deny", "approvals", "deny_command", "Deny one request, by its exact digest."),
         ("quota", "quota", "quota_app", "Note how much of a provider's limit is used."),
-        ("examples", "examples", "examples_app", "Keep examples that you wrote yourself, with your consent."),
+        ("examples", "examples", "examples_app", "Keep your own examples as training data, if you consent."),
     ),
     "Single parts, for development and tests": (
         ("goal", "goals", "goal_app", "Submit, follow and cancel one goal through the API."),
