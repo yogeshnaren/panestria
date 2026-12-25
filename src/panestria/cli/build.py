@@ -17,6 +17,17 @@ from panestria.config_local import read_private
 from panestria.execution.owner_build import OwnerBuild
 from panestria.kernel.build import BuildEvidenceStore
 from panestria.kernel.errors import KernelDenied
+from panestria.sandbox.profiles import DEFAULT_WORKSPACE_BYTES
+from panestria.sandbox.runner import FREE_DISK_BYTES
+
+# Reasons that the owner can do something about, said in plain words beside the result.
+_EXPLANATIONS = {
+    "scoped_gateway_disk_space_low": "The worker was stopped because this computer's disk is nearly full: less than "
+    f"{FREE_DISK_BYTES // 1024**2} MiB were free. Free some disk space before the next Build.",
+    "scoped_gateway_workspace_quota_exceeded": "The worker was stopped because its working folder became too large: "
+    f"the files and folders in it may take {DEFAULT_WORKSPACE_BYTES // 1024**3} GiB together. "
+    "Ask for a change that needs less space.",
+}
 
 build_app = typer.Typer(no_args_is_help=True)
 Config = Annotated[Path, typer.Option("--config")]
@@ -52,6 +63,11 @@ def _finish(operation: Callable[[], dict[str, Any]]) -> None:
         # Never echo config, database DSN, contract contents or native output.
         _unavailable("owner_build_not_confirmed_check_status")
     typer.echo(json.dumps(result, sort_keys=True))
+    # A Build has one reason, and a plan has one for each worker.
+    reasons = [result.get("reason"), *(seen.get("reason") for seen in result.get("worker_observations", ()))]
+    for reason, explanation in _EXPLANATIONS.items():
+        if reason in reasons:
+            typer.echo(explanation, err=True)
     if result.get("status") in {"FAILED", "UNAVAILABLE", "CANCELLED"}:
         raise typer.Exit(1)
 
