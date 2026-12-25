@@ -203,7 +203,9 @@ async def decide_privacy_review(review_id: str, request: Request) -> JSONRespons
 
 
 @router.get("/v1/memory/{item_id}")
-async def memory_history(item_id: str, request: Request, after_revision: int = 0) -> JSONResponse:
+async def memory_history(
+    item_id: str, request: Request, after_revision: int = 0, include_text: bool = False
+) -> JSONResponse:
     try:
         api, _ask, actor = await _configured(request)
         history = await asyncio.to_thread(
@@ -215,6 +217,7 @@ async def memory_history(item_id: str, request: Request, after_revision: int = 0
                 actor,
                 item_id,
                 after_revision=after_revision,
+                include_text=include_text,
             ),
         )
         return JSONResponse(status_code=200, content=history)

@@ -54,7 +54,7 @@ from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
-SCHEMA_HEAD = "0044_activity_page_indexes"
+SCHEMA_HEAD = "0045_memory_purge"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
 
 
@@ -374,6 +374,21 @@ def _closed_terminal_ends(server: uvicorn.Server) -> Iterator[None]:
         signal.signal(signal.SIGHUP, before)
 
 
+class _TerminalServer(uvicorn.Server):
+    """Says in a terminal when the server answers. A program that starts it gets the announcement at the start."""
+
+    def __init__(self, config: uvicorn.Config, origin: str) -> None:
+        super().__init__(config)
+        self.origin = origin
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        if self.started and not self.should_exit:  # Ctrl+C during the start lets the start finish.
+            said = f"Panestria runs at {self.origin} until you press Ctrl+C or close this window.\n"
+            with suppress(OSError):  # A terminal that is gone does not end a server that was told to stay.
+                os.write(sys.stdout.fileno(), said.encode())
+
+
 def run_owned(
     app: FastAPI,
     listener: socket.socket,
@@ -386,7 +401,11 @@ def run_owned(
     A startup or shutdown failure raises with the runtime's fixed reason.
     """
     server = uvicorn.Server(server_config(app, http=http))
-    print(json.dumps(announcement), flush=True)
+    if sys.stdout and sys.stdout.isatty():
+        server = _TerminalServer(server.config, announcement["origin"])
+        print("Panestria is starting.", flush=True)
+    else:
+        print(json.dumps(announcement), flush=True)
     try:
         with _closed_terminal_ends(server):
             server.run(sockets=[listener])

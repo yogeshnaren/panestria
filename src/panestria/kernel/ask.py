@@ -404,8 +404,9 @@ class AskService:
         retained = self.compiler.model_manifest(uow, actor, row[2])
         if retained is not None:
             receipt["model_manifest"] = retained.model_dump(mode="json")
-        if row[9] == "OMITTED_RESTRICTED_PROFILE":
+        if row[9] != "SHA256":
             receipt["response_digest_mode"] = row[9]
+        if row[9] == "OMITTED_RESTRICTED_PROFILE":
             profile = uow.execute(
                 "SELECT profile_id::text,source_revision_id::text,profile_version,row_version,"
                 "ciphertext_sha256,request_body,manifest_sha256 FROM panestria.ask_profile_context"
