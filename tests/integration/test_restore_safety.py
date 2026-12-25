@@ -29,6 +29,7 @@ from test_research_source_provenance import observations as observations
 
 from migration_harness import disposable_database
 from panestria.execution.dbos_runtime import QUEUE_NAME, WORKFLOW_NAME, open_client
+from panestria.fsutil import make_removable
 from panestria.ops import backup, postgres_client
 from panestria.ops import restore as restoring
 from panestria.ops.backup_file import DUMP, BackupFile, BackupRejected, BackupWriter
@@ -205,7 +206,7 @@ def test_a_folder_that_is_there_can_disappear_during_the_load(
     require_complete(saved)
 
 
-@pytest.mark.parametrize("moment", ["during the load", "in the last step"])
+@pytest.mark.parametrize("moment", ["during the load", "in the last step", "while the disk is slow"])
 def test_a_folder_that_changes_meanwhile_is_not_accepted(
     saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, moment: str
 ) -> None:
@@ -213,8 +214,11 @@ def test_a_folder_that_changes_meanwhile_is_not_accepted(
     (saved.installed.home / "original-build").rename(build.root)
     if moment == "during the load":  # It has the same size, so only its bytes tell.
         before(monkeypatch, postgres_client, "load", once(lambda: build.report.write_text("EVIDENCE")))
-    else:
+    elif moment == "in the last step":
         before(monkeypatch, restoring._Files, "in_place", once(build.report.unlink))
+    else:  # The first ``sync`` comes after the unpacking, and the second one is the last step before the name.
+        last = once(build.report.unlink)
+        before(monkeypatch, os, "sync", once(lambda: before(monkeypatch, os, "sync", last)))
     refused = saved.installed.refused("restore", saved.file, *build.places)
     assert refused == {"code": "restore_folder_not_empty", "path": str(build.root)}
     assert saved.installed.databases() == saved.databases and owners_or_none(saved) is None
@@ -380,6 +384,50 @@ def test_a_folder_that_was_read_only_comes_back_read_only(small: Installation, t
         for folder in (build.root, new):
             if folder.exists():
                 folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("read_only", ["build", "build/reports"])
+def test_a_read_only_folder_does_not_block_the_next_restore(
+    small: Installation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_only: str
+) -> None:
+    """Nothing can be deleted from it, so it has to become writable before it goes."""
+    build, file, new = Build(small), tmp_path / "panestria.zip", small.home / "new"
+    original = small.home / read_only
+    original.chmod(0o500)
+    places = ("--build-config", small.home / "new.json", "--build-root", new)
+    saved = SimpleNamespace(installed=small, file=file, build=SimpleNamespace(places=places))
+
+    def in_use(*_: Any) -> None:
+        raise BackupRejected("restore_database_in_use")
+
+    try:
+        small.backup(file, "--build-config", build.config)
+        small.drop_database()
+        killed(saved, "_unpack after")
+        assert leftovers(saved)
+        with monkeypatch.context() as patch:  # The files go back under their hidden name, and then away.
+            before(patch, restoring._Database, "take_the_name", in_use)
+            assert small.refused("restore", file, *places) == {"code": "restore_database_in_use"}
+            assert not leftovers(saved) and not new.exists()
+            patch.setattr(restoring, "_remove", lambda folder: None)  # Killed before it can clean up.
+            assert small.refused("restore", file, *places) == {"code": "restore_database_in_use"}
+        assert leftovers(saved)
+        assert small.run("restore", file, *places).returncode == 0 and not leftovers(saved)
+        assert (new / Path(read_only).relative_to("build")).stat().st_mode & 0o777 == 0o500
+    finally:
+        make_removable(small.home)
+
+
+def test_only_real_folders_become_writable(tmp_path: Path) -> None:
+    elsewhere, folder = tmp_path / "elsewhere", tmp_path / "folder"
+    (folder / "one/two").mkdir(parents=True)
+    elsewhere.mkdir(mode=0o500)
+    (folder / "link").symlink_to(elsewhere)
+    for path in (folder / "one/two", folder / "one", folder):
+        path.chmod(0)
+    make_removable(folder)
+    assert all(path.stat().st_mode & 0o777 == 0o700 for path in (folder, folder / "one", folder / "one/two"))
+    assert elsewhere.stat().st_mode & 0o777 == 0o500
 
 
 @pytest.mark.parametrize("name", ["a" * 63, "é" * 31, "名" * 21])

@@ -481,6 +481,7 @@ def test_only_the_folders_of_a_restore_are_deleted_with_everything_in_them(home:
         for name in ("build/reports", "local", "research"):
             (home / name).mkdir(parents=True)
             (home / name / "file").write_text("text")
+        (home / "build/reports").chmod(0o500)  # As it was in the backup.
         lines = setup._files_to_delete(folder)
         assert lines == [f"folder    {home}/build, with everything in it", f"folder    {home}/local"]
         assert folder.delete_made() == [home / "local"]  # The file in it is not from setup.

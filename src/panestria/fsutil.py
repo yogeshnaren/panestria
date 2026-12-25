@@ -39,6 +39,15 @@ def make_private_folders(path: Path) -> None:
         folder.mkdir(mode=0o700, exist_ok=True)  # Another process may have been faster. A file is an error.
 
 
+def make_removable(folder: Path) -> None:
+    """Nothing can be deleted from a read-only folder, not even by its owner. What is behind a link stays as it is."""
+    folder.chmod(0o700)
+    for inside, names, _ in os.walk(folder):
+        for name in names:
+            if not (found := Path(inside, name)).is_symlink():
+                found.chmod(0o700)  # Before ``walk`` looks into it.
+
+
 def private_dir(path: Path) -> Path:
     """Create ``path`` 0700 if missing; require it resolved, owner-owned and private."""
     if path.is_symlink():

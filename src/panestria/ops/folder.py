@@ -22,6 +22,7 @@ from panestria.fsutil import (
     LocalStateUnavailable,
     exclusive_lock,
     make_private_folders,
+    make_removable,
     move_away,
     staged,
     write_private,
@@ -144,6 +145,7 @@ class Folder:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
         for path in sorted(self.made(), key=lambda path: len(path.parts), reverse=True):
             if self.goes_whole(path):
+                make_removable(path)
                 shutil.rmtree(path)
             elif path.is_dir():
                 with suppress(OSError):

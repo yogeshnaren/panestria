@@ -32,7 +32,7 @@ from panestria import installation
 from panestria.assets import migrations
 from panestria.config_build import BuildSettings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, read_private
-from panestria.fsutil import make_private_folders
+from panestria.fsutil import make_private_folders, make_removable
 from panestria.kernel.restored import settle
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import backup, postgres_client
@@ -526,6 +526,7 @@ class _Files:
                         mark.unlink()
                         undo.append(mark.touch)
                         tree.root.chmod(tree.mode)
+                        undo.append(partial(tree.root.chmod, 0o700))  # Or the mark could not go back into it.
                 for path, body in self.small:
                     if not os.path.lexists(path):
                         _write_private(path, body)
@@ -533,6 +534,9 @@ class _Files:
                     elif not _same(path, body):
                         raise BackupRejected("restore_file_exists", path=str(path))
                 os.sync()  # After a power cut, there must be no database without its files.
+                for tree in self.trees:  # This can take long on a slow disk. Is everything still there?
+                    if tree not in self.new:
+                        self._require_same(tree, only_sizes=True)
             yield
         except BaseException:
             # In doubt they stay: a database without its files is a loss, and files without their database are not.
@@ -587,6 +591,7 @@ def _is_left(folder: Path) -> bool:
 
 def _remove(folder: Path) -> None:
     """The mark goes last. So if this is interrupted too, the next restore can go on with it."""
+    make_removable(folder)  # A folder of the backup can be read-only.
     for path in folder.iterdir():
         if path.is_dir() and not path.is_symlink():
             shutil.rmtree(path)
