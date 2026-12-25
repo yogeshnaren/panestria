@@ -301,6 +301,27 @@ def test_cancellation_stops_current_native_call_and_never_replays(admitted):
     assert run(task, controller, adapter).status == "UNAVAILABLE" and adapter.launches == 1
 
 
+def test_a_stopped_build_names_its_reason_and_not_the_end_of_its_running_tool(admitted):
+    """The tool gateway knows only that something stopped the tool. The watchdog knows that the time was over."""
+    task, controller = admitted
+    adapter = NativeTransportFixture(controller.workspace.parent.parent, controller)
+    with controller.connect() as connection:
+        connection.execute(
+            "UPDATE panestria.task_attempt SET started_at=clock_timestamp()-make_interval(secs => %s) WHERE id=%s",
+            (controller.contract.budget.max_wall_seconds - 3, str(controller.scope.attempt_id)),
+        )
+
+    def build_public(_session, *, cancel, before_launch, **_options):
+        before_launch()
+        assert cancel.wait(10)
+        controller.last_failure_code = "scoped_gateway_cancelled"
+        raise RuntimeError
+
+    adapter.build_public = build_public
+    outcome = run(task, controller, adapter)
+    assert (outcome.status, outcome.reason) == ("CANCELLED", "native_build_cancelled_or_deadline")
+
+
 def test_quota_unavailable_finishes_attempt_without_retry_storm(admitted):
     task, controller = admitted
     adapter = NativeTransportFixture(controller.workspace.parent.parent, controller)
