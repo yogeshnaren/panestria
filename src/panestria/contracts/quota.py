@@ -45,7 +45,10 @@ class QuotaObservation(QuotaContract):
     @field_validator("observed_at", "resets_at")
     @classmethod
     def utc_times(cls, value: AwareDatetime | None) -> AwareDatetime | None:
-        return None if value is None else value.astimezone(UTC)
+        try:
+            return None if value is None else value.astimezone(UTC)
+        except OverflowError:  # In UTC it is before the year 1 or after the year 9999.
+            raise ValueError("quota_time_out_of_range") from None
 
     @field_validator("remaining")
     @classmethod

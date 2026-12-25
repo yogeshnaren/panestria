@@ -7,25 +7,54 @@ request_deadline_exceeded``, as the goal API always has, and still closes an
 idle keep-alive connection silently. Malformed HTTP (a bad request line, a negative or conflicting
 ``Content-Length``, an oversized incomplete event) gets the shared JSON
 ``400 invalid_request`` envelope instead of the parser's plain-text message, and
-nothing from the request is echoed.
+nothing from the request is echoed. A request over the server's limit of open
+connections gets ``503 server_busy`` in the same envelope, with ``Retry-After``.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from typing import Any
 
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
-from panestria.api.auth import error_body
+from panestria.api.auth import error_body, unseen
 
 _REASONS = {400: "Bad Request", 408: "Request Timeout"}
+_BUSY_RETRY_SECONDS = 1
+
+
+async def _busy(scope: Any, receive: Any, send: Any) -> None:
+    del receive
+    payload = json.dumps(error_body("server_busy"), separators=(",", ":")).encode()
+    headers = {
+        "content-type": "application/json",
+        "content-length": str(len(payload)),
+        "retry-after": str(_BUSY_RETRY_SECONDS),
+        "cache-control": "no-store",
+        "connection": "close",
+        **unseen(scope),
+    }
+    start = {"type": "http.response.start", "status": 503}
+    await send({**start, "headers": [(name.encode(), value.encode()) for name, value in headers.items()]})
+    await send({"type": "http.response.body", "body": payload})
 
 
 class LocalHttpProtocol(H11Protocol):
     header_deadline_seconds = 5.0
     answer_header_deadline = False
     header_timer: asyncio.TimerHandle | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # The parser's own answer over the limit is plain text, so the same limit is applied here.
+        self.app, self.most, self.limit_concurrency = self._admit, self.limit_concurrency, None
+
+    async def _admit(self, scope: Any, receive: Any, send: Any) -> None:
+        # This request is already one of the tasks.
+        full = self.most is not None and (len(self.connections) >= self.most or len(self.tasks) > self.most)
+        await (_busy if full else self.config.loaded_app)(scope, receive, send)
 
     def _cancel_header_timer(self) -> None:
         if self.header_timer is not None:

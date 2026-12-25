@@ -80,13 +80,21 @@ class ResearchIntakeService:
         return receipt.goal_id
 
     def inspect(self, dsn: str, actor: Actor, goal: str) -> ResearchStagingView:
-        if (actor.owner_id, actor.project_id) != (self.actor.owner_id, self.actor.project_id) or str(
-            UUID(goal)
-        ) != goal:
+        try:
+            known = str(UUID(goal)) == goal
+        except ValueError:
+            known = False
+        if (actor.owner_id, actor.project_id) != (self.actor.owner_id, self.actor.project_id) or not known:
             raise KernelDenied("not_found")
         task = str(uuid5(UUID(goal), "owner-research-task-v1"))
         request = str(uuid5(UUID(goal), "owner-research-request-v1"))
-        brief = RetainedBrief(self.root, actor).inspect(dsn, request, task)
+        try:
+            brief = RetainedBrief(self.root, actor).inspect(dsn, request, task)
+        except KernelDenied as exc:
+            cause = exc.__cause__
+            if cause is not None:  # The database, the folder or a fault. None says anything about the question.
+                raise cause from cause.__cause__
+            raise
         if brief.privacy_label != "PUBLIC":
             raise KernelDenied("public_research_submission_required")
         with Answering.connect(

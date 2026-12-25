@@ -17,6 +17,7 @@ from starlette.types import Receive, Scope, Send
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body
 from panestria.api.db import DatabaseUnavailable
+from panestria.api.errors import unexpected
 from panestria.api.event_stream import STREAM_HEADERS
 from panestria.kernel.errors import KernelDenied
 
@@ -72,7 +73,9 @@ class AnswerStream(Response):
             reply = (
                 asking.result()
                 if asking.done()
-                else StreamingResponse(self._events(asking), media_type="text/event-stream", headers=STREAM_HEADERS)
+                else StreamingResponse(
+                    self._events(asking, Request(scope)), media_type="text/event-stream", headers=STREAM_HEADERS
+                )
             )
             await reply(scope, receive, send)
         finally:
@@ -80,7 +83,7 @@ class AnswerStream(Response):
             asking.cancel()
             await asyncio.gather(asking, return_exceptions=True)
 
-    async def _events(self, asking: asyncio.Task[Response]) -> AsyncIterator[bytes]:
+    async def _events(self, asking: asyncio.Task[Response], request: Request) -> AsyncIterator[bytes]:
         while not asking.done():
             self.live.news.clear()
             if text := self.live.take():
@@ -91,6 +94,8 @@ class AnswerStream(Response):
             reply = asking.result()
         except DatabaseUnavailable:  # Not even the failure could be recorded.
             reply = JSONResponse(error_body("database_or_resource_unavailable"), status_code=503)
+        except Exception as exc:  # The status was sent long ago, so the fault is told here.
+            reply = await unexpected(request, exc)
         yield _event("answer" if reply.status_code == 200 else "error", bytes(reply.body))
 
 
