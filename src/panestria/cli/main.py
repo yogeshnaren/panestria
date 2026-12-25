@@ -22,7 +22,12 @@ _PANELS = {
         ("doctor", "doctor", "doctor_command", "Check whether Ask can run here, and how to solve a problem."),
         ("serve", "owner", "serve_command", "Start Ask and the dashboard. Ctrl+C stops them."),
         ("service", "service", "service_app", "Start Panestria at every login, in the background."),
-        ("pair-code", "owner", "pair_code_command", "Print a code that opens the dashboard in one browser."),
+        (
+            "pair-code",
+            "owner",
+            "pair_code_command",
+            "Print a code that opens one part of the dashboard in one browser.",
+        ),
     ),
     "Ask": (
         ("ask", "ask", "ask_command", "Ask a question. Only the model on this computer reads it."),
@@ -32,34 +37,39 @@ _PANELS = {
     "Look after it": (
         ("explain", "explain", "explain_command", "Say in plain words what a code means that you have seen."),
         ("health", "health", "health_command", "Say whether the database can be used."),
-        ("storage", "storage", "storage_app", "Show the free disk space, and warn when it gets low."),
+        ("storage", "storage", "storage_app", "Show the free disk space, or watch it and warn when it gets low."),
         ("db", "db", "db_app", "Show and upgrade the tables of the database."),
         ("model", "setup", "model_app", "Get the files of the local model."),
-        ("uninstall", "setup", "uninstall_command", "Remove what setup has made. Your data stays unless you say so."),
+        (
+            "uninstall",
+            "setup",
+            "uninstall_command",
+            "Remove the database container of setup. Your data stays unless you say so.",
+        ),
         ("version", "main", "version_command", "Print the version."),
     ),
     "Builds and research": (
-        ("build", "build", "build_app", "Let Claude Code change a repository, and review the result."),
+        ("build", "build", "build_app", "Let Claude Code change a public repository, and review the result."),
         ("plan", "plan", "plan_app", "Divide a larger Build into tasks that are checked one by one."),
-        ("background", "background", "background_app", "Queue accepted plans, and run them later."),
+        ("background", "background", "background_app", "Queue accepted plans, and start them when you want."),
         ("research", "research", "research_app", "Collect public pages for a question, and review the draft."),
         ("sandbox", "sandbox", "sandbox_app", "Prepare the container image in which workers run."),
         ("approvals", "approvals", "list_command", "List what waits for your approval."),
         ("approve", "approvals", "approve_command", "Approve one request, by its exact digest."),
         ("deny", "approvals", "deny_command", "Deny one request, by its exact digest."),
         ("quota", "quota", "quota_app", "Note how much of a provider's limit is used."),
-        ("examples", "examples", "examples_app", "Keep reviewed Builds as examples, only with your consent."),
+        ("examples", "examples", "examples_app", "Keep examples that you wrote yourself, only with your consent."),
     ),
     "Single parts, for development and tests": (
         ("goal", "goals", "goal_app", "Submit, follow and cancel one goal through the API."),
-        ("artifact", "goals", "artifact_app", "Show one result of a goal and its checks."),
+        ("artifact", "goals", "artifact_app", "Show the kind, size and checks of one result of a goal."),
         ("local", "local", "local_app", "Set up and start Ask alone."),
         ("activity", "activity", "activity_app", "Start and read the list of activities alone."),
         ("mission-control", "mission", "mission_app", "Start the dashboard alone."),
         ("phone", "phone", "phone_app", "Show the dashboard on a phone, only for reading."),
         ("connections", "connections", "connections_app", "Declare and review what may be connected."),
         ("profile", "profile", "profile_app", "Keep an encrypted profile of your style for answers."),
-        ("native", "native", "native_app", "Check the installed Claude Code program."),
+        ("native", "native", "native_app", "Inspect the Claude Code program, and qualify it for Builds."),
         ("metrics", "metrics", "metrics_app", "Save and show measurements."),
     ),
 }
@@ -200,6 +210,13 @@ class _Commands(TyperGroup):
             for name, _, _, text in panel
         ]
         TyperGroup(name=self.name, help=self.help, params=self.params, commands=described).format_help(ctx, formatter)
+
+    def list_commands(self, ctx: Any) -> list[str]:
+        return list(_COMMANDS)
+
+    def get_command(self, ctx: Any, cmd_name: str) -> Any:
+        # Not Mapping.get, which would take a KeyError inside the module of a command for a wrong name.
+        return _load(*_COMMANDS[cmd_name]) if cmd_name in _COMMANDS else None
 
     @property
     def commands(self) -> MutableMapping[str, Any]:

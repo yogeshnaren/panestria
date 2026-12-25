@@ -70,6 +70,15 @@ def test_the_first_page_names_every_command_and_loads_none() -> None:
                 assert text.startswith(line.removeprefix(name).strip())
 
 
+def test_a_fault_in_the_module_of_a_command_is_no_wrong_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(name: str) -> Any:
+        raise KeyError(name)
+
+    monkeypatch.setattr("panestria.cli.main.import_module", broken)
+    result = CliRunner().invoke(app, ["health"])
+    assert result.exit_code == 1 and "builtins.KeyError" in result.stderr and "No such command" not in result.output
+
+
 def test_a_group_without_a_description_has_the_one_of_the_first_page() -> None:
     page = CliRunner().invoke(app, ["goal", "--help"]).stdout
     assert "Submit, follow and cancel one goal through the API." in " ".join(click.unstyle(page).split())
