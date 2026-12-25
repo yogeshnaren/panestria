@@ -23,7 +23,8 @@ serves another production build instead.
 The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model, and so does closing the terminal. A startup failure prints one fixed code, such as
+model, and so does closing the terminal. [`panestria service install`](../user/RUN-AS-A-SERVICE.md)
+starts it at every login instead. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
 server was killed, just start it again; see
 [after a crash](LOCAL_ASK_SERVER.md#after-a-crash).

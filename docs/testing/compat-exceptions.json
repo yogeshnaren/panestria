@@ -259,6 +259,26 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.9 / R3-REMEDIATION-PLAN 2.9"
     },
     {
+      "match": "added cli/commands/service/",
+      "reason": "New command group `panestria service` (install, uninstall, status, logs) for a systemd user unit that runs `panestria serve`. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added denial_codes[ServiceRejected:",
+      "reason": "Why `panestria service` refused. A new exception with its own codes; existing codes are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "The new operator commands of the CLI run the local operations in panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[ops -> (top-level)]",
+      "reason": "panestria.ops writes private files with panestria.fsutil. An import contract keeps the API and the CLI out of panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
       "match": "added cli/commands/pair-code/",
       "reason": "New `panestria pair-code --scope activity|ask|build` issues a one-use browser pairing code for one owner-app session scope from /v1/session/{scope}/code, using the local bearer token without printing it.",
       "finding": "PRODUCTION-READINESS-PLAN 1.9 / R3-REMEDIATION-PLAN 2.9"
