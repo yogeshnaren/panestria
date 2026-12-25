@@ -132,6 +132,9 @@ EXPLANATIONS: dict[str, str] = {
     "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
     "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
     "the pinned one, or forget the newer one.",
+    "memory_pin_needs_own_text": "This memory began as a note from a Build, so it cannot be pinned, also not after "
+    "a correction; save what matters in your own words as a new memory, and pin that. If the note is pinned, unpin it "
+    "before you correct it.",
     "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
     # Any command.
     "version_conflict": "Somebody changed this at the same moment, so your change was not saved. Look at it again, "
@@ -147,6 +150,8 @@ EXPLANATIONS: dict[str, str] = {
     "database_disk_full": "The disk of the database is full. Free some space, then try again.",
     "operating_system_error": "The computer refused to read or write something. The word after `error` says why, for "
     "example ENOSPC for a full disk.",
+    "internal_error": "This is a mistake in Panestria. The terminal of the server, or `panestria service logs`, has a "
+    "line about it. Please report that line and what you did.",
     "unexpected_error": "This is a mistake in Panestria. Please report it with this line and what you did.",
     # Build.
     "foreground_capacity_wait": "The Build waits for more free memory, disk space or processor cores, or for mains "

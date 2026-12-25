@@ -424,6 +424,11 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.15"
     },
     {
+      "match": "added denial_codes[KernelDenied:memory_pin_needs_own_text]",
+      "reason": "A memory that began as a note from a Build cannot be pinned, also not after a correction. A pin is part of every question, and the owner did not write this text. An unchanged note was too long for a pin before, and the answer was memory_pin_budget_exceeded. The commands and Mission Control never pinned one by themselves.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.24"
+    },
+    {
       "match": "added cli/commands/explain",
       "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
       "finding": "PRODUCTION-READINESS-PLAN 3.8"
