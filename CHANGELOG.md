@@ -12,15 +12,15 @@ This will be the first release. It has:
   it is written.
 - **Memory** that you save, correct and forget, on the command line and in the dashboard. Deleting for good is on
   the command line only.
-- **Build** (experimental, for public code only): Claude Code works in a closed container, checks run in a second
-  one, and you approve the exact difference.
+- **Build** (experimental, for public code only): the commands of Claude Code run in a closed container, checks run
+  in a second one, and you approve the exact difference.
 - **Mission Control**, a dashboard on `127.0.0.1`, a terminal application, and commands.
 - **Setup and care:** `panestria setup`, `doctor`, `explain`, `service`, `backup`, `restore` and `uninstall`.
 
 If you used Panestria from a checkout of the repository before:
 
-- Only if you use Build: run `panestria native qualify-build`, then `panestria build prepare-policy` and
-  `panestria build confirm-policy`. Panestria does not accept confirmations of older versions.
+- Only if you use Build: qualify the runtime and confirm the policy again, as
+  [the Build guide](docs/testing/OWNER_BUILD_CLI.md) shows. This uses one call of your Claude subscription.
 - Only if you exported a model manifest: export it again, because the limits of the local model have changed.
 - `panestria db upgrade` is needed once.
 - Panestria now deletes the working copies of finished Builds. Copies that older versions left are not touched.

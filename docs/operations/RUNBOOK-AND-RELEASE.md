@@ -41,15 +41,26 @@ After `uv sync --frozen --group dev` has populated the cache, `UV_OFFLINE=1 uv s
 
 ## Install from a wheel
 
-A wheel built with `WHEEL_REQUIRE_DASHBOARD=1 uv build` after `npm run build` in
-`apps/mission-control` carries the migrations, the pinned skills archive and the
+Build the wheel with Git, Node (22.12 or a newer 22) and uv 0.12.3:
+
+```bash
+curl -LsSf https://astral.sh/uv/0.12.3/install.sh | sh
+git clone https://github.com/yogeshnaren/panestria
+cd panestria/apps/mission-control
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+cd ../..
+WHEEL_REQUIRE_DASHBOARD=1 uv build --wheel
+```
+
+It is in `dist/` then, and carries the migrations, the pinned skills archive and the
 Mission Control dashboard. Install it into its own environment, dependencies first
 with their pinned hashes, then the wheel without resolving anything else:
 
 ```bash
 uv venv ~/.local/share/panestria/venv --python 3.12
 uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode --require-hashes -r constraints/runtime.txt
-uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode panestria-*.whl
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode dist/panestria-*.whl
 ```
 
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
@@ -105,8 +116,9 @@ gh attestation verify install.sh --repo yogeshnaren/panestria \
 stop everything else that uses the database. Run the `install.sh` of the newer release, then
 `panestria setup`. If the tables have to change, setup shows the command for a backup and stops: make the
 backup, run `panestria db upgrade`, and run `panestria setup` again. Then start the server, or run
-`panestria service install`. With a service, the shorter way in
-[After an upgrade](../user/RUN-AS-A-SERVICE.md#after-an-upgrade) does the same. Migrations only go forward. To go back to an older version, restore the backup
+`panestria service install`. With a service,
+[After an upgrade](../user/RUN-AS-A-SERVICE.md#after-an-upgrade) is a shorter way, if the release needs no new
+downloads. `panestria doctor` tells you. Migrations only go forward. To go back to an older version, restore the backup
 that belongs to it, and point the link to `versions/<version>/bin/panestria` again.
 
 **If you have followed [Getting started](../user/GETTING-STARTED.md) before there was a release**, your

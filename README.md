@@ -27,8 +27,8 @@ that project to Anthropic,** because Claude Code needs them.
 
 ## What you need
 
-Until the first release, you build the program file yourself. That also needs Git, Node 22 and uv in exactly
-version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how.
+Until the first release, you build the program file yourself. That also needs Git, Node 22.12 or a newer 22, and
+uv in exactly version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how.
 
 - Linux on x86-64: Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a normal user account. Panestria refuses to run
   as root.
@@ -40,11 +40,11 @@ version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.md#install-fro
   Docker, Docker Desktop and Docker from the snap store do not work.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). It brings Python 3.12 along if you do not
   have it.
-- [Ollama](https://ollama.com), which runs the model. Panestria is tested with version 0.7.1. [Getting started](docs/user/GETTING-STARTED.md) has
-  the command for this version. Without a graphics card, you can
+- [Ollama](https://ollama.com), which runs the model. Panestria is tested with version 0.7.1.
+  [Getting started](docs/user/GETTING-STARTED.md) has the command for this version. Without a graphics card, you can
   [delete most of its files](docs/operations/OLLAMA-WITHOUT-GPU.md).
-- Only for Build: Claude Code in exactly version 2.1.273, signed in with your own account. Build starts it for you, so read
-  [Anthropic's rules for that](https://code.claude.com/docs/en/legal-and-compliance) first.
+- Only for Build: Claude Code in exactly version 2.1.273, signed in with your own account. Build starts
+  it for you, so read [Anthropic's rules for that](https://code.claude.com/docs/en/legal-and-compliance) first.
 
 ## Start
 
@@ -76,8 +76,9 @@ Your data is stored on your computer: in a PostgreSQL database in Docker, and in
 There is no account, and Panestria sends no usage data. The server listens on `127.0.0.1` only.
 
 **Ask sends nothing** and works without the internet. **Build sends your task and code from the project to
-Anthropic.** Apart from that, Panestria uses the internet only for the downloads that you confirm. Features that are off by default, such as research and the phone view, have their own pages in
-[docs/testing](docs/testing).
+Anthropic.** Apart from that, Panestria uses the internet only for the downloads that you confirm, and for
+features that are off until you turn them on, such as research. These
+features, also the phone view, have their own pages in [docs/testing](docs/testing).
 
 ## What is missing
 
