@@ -57,7 +57,7 @@ def test_actual_cli_report_show_current_and_replay_through_owned_http_listener(r
         payload["observation"]["remaining"] = "41"
         source.write_text(json.dumps(payload))
         rejected = runner.invoke(app, ["quota", "report", "--input-file", str(source), *shared])
-        assert rejected.exit_code == 2 and rejected.output.strip() == "quota_input_or_api_unavailable"
+        assert rejected.exit_code == 2 and rejected.output.strip() == '{"code": "quota_input_or_api_unavailable"}'
         with psycopg.connect(r1_task["dsn"]) as c:
             assert c.execute(
                 "SELECT count(*) FROM panestria.quota_observation WHERE task_id=%s", (r1_task["task"],)

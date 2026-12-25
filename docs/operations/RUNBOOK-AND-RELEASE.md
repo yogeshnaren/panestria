@@ -52,6 +52,8 @@ uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --com
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
 start of each command and of the server does that and takes about twice as long.
 
+[Exit codes and errors](../testing/CLI_EXIT_CODES.md) lists what every command returns.
+
 Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
 `panestria db upgrade` and the owner setup in [local Ask setup](../testing/LOCAL_ASK_SETUP.md).
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
