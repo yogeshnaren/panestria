@@ -17,7 +17,7 @@ from uuid import uuid4
 import typer
 from pydantic import BaseModel, ValidationError
 
-from panestria.api.auth import MAX_BODY_BYTES
+from panestria.api.limits import MAX_BODY_BYTES
 from panestria.api.views import ArtifactBody, CancelResult, EventPage, GoalStatus, GoalSubmission
 from panestria.config_local import read_private
 
