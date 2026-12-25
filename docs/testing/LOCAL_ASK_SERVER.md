@@ -235,9 +235,8 @@ Both together, or any value other than `true` or `false`, are rejected as
 runs, they use its model, and with it `require_ac_power` and the measurement of the
 volumes. Otherwise they do not read the settings, allow unknown power, and take free
 disk space from the hardware probe's own temporary directory.
-Build scheduling still waits with `foreground_capacity_wait` unless AC power is
-observed, so Build does not yet start on a desktop without a battery or in a
-virtual machine.
+A Build does not read the settings either: it waits with `foreground_capacity_wait` on
+battery, and starts if the power is unknown.
 
 A laptop that is charged only through USB-C may show no mains supply. Then its
 battery decides: while it is discharging, the computer runs on battery. In a virtual
