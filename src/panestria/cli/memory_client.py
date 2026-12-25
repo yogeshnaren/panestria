@@ -39,7 +39,10 @@ class MemoryClient(LocalAskClient):
                 raise
         except (TimeoutError, httpx.HTTPError, OSError):
             lost = TerminalUnavailable("memory_unanswered")
-        except ValueError:  # Panestria always answers with a JSON object. Another program with its port does not.
+        except (
+            ValueError,
+            RecursionError,
+        ):  # Panestria always answers with a JSON object. Another program with its port does not.
             lost = TerminalUnavailable("memory_answer_unusable")
         if method == "GET":
             raise lost

@@ -115,6 +115,15 @@ COMMANDS = {
     "local serve": "--config {file}",
     "local setup": f"--owner-id {ID} --project-id {ID} --offline-ask",
     "local token-create": "--token-file {token}",
+    "memory add": "--config {file} --json tea",
+    "memory correct": f"--config {{file}} --json {ID} tea",
+    "memory forget": f"--config {{file}} --json {ID}",
+    "memory list": "--config {file} --json",
+    "memory pin": f"--config {{file}} --json {ID}",
+    "memory restore": f"--config {{file}} --json {ID}",
+    "memory search": "--config {file} --json tea",
+    "memory show": f"--config {{file}} --json {ID}",
+    "memory unpin": f"--config {{file}} --json {ID}",
     "metrics ask-eval": "--golden {file} --results {file}",
     "metrics capture": "--evidence-root {file} --directory {contract}",
     "metrics capture-ask": f"--config {{file}} --request-id {ID} --directory {{file}}",
@@ -316,6 +325,7 @@ def test_a_command_without_an_installation_says_so(owner: Callable[..., Any], ar
 # The commands that ask a running server. A file is the private configuration that names the server.
 CLIENTS = {
     **{command: None for command, arguments in COMMANDS.items() if "{port}" in arguments},
+    **{command: "local" for command in COMMANDS if command.startswith("memory ")},
     "connections review": "activity",
     "connections revoke": "activity",
     "connections scope": "activity",
@@ -433,6 +443,21 @@ def test_a_command_gives_one_reason_when_another_program_answers(
     server.answer = ANSWERS[answer]
     result = owner(command, port=server.port, file=_settings(tmp_path, CLIENTS[command], server.port))
     assert _one_error(result) != "unexpected_error"
+
+
+@pytest.mark.parametrize("problem", ["missing", "no server", "another program"])
+@pytest.mark.parametrize("command", [command for command in COMMANDS if command.startswith("memory ")])
+def test_a_memory_command_says_the_same_in_one_sentence(
+    owner: Callable[..., Any], server: _Server, tmp_path: Path, command: str, problem: str
+) -> None:
+    server.answer = (200, b"[]")
+    port = _closed_port() if problem == "no server" else server.port
+    path = tmp_path / "file" if problem == "missing" else _settings(tmp_path, "local", port)
+    told = owner(command, file=path)
+    said = owner(command, COMMANDS[command].replace(" --json", ""), file=path)
+    _one_error(told)
+    assert (said.exit_code, said.stdout, said.stderr) == (told.exit_code, "", json.loads(told.stderr)["message"] + "\n")
+    assert told.exit_code == 2 and said.stderr.count("\n") == 1
 
 
 @pytest.mark.parametrize(
@@ -600,6 +625,16 @@ def test_a_result_that_does_not_fit_on_the_disk_gives_one_reason(printing: Calla
     assert (child.returncode, err.count("\n")) == (1, 1), err
     error = json.loads(err)
     assert (error["code"], error["error"]) == ("operating_system_error", "ENOSPC")
+
+
+@pytest.mark.parametrize(("command", "exit_code"), [("version", 1), ("db status", 2)])
+def test_the_exit_code_counts_also_when_nothing_can_be_written(
+    owner: Callable[..., Any], monkeypatch: pytest.MonkeyPatch, command: str, exit_code: int
+) -> None:
+    monkeypatch.delenv("PANESTRIA_DATABASE_URL")
+    program = [sys.executable, "-m", "panestria.cli.main", *command.split()]
+    with open("/dev/full", "w") as full:
+        assert subprocess.run(program, stdout=full, stderr=full, timeout=30, check=False).returncode == exit_code
 
 
 def test_a_command_works_without_an_open_stdout(owner: Callable[..., Any]) -> None:

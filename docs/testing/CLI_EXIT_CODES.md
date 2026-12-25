@@ -26,17 +26,21 @@ a fixed word that a script can compare. The line never quotes a file, a question
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
-There are six exceptions:
+There are seven exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
 - `health` and `native qualify-build` print their report on stdout also when
-  something is not ready, with code 1. So do `build` and `plan` for a Build that
-  failed or was cancelled.
+  something is not ready, with code 1. So do `build`, `plan` and `background` for
+  a Build that failed or was cancelled. If you can do something about the reason,
+  such as a full disk, a plain sentence on stderr says so.
 - `plan run` and `plan inventory` can print notices about storage on stderr while
   they work. The error is the last line.
 - A command that runs a server prints one line on stdout when it starts, and
   writes the log of that server on stderr. `background work` prints what it sees
   on stdout while it works. An error can come after that.
+- `memory` prints a sentence for a person instead of JSON, unless you give
+  `--json`. Then `message` has the sentence, next to `code`. `memory add` and
+  `memory correct` ask for a missing text on stderr if you type it on a terminal.
 - `ask` on a terminal shows the answer while the model writes it. If an error
   comes then, it marks the text as unconfirmed. In a pipe, and with `--json`,
   stdout stays empty.

@@ -70,6 +70,13 @@ def _describe(error: Exception) -> tuple[str, int]:
         return json.dumps({"code": "unexpected_error"}), 1
 
 
+def _tell(line: str) -> None:
+    try:
+        typer.echo(line, err=True)
+    except OSError:  # stderr is full or closed too, so nobody can be told. The exit code still counts.
+        sys.stderr = open(os.devnull, "w")  # Python flushes stderr once more when it ends.
+
+
 class _Output:
     """stdout of a command. When it cannot be written any more, the command ends here with 1.
 
@@ -98,7 +105,7 @@ class _Output:
     def _end(self, error: OSError) -> NoReturn:
         self._stream = open(os.devnull, "w")  # Python flushes stdout once more when it ends.
         if not isinstance(error, BrokenPipeError):  # That one is `| head -1`: the reader has what it wanted.
-            typer.echo(_describe(error)[0], err=True)
+            _tell(_describe(error)[0])
         raise SystemExit(1)
 
 
@@ -132,7 +139,7 @@ class _Commands(TyperGroup):
             return super().main(*args, **extra)
         except Exception as error:
             line, exit_code = _describe(error)
-            typer.echo(line, err=True)
+            _tell(line)
             sys.exit(exit_code)
 
 
