@@ -31,7 +31,7 @@ const letters = (text: string) => /```|~~~|^[ \t]*\||^[ \t]*:?-+:?[ \t]*\||^(?: 
 const STOPPED = 'Stopped. This question has no answer.';
 const ENDED = 'The session has ended, so the question and the answer were removed from this page.';
 
-export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:string, project:string, csrf:string|null, deny:(reason:Denied)=>void, openMemory:(item:string, sha256:string)=>void}) {
+export function OfflineAsk({owner, project, csrf, deny, openMemory, deleted}: {deleted:string|null, owner:string, project:string, csrf:string|null, deny:(reason:Denied)=>void, openMemory:(item:string, sha256:string)=>void}) {
   const [question,setQuestion] = useState('');
   // The question of the answer that is shown.
   const [asked,setAsked] = useState('');
@@ -208,6 +208,8 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     })();
     return ()=>controller.abort();
   },[receipt,allTexts]);
+  // The first line of a deleted memory does not stay on the page.
+  useEffect(()=>{if(deleted) setTexts(prior=>({...prior,[deleted]:'A memory that was deleted for good'}));},[deleted]);
   const record = found ?? (receipt?.request_id===id ? receipt : null), usage = record?.usage;
   // Enter that is still held only writes more lines. It presses and sends nothing again, also where the focus has gone.
   function heldKey(event: KeyboardEvent) {
