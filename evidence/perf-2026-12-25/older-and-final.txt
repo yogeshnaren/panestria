@@ -1,0 +1,97 @@
+make perf server sandbox, in turn on 2026-12-25 (UTC). older = f790a199 (main after #328), final = 9b95c682
+
+== older, run 1
+Start of the server until its first reply                          668.3 ms               624 to 673.2
+Memory of the idle server and its helper                           96.64 MB               96.55 to 96.69
+Second reply on one connection                                      0.77 ms               0.62 to 2.001   server CPU ms 0.833
+Activity view with one year of history                             7.696 ms               6.88 to 10.74   server CPU ms 2
+List of open reviews                                               6.574 ms               5.851 to 8.968   server CPU ms 1.5
+Events of one Build                                                 6.58 ms               6.311 to 10.02   server CPU ms 1.5
+What the dashboard may show                                        2.973 ms               2.699 to 4.408   server CPU ms 0.833
+Status for the command line                                        1.324 ms               1.022 to 1.735   server CPU ms 1.167
+Work the server adds to each Ask                                   27.69 ms               23.89 to 38.7   server CPU ms 10.5
+CPU for one idle event stream                                      3.806 % of a core      3.806 to 3.806   server 1.6, database 2.206
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                            384.7 ms               344.6 to 461.8
+The same check with the limits of the final check                  367.5 ms               351.5 to 403
+The sandbox launcher alone, with a worker's limits                 18.82 ms               14.74 to 22.17
+
+== final, run 1
+Start of the server until its first reply                          656.3 ms               605.4 to 667.7
+Memory of the idle server and its helper                           95.44 MB               95.4 to 95.44
+Second reply on one connection                                     1.292 ms               1.035 to 2.001   server CPU ms 1
+Activity view with one year of history                             9.171 ms               7.804 to 13.82   server CPU ms 2.167
+List of open reviews                                                6.95 ms               6.55 to 13.53   server CPU ms 2
+Events of one Build                                                7.675 ms               6.735 to 10.81   server CPU ms 2
+What the dashboard may show                                         3.62 ms               3.076 to 5.474   server CPU ms 1.167
+Status for the command line                                        2.163 ms               1.764 to 3.272   server CPU ms 1.5
+Work the server adds to each Ask                                    29.1 ms               25.82 to 50   server CPU ms 11
+CPU for one idle event stream                                      3.743 % of a core      3.743 to 3.743   server 1.467, database 2.276
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                            382.5 ms               337.1 to 440
+The same check with the limits of the final check                  364.8 ms               343.5 to 384
+The sandbox launcher alone, with a worker's limits                    17 ms               14.75 to 21.98
+
+== older, run 2
+Start of the server until its first reply                            615 ms               600.9 to 625.5
+Memory of the idle server and its helper                            96.6 MB               96.53 to 96.68
+Second reply on one connection                                     0.614 ms               0.574 to 1.284   server CPU ms 0.667
+Activity view with one year of history                             8.069 ms               7.08 to 12.61   server CPU ms 1.833
+List of open reviews                                               6.457 ms               6.05 to 10.26   server CPU ms 1.167
+Events of one Build                                                7.454 ms               6.322 to 10.22   server CPU ms 1.667
+What the dashboard may show                                          3.6 ms               2.999 to 5.271   server CPU ms 1
+Status for the command line                                         1.79 ms               1.19 to 4.914   server CPU ms 1.333
+Work the server adds to each Ask                                   29.67 ms               24.42 to 54   server CPU ms 11
+CPU for one idle event stream                                      3.909 % of a core      3.909 to 3.909   server 1.6, database 2.309
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                              367 ms               341.1 to 438.1
+The same check with the limits of the final check                  364.5 ms               350.5 to 385.1
+The sandbox launcher alone, with a worker's limits                 16.71 ms               14.28 to 21.19
+
+== final, run 2
+Start of the server until its first reply                          610.7 ms               607.9 to 661.2
+Memory of the idle server and its helper                           95.44 MB               95.32 to 95.44
+Second reply on one connection                                     1.379 ms               0.601 to 2.479   server CPU ms 0.833
+Activity view with one year of history                             8.029 ms               7.028 to 12.08   server CPU ms 1.833
+List of open reviews                                               6.556 ms               5.773 to 10.62   server CPU ms 1.5
+Events of one Build                                                6.255 ms               5.872 to 7.391   server CPU ms 1.5
+What the dashboard may show                                        3.334 ms               2.77 to 4.967   server CPU ms 1.167
+Status for the command line                                        1.533 ms               1.254 to 3.493   server CPU ms 1.167
+Work the server adds to each Ask                                   30.17 ms               25.29 to 38.58   server CPU ms 10.5
+CPU for one idle event stream                                       3.64 % of a core      3.64 to 3.64   server 1.467, database 2.173
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                            377.2 ms               354.2 to 467.3
+The same check with the limits of the final check                  364.4 ms               344.5 to 384.3
+The sandbox launcher alone, with a worker's limits                 17.42 ms               15.01 to 23.75
+
+== older, run 3
+Start of the server until its first reply                          612.9 ms               611.7 to 625
+Memory of the idle server and its helper                           96.39 MB               96.38 to 96.61
+Second reply on one connection                                     0.619 ms               0.582 to 1.61   server CPU ms 0.667
+Activity view with one year of history                             8.643 ms               7.882 to 15.54   server CPU ms 2
+List of open reviews                                               7.162 ms               6.741 to 11.27   server CPU ms 1.667
+Events of one Build                                                8.151 ms               6.796 to 11.59   server CPU ms 2.167
+What the dashboard may show                                        3.876 ms               3.258 to 6.026   server CPU ms 1.167
+Status for the command line                                        1.781 ms               1.407 to 3.89   server CPU ms 1.333
+Work the server adds to each Ask                                   32.63 ms               26 to 44.02   server CPU ms 12
+CPU for one idle event stream                                      3.822 % of a core      3.822 to 3.822   server 1.533, database 2.289
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                            399.1 ms               367.4 to 466.6
+The same check with the limits of the final check                    388 ms               363.9 to 402.7
+The sandbox launcher alone, with a worker's limits                 18.19 ms               15.16 to 21.03
+
+== final, run 3
+Start of the server until its first reply                          686.2 ms               620.4 to 687.6
+Memory of the idle server and its helper                           95.36 MB               95.33 to 95.39
+Second reply on one connection                                     1.095 ms               0.599 to 1.793   server CPU ms 0.833
+Activity view with one year of history                             8.405 ms               7.053 to 12.79   server CPU ms 1.833
+List of open reviews                                               7.242 ms               6.02 to 11.93   server CPU ms 1.667
+Events of one Build                                                7.623 ms               6.885 to 12.1   server CPU ms 2
+What the dashboard may show                                        3.614 ms               3.172 to 6.291   server CPU ms 1.167
+Status for the command line                                        1.475 ms               1.332 to 3.655   server CPU ms 1.333
+Work the server adds to each Ask                                   29.84 ms               26.02 to 51.03   server CPU ms 11
+CPU for one idle event stream                                      3.744 % of a core      3.744 to 3.744   server 1.533, database 2.211
+New database connections for it                                        0 per second       0 to 0
+One trivial check in a worker's sandbox                            373.4 ms               346.4 to 457.8
+The same check with the limits of the final check                  354.3 ms               343.1 to 367.6
+The sandbox launcher alone, with a worker's limits                 18.25 ms               15.01 to 21.4
