@@ -21,6 +21,7 @@ _COMMANDS = (
     ("ask", "ask", "ask_command"),
     ("tui", "tui", "tui_command"),
     ("serve", "owner", "serve_command"),
+    ("service", "service", "service_app"),
     ("pair-code", "owner", "pair_code_command"),
     ("version", "main", "version_command"),
     ("health", "health", "health_command"),

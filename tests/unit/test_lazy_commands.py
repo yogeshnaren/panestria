@@ -44,6 +44,7 @@ EXPECTED: dict[str, str | set[str]] = {
     "ask": "Ask offline; provide a question argument, a file or bounded ",
     "tui": "Open the keyboard offline Ask application; run the local ser",
     "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
+    "service": {"install", "logs", "status", "uninstall"},
     "pair-code": "Print a one-use browser code for one session scope; never pr",
     "version": "Print the installed package version",
     "health": "Print bounded readiness of the database and its schema revis",

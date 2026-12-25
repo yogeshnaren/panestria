@@ -4908,6 +4908,57 @@
         }
       ]
     },
+    "service": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "install": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "build_config",
+              "opts": [
+                "--build-config"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            }
+          ]
+        },
+        "logs": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "lines",
+              "opts": [
+                "--lines"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "int range"
+            },
+            {
+              "name": "follow",
+              "opts": [
+                "--follow"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "status": {
+          "hidden": false,
+          "params": []
+        },
+        "uninstall": {
+          "hidden": false,
+          "params": []
+        }
+      }
+    },
     "storage": {
       "hidden": false,
       "params": [],
