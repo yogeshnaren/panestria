@@ -61,6 +61,33 @@ def atomic_write_json(path: Path, body: object) -> None:
         Path(name).unlink(missing_ok=True)
 
 
+def staged(path: Path) -> Path:
+    """The name under which ``write_private`` prepares ``path``. After an interruption it can be left over."""
+    return path.with_name(f".{path.name}.new")
+
+
+def write_private(path: Path, body: bytes) -> None:
+    """Write ``path`` as a whole, for its owner only. An interruption or a power loss leaves the old or the new one."""
+    new = staged(path)
+    new.unlink(missing_ok=True)
+    descriptor = os.open(new, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "wb") as stream:
+        stream.write(body)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(new, path)
+    sync_folder(path.parent)
+
+
+def sync_folder(folder: Path) -> None:
+    """Names in a folder last through a power loss only after this."""
+    descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 @contextmanager
 def exclusive_lock(path: Path) -> Iterator[None]:
     """Hold a non-blocking exclusive ``flock`` on ``path``; refuse if another holder exists."""

@@ -30,8 +30,8 @@ from panestria.resources.hardware import HardwareProbe
 
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
 CLI = {"Authorization": "Bearer test-only-cli-token-at-least-16"}
-# The default Ask that the TUI and Mission Control send: 2048 context, 128 output, 128 framing.
-DEFAULT_ASK_BUDGET = 2048 - 128 - 128
+# The default Ask that the TUI and Mission Control send: 4096 context, 512 output, 128 framing.
+DEFAULT_ASK_BUDGET = 4096 - 512 - 128
 
 
 def _pin(body: str, **changes: Any) -> MemorySubmission:
@@ -96,20 +96,20 @@ def test_pinned_set_budget_covers_add_correct_and_unsuppress(r1_task: dict[str, 
     actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
     with psycopg.connect(r1_task["dsn"]) as c:
         uow = UnitOfWork(c)
-        first = service.add(uow, actor, _pin("Units: metric. " + "a" * 200))
+        first = service.add(uow, actor, _pin("Units: metric. " + "a" * 1100))
         c.commit()
         # Each pin fits alone; the set does not, so the second is refused.
         with pytest.raises(KernelDenied, match="^memory_pin_budget_exceeded$"), c.transaction():
-            service.add(uow, actor, _pin("Tone: brief. " + "b" * 200))
+            service.add(uow, actor, _pin("Tone: brief. " + "b" * 1100))
         service.suppress(uow, actor, first.item_id, 0)
-        second = service.add(uow, actor, _pin("Tone: brief. " + "b" * 200))
+        second = service.add(uow, actor, _pin("Tone: brief. " + "b" * 1100))
         c.commit()
         with pytest.raises(KernelDenied, match="^memory_pin_budget_exceeded$"), c.transaction():
             service.unsuppress(uow, actor, first.item_id, 1)
         # Growing the only pin past the budget is refused; a fitting correction succeeds.
         with pytest.raises(KernelDenied, match="^memory_pin_budget_exceeded$"), c.transaction():
-            service.correct(uow, actor, second.item_id, 0, _pin("Tone: brief. " + "b" * 900))
-        service.correct(uow, actor, second.item_id, 0, _pin("Tone: brief and direct. " + "b" * 200))
+            service.correct(uow, actor, second.item_id, 0, _pin("Tone: brief. " + "b" * 2600))
+        service.correct(uow, actor, second.item_id, 0, _pin("Tone: brief and direct. " + "b" * 1100))
         # Pins past retention no longer reach Ask, so they no longer use the budget.
         c.execute(
             "UPDATE panestria.memory_item SET retain_until=clock_timestamp() - interval '1 second' WHERE id=%s",
@@ -152,17 +152,17 @@ def test_concurrent_pins_are_serialized(r1_task: dict[str, str]) -> None:
     with psycopg.connect(r1_task["dsn"]) as first, psycopg.connect(r1_task["dsn"]) as second:
         second.execute("SET lock_timeout='200ms'")
         second.commit()
-        service.add(UnitOfWork(first), actor, _pin("Units: metric. " + "a" * 200))
+        service.add(UnitOfWork(first), actor, _pin("Units: metric. " + "a" * 1100))
         # Unpinned writes never wait for the pin set.
         service.add(UnitOfWork(second), actor, MemorySubmission(body="Plain note", label="CONFIDENTIAL"))
         second.commit()
         # A second pin waits for the first instead of checking a stale pin set.
         with pytest.raises(psycopg.errors.LockNotAvailable):
-            service.add(UnitOfWork(second), actor, _pin("Tone: brief. " + "b" * 200))
+            service.add(UnitOfWork(second), actor, _pin("Tone: brief. " + "b" * 1100))
         second.rollback()
         first.commit()
         with pytest.raises(KernelDenied, match="^memory_pin_budget_exceeded$"):
-            service.add(UnitOfWork(second), actor, _pin("Tone: brief. " + "b" * 200))
+            service.add(UnitOfWork(second), actor, _pin("Tone: brief. " + "b" * 1100))
         second.rollback()
 
 
@@ -246,7 +246,7 @@ def test_pin_refusals_surface_through_http(r1_task: dict[str, str], tmp_path: Pa
         document = {**oversize, "schema_version": 2} if route.startswith("/v2") else oversize
         refused = client.post(route, json={"expected_version": 0, "document": document}, headers=CLI)
         assert refused.status_code == 422 and refused.json()["code"] == "memory_pin_budget_exceeded", route
-    pin = {"body": "Units: metric. " + "a" * 200, "label": "INTERNAL", "pinned": True}
+    pin = {"body": "Units: metric. " + "a" * 1100, "label": "INTERNAL", "pinned": True}
     first = client.post("/v1/memory", json=pin, headers=CLI).json()
     assert client.post(f"/v1/memory/{first['item_id']}/suppress", json={"expected_version": 0}, headers=CLI).is_success
     assert client.post("/v1/memory", json=pin, headers=CLI).status_code == 201

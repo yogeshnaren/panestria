@@ -26,7 +26,7 @@ a fixed word that a script can compare. The line never quotes a file, a question
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
-There are seven exceptions:
+There are eight exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
 - `doctor`, `health` and `native qualify-build` print their report on stdout also
@@ -42,6 +42,10 @@ There are seven exceptions:
   `--json`. Then `message` has the sentence, next to `code`. `memory add` and
   `memory correct` ask for a missing text on stderr if you type it on a terminal.
   `memory purge` asks there whether it should delete.
+- `setup`, `model pull` and `uninstall` say on stderr what they do. If they stop,
+  they print `Stopped:` with the reason and an advice. With `--json`, which
+  `uninstall` does not have, the error is the last line, and `found` and `advice`
+  are next to `code`.
 - `ask` on a terminal shows the answer while the model writes it. If an error
   comes then, it marks the text as unconfirmed. In a pipe, and with `--json`,
   stdout stays empty.

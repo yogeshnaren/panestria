@@ -59,6 +59,16 @@ try {
   next = quiet.waitForRequest(list,{timeout:5000});
   await quiet.clock.runFor(10500); await next;
   await expect(freshness).toContainText('Confirmed');
+  // Something happens all the time in the open goal. It is still read only once a second.
+  const events = r => r.fulfill({contentType:'text/event-stream',body:'event: task-event\ndata: {}\n\n'});
+  await quiet.route('**/events?after=*',r => r.request().headers().accept==='text/event-stream' ? events(r) : r.continue());
+  await quiet.clock.runFor(10500); reads.length = 0;
+  for (let i = 0; i < 50; i++) {await quiet.clock.runFor(100); await quiet.waitForTimeout(20);}
+  const opened = reads.filter(path => path.endsWith('/events')).length;
+  // Six snapshots and as many streams, but the clock of the page also runs while a slow computer answers.
+  // Without the pause of a second there are about 80.
+  assert(opened >= 2 && opened <= 20,`${opened} requests in 5 seconds`);
+  await quiet.unroute('**/events?after=*');
   await show('hidden'); await quiet.clock.runFor(10500); await quiet.waitForTimeout(500);  // What was open ends.
   reads.length = 0;
   await quiet.clock.runFor(60000); await quiet.waitForTimeout(500);
@@ -73,6 +83,12 @@ try {
   await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0,{timeout:25000});
   await expect(page.getByRole('region',{name:'Goal timeline'})).toHaveCount(0);
   const paired = await step('REPAIR');
+  // Too many attempts: the code was not looked at, and the page says when to try again.
+  await page.route('**/v1/session/pair',r => r.fulfill({status:429,headers:{'Retry-After':'30'},json:{code:'rate_limited'}}),{times:1});
+  await page.getByLabel('One-use pairing code from your terminal').fill('00000000');
+  await page.getByRole('button',{name:'Pair',exact:true}).click();
+  await expect(page.getByText('Not paired. The server is busy. Try again in 30 seconds.',{exact:true})).toBeVisible();
+  await expect(page.getByTestId('server-wait')).toHaveCount(0);
   await page.getByLabel('One-use pairing code from your terminal').fill(paired.code);
   // The page's own reads of the activity and of the reviews, still open at the logout, are refused just after the
   // logout is shown. That must not replace the logout's notice. All answers come from the server; only their
@@ -82,11 +98,12 @@ try {
     for(const name of ['revoked','refused','shown']) when[name]=new Promise(resolve=>{signals[name]=resolve;});
     new MutationObserver(()=>{if(document.body.textContent.includes('Session revoked.')) signals.shown();})
       .observe(document.body,{subtree:true,childList:true,characterData:true});
-    let reads=0, reviews=0, logouts=0; window.lateReads=[];
+    let reads=0, reviews=0, logouts=0; window.lateReads=[]; window.openReads=0;
     window.fetch=async(path,options)=>{
-      if((String(path).startsWith('/v1/activity?') && ++reads===2) ||  // The first one belongs to the pairing.
-         (String(path).startsWith('/v1/activity/reviews?') && ++reviews===1)){
-        await when.revoked;
+      const list=String(path).startsWith('/v1/activity?') && ++reads;
+      if(list===1) return new Response('{}',{status:429,headers:{'Retry-After':'2'}});  // The code is used by now.
+      if(list===3 || (String(path).startsWith('/v1/activity/reviews?') && ++reviews===1)){
+        window.openReads++; await when.revoked;
         const refusal=await send(path,{...options,signal:undefined});
         if(window.lateReads.push(refusal.status)===2) signals.refused();
         await when.shown; return refusal;
@@ -98,11 +115,15 @@ try {
     };
   });
   await page.getByRole('button',{name:'Pair',exact:true}).click();
-  await expect(page.getByRole('region',{name:'Project activity'})).toBeVisible();
+  // Paired, although the server refuses the first read. The page says how long it waits, and its next read is as usual.
+  await expect(page.getByTestId('server-wait')).toHaveText(/^The server is busy\. This page waits [12] seconds before it reads again\.$/);
+  await expect(page.getByText('Project unconfirmed while the server is busy.',{exact:true})).toBeVisible();
+  await expect(page.getByRole('region',{name:'Project activity'})).toBeVisible({timeout:12000});
+  await expect(page.getByTestId('server-wait')).toHaveCount(0);
   await page.getByRole('button',{name:'Log out',exact:true}).click();
   const unsure = page.getByText('Logout unconfirmed. Server session may still be active; retry.',{exact:true});
   await expect(unsure).toBeVisible();
-  await page.waitForTimeout(1000);
+  await expect.poll(()=>page.evaluate(()=>{document.dispatchEvent(new Event('visibilitychange'));return window.openReads;})).toBe(2);
   await expect(unsure).toBeVisible();
   await page.getByRole('button',{name:'Log out',exact:true}).click();
   await expect(page.getByRole('region',{name:'Project activity'})).toHaveCount(0);
