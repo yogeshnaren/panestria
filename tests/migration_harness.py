@@ -244,7 +244,7 @@ def disposable_database(
                 database.migrate_dbos()
             yield database
         finally:
-            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 # A copy of the session's freshly migrated database, which no test can connect to and change.
@@ -277,7 +277,7 @@ def migrated_copy(server_dsn: str, label: str) -> Iterator[MigrationDatabase]:
         try:
             yield MigrationDatabase(server_dsn.rsplit("/", 1)[0] + "/" + name)
         finally:
-            admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(name)))
+            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
 
 
 # Fixed synthetic identities: one owner, one project and goal chains below them.
