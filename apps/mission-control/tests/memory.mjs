@@ -203,7 +203,9 @@ try {
     page.off('request',counted);
 
     // A change of a memory does not make the rest of the page read again. The clock stands still, so no timer does it either.
+    // First two pauses of the page end, so that nothing is left to do from before.
     await page.clock.pauseAt(await page.evaluate(()=>Date.now()+3000));await page.waitForTimeout(500);
+    await page.clock.runFor(3000);await page.waitForTimeout(500);
     const others = [], seen = request => {if (!new URL(request.url()).pathname.startsWith('/v2/memory')) others.push(request.url());};
     page.on('request',seen);
     await press(forgetting);await expect(notice).toContainText('Restored.');await page.waitForTimeout(300);
