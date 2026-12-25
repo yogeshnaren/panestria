@@ -18,7 +18,14 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from panestria import installation
 from panestria.config_local import LocalApplicationRejected, read_private
-from panestria.fsutil import LocalStateUnavailable, exclusive_lock, make_private_folders, staged, write_private
+from panestria.fsutil import (
+    LocalStateUnavailable,
+    exclusive_lock,
+    make_private_folders,
+    move_away,
+    staged,
+    write_private,
+)
 
 RECORD, LOCK = ".setup.json", ".setup.lock"
 AGAIN = "Run the same command again; it goes on where it stopped."
@@ -44,12 +51,23 @@ class SetupStopped(Exception):
         self.code, self.found, self.advice = code, found, advice
 
 
+class Restoring(BaseModel):
+    """The backup that setup is bringing back."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    file: str
+    sha256: str
+    notices: list[str] = []  # What the owner has to know about it. The restore says it only once.
+    adapted: bool = False  # Database and settings are complete, and the settings fit this computer.
+
+
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: int = 1
     made: list[str] = []  # Files and folders, relative to the folder of the installation.
     addresses: list[str] = []  # The SHA-256 of each address that setup has written into database.url.
     database_unfinished: bool = False
+    restoring: Restoring | None = None
 
 
 def _sha256(address: str) -> str:
@@ -68,7 +86,7 @@ class Folder:
         except ValidationError:
             found = f"{path / RECORD}, in which setup notes what it has made, is damaged"
             advice = (
-                f"Run `mv '{path / RECORD}' '{path / RECORD}.old'`. Then uninstall leaves the files that were made "
+                f"Run `{move_away(path / RECORD)}`. Then uninstall leaves the files that were made "
                 "until now, but it still finds the database that setup has made for this folder."
             )
             raise SetupStopped("setup_record_invalid", found, advice) from None
@@ -90,7 +108,13 @@ class Folder:
         """What setup has made and still exists. It never makes links, so they and what is behind them are not its."""
         inside = [name for name in self._record.made if not Path(name).is_absolute() and ".." not in Path(name).parts]
         paths = [self.path / name for name in inside if name]
+        # An interruption can leave a file under the name that it has first.
+        paths += [new for path in paths if path != self.path and (new := staged(path)) not in paths and new.is_file()]
         return [path for path in paths if os.path.lexists(path) and path.resolve() == path]
+
+    def goes_whole(self, path: Path) -> bool:
+        """Panestria's own files while it runs."""
+        return path == self.path / "local/runtime" and path.is_dir()
 
     def leave_to_owner(self, path: Path) -> None:
         """The owner has replaced this file of setup by another one."""
@@ -107,17 +131,26 @@ class Folder:
         """Whether this address of a database is from setup, and not from the owner."""
         return _sha256(address) in self._record.addresses
 
+    def require_deletable(self) -> None:
+        """For ``uninstall``, before it deletes the database. After that, it is too late to stop."""
+        for path in self.made():
+            whole = [Path(inside, name) for inside, names, _ in os.walk(path) for name in names]
+            folders = [path, *whole] if self.goes_whole(path) else []
+            for folder in folders if path.is_dir() else [path.parent]:
+                if not folder.is_symlink() and not os.access(folder, os.R_OK | os.W_OK | os.X_OK):
+                    found = f"You may not delete what is in {folder}, so nothing was removed"
+                    raise SetupStopped("file_not_usable", found, f"See whose it is with `ls -ld '{folder}'`. {AGAIN}")
+
     def delete_made(self) -> list[Path]:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
         for path in sorted(self.made(), key=lambda path: len(path.parts), reverse=True):
-            if path == self.path / "local/runtime":
-                shutil.rmtree(path)  # Panestria's own files while it runs.
+            if self.goes_whole(path):
+                shutil.rmtree(path)
             elif path.is_dir():
                 with suppress(OSError):
                     path.rmdir()
             else:
                 path.unlink()
-                staged(path).unlink(missing_ok=True)
         left = [path for path in self.made() if path.is_dir()]
         if not left:
             (self.path / RECORD).unlink(missing_ok=True)
@@ -135,6 +168,17 @@ class Folder:
     def database_unfinished(self, value: bool) -> None:
         if value != self._record.database_unfinished:
             self._record.database_unfinished = value
+            self._save()
+
+    @property
+    def restoring(self) -> Restoring | None:
+        """The backup with which this installation begins, until setup is ready."""
+        return self._record.restoring
+
+    @restoring.setter
+    def restoring(self, value: Restoring | None) -> None:
+        if value != self._record.restoring:
+            self._record.restoring = value
             self._save()
 
 

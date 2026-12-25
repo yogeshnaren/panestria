@@ -479,6 +479,24 @@ def test_a_damaged_address(installed: LocalApplicationSettings, monkeypatch: pyt
         assert "refused" in checks["database"]["found"] and "repair the files" in checks["database"]["advice"]
 
 
+REFUSED = [
+    "postgresql://me:short1@127.0.0.1:1/mine",
+    "postgresql://me:synthetic-password@127.0.0.1:1/mine?sslmode=disable",
+]
+
+
+@pytest.mark.parametrize("address", REFUSED)
+def test_an_address_that_the_server_would_refuse(
+    installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch, address: str
+) -> None:
+    """Setup cannot repair it either, so the advice must not name only setup."""
+    installation.database_file().write_text(address)
+    monkeypatch.setenv(installation.DATABASE_URL, address)
+    check = look("database")
+    assert check.status == "PROBLEM" and str(installation.database_file()) in check.found
+    assert "8 characters" in check.advice and address not in check.found + check.advice
+
+
 def test_an_empty_address_means_no_database(
     installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch
 ) -> None:

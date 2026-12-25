@@ -29,6 +29,7 @@ from test_research_source_provenance import observations as observations
 
 from migration_harness import disposable_database
 from panestria.execution.dbos_runtime import QUEUE_NAME, WORKFLOW_NAME, open_client
+from panestria.fsutil import make_removable
 from panestria.ops import backup, postgres_client
 from panestria.ops import restore as restoring
 from panestria.ops.backup_file import DUMP, BackupFile, BackupRejected, BackupWriter
@@ -116,10 +117,8 @@ def require_complete(saved: SimpleNamespace) -> None:
     assert all(path.exists() for path in saved.lost)
     assert not leftovers(saved)
     assert saved.installed.databases() == saved.databases
-    with psycopg.connect(saved.installed.dsn) as c:  # With this mark, the next restore would delete it.
-        assert c.execute(
-            "SELECT shobj_description(oid,'pg_database') FROM pg_database WHERE datname=current_database()"
-        ).fetchone() == (None,)
+    with BackupFile(saved.file) as backup:  # With the other mark, the next restore would delete it.
+        assert restoring.restored_from(saved.installed.dsn) == backup.sha256
 
 
 def before(monkeypatch: pytest.MonkeyPatch, owner: Any, name: str, happens: Callable[..., object]) -> None:
@@ -207,7 +206,7 @@ def test_a_folder_that_is_there_can_disappear_during_the_load(
     require_complete(saved)
 
 
-@pytest.mark.parametrize("moment", ["during the load", "in the last step"])
+@pytest.mark.parametrize("moment", ["during the load", "in the last step", "while the disk is slow"])
 def test_a_folder_that_changes_meanwhile_is_not_accepted(
     saved: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, moment: str
 ) -> None:
@@ -215,8 +214,11 @@ def test_a_folder_that_changes_meanwhile_is_not_accepted(
     (saved.installed.home / "original-build").rename(build.root)
     if moment == "during the load":  # It has the same size, so only its bytes tell.
         before(monkeypatch, postgres_client, "load", once(lambda: build.report.write_text("EVIDENCE")))
-    else:
+    elif moment == "in the last step":
         before(monkeypatch, restoring._Files, "in_place", once(build.report.unlink))
+    else:  # The first ``sync`` comes after the unpacking, and the second one is the last step before the name.
+        last = once(build.report.unlink)
+        before(monkeypatch, os, "sync", once(lambda: before(monkeypatch, os, "sync", last)))
     refused = saved.installed.refused("restore", saved.file, *build.places)
     assert refused == {"code": "restore_folder_not_empty", "path": str(build.root)}
     assert saved.installed.databases() == saved.databases and owners_or_none(saved) is None
@@ -382,6 +384,66 @@ def test_a_folder_that_was_read_only_comes_back_read_only(small: Installation, t
         for folder in (build.root, new):
             if folder.exists():
                 folder.chmod(0o700)
+
+
+@pytest.mark.parametrize("read_only", ["build", "build/reports"])
+def test_a_read_only_folder_does_not_block_the_next_restore(
+    small: Installation, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, read_only: str
+) -> None:
+    """Nothing can be deleted from it, so it has to become writable before it goes."""
+    build, file, new = Build(small), tmp_path / "panestria.zip", small.home / "new"
+    original = small.home / read_only
+    original.chmod(0o500)
+    places = ("--build-config", small.home / "new.json", "--build-root", new)
+    saved = SimpleNamespace(installed=small, file=file, build=SimpleNamespace(places=places))
+
+    def in_use(*_: Any) -> None:
+        raise BackupRejected("restore_database_in_use")
+
+    try:
+        small.backup(file, "--build-config", build.config)
+        small.drop_database()
+        killed(saved, "_unpack after")
+        assert leftovers(saved)
+        with monkeypatch.context() as patch:  # The files go back under their hidden name, and then away.
+            before(patch, restoring._Database, "take_the_name", in_use)
+            assert small.refused("restore", file, *places) == {"code": "restore_database_in_use"}
+            assert not leftovers(saved) and not new.exists()
+            patch.setattr(restoring, "_remove", lambda folder: None)  # Killed before it can clean up.
+            assert small.refused("restore", file, *places) == {"code": "restore_database_in_use"}
+        assert leftovers(saved)
+        assert small.run("restore", file, *places).returncode == 0 and not leftovers(saved)
+        assert (new / Path(read_only).relative_to("build")).stat().st_mode & 0o777 == 0o500
+    finally:
+        make_removable(small.home)
+
+
+def test_a_folder_of_another_user_does_not_hide_the_rest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "one/two").mkdir(parents=True)
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "one/two").chmod(0o500)
+    real = Path.chmod
+
+    def chmod(path: Path, mode: int) -> None:
+        if path.name == "theirs":
+            raise PermissionError
+        real(path, mode)
+
+    monkeypatch.setattr(Path, "chmod", chmod)
+    make_removable(tmp_path)
+    assert (tmp_path / "one/two").stat().st_mode & 0o777 == 0o700
+
+
+def test_only_real_folders_become_writable(tmp_path: Path) -> None:
+    elsewhere, folder = tmp_path / "elsewhere", tmp_path / "folder"
+    (folder / "one/two").mkdir(parents=True)
+    elsewhere.mkdir(mode=0o500)
+    (folder / "link").symlink_to(elsewhere)
+    for path in (folder / "one/two", folder / "one", folder):
+        path.chmod(0)
+    make_removable(folder)
+    assert all(path.stat().st_mode & 0o777 == 0o700 for path in (folder, folder / "one", folder / "one/two"))
+    assert elsewhere.stat().st_mode & 0o777 == 0o500
 
 
 @pytest.mark.parametrize("name", ["a" * 63, "é" * 31, "名" * 21])
@@ -653,6 +715,8 @@ def test_the_owner_is_told_which_right_is_missing(saved: SimpleNamespace, role: 
         mark = sql.Literal(f"panestria: unfinished restore of {final}")
         c.execute(sql.SQL("COMMENT ON DATABASE {} IS {}").format(sql.Identifier(left), mark))
     assert installed.refused(*arguments) == {"code": "restore_database_of_another_role", "database": left}
+    # An uninstall names it, and goes on without it.
+    assert restoring.unfinished(dsn, remove=True) == [(left, False)] and left in installed.databases()
     installed_as(saved, superuser.rsplit("/", 1)[0] + "/" + left).drop_database()
     assert installed.run(*arguments).returncode == 0
     installed.dsn = superuser

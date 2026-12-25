@@ -105,7 +105,7 @@ function Dashboard() {
   const [buildRunMode,setBuildRunMode] = useState(false);
   const [storageMode,setStorageMode] = useState(false);
   const [planSelection,setPlanSelection]=useState<{id:string,version:number}|null>(null);
-  const [usedMemory,setUsedMemory]=useState<Used|null>(null);
+  const [usedMemory,setUsedMemory]=useState<Used|null>(null),[deletedMemory,setDeletedMemory]=useState<string|null>(null);
   // Owner app: one memory-only CSRF token and expiry per scope paired in this tab.
   const [sessions,setSessions] = useState<Partial<Record<Scope,Paired>>>({});
   const [codes,setCodes] = useState<Partial<Record<Scope,string>>>({});
@@ -259,8 +259,8 @@ function Dashboard() {
     {authenticated && activity && <>
       {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
       {askMode && <OfflineAsk key={`ask:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
-        openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
-      {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deny={denyFor('ask')}/>}
+        deleted={deletedMemory} openMemory={(item,sha256)=>setUsedMemory(prior=>({item,sha256,version:(prior?.version??0)+1}))}/>}
+      {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deleted={setDeletedMemory} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
       <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} paused={leaving} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>

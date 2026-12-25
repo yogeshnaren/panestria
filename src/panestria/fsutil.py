@@ -13,7 +13,8 @@ import os
 import tempfile
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from itertools import chain, count
 from pathlib import Path
 from typing import IO
 
@@ -38,6 +39,16 @@ def make_private_folders(path: Path) -> None:
         folder.mkdir(mode=0o700, exist_ok=True)  # Another process may have been faster. A file is an error.
 
 
+def make_removable(folder: Path) -> None:
+    """Nothing can be deleted from a read-only folder, not even by its owner. What is behind a link stays as it is."""
+    folder.chmod(0o700)
+    for inside, names, _ in os.walk(folder):
+        for name in names:
+            if not (found := Path(inside, name)).is_symlink():
+                with suppress(PermissionError):  # Of another user. Whoever deletes it says so, if that fails.
+                    found.chmod(0o700)  # Before ``walk`` looks into it.
+
+
 def private_dir(path: Path) -> Path:
     """Create ``path`` 0700 if missing; require it resolved, owner-owned and private."""
     if path.is_symlink():
@@ -59,6 +70,16 @@ def atomic_write_json(path: Path, body: object) -> None:
         os.replace(name, path)
     finally:
         Path(name).unlink(missing_ok=True)
+
+
+def move_away(path: Path, into: Path | None = None) -> str:
+    """The command that an owner is told to run. ``mv`` would replace a file of an earlier time, or move into a folder
+    of that time, so the new name is always a free one."""
+    endings = chain([""] if into else [], [".old"], (f".old{number}" for number in count(2)))
+    names = ((into or path.parent) / (path.name + ending) for ending in endings)
+    free = next(name for name in names if not os.path.lexists(name))
+    old, new = (str(name).replace("'", "'\\''") for name in (path, free))
+    return f"mv '{old}' '{new}'"
 
 
 def staged(path: Path) -> Path:

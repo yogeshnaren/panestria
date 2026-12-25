@@ -15,10 +15,9 @@ No database transaction launches processes or performs provider/Git I/O.
 `DurableToolAuthority` connects this record to the existing gateway, checking
 the workspace, registry and profile fingerprint as well as request scope.
 Each statement in its transactions has a 2 s limit. The connection factory sets
-the lock timeout and must also supply a connection timeout. Scoped Bash connects
-with 2 s per statement and 1 s per lock wait. Its read-only observations use a
-separate connection with 300 ms for each. Registered checks connect with 300 ms
-for each, so their launch records still give up on a lock after 300 ms. No limit
+the lock timeout and must also supply a connection timeout. Scoped Bash and
+registered checks connect with 2 s per statement and 1 s per lock wait. Their
+read-only observations use a separate connection with 300 ms for each. No limit
 covers a whole transaction. Revocation/expiry denies new work. Historical
 receipts may still be recorded afterward, without restoring execution authority.
 A lost response stays UNKNOWN and requires reconciliation rather than a retry.

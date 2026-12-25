@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 import httpx2 as httpx
 
-from panestria.fsutil import make_private_folders, sync_folder, write_private
+from panestria.fsutil import make_private_folders, move_away, sync_folder, write_private
 from panestria.inference.file_hashes import FileHashes
 from panestria.inference.runtime import MODEL, MODEL_MANIFEST
 from panestria.ops.folder import AGAIN, Folder, SetupStopped
@@ -108,7 +108,7 @@ def missing_parts(models: Path) -> list[Part]:
 
 def require_own_folder(models: Path) -> None:
     """Ask accepts only a real folder with nothing else in it, because its container can read all of it."""
-    advice = f"Move it away with `mv '{models}' '{models}.old'`, then run the same command again."
+    advice = f"Move it away with `{move_away(models)}`, then run the same command again."
     if models.is_symlink() or (models.exists() and not models.is_dir()):
         raise SetupStopped("model_folder_invalid", f"{models} is not a folder, but a link or a file", advice)
     if models.is_dir() and not {entry.name for entry in models.iterdir()} <= {"blobs", "manifests"}:
@@ -137,7 +137,7 @@ def complete(folder: Folder, models: Path, parts: list[Part], progress: Progress
     names = [name for part in parts for name in (blob(models, part.sha256), _partial(models, part))]
     for path in (*names, manifest):
         if os.path.lexists(path) and not folder.has_made(path) and not (path == manifest and has_manifest(models)):
-            advice = f"Move it away with `mv '{path}' '{folder.path}'`, then run the same command again."
+            advice = f"Move it away with `{move_away(path, folder.path)}`, then run the same command again."
             found = f"{path} is damaged, and setup has not made it"
             raise SetupStopped("model_file_damaged", found, advice)
     folder.will_make(*reversed(folders), models / "blobs", *names, manifest)

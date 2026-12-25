@@ -5651,6 +5651,15 @@
           "type": "uuid"
         },
         {
+          "name": "restore",
+          "opts": [
+            "--restore"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "path"
+        },
+        {
           "name": "json_output",
           "opts": [
             "--json"
