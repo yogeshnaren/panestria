@@ -58,7 +58,8 @@ uv run --frozen panestria local serve --config /ABSOLUTE/PRIVATE/DIRECTORY/local
 
 `STARTING` means startup began. The command stays in the foreground while you
 use Ask from another terminal. Ctrl+C gracefully stops its owned model/container
-and socket. Other listeners, models, DBs and the preserved demo are not stopped.
+and socket. Closing the terminal does the same, unless `nohup` started the server.
+Other listeners, models, DBs and the preserved demo are not stopped.
 Port conflicts fail as `local_bind_unavailable` before a model starts. The model of
 a program that still runs is preserved, and the server does not start beside it.
 What a killed server left is removed; see [after a crash](#after-a-crash).
@@ -117,7 +118,8 @@ signing preserves sessions across restart. Rotate the local token to invalidate
 them. `/healthz` is liveness. `/readyz` is 200 only when the database answers, its
 schema is at the packaged head and the owned model socket accepts a connection;
 the executor stays not configured ([readiness](READINESS.md)). Neither
-establishes release acceptance or completed inference.
+establishes release acceptance or completed inference. All refusals and failures
+have [one format](API_ERRORS.md).
 Profiles are **disabled**, and no goal/Build/merge/tool routes are mounted by this
 entrypoint. Owner memory/learning routes still require explicit scoped requests.
 

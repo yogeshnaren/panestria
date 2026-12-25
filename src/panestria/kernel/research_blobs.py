@@ -23,7 +23,11 @@ _LOCK_SECONDS = 5.0
 
 
 class ResearchBlobUnavailable(ValueError):
-    pass
+    """The message is a fixed reason, never content or a path."""
+
+    @property
+    def code(self) -> str:
+        return str(self)
 
 
 @dataclass(frozen=True)
@@ -77,8 +81,8 @@ class ResearchBlobStore:
             _private_directory(root_fd)
             owner_fd = _child(root_fd, owner)
             self._fd = _child(owner_fd, project)
-        except (OSError, RuntimeError):
-            raise ResearchBlobUnavailable("research_directory_unavailable") from None
+        except (OSError, RuntimeError) as error:
+            raise ResearchBlobUnavailable("research_directory_unavailable") from error
         finally:
             for fd in (owner_fd, root_fd):
                 if fd >= 0:
@@ -119,8 +123,8 @@ class ResearchBlobStore:
                     yield
                 finally:
                     fcntl.flock(self._fd, fcntl.LOCK_UN)
-            except OSError:
-                raise ResearchBlobUnavailable("research_blob_io_unavailable") from None
+            except OSError as error:
+                raise ResearchBlobUnavailable("research_blob_io_unavailable") from error
         finally:
             self._mutex.release()
 

@@ -24,6 +24,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
 from panestria.sandbox.compiled import LIBRARY, compiled_library
+from panestria.sandbox.docker_socket import SocketAttachment, discard, docker_socket
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -366,7 +367,7 @@ class SandboxLaunchUncertain(SandboxRejected):
         super().__init__("sandbox_launch_reconciliation_required")
 
 
-class _Attachment:
+class _ProgramAttachment:
     """The Docker program that starts a container and passes on its output, and the input of the controller."""
 
     def __init__(self, container_id: str, *, with_input: bool) -> None:
@@ -382,19 +383,17 @@ class _Attachment:
         self._draining: threading.Thread | None = None
 
     def drain(self) -> None:
-        """Read the rest and throw it away. Docker cannot stop a worker while nobody takes its output."""
+        """From now on nobody reads here. See ``discard``."""
+        os.set_blocking(self.output.fileno(), True)
+        self._draining = discard(lambda: os.read(self.output.fileno(), 65_536))
 
-        def read_all() -> None:
-            os.set_blocking(self.output.fileno(), True)
-            while os.read(self.output.fileno(), 65_536):
-                pass
+    def read(self) -> bytes | None:
+        """The next output, or None at the end."""
+        return os.read(self.output.fileno(), 16_384) or None
 
-        thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
-        try:
-            thread.start()
-        except RuntimeError:
-            return  # The computer has no thread left. Most workers stop without this too.
-        self._draining = thread
+    def write(self, content: memoryview) -> int:
+        assert self.input is not None
+        return os.write(self.input.fileno(), content)
 
     def close_input(self) -> None:
         if self.input is not None:
@@ -410,9 +409,9 @@ class _Attachment:
         if not self.ended():
             self._process.kill()
 
-    def settled(self) -> bool:
-        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
-        return self._process.wait(timeout=5) == 0
+    def exit_code(self) -> int | None:
+        """Wait for the end. The program passes the worker's exit code on, unless it fails itself."""
+        return self._process.wait(timeout=5)
 
     def close(self) -> None:
         self.close_input()
@@ -424,6 +423,10 @@ class _Attachment:
                 self._draining.join(timeout=5)  # The program has ended, so its output has too.
         finally:
             self.output.close()
+
+
+# How the runner is connected to its worker.
+_Attachment = _ProgramAttachment | SocketAttachment
 
 
 class DockerSandbox:
@@ -443,10 +446,14 @@ class DockerSandbox:
         )
         for mount in self.mounts:
             mount.validate()
+        self._socket = docker_socket()
 
     def _docker(self, args: list[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         try:
-            result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
+            if self._socket is not None:
+                result = self._socket.run(args, timeout=timeout)
+            else:
+                result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
         except (OSError, subprocess.TimeoutExpired):
             raise SandboxRejected("container_runtime_unavailable") from None
         if result.returncode != 0:
@@ -863,7 +870,11 @@ class DockerSandbox:
             not_started = "disk_space_low"
         if not_started is not None:
             return SandboxReceipt(container_id, profile.sha256(), config_hash, None, not_started, b"", 0, False)
-        attached = self._attach(container_id, with_input=input_frame is not None)
+
+        def over() -> bool:
+            return (cancel is not None and cancel.is_set()) or time.monotonic() - started >= profile.wall_seconds
+
+        attached = self._attach(container_id, with_input=input_frame is not None, over=over)
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
         try:
@@ -921,9 +932,14 @@ class DockerSandbox:
                 oom_watch.stop()
             attached.close()
 
-    def _attach(self, container_id: str, *, with_input: bool) -> _Attachment:
-        """Start the container, connected to its output and, if it gets any, its input."""
-        return _Attachment(container_id, with_input=with_input)
+    def _attach(self, container_id: str, *, with_input: bool, over: Callable[[], bool]) -> _Attachment:
+        """Start the container, connected to its output and, if it gets any, its input. Not if the run is ``over``."""
+        if self._socket is None:
+            return _ProgramAttachment(container_id, with_input=with_input)
+        try:
+            return SocketAttachment(self._socket, container_id, with_input=with_input, over=over)
+        except (OSError, RuntimeError):  # Also if the computer has no thread left for it.
+            raise SandboxRejected("container_runtime_unavailable") from None
 
     def _follow(
         self,
@@ -942,6 +958,7 @@ class DockerSandbox:
         pending = memoryview(input_frame if input_frame is not None else b"")
         output_open = True
         late_output_until: float | None = None
+        pause = 0.005
         selector = selectors.DefaultSelector()
 
         def close_input() -> None:
@@ -975,10 +992,10 @@ class DockerSandbox:
                 for key, _ in selector.select(min(0.1, remaining)):
                     if key.data == "input":
                         try:
-                            count = os.write(key.fd, pending[:16_384])
+                            count = attached.write(pending[:16_384])
                         except BlockingIOError:
                             continue
-                        except BrokenPipeError:
+                        except (BrokenPipeError, ConnectionResetError):
                             count = 0
                         if count <= 0:
                             return "input_incomplete", bytes(output)
@@ -986,8 +1003,8 @@ class DockerSandbox:
                         if not pending:
                             close_input()  # EOF after the last queued byte.
                         continue
-                    chunk = os.read(key.fd, 16_384)
-                    if chunk:
+                    chunk = attached.read()
+                    if chunk is not None:
                         capacity = profile.output_bytes - len(output)
                         output.extend(chunk[: max(0, capacity)])
                         if len(chunk) > capacity:
@@ -1010,30 +1027,38 @@ class DockerSandbox:
                         stopped = True
                     if stopped:
                         return "input_incomplete" if pending else "completed", bytes(output)
-                    time.sleep(min(0.05, max(0, remaining)))
+                    time.sleep(min(pause, max(0, remaining)))
+                    pause = min(2 * pause, 0.05)  # Usually it stops within milliseconds.
         finally:
             selector.close()
 
     def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
-        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
-
-        The Docker program ends like the worker, so that is no success either if the worker failed.
-        """
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment confirms it."""
         if reason != "completed":
             attached.drain()
-            if self._inspect(container_id)["State"]["Running"]:
-                try:
-                    self._docker(["kill", container_id])
-                except SandboxRejected:
-                    if self._inspect(container_id)["State"]["Running"]:
-                        raise
-            if self._inspect(container_id)["State"]["Running"]:
+            for _ in range(2):  # Docker may still be starting the worker at the first look, and then nothing is killed.
+                self._kill(container_id)
+                if not self._inspect(container_id)["State"]["Running"]:
+                    break
+            else:
                 raise SandboxRejected("termination_unconfirmed")
             # Buffered attachment output can block docker after the container exits.
             # Stop only this attach client after proving the worker is stopped.
             attached.stop()
-        delivered = attached.settled()
+        code = attached.exit_code()
         state = self._inspect(container_id)["State"]
+        if state["Running"] and reason != "completed":
+            # Docker was still starting the worker at both looks above.
+            self._kill(container_id)
+            state = self._inspect(container_id)["State"]
         if state["Running"]:
             raise SandboxRejected("termination_unconfirmed")
-        return state, delivered
+        return state, code == state["ExitCode"]
+
+    def _kill(self, container_id: str) -> None:
+        if self._inspect(container_id)["State"]["Running"]:
+            try:
+                self._docker(["kill", container_id])
+            except SandboxRejected:
+                if self._inspect(container_id)["State"]["Running"]:
+                    raise

@@ -1821,6 +1821,20 @@
         }
       ]
     },
+    "doctor": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "examples": {
       "hidden": false,
       "params": [],
@@ -3092,6 +3106,35 @@
               "kind": "option",
               "required": false,
               "type": "path"
+            }
+          ]
+        }
+      }
+    },
+    "model": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "pull": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "yes",
+              "opts": [
+                "--yes"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "json_output",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
             }
           ]
         }
@@ -5513,6 +5556,47 @@
         }
       }
     },
+    "setup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "port",
+          "opts": [
+            "--port"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "int range"
+        },
+        {
+          "name": "project",
+          "opts": [
+            "--project"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "uuid"
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "storage": {
       "hidden": false,
       "params": [],
@@ -5567,6 +5651,29 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        }
+      ]
+    },
+    "uninstall": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "delete_data",
+          "opts": [
+            "--delete-data"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },

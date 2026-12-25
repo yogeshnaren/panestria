@@ -75,8 +75,14 @@ settings or launcher with local Ask settings.
    saved ID under **Recover receipt by request ID** and inspect: canonical
    metadata is available, but the answer cannot be recovered because it was
    never retained. Pair again to restore submit/cancel/logout controls.
-6. **Log out** revokes the session and clears the private view. Questions and
+6. **Memory** lists, saves, corrects, forgets, restores and pins what answers may
+   use; see [the guide](../user/MEMORY.md). **Open memory 1** in a receipt shows a
+   memory that the answer used, and says if it was changed since. A change whose
+   response is lost is shown as unconfirmed, and is never sent twice.
+7. **Log out** revokes the session and clears the private view. Questions and
    answers are never placed in browser storage, URLs or the activity ledger.
+   The words of a memory search are in the address of that one request to this
+   computer, but not in the address of the page.
    No durable conversation history or encrypted profile context is enabled.
 
 For an actual local model readiness/quality check, use the existing local setup
@@ -84,7 +90,8 @@ and inference qualification instructions. The focused tests below use explicit
 nonlive model/process/hardware fixtures; they cannot qualify actual inference:
 
 ```bash
-uv run --frozen pytest tests/integration/test_mission_offline_ask.py -q
+uv run --frozen pytest tests/integration/test_mission_offline_ask.py \
+  tests/integration/test_mission_memory.py -q
 ```
 
 They use production assets, cached Chromium, physical loopback HTTP, a real CLI

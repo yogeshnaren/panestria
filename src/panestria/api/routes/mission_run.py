@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import open_database
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.contracts.plan_run import PlanRunCancellation, PlanRunIntent, PlanRunView
 from panestria.execution.mission_run import MissionRunService
@@ -119,5 +119,6 @@ def _operation(request: Request, plan_id: str, body: PlanRunIntent | PlanRunCanc
         return JSONResponse(status_code=status, content=error_body("run_unconfirmed"))
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
-    except Exception:
-        return JSONResponse(status_code=503, content=error_body("run_unavailable"))
+    except (*UNAVAILABLE, OSError) as exc:
+        unavailable(exc, "run_unavailable")
+        return JSONResponse(status_code=503, content=error_body("run_unavailable", retryable=may_pass(exc)))

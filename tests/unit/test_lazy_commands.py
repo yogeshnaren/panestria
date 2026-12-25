@@ -21,7 +21,7 @@ from panestria.cli.main import app
 try:
     app()
 finally:
-    print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.cli.", "fastapi", "uvicorn"))))
+    print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.c", "fastapi", "uvicorn"))))
 """
 
 
@@ -67,6 +67,10 @@ EXPECTED: dict[str, str | set[str]] = {
     "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
     "service": {"install", "logs", "status", "uninstall"},
     "pair-code": "Print a one-use browser code for one session scope; never pr",
+    "setup": "Prepare everything that Ask and the dashboard need: database",
+    "doctor": "Check whether Ask can run on this computer, and say how to s",
+    "model": {"pull"},
+    "uninstall": "Remove the container that setup has made. All data stays, un",
     "version": "Print the installed package version",
     "health": "Print bounded readiness of the database and its schema revis",
     "goal": {"cancel", "events", "status", "submit"},
@@ -199,3 +203,13 @@ def test_an_unknown_command_is_refused_with_a_suggestion() -> None:
     assert result.exit_code == 2
     assert "No such command 'versio'" in result.stderr
     assert "version" in result.stderr.split("versio'", 1)[1]
+
+
+@pytest.mark.parametrize("command", ["version", "ask", "memory", "health", "db"])
+def test_a_command_that_needs_no_goal_does_not_load_its_types(command: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", LOADED, command, "--help"], capture_output=True, text=True, timeout=60
+    )
+    loaded = set(result.stdout.strip().splitlines()[-1].split()[1:])
+    assert f"panestria.cli.{'main' if command == 'version' else command}" in loaded
+    assert not loaded & {"panestria.contracts.goal", "panestria.contracts.acceptance"}

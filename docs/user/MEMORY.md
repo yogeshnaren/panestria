@@ -5,7 +5,10 @@ gives them to the model together with your question.
 
 Panestria saves nothing by itself. It knows only what you save.
 
-The commands below need a running Panestria. [The owner app](../testing/OWNER_APP.md) explains how to start it.
+You can use the commands on this page, or the [Memory view in the browser](#in-the-browser). Both change the same
+memories.
+
+The commands need a running Panestria. [The owner app](../testing/OWNER_APP.md) explains how to start it.
 If it does not run, a command tells you so, and nothing is saved.
 
 ## Save a fact and ask about it
@@ -136,6 +139,25 @@ A pinned memory is part of every question, so it has to be the newest one with i
 older one, and to save a newer fact beside a pinned one. Correct the pinned memory instead. Pinning and unpinning
 do not make a fact newer.
 
+A memory that began as a note from a Build cannot be pinned, also not after you have corrected it. Its text was not
+yours, and it would be part of every question. Save what matters in your own words as a new memory, and pin that.
+
+## In the browser
+
+Mission Control has a view **Memory** below **Offline Ask**. Pair an Ask session first, as
+[the owner app](../testing/OWNER_APP.md#the-dashboard) explains. The view can save, list, search, correct, forget,
+restore and pin memories. A key, a first day and a last day need the commands.
+
+After an answer, **Open memory 1** shows the memory that the answer used. If you have changed it since then, the
+view says that the answer used an older text.
+
+What you type stays in its field until it is saved. If you see `UNCONFIRMED`, the answer of the server was lost.
+Look at the list first: the change may be saved.
+
+The view stores nothing in the browser. When you log out or leave the page, the texts are gone from it. If Panestria
+is open in another tab too, the texts stay there until you switch to that tab. It then asks whether the session is
+still valid, and removes them if it is not.
+
 ## Text from a file, and output for programs
 
 ```console
@@ -167,7 +189,7 @@ The [exit codes of all commands](../testing/CLI_EXIT_CODES.md) follow the same r
 - The text, every older text, the times and the key are in the PostgreSQL database of your Panestria. They are not
   encrypted there.
 - For each answer the database also keeps which memories it used, but not their text again.
-- These commands save a memory with the label CONFIDENTIAL. The model on your computer may read it. Panestria does
+- A new memory gets the label CONFIDENTIAL. The model on your computer may read it. Panestria does
   not send it to a model on the internet.
 - A memory belongs to one owner and one project. Others do not see it.
 
@@ -176,9 +198,9 @@ The [exit codes of all commands](../testing/CLI_EXIT_CODES.md) follow the same r
 | What | Limit |
 |---|---|
 | Text of one memory | 4096 bytes. English letters, digits, spaces and punctuation take one byte each, other characters two to four. |
-| Text that Ask can use | About 1000 bytes, or about 550 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out, and the command that saves it tells you so. |
+| Text that Ask can use | About 1000 bytes, or about 600 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out. The command that saves it tells you so, the view in the browser does not. |
 | Memories for one question | 20, if they fit. |
-| Pinned memories | 10, but the space ends earlier: one text of about 440 bytes, or two of about 110 bytes each. |
+| Pinned memories | 10, but the space ends earlier: one text of about 2000 bytes, or four of about 350 bytes each. |
 | Key | 128 characters. |
 
 `--kind` is a note for you: `fact`, `preference` or `procedure`. Answers treat all three in the same way.
