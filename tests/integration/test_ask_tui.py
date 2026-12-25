@@ -293,8 +293,8 @@ def test_unconfirmed_post_is_not_replayed_and_receipt_recovers_actual_commit(ter
     terminal_app.view.connected, terminal_app.view.question = True, "PUBLIC lost acknowledgement"
     request = client._request
 
-    def lost(method, route, body=None):
-        result = request(method, route, body)
+    def lost(method, route, body=None, on_text=None):
+        result = request(method, route, body, on_text)
         if route == "/v1/ask":
             raise TerminalUnavailable("SYNTHETIC_COMMITTED_RESPONSE_LOST")
         return result
@@ -372,7 +372,7 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
     config, _ = configuration(tmp_path)
     client = LocalAskClient(config)
     answered = threading.Event()
-    client.ask = lambda identity, question: {"state": ended} if answered.wait(5) else {}
+    client.ask = lambda identity, question, on_text: {"state": ended} if answered.wait(5) else {}
     view = AskTerminal(client)
     view.view.connected, view.view.question = True, "PUBLIC slow question"
     try:
