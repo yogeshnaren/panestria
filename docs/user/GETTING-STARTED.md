@@ -6,8 +6,9 @@ downloads.
 
 ## What you need
 
-- A computer with an Intel or AMD processor (4 threads or more), 8 GB of memory and 5 GB of free disk space. No graphics
-  card is needed.
+- A computer with an Intel or AMD processor (4 threads or more), 8 GB of memory and about 7 GB of free disk space. No
+  graphics card is needed. The space is for Ollama (3.2 GB), the language model (1.0 GB), the Docker images (0.6 GB) and
+  Panestria itself (0.2 GB), and 2.1 GB have to stay free. If Docker is not installed yet, it needs some space too.
 - Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a user who may use `sudo` for the preparation.
 - The two files of Panestria: `panestria-….whl` and `runtime.txt`. There is no download page yet. The
   [runbook](../operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how to build the first one; the second one is
@@ -59,6 +60,10 @@ panestria setup
 Setup first checks your computer. If something is missing, it says what to do. Then it shows what it has to download
 (about 1.2 GB) and waits for your yes. You can interrupt it at any time, and start it again; it goes on where it stopped.
 
+Everything is in the folder `~/.local/share/panestria`. If you want another one, write
+`export PANESTRIA_HOME=/the/folder` into `~/.profile` and log in again before you run `setup`. If you only type it, it
+counts for that terminal alone, and the next steps need two of them.
+
 ## 4. Ask your first question
 
 Start Panestria, and leave this window open:
@@ -90,7 +95,11 @@ panestria pair-code --scope ask
 
 Enter it under **Ask session**.
 
-Ctrl+C in the first window ends Panestria. After a restart of the computer, run only `panestria serve` again.
+Ctrl+C in the first window ends Panestria, and so does closing the window. After a restart of the computer, run only
+`panestria serve` again.
+
+On battery, or while other programs need almost all of the memory, Panestria runs but refuses questions.
+`panestria doctor` says so, and how to allow questions on battery.
 
 ## If something does not work
 
@@ -102,7 +111,7 @@ It checks everything that Panestria needs, and says for each problem what to do.
 somebody for help, show them its output. It contains no password, but it does contain your user name.
 
 If it finds no problem, or you do not know what is missing, run `panestria setup` again. It repairs what it has made, and
-keeps your data.
+keeps your data. That holds also if the settings or the token were lost.
 
 ## Remove it
 
@@ -110,17 +119,16 @@ keeps your data.
 panestria uninstall
 ```
 
-This removes the database's container and keeps all data, so that `panestria setup` can bring everything back. To delete
-the data too:
+End `panestria serve` first. This removes the database's container and keeps all data, so that `panestria setup` can bring
+everything back. To delete the data too:
 
 ```sh
 panestria uninstall --delete-data
 ```
 
-It lists everything that it is going to delete, and asks you to type a name before it does that. This deletes the database
-with what you have saved (memory, corrections, goals) and the records of your questions, the settings and the model.
-After it, these commands
-remove the program and what is left:
+It lists everything that it is going to delete, shows the command for a backup, and asks you to type a name before it
+deletes anything. This deletes the database with what you have saved (memory, corrections, goals) and the records of your
+questions, the settings and the model. After it, these commands remove the program and what is left:
 
 ```sh
 rm ~/.local/bin/panestria

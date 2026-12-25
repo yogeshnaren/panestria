@@ -66,7 +66,7 @@ For people who install Panestria for themselves there is [Getting started](../us
 what the commands do.
 
 ```bash
-panestria setup                    # --yes agrees to the downloads, --port N, --json
+panestria setup                    # --yes agrees to the downloads, --port N, --project ID, --json
 panestria model pull               # only the local model; --yes, --json
 panestria uninstall                # --yes; --delete-data also deletes the data
 ```
@@ -74,17 +74,24 @@ panestria uninstall                # --yes; --delete-data also deletes the data
 `setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
 after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
 `sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped; `--json` then gives a `code`, what was
-`found`, and an `advice`.
+`found`, and an `advice`. This holds for all three commands. None of them runs as root.
 
-1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once.
+1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once. Too little free memory
+   and a battery do not stop it: the server starts, and only refuses questions. Setup says so at the end (`notes` in JSON).
 2. It shows what has to be downloaded, and asks. If nothing is missing, it neither asks nor downloads. The images come from
-   Docker Hub (about 45 and 160 MB), and the model from `registry.ollama.ai` (986 MB).
+   Docker Hub (about 45 and 160 MB), and the model from `registry.ollama.ai` (986 MB). First it looks whether there is
+   room for them, also on Docker's disk, and 2 GiB more.
 3. It makes the database, and its tables. Tables that an older version has made are not changed: setup shows the commands
    for a backup and for `panestria db upgrade`, and stops.
 4. It prepares the worker image, like `panestria sandbox prepare-image`.
 5. It brings the model. If Ollama on this computer has the same files, they are copied; Ollama's own folder is only read.
    Every file gets its name only after its size and its SHA-256 were right. An interrupted download goes on in the middle.
 6. It makes the settings, like `panestria local init`.
+
+**Lost settings.** What you save belongs to a project in the database, and `local.json` says which one. If only the token is
+missing, setup makes a new one, and each browser then needs a new code. If `local.json` is missing, setup uses the project
+that is in the database, and says so. If there are several, it stops and names each with its date and its number of
+questions; `panestria setup --project ID` chooses one. Your own changes to `local.json` do not come back.
 
 **The database** is a container `panestria-db-…` with a volume of the same name. The name comes from the installation
 folder, so two installations do not disturb each other. PostgreSQL runs in it as a normal user, without capabilities, with
@@ -93,12 +100,17 @@ once, between 20000 and 32000. Docker starts it again with the computer. The pas
 file is lost, `setup` sets a new password and keeps the data. If another program takes the port, `setup` makes the
 container again with another port, on the same volume.
 
-To use a database of your own, write its address into `database.url` in the installation folder (mode 600) before the
-first `setup`. It then makes no container.
+To use a database of your own, write its address into `database.url` in the installation folder (mode 600). Setup then
+makes no container. It notes the SHA-256 of each address that it writes itself, so it never replaces one of yours, also
+not later.
 
 **What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
 or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
-`uninstall --delete-data` leaves files that you have put into the installation folder.
+`uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
+database. It shows the command for a backup of the database that setup has made.
+
+**Uninstall while something runs.** It stops if the server of this installation runs, if a program of yours uses the port
+and gives no answer, or if a program is connected with the database.
 
 ## Find a problem: `panestria doctor`
 

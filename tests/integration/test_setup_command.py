@@ -12,21 +12,26 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
+import typer
 from test_ask_policy import apply, build_policy, current, offline
 from typer.testing import CliRunner
 
 import setup_support
 from panestria import installation
+from panestria.api.db import open_database
 from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings, create_local_token, load_local_settings
 from panestria.fsutil import write_private
+from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
+from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
 from panestria.ops.folder import SetupStopped, open_folder
+from panestria.resources.primary import PrimaryLease
 
 SUPPORT = Path(setup_support.__file__)
 
@@ -165,10 +170,39 @@ def test_what_somebody_else_has_made_stays(home: Path, kind: str) -> None:
 
 def test_the_database_of_the_owner_is_used_as_it_is(home: Path, r1_database: str) -> None:
     with open_folder():
-        installation.database_file().write_text(r1_database)
-        installation.database_file().chmod(0o600)
+        write_private(installation.database_file(), r1_database.encode())
     assert provide() == r1_database
     assert not exists("container", database.name(home)) and not exists("volume", database.name(home))
+
+
+def test_an_address_of_the_owner_is_not_replaced_after_a_setup(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It can look like one of setup, whose container still exists. Setup only knows what it has written itself."""
+    first = provide()
+    known = database._own_address(first)
+    assert known is not None
+    theirs = first.replace(known[0], "x" * 43).replace(str(known[1]), "19555")
+    write_private(home / "database.url", theirs.encode() + b"\n")
+    assert provide() == theirs and (home / "database.url").read_text().strip() == theirs
+
+    # And it stays when everything of setup is deleted.
+    monkeypatch.setattr(setup, "_somebody_is_here", lambda: True)
+    removed = CliRunner().invoke(app, ["uninstall", "--delete-data"], input="home\n")
+    assert removed.exit_code == 0 and (home / "database.url").read_text().strip() == theirs
+    assert str(home / "database.url") not in removed.stderr.split("This is removed:")[1].split("The program stays")[0]
+    assert "is yours. It stays" in removed.stderr and "not what is in your own database" in removed.stdout
+    assert theirs not in removed.output and not exists("volume", database.name(home))
+
+
+def test_a_password_that_cannot_be_set_is_nowhere(home: Path) -> None:
+    address, name = provide(), database.name(home)
+    query(address, "ALTER DATABASE panestria SET default_transaction_read_only = on")
+    password = "synthetic" * 5
+    with pytest.raises(SetupStopped, match="database_not_made") as stopped:
+        database._set_password(home, password)
+    assert password not in stopped.value.found + stopped.value.advice
+    logged = subprocess.run(["docker", "logs", name], check=True, capture_output=True, text=True, timeout=60)
+    assert "read-only transaction" in logged.stdout + logged.stderr  # It has failed for this reason.
+    assert password not in logged.stdout + logged.stderr
 
 
 @pytest.fixture
@@ -263,6 +297,9 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     wrong = CliRunner().invoke(app, ["uninstall", "--delete-data", "--yes"], input="something\n")
     assert wrong.exit_code == 2 and exists("container", name) and {path for path in home.rglob("*")} == kept
     assert f"file      {home / 'database.url'}" in wrong.stderr
+    # The command for a backup, which it shows before it asks, works.
+    program = wrong.stderr.split("first make a backup with `docker ")[1].split(" >")[0]
+    assert docker(*program.replace("-Fc", "-Fp").split()).startswith("--")
 
     def interrupted(_: Path) -> None:
         raise RuntimeError
@@ -279,6 +316,85 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     assert not exists("container", name) and not exists("volume", name)
     left = {str(path.relative_to(home)) for path in home.rglob("*") if path.name[0] != "."}
     assert left == {"venv", "local", "local/note.txt"}
+
+
+def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[str]) -> None:
+    def set_up(*options: str, code: int = 0) -> dict[str, str]:
+        arguments = [*command, "-", "setup", "--yes", "--json", *options]
+        done = subprocess.run(arguments, capture_output=True, text=True, timeout=200)
+        assert done.returncode == code, done.stderr
+        return {**json.loads(done.stdout), "stderr": done.stderr}
+
+    port = ("--port", free_port())
+    set_up(*port)
+    file, token = home / "local/local.json", home / "local/local.token"
+    address = (home / "database.url").read_text().strip()
+    before, old = load_local_settings(file)
+
+    token.unlink()
+    assert "Each browser needs a new code" in set_up()["stderr"]
+    settings, new = load_local_settings(file)
+    assert settings == before and new.get_secret_value() != old.get_secret_value()
+
+    # As doctor says for damaged settings. The server has left its own files there.
+    file.rename(file.with_name("local.json.old"))
+    (home / "local/runtime").mkdir(mode=0o700, exist_ok=True)
+    assert str(before.project_id) in set_up(*port)["stderr"]
+    assert load_local_settings(file) == (before, new)
+    assert query(address, "SELECT project_id FROM panestria.local_project_setup") == [(before.project_id,)]
+
+    # With several projects, only the owner can know.
+    other = LocalSetupIntent(owner_id=uuid4(), project_id=uuid4(), intent="OFFLINE_ASK")
+    with open_database(address) as connection:
+        LocalSetupService().initialize(UnitOfWork(connection), other)
+    file.unlink()
+    stopped = set_up(*port, code=2)
+    assert stopped["code"] == "project_choice_required" and not file.exists()
+    for project in (before.project_id, other.project_id):
+        assert f"Project {project} is from " in stopped["found"]
+        assert f"`panestria setup --project {project}`" in stopped["advice"]
+    assert set_up(*port, "--project", str(uuid4()), code=2)["code"] == "project_unknown" and not file.exists()
+    set_up(*port, "--project", str(other.project_id))
+    chosen, _ = load_local_settings(file)
+    assert (chosen.owner_id, chosen.project_id) == (other.owner_id, other.project_id)
+    assert len(query(address, "SELECT 1 FROM panestria.local_project_setup")) == 2
+
+
+def test_uninstall_waits_for_the_end_of_panestria(home: Path, command: list[str]) -> None:
+    name, port = database.name(home), free_port()
+    subprocess.run([*command, "-", "setup", "--yes", "--port", port], check=True, capture_output=True)
+    address = (home / "database.url").read_text().strip()
+
+    def refused(reason: str) -> None:
+        for options in (["--yes"], ["--delete-data"]):
+            result = CliRunner().invoke(app, ["uninstall", *options])
+            assert result.exit_code == 2 and reason in result.stderr, result.stderr
+        assert exists("container", name)
+
+    # The server holds this lock, also while it does not answer; see test_doctor_and_server.py.
+    server = PrimaryLease(home / "local/runtime")
+    server.acquire()
+    refused("Panestria is running")
+    server.release()
+
+    def yes_but_it_has_just_been_started(*_: object, **__: object) -> bool:
+        server.acquire()
+        return True
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(setup, "_somebody_is_here", lambda: True)
+        patch.setattr(typer, "confirm", yes_but_it_has_just_been_started)
+        late = CliRunner().invoke(app, ["uninstall"])
+        assert late.exit_code == 2 and "Panestria is running" in late.stderr and exists("container", name)
+    server.release()
+    with socket.create_server(("127.0.0.1", int(port))):  # It accepts, but never answers.
+        refused(f"uses the port {port} and does not answer")
+    with psycopg.connect(address):
+        refused("Another program is connected with the database")
+    with psycopg.connect(address, application_name="pg_isready"):  # The container looks at its own health with it.
+        assert not database.is_used(home)
+    docker("stop", name)
+    assert CliRunner().invoke(app, ["uninstall", "--yes"]).exit_code == 0 and not exists("container", name)
 
 
 def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -307,7 +423,7 @@ def test_a_later_policy_stays(r1_task: dict[str, str], home: Path) -> None:
     create_local_token(settings.token_file)
     write_private(home / "local/local.json", settings.model_dump_json().encode())
     with open_folder() as folder:
-        assert setup._prepare_owner(folder, r1_task["dsn"], home / "models", 8768) == settings
+        assert setup._prepare_owner(folder, r1_task["dsn"], home / "models", 8768, None) == settings
     assert current(r1_task, actor) == applied
 
 

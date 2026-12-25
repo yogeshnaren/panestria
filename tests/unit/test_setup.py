@@ -2,15 +2,23 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import re
+import socket
+import ssl
 import stat
+import subprocess
 import threading
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
 
 import pytest
 from click import unstyle
@@ -19,9 +27,12 @@ from typer.testing import CliRunner
 from panestria import installation
 from panestria.cli import setup
 from panestria.cli.main import app
-from panestria.fsutil import exclusive_lock, staged, write_private
+from panestria.config_local import LocalApplicationSettings, create_local_token
+from panestria.contracts.hardware import HostCapacity
+from panestria.fsutil import exclusive_lock, make_private_folders, staged, write_private
 from panestria.inference import runtime
 from panestria.ops import database, doctor, model_files
+from panestria.ops import folder as folder_module
 from panestria.ops.doctor import Check
 from panestria.ops.folder import LOCK, RECORD, SetupStopped, open_folder
 from panestria.resources.storage import GIB, Capacity
@@ -215,6 +226,40 @@ def test_redirects(home: Path, registry: Registry) -> None:
     assert registry.requests[1][0].startswith("/other/")
 
 
+def test_a_server_that_sends_little_is_not_flooded(
+    home: Path, registry: Registry, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(model_files, "_WAITS", (1.0, 3.0))
+    pauses: list[float] = []
+    monkeypatch.setattr(model_files, "time", SimpleNamespace(sleep=pauses.append))
+    little = lambda request: registry.send(request, stop_after=1)  # noqa: E731
+    registry.answers = [registry.send, little, little, status(503), little]
+    assert pull("--yes")[0] == 0 and is_complete(home)
+    assert pauses == [1.0, 1.0, 3.0, 1.0]  # And none after the end of a file.
+
+
+def test_a_certificate_that_is_not_known(home: Path, registry: Registry, tmp_path: Path, monkeypatch: Any) -> None:
+    """A wrong clock and the proxy of a company look like this. To try again never helps."""
+    key, certificate = tmp_path / "key.pem", tmp_path / "certificate.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-subj", "/CN=127.0.0.1", "-days", "1",
+         "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key, "-out", certificate],
+        check=True, capture_output=True,
+    )  # fmt: skip
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(certificate, key)
+    registry.server.socket = context.wrap_socket(registry.server.socket, server_side=True)
+    monkeypatch.setattr(model_files, "REGISTRY", registry.address.replace("http:", "https:"))
+    monkeypatch.setattr(model_files, "_SCHEMES", ("https",))
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    code, stopped = pull("--yes")
+    assert code == 2 and stopped["code"] == "model_download_failed" and registry.requests == []
+    assert "certificate" in str(stopped["found"])
+    assert "timedatectl" in str(stopped["advice"]) and "SSL_CERT_FILE" in str(stopped["advice"])
+    monkeypatch.setenv("SSL_CERT_FILE", str(certificate))  # The advice works.
+    assert pull("--yes")[0] == 0 and is_complete(home)
+
+
 def test_a_circle_and_a_refusal_end(home: Path, registry: Registry) -> None:
     registry.answers = [status(307, Location="/again")] * 50
     assert "circle" in str(pull("--yes")[1]["found"]) and len(registry.requests) < 10
@@ -291,6 +336,49 @@ def test_a_full_disk_is_seen_before_the_download(
 ) -> None:
     monkeypatch.setattr(doctor, "capacity", lambda _: Capacity("OBSERVED", available_bytes=2 * GIB))
     assert pull("--yes")[1]["code"] == "disk_space_required" and registry.requests == []
+    # After an interruption, only the rest needs room.
+    here = len(WEIGHTS) - 1000
+    with open_folder() as folder:
+        piece = model_files.blob(home / "models", sha256(WEIGHTS) + "-partial")
+        folder.will_make(home / "models", piece.parent, piece)
+        piece.parent.mkdir(parents=True, mode=0o700)
+        piece.write_bytes(WEIGHTS[:here])
+    monkeypatch.setattr(doctor, "capacity", lambda _: Capacity("OBSERVED", available_bytes=2 * GIB + 2000))
+    assert pull("--yes")[0] == 0 and registry.weights() == [f"bytes={here}-"]
+
+
+@pytest.mark.parametrize("command", [["setup", "--yes"], ["model", "pull", "--yes"], ["uninstall", "--yes"]])
+def test_no_command_ends_with_a_traceback(
+    ready: Path, command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def stops_with(code: str) -> str:
+        result = CliRunner().invoke(app, command)
+        assert result.exit_code == 2 and result.stdout == "" and "Stopped:" in result.stderr, result.output
+        if command[0] != "uninstall":
+            assert json.loads(CliRunner().invoke(app, [*command, "--json"]).stdout)["code"] == code
+        return result.stderr
+
+    if command[0] != "uninstall":  # That one has nothing to do there.
+        for place in ("/proc/x", str(tmp_path / "file")):
+            (tmp_path / "file").write_text("")
+            monkeypatch.setenv("PANESTRIA_HOME", place)
+            stops_with("computer_not_ready" if command[0] == "setup" and place != "/proc/x" else "file_not_usable")
+        monkeypatch.setenv("PANESTRIA_HOME", str(ready))
+    ready.mkdir()
+    (ready / LOCK).write_text("")
+    (ready / LOCK).chmod(0)  # As one of another user.
+    assert str(ready / LOCK) in stops_with("file_not_usable")
+    (ready / LOCK).unlink()
+
+    def full(*_: object) -> None:
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    monkeypatch.setattr(folder_module, "write_private", full)
+    monkeypatch.setattr(setup, "_uninstall", full)
+    monkeypatch.setattr(setup, "_stored_database", full)
+    put_into(tmp_path / "ollama", PARTS)
+    shown = stops_with("file_not_usable")
+    assert "No space left" in shown and "`df -H`" in shown
 
 
 def test_the_folder_of_an_installation(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -301,7 +389,12 @@ def test_the_folder_of_an_installation(home: Path, monkeypatch: pytest.MonkeyPat
         assert folder.made() == []
     with exclusive_lock(home / LOCK), pytest.raises(SetupStopped, match="setup_already_running"), open_folder():
         pass
-    for name, problem in (("/none/with,comma", "Docker cannot use"), (str(home / ("x" * 100)), "too long")):
+    bad = {
+        "/none/with,comma": "Docker cannot use",
+        '/none/"quoted"': "Docker cannot use",
+        f"{home}/{'x' * 100}": "too long",
+    }
+    for name, problem in bad.items():
         monkeypatch.setenv("PANESTRIA_HOME", name)
         with pytest.raises(SetupStopped, match="installation_folder_name_invalid") as stopped, open_folder():
             pass
@@ -310,6 +403,21 @@ def test_the_folder_of_an_installation(home: Path, monkeypatch: pytest.MonkeyPat
     with pytest.raises(SetupStopped, match="setup_required"), open_folder(create=False):
         pass
     assert not (home / "none").exists()
+
+
+def test_root_and_other_users_are_refused(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "geteuid", lambda: 0)
+        for command in (["setup"], ["model", "pull"], ["uninstall"]):
+            result = CliRunner().invoke(app, command)
+            assert result.exit_code == 2 and "without `sudo`" in result.stderr, command
+        assert not home.exists()
+    home.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "getuid", lambda: 4711)
+        with pytest.raises(SetupStopped, match="installation_folder_not_yours") as stopped, open_folder():
+            pass
+    assert "in each terminal" in stopped.value.advice
 
 
 def test_only_what_setup_has_made_is_deleted(home: Path, tmp_path: Path) -> None:
@@ -325,9 +433,21 @@ def test_only_what_setup_has_made_is_deleted(home: Path, tmp_path: Path) -> None
         (home / "models/b").symlink_to(precious)
         staged(home / "models/a").write_text("left over")
     with open_folder() as folder:
-        assert folder.made() == [home / "models", home / "models/a", home / "models/b"]
-        assert folder.delete_made() == []
-    assert files(home) == {"database.url"} and (home / "local").is_dir() and precious.read_text() == "keep"
+        assert folder.made() == [home / "models", home / "models/a"]
+        assert folder.delete_made() == [home / "models"]  # Setup makes no links, so this one is the owner's.
+    assert files(home) == {"database.url", "b"} and (home / "local").is_dir() and precious.read_text() == "keep"
+
+
+def test_nothing_is_deleted_through_a_link(home: Path, tmp_path: Path) -> None:
+    """Somebody replaces the model by a link to the one of Ollama, to save 1 GB."""
+    ollama = tmp_path / "ollama"
+    put_into(ollama, PARTS)
+    with open_folder() as folder:
+        blobs = [model_files.blob(home / "models", sha256(part)) for part in PARTS]
+        folder.will_make(home / "models", home / "models/blobs", *blobs)
+        (home / "models").symlink_to(ollama)
+        assert folder.made() == [] and folder.delete_made() == []
+    assert {path.name for path in blobs} == files(ollama) and (home / "models").is_symlink()
 
 
 def test_files_of_the_owner_in_a_folder_of_setup_stay(home: Path) -> None:
@@ -347,8 +467,15 @@ def test_a_changed_record_names_nothing_outside(home: Path, tmp_path: Path) -> N
     with open_folder() as folder:
         assert folder.made() in ([], [home])
     (home / RECORD).chmod(0o644)
-    with pytest.raises(SetupStopped, match="setup_record_invalid"), open_folder():
+    with pytest.raises(SetupStopped, match="setup_record_invalid") as stopped, open_folder():
         pass
+    subprocess.run(["sh", "-c", stopped.value.advice.split("`")[1]], check=True)
+    with open_folder():
+        pass
+    write_private(home / RECORD, b"{")
+    with pytest.raises(SetupStopped, match="setup_record_invalid") as stopped, open_folder():
+        pass
+    assert f"mv '{home / RECORD}'" in stopped.value.advice
 
 
 def test_a_private_file_is_replaced_as_a_whole(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -363,6 +490,19 @@ def test_a_private_file_is_replaced_as_a_whole(tmp_path: Path, monkeypatch: pyte
     write_private(path, b"new")
     assert path.read_bytes() == b"new" and stat.S_IMODE(path.stat().st_mode) == 0o600
     assert not staged(path).exists()
+
+
+def put_settings(home: Path, **changed: object) -> LocalApplicationSettings:
+    local = home / "local"
+    values = {
+        "schema_version": 1, "owner_id": uuid4(), "project_id": uuid4(), "token_file": local / "local.token",
+        "model_cache": home / "models", "runtime_directory": local / "runtime", **changed,
+    }  # fmt: skip
+    settings = LocalApplicationSettings.model_validate(values)
+    make_private_folders(local)
+    create_local_token(settings.token_file)
+    write_private(local / "local.json", settings.model_dump_json().encode())
+    return settings
 
 
 @pytest.fixture
@@ -392,6 +532,67 @@ def test_setup_stops_at_problems_that_it_cannot_repair(ready: Path, monkeypatch:
     assert "Install it." in shown.stderr and "Charge." in shown.stderr
 
 
+def test_setup_uses_the_checks_of_doctor(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def with_checks(*checks: Check) -> str:
+        monkeypatch.setattr(doctor, "BEFORE_SETUP", tuple((c.name, lambda c=c: c) for c in checks))
+        return str(set_up()["found"])
+
+    # The database is the next step, so then setup goes on.
+    monkeypatch.setattr(setup, "_stored_database", lambda: (_ for _ in ()).throw(SetupStopped("next", "Next", "")))
+    battery = HostCapacity(logical_cores=8, ram_available_gib=1.0, disk_free_gib=100.0, on_ac_power=False)
+    monkeypatch.setattr(doctor, "read_host_capacity", lambda: battery)
+    power, memory = doctor._power(), doctor._memory()
+    assert power.status == memory.status == "PROBLEM"
+    assert with_checks(power, memory) == "Next"  # The server starts, and answers later.
+    assert "memory" in with_checks(replace(memory, stops_setup=True))
+    make_private_folders(ready / "local")
+    assert with_checks() == "Next"
+    (ready / "local").chmod(0o755)
+    assert f"Other users can use {ready / 'local'}" in with_checks()
+
+
+def test_setup_does_not_take_a_used_port(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(doctor, "BEFORE_SETUP", ())
+    monkeypatch.setattr(database, "_docker", lambda *_, **__: pytest.fail("Docker was used"))
+    with socket.create_server(("127.0.0.1", 0)) as other:
+        port = other.getsockname()[1]
+        stopped = set_up("--port", str(port))
+    assert stopped["code"] == "computer_not_ready" and f"Port {port} is not free" in str(stopped["found"])
+    assert f"--port {port + 1}" in str(stopped["advice"])
+
+
+def test_the_port_and_the_project_of_an_installation_stay(ready: Path) -> None:
+    settings = put_settings(ready)
+    assert set_up("--port", str(settings.bind_port + 1))["code"] == "port_already_chosen"
+    assert set_up("--project", str(uuid4()))["code"] == "project_already_chosen"
+
+
+def test_a_model_that_is_not_of_setup(home: Path, registry: Registry, tmp_path: Path) -> None:
+    """Whoever has chosen another folder in the settings keeps it complete."""
+    theirs = tmp_path / "models of the owner"
+    put_into(theirs, PARTS[:2])
+    put_settings(home, model_cache=theirs)
+    code, stopped = pull("--yes")
+    assert code == 2 and stopped["code"] == "model_files_incomplete" and str(theirs) in str(stopped["found"])
+    assert registry.requests == [] and not (home / "models").exists()
+    put_into(theirs, PARTS)
+    (theirs / runtime.MODEL_MANIFEST).parent.mkdir(parents=True)
+    (theirs / runtime.MODEL_MANIFEST).write_bytes(model_files.MANIFEST)
+    assert pull()[1]["files_added"] == 0
+
+
+def test_what_psql_says_is_not_shown(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It repeats the line in which it has found an error, and in one of them is the password."""
+
+    def failed(*command: str, text: str = "", **_: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 1, "", f"ERROR:  something\nLINE 1: {text.splitlines()[-1]}")
+
+    monkeypatch.setattr(database, "_docker", failed)
+    with pytest.raises(SetupStopped, match="database_not_made") as stopped:
+        database._set_password(home, "synthetic" * 5)
+    assert "synthetic" not in stopped.value.found + stopped.value.advice
+
+
 def test_setup_does_not_mix_two_databases(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(installation.DATABASE_URL, "postgresql://someone:synthetic-password@127.0.0.1:1/other")
     stopped = set_up()
@@ -402,9 +603,7 @@ def test_setup_does_not_mix_two_databases(ready: Path, monkeypatch: pytest.Monke
     (ready / "database.url").write_text("postgresql://someone:synthetic-password@127.0.0.1:1/other")
     (ready / "database.url").chmod(0o644)
     stopped = set_up()
-    assert stopped["code"] == "stored_database_address_not_private_or_invalid" and "synthetic-password" not in str(
-        stopped
-    )
+    assert "chmod" in str(stopped["advice"]) and "synthetic-password" not in str(stopped)
 
 
 def test_a_folder_must_have_its_whole_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

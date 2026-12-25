@@ -4973,6 +4973,15 @@
           "type": "int range"
         },
         {
+          "name": "project",
+          "opts": [
+            "--project"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "uuid"
+        },
+        {
           "name": "json_output",
           "opts": [
             "--json"

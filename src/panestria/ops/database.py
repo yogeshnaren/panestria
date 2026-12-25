@@ -35,6 +35,7 @@ LABEL = "panestria.installation"
 # PostgreSQL needs about 60 MB for one person. This is a limit for a small computer, not what it takes.
 MEMORY = 512 * 1024 * 1024
 HEALTHY_SECONDS = 120.0
+_PSQL = ("psql", "--no-psqlrc", "--quiet", "--set", "ON_ERROR_STOP=1", "--username", USER, "--dbname", DATABASE)
 _PASSWORD = re.compile(r"[A-Za-z0-9_-]{32,128}")
 _PORT_IS_TAKEN = re.compile(r"port is already allocated|address already in use", re.IGNORECASE)
 
@@ -95,10 +96,10 @@ def _own_address(address: str | None) -> tuple[str, int] | None:
     return None if match is None else (match[1], int(match[2]))
 
 
-def belongs_to_setup(folder: Path, address: str | None) -> bool:
+def belongs_to_setup(folder: Folder, address: str | None) -> bool:
     """False if the owner has stored the address of another database. Setup then uses that one, and makes none."""
     return address is None or (
-        _own_address(address) is not None and (container(folder) is not None or volume(folder) is not None)
+        folder.has_written(address) and (container(folder.path) is not None or volume(folder.path) is not None)
     )
 
 
@@ -176,14 +177,28 @@ def _accepts(address: str) -> bool:
 def _set_password(folder: Path, password: str) -> None:
     """From inside the container, where PostgreSQL trusts its own user. The password goes there through a pipe."""
     assert _PASSWORD.fullmatch(password)
-    psql = ("psql", "--no-psqlrc", "--quiet", "--set", "ON_ERROR_STOP=1", "--username", USER, "--dbname", DATABASE)
-    _must("exec", "--interactive", name(folder), *psql, text=f"ALTER ROLE {USER} PASSWORD '{password}';\n")
+    # PostgreSQL would write the text of a statement that fails into its log.
+    text = f"SET log_min_error_statement = panic;\nALTER ROLE {USER} PASSWORD '{password}';\n"
+    _must("exec", "--interactive", name(folder), *_PSQL, text=text)
+
+
+def is_used(folder: Path) -> bool:
+    """Whether a program is connected with the database of setup now. The container looks at its own health, too."""
+    others = (
+        "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'"
+        " AND pid <> pg_backend_pid() AND application_name <> 'pg_isready'"
+    )
+    if container(folder) is None:
+        return False
+    answer = _docker("exec", name(folder), *_PSQL, "--tuples-only", "--no-align", "--command", others)
+    # A database that does not run has no users.
+    return answer.returncode == 0 and int(answer.stdout) > 0
 
 
 def provide(folder: Folder) -> str:
     """The address of a database that runs. Every step looks first whether it is done already."""
     path, stored = folder.path, installation.stored_database()
-    if stored is not None and not belongs_to_setup(path, stored):
+    if stored is not None and not belongs_to_setup(folder, stored):
         return stored
     if stored is None and folder.database_unfinished:
         remove_container(path)
@@ -200,6 +215,7 @@ def provide(folder: Folder) -> str:
         if not _accepts(address):
             raise SetupStopped("database_not_started", "The database does not accept its password", AGAIN)
     if address != stored:
+        folder.note_address(address)
         folder.will_make(path / installation.database_file().name)
         write_private(path / installation.database_file().name, address.encode() + b"\n")
     folder.database_unfinished = False

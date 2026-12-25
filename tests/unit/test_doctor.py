@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shlex
+import shutil
 import socket
 import stat
 import subprocess
@@ -247,6 +248,7 @@ def test_a_full_disk(installed: LocalApplicationSettings, programs: Path, monkey
     # Before the first setup, there has to be room for what it brings, also for what Docker keeps elsewhere.
     installation.settings_file().unlink()
     (installed.model_cache / runtime.MODEL_MANIFEST).unlink()
+    shutil.rmtree(installed.model_cache / "blobs")
     assert with_free(left_free + doctor.MODEL_BYTES).status == "OK"
     assert "3.1 GB" in with_free(left_free + doctor.MODEL_BYTES - 1).found
     info = json.dumps(docker_info())
@@ -259,6 +261,10 @@ def test_a_full_disk(installed: LocalApplicationSettings, programs: Path, monkey
     assert doctor.disk_problem(both) is None
     with_free(same_disk - 1)
     assert "3.7 GB of disk space are needed" in str(doctor.disk_problem(both))
+    # What an interrupted download has brought needs no more room.
+    (installed.model_cache / "blobs").mkdir()
+    (installed.model_cache / "blobs/sha256-0-partial").write_bytes(bytes(1000))
+    assert with_free(same_disk - 1000).status == "OK" and with_free(same_disk - 1001).status == "PROBLEM"
     assert with_free(left_free + images - 1).status == "PROBLEM"
 
 

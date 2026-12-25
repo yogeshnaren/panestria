@@ -9,7 +9,7 @@ import stat
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from panestria.config_local import (
     LocalApplicationRejected,
@@ -20,8 +20,13 @@ from panestria.fsutil import staged, write_private
 
 
 @contextmanager
-def first_run_files(directory: Path, model_cache: Path, port: int) -> Iterator[LocalApplicationSettings]:
-    """Hold one initialization lock through DB commit; never replace existing files."""
+def first_run_files(
+    directory: Path, model_cache: Path, port: int, owner_and_project: tuple[UUID, UUID] | None = None
+) -> Iterator[LocalApplicationSettings]:
+    """Hold one initialization lock through DB commit; never replace existing files.
+
+    With ``owner_and_project``, the folder is one of an installation, and only its settings are lost.
+    """
     if (
         not directory.is_absolute()
         or directory.resolve() != directory
@@ -55,12 +60,13 @@ def first_run_files(directory: Path, model_cache: Path, port: int) -> Iterator[L
         if not path.exists():
             # An interrupted first run leaves only these. Nothing knows its token yet, so it can be used.
             left = {".init.lock", token.name, staged(token).name, staged(path).name}
-            if not {p.name for p in directory.iterdir()} <= left:
+            if owner_and_project is None and not {p.name for p in directory.iterdir()} <= left:
                 raise LocalApplicationRejected("local_initialization_directory_not_empty")
+            owner_id, project_id = owner_and_project or (uuid4(), uuid4())
             config = LocalApplicationSettings(
                 schema_version=1,
-                owner_id=uuid4(),
-                project_id=uuid4(),
+                owner_id=owner_id,
+                project_id=project_id,
                 bind_port=port,
                 token_file=token,
                 model_cache=model_cache,

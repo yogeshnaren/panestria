@@ -6,6 +6,7 @@ Setup may be interrupted at any moment and then starts again. So it notes what i
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import stat
@@ -27,9 +28,11 @@ NO_FOLDER = {
         "PANESTRIA_HOME does not begin with /", "Run `unset PANESTRIA_HOME`, or give it the whole path of the folder."
     ),
     "home_folder_unknown": (
-        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`."
+        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`, in each terminal."
     ),
 }  # fmt: skip
+ROOT = "You are root", "Log in as a normal user and run the command without `sudo`."
+_BY = "with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in `~/.profile`"
 
 
 class SetupStopped(Exception):
@@ -44,7 +47,12 @@ class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: int = 1
     made: list[str] = []  # Files and folders, relative to the folder of the installation.
+    addresses: list[str] = []  # The SHA-256 of each address that setup has written into database.url.
     database_unfinished: bool = False
+
+
+def _sha256(address: str) -> str:
+    return hashlib.sha256(address.encode()).hexdigest()
 
 
 class Folder:
@@ -53,9 +61,13 @@ class Folder:
         try:
             body = read_private(path / RECORD, 1024 * 1024) if (path / RECORD).exists() else b"{}"
             self._record = _Record.model_validate_json(body)
-        except (LocalApplicationRejected, ValidationError):
-            found = f"{path / RECORD}, in which setup notes what it has made, is damaged or not private"
-            raise SetupStopped("setup_record_invalid", found, f"Look at it with `ls -l '{path / RECORD}'`.") from None
+        except LocalApplicationRejected:
+            found = f"{path / RECORD}, in which setup notes what it has made, is not private"
+            raise SetupStopped("setup_record_invalid", found, f"Run `chmod 600 '{path / RECORD}'`.") from None
+        except ValidationError:
+            found = f"{path / RECORD}, in which setup notes what it has made, is damaged"
+            advice = f"Run `mv '{path / RECORD}' '{path / RECORD}.old'`. Then uninstall leaves what was made until now."
+            raise SetupStopped("setup_record_invalid", found, advice) from None
 
     def _save(self) -> None:
         write_private(self.path / RECORD, self._record.model_dump_json(indent=1).encode())
@@ -71,16 +83,32 @@ class Folder:
         return path.is_relative_to(self.path) and str(path.relative_to(self.path)) in self._record.made
 
     def made(self) -> list[Path]:
-        """What setup has made and still exists."""
+        """What setup has made and still exists. It never makes links, so they and what is behind them are not its."""
         inside = [name for name in self._record.made if not Path(name).is_absolute() and ".." not in Path(name).parts]
-        return [self.path / name for name in inside if name and os.path.lexists(self.path / name)]
+        paths = [self.path / name for name in inside if name]
+        return [path for path in paths if os.path.lexists(path) and path.resolve() == path]
+
+    def leave_to_owner(self, path: Path) -> None:
+        """The owner has replaced this file of setup by another one."""
+        if self.has_made(path):
+            self._record.made.remove(str(path.relative_to(self.path)))
+            self._save()
+
+    def note_address(self, address: str) -> None:
+        if not self.has_written(address):
+            self._record.addresses.append(_sha256(address))
+            self._save()
+
+    def has_written(self, address: str) -> bool:
+        """Whether this address of a database is from setup, and not from the owner."""
+        return _sha256(address) in self._record.addresses
 
     def delete_made(self) -> list[Path]:
         """Delete what setup has made. What the owner has put there stays, and so do the folders of that; these."""
         for path in sorted(self.made(), key=lambda path: len(path.parts), reverse=True):
             if path == self.path / "local/runtime":
                 shutil.rmtree(path)  # Panestria's own files while it runs.
-            elif path.is_dir() and not path.is_symlink():
+            elif path.is_dir():
                 with suppress(OSError):
                     path.rmdir()
             else:
@@ -116,16 +144,18 @@ def chosen_folder() -> Path:
 @contextmanager
 def open_folder(*, create: bool = True) -> Iterator[Folder]:
     """The folder, for one command at a time. It is made if ``create``, and then others can no longer write to it."""
+    if os.geteuid() == 0:
+        raise SetupStopped("root_refused", *ROOT)
     path = chosen_folder()
-    if "," in str(path) or not str(path).isprintable():
+    if "," in str(path) or '"' in str(path) or not str(path).isprintable():
         raise SetupStopped(
             "installation_folder_name_invalid", f"Docker cannot use a folder with the name {str(path)!r}",
-            "Choose another one, for example with `export PANESTRIA_HOME=/a/short/folder`.",
+            f"Choose another one {_BY}.",
         )  # fmt: skip
     if len(os.fsencode(path / "local/runtime/model/model.sock")) > 107:  # Linux allows no longer name for a socket.
         raise SetupStopped(
             "installation_folder_name_invalid", "The name of the folder is too long for the model",
-            "Choose a shorter one: `export PANESTRIA_HOME=/a/short/folder`.",
+            f"Choose another one {_BY}.",
         )  # fmt: skip
     if not create and not path.is_dir():
         raise SetupStopped("setup_required", f"There is no installation in {path}", "Nothing has to be done.")
@@ -137,7 +167,7 @@ def open_folder(*, create: bool = True) -> Iterator[Folder]:
         if info.st_mode & 0o022:
             path.chmod(stat.S_IMODE(info.st_mode) & ~0o022)
     except PermissionError:
-        advice = f"See `ls -ld '{path}'`, or choose another folder with `export PANESTRIA_HOME=/another/folder`."
+        advice = f"See `ls -ld '{path}'`, or choose another folder {_BY}."
         raise SetupStopped("installation_folder_not_yours", f"You may not write to {path}", advice) from None
     with ExitStack() as held:
         try:

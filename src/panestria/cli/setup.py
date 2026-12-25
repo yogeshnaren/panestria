@@ -8,13 +8,18 @@ Text for people goes to stderr while setup works. Only the result goes to stdout
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, NoReturn
+from uuid import UUID, uuid4
 
+import httpx2 as httpx
 import psycopg
 import typer
 
@@ -24,13 +29,20 @@ from panestria.assets import AssetUnavailable
 from panestria.cli import db
 from panestria.cli.local_init import first_run_files
 from panestria.config import ProfileRejected
-from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
+from panestria.config_local import (
+    LocalApplicationRejected,
+    LocalApplicationSettings,
+    create_local_token,
+    load_local_settings,
+)
+from panestria.fsutil import LocalStateUnavailable
 from panestria.inference.runtime import MODEL
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database, doctor, model_files
 from panestria.ops.folder import AGAIN, Folder, SetupStopped, chosen_folder, open_folder
+from panestria.resources.primary import state_directory
 from panestria.sandbox.compiled import CompiledLibraryUnavailable, prepare_compiled_library
 from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
 from panestria.sandbox.profiles import DEFAULT_IMAGE
@@ -62,34 +74,58 @@ def _stop(stopped: SetupStopped, json_output: bool = False) -> NoReturn:
     raise typer.Exit(2)
 
 
+@contextmanager
+def _stops(json_output: bool = False) -> Iterator[None]:
+    """Whatever keeps a command from its end is said in words, and with a code."""
+    try:
+        yield
+    except SetupStopped as stopped:
+        _stop(stopped, json_output)
+    except (OSError, LocalStateUnavailable) as error:
+        file = error.filename if isinstance(error, OSError) else state_directory()
+        why = getattr(error, "strerror", None) or str(error) or type(error).__name__
+        found, advice = f"{file} cannot be used ({why})", f"`ls -ld '{file}'` shows what is there, and whose it is."
+        if file is None or getattr(error, "errno", None) in (errno.ENOSPC, errno.EDQUOT):
+            found, advice = f"A file cannot be written ({why})", f"`df -H` shows whether a disk is full. {AGAIN}"
+        _stop(SetupStopped("file_not_usable", found, advice), json_output)
+
+
 def _somebody_is_here() -> bool:
     return sys.stdin.isatty()
 
 
-def _require_ready(port: int | None) -> None:
+def _require_ready(port: int | None, project: UUID | None) -> None:
     """The problems that setup cannot repair, all at once."""
     chosen_folder()
-    settings, checks = doctor.own_settings(), list(doctor.BEFORE_SETUP)
-    if installation.settings_file().exists():
-        checks += [entry for entry in doctor.EVERYTHING if entry[0] == "files"]
+    settings, file = doctor.own_settings(), installation.settings_file()
     if settings is not None and port not in (None, settings.bind_port):
         found = f"This installation uses the port {settings.bind_port}"
-        raise SetupStopped("port_already_chosen", found, f"Change `bind_port` in `{installation.settings_file()}`.")
+        raise SetupStopped("port_already_chosen", found, f"Change `bind_port` in `{file}`.")
+    if settings is not None and project not in (None, settings.project_id):
+        found = f"This installation uses the project {settings.project_id}"
+        raise SetupStopped("project_already_chosen", found, f"First run `mv '{file}' '{file}.old'`.")
+    # How much space it takes is known only later; see _agree.
+    checks = [entry for entry in doctor.BEFORE_SETUP if entry[0] != "disk"]
+    checks += [entry for entry in doctor.EVERYTHING if entry[0] == "files"]
     checks.append(("port", lambda: doctor.port_check(settings, port or doctor.PORT)))
-    problems = [check for check in doctor.examine(checks) if check.status == "PROBLEM"]
+    problems = [check for check in doctor.examine(checks) if check.status == "PROBLEM" and check.stops_setup]
     if problems:
         found = "\n".join(f"{check.name}: {check.found}" for check in problems)
         raise SetupStopped("computer_not_ready", found, "\n".join(check.advice for check in problems))
 
 
-def _stored_database() -> str | None:
+def _address() -> str | None:
     file = installation.database_file()
     try:
-        stored = installation.stored_database()
+        return installation.stored_database()
     except ValueError as error:
         found = f"{file} is not private, or there is no address in it"
         advice = f"If the address in it is right, run `chmod 600 '{file}'`. Otherwise run `mv '{file}' '{file}.old'`."
         raise SetupStopped(str(error), found, advice) from None
+
+
+def _stored_database() -> str | None:
+    stored = _address()
     # An empty one counts too: it means no database.
     if os.environ.get(installation.DATABASE_URL, stored) != stored:
         raise SetupStopped(
@@ -112,7 +148,7 @@ def _agree(folder: Folder, images: list[str], parts: list[model_files.Part], yes
     downloads = [(_IMAGES[image][0], _IMAGES[image][1], "registry-1.docker.io (Docker Hub)") for image in images]
     if size := sum(part.size for part in parts if part.source is None):
         downloads.append((f"Local model {MODEL}", size, model_files.REGISTRY.removeprefix("https://")))
-    needs = [(folder.path, sum(part.size for part in parts))]
+    needs = [(folder.path, model_files.missing_bytes(folder.path / "models", parts))]
     try:
         needs += [(doctor.image_folder(), doctor.IMAGE_BYTES[image]) for image in images]
     except (OSError, ValueError, KeyError):
@@ -141,16 +177,24 @@ def _pull(image: str) -> None:
         raise SetupStopped("image_pull_failed", "Docker could not download an image", advice)
 
 
+def _backup_command(folder: Folder) -> str | None:
+    """How to save the database that setup has made. None if it does not run, or if it is another one."""
+    found = database.container(folder.path)
+    if found is None or not found["State"]["Running"]:
+        return None
+    program = f"docker exec {database.name(folder.path)} pg_dump -U {database.USER} -Fc {database.DATABASE}"
+    return f"`{program} > panestria-backup.dump`"
+
+
 def _migrate(folder: Folder, url: str) -> None:
     try:
         current, head = db._state(url)
         if current == head:
             return
         if current is not None:
-            backup = "Make a backup of it"
-            if database.container(folder.path) is not None:
-                program = f"docker exec {database.name(folder.path)} pg_dump -U {database.USER} -Fc {database.DATABASE}"
-                backup += f" with `{program} > panestria-backup.dump`"
+            command, backup = _backup_command(folder), "Make a backup of it"
+            if command is not None:
+                backup += f" with {command}"
             found = "The database belongs to an older version of Panestria"
             raise SetupStopped("database_schema_behind", found, f"{backup}, then run `panestria db upgrade`.")
         db._upgrade(db._alembic())
@@ -203,16 +247,54 @@ def _bring_model(folder: Folder, models: Path, parts: list[model_files.Part]) ->
         model_files.complete(folder, models, parts, bar.update)
 
 
-def _prepare_owner(folder: Folder, url: str, models: Path, port: int) -> LocalApplicationSettings:
-    """What `panestria local init` does. A later policy, for example after a Build setup, stays as it is."""
+def _owner_and_project(url: str, wanted: UUID | None) -> tuple[UUID, UUID]:
+    """For new settings. If the old ones were lost, everything that is saved belongs to a project in the database."""
+    try:
+        with open_database(url) as connection:
+            found = connection.execute(
+                "SELECT s.project_id, s.owner_id, s.created_at::date, count(r.id)"
+                " FROM panestria.local_project_setup s LEFT JOIN panestria.ask_request r USING (project_id)"
+                " GROUP BY s.project_id ORDER BY s.created_at"
+            ).fetchall()
+    except (DatabaseUnavailable, psycopg.Error):
+        raise SetupStopped("database_unavailable", "The database does not answer", AGAIN) from None
+    if wanted is not None and wanted not in {project for project, *_ in found}:
+        advice = "Run `panestria setup` without `--project`. It uses the project that is there, or names them."
+        raise SetupStopped("project_unknown", f"There is no project {wanted} in the database", advice)
+    if not found:
+        return uuid4(), uuid4()
+    if wanted is None and len(found) > 1:
+        lines = [f"Project {project} is from {day} and has {asked} questions" for project, _, day, asked in found]
+        choices = [f"`panestria setup --project {project}` uses it." for project, *_ in found]
+        several = f"There is no {installation.settings_file()}, and the database has several projects"
+        advice = "\n".join(["Choose one of them.", *choices])
+        raise SetupStopped("project_choice_required", "\n".join([several, *lines]), advice)
+    project, owner, day, asked = next(row for row in found if wanted in (None, row[0]))
+    _say(f"The database has the project {project} from {day} with {asked} questions. The new settings use it again.")
+    return owner, project
+
+
+def _prepare_owner(
+    folder: Folder, url: str, models: Path, port: int, new: tuple[UUID, UUID] | None
+) -> LocalApplicationSettings:
+    """What `panestria local init` does. A later policy, for example after a Build setup, stays as it is.
+
+    ``new``: the owner and the project of new settings. None if there are settings.
+    """
     local = folder.path / "local"
     try:
-        if (local / "local.json").exists():
+        if new is None:
+            known = doctor.own_settings()
+            if known is not None and not os.path.lexists(known.token_file):
+                if known.token_file.is_relative_to(folder.path):
+                    folder.will_make(known.token_file)
+                create_local_token(known.token_file)
+                _say("The token was lost, so there is a new one. Each browser needs a new code.")
             settings, _ = load_local_settings(local / "local.json")
         else:
             names = (".init.lock", "local.token", "local.json", "runtime")
             folder.will_make(local, *(local / name for name in names))
-            with first_run_files(local, models, port) as settings:
+            with first_run_files(local, models, port, new) as settings:
                 pass
         intent = LocalSetupIntent(owner_id=settings.owner_id, project_id=settings.project_id, intent="OFFLINE_ASK")
         with open_database(url) as connection:
@@ -229,8 +311,8 @@ def _prepare_owner(folder: Folder, url: str, models: Path, port: int) -> LocalAp
     return settings
 
 
-def _set_up(folder: Folder, yes: bool, port: int | None) -> LocalApplicationSettings:
-    own_database = database.belongs_to_setup(folder.path, _stored_database())
+def _set_up(folder: Folder, yes: bool, port: int | None, project: UUID | None) -> LocalApplicationSettings:
+    own_database = database.belongs_to_setup(folder, _stored_database())
     models = _models_folder(folder)
     images, parts = _missing_images(own_database), _missing_model(folder, models)
     _agree(folder, images, parts, yes)
@@ -240,11 +322,18 @@ def _set_up(folder: Folder, yes: bool, port: int | None) -> LocalApplicationSett
     url = database.provide(folder)
     os.environ[installation.DATABASE_URL] = url
     _migrate(folder, url)
+    new = None if installation.settings_file().exists() else _owner_and_project(url, project)
     _say("Preparing the image for Builds.")
     _prepare_worker()
     _bring_model(folder, models, parts)
     _say("Preparing the settings.")
-    return _prepare_owner(folder, url, models, port or doctor.PORT)
+    return _prepare_owner(folder, url, models, port or doctor.PORT, new)
+
+
+def _not_yet() -> list[str]:
+    """Why Ask would refuse questions at the moment, although everything is ready."""
+    checks = doctor.examine(entry for entry in doctor.BEFORE_SETUP if entry[0] in ("memory", "power"))
+    return [f"{check.found}. {check.advice}" for check in checks if check.status == "PROBLEM"]
 
 
 def setup_command(
@@ -253,22 +342,25 @@ def setup_command(
         int | None,
         typer.Option("--port", min=1024, max=65535, help=f"Of Ask and the dashboard. Otherwise {doctor.PORT}."),
     ] = None,
+    project: Annotated[
+        UUID | None,
+        typer.Option("--project", help="If the settings are lost: which project in the database the new ones use."),
+    ] = None,
     json_output: _JSON = False,
 ) -> None:
     """Prepare everything that Ask and the dashboard need: database, images, local model and settings.
 
     It asks before it downloads anything. Run it again after an interruption; it goes on where it stopped.
     """
-    try:
-        _require_ready(port)
+    with _stops(json_output):
+        _require_ready(port, project)
         with open_folder() as folder:
-            settings = _set_up(folder, yes, port)
-    except SetupStopped as stopped:
-        _stop(stopped, json_output)
+            settings = _set_up(folder, yes, port, project)
+    notes = _not_yet()
     steps = ["panestria serve", 'panestria ask "What is a database?"', "panestria pair-code --scope ask"]
     if json_output:
         body = {"schema_version": 1, "status": "READY", "folder": str(folder.path), "dashboard": settings.origin}
-        typer.echo(json.dumps({**body, "next_steps": steps}))
+        typer.echo(json.dumps({**body, "next_steps": steps, "notes": notes}))
         return
     typer.echo(f"""
 Panestria is ready. Everything is in {folder.path}.
@@ -281,19 +373,18 @@ Panestria is ready. Everything is in {folder.path}.
      The dashboard, in your browser. It asks for a code: {steps[2]}
 
 If something does not work: panestria doctor""")
+    for note in notes:
+        typer.echo(f"\nNow: {note}")
 
 
 @model_app.command("pull")
 def model_pull_command(yes: _YES = False, json_output: _JSON = False) -> None:
     """Bring the pinned local model to this computer, or complete it. Every file is compared with its SHA-256."""
-    try:
-        with open_folder() as folder:
-            models = _models_folder(folder)
-            parts = _missing_model(folder, models)
-            _agree(folder, [], parts, yes)
-            _bring_model(folder, models, parts)
-    except SetupStopped as stopped:
-        _stop(stopped, json_output)
+    with _stops(json_output), open_folder() as folder:
+        models = _models_folder(folder)
+        parts = _missing_model(folder, models)
+        _agree(folder, [], parts, yes)
+        _bring_model(folder, models, parts)
     if json_output:
         typer.echo(json.dumps({"schema_version": 1, "status": "READY", "model": MODEL, "files_added": len(parts)}))
     else:
@@ -308,20 +399,37 @@ def uninstall_command(
     yes: Annotated[bool, typer.Option("--yes", help="Remove the container without a question.")] = False,
 ) -> None:
     """Remove the container that setup has made. All data stays, unless you ask for its deletion."""
-    try:
-        with open_folder(create=False) as folder:
-            _uninstall(folder, delete_data, yes)
-    except SetupStopped as stopped:
-        _stop(stopped)
+    with _stops(), open_folder(create=False) as folder:
+        _uninstall(folder, delete_data, yes)
+
+
+def _require_unused(folder: Folder) -> None:
+    """Nothing may lose its database, or the files that it reads, while it works."""
+    settings = doctor.own_settings()
+    host, port = ("127.0.0.1", doctor.PORT) if settings is None else (settings.bind_host, settings.bind_port)
+    if doctor.is_running():
+        raise SetupStopped("panestria_is_running", doctor.RUNNING, "End `panestria serve` first, with Ctrl+C.")
+    if os.getuid() in doctor.users_listening(port):
+        try:
+            httpx.get(f"http://{f'[{host}]' if ':' in host else host}:{port}/", timeout=2, trust_env=False)
+        except httpx.HTTPError:
+            found = f"A program of yours uses the port {port} and does not answer. It can be Panestria"
+            advice = f"End it first; `ss -ltnp 'sport = :{port}'` shows its name."
+            raise SetupStopped("panestria_may_be_running", found, advice) from None
+    if database.is_used(folder.path):
+        advice = "End what uses it, for example another command of Panestria, then run this one again."
+        raise SetupStopped("database_in_use", "Another program is connected with the database", advice)
 
 
 def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
-    ours = database.name(folder.path)
-    if doctor.port_check(doctor.own_settings()).found.startswith(doctor.RUNNING):
-        raise SetupStopped("panestria_is_running", doctor.RUNNING, "End `panestria serve` first, with Ctrl+C.")
+    ours, address = database.name(folder.path), _address()
+    _require_unused(folder)
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
+    of_owner = address is not None and not folder.has_written(address)
     if delete_data:
+        if of_owner:
+            folder.leave_to_owner(folder.path / installation.database_file().name)
         # The database never holds the text of a question or an answer; see kernel/ask.py.
         kept = "what you have saved (memory, corrections, goals), and the records of your questions"
         doomed += [f"volume    {ours}: {kept}"] if volume else []
@@ -329,10 +437,16 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         doomed += [f"folder    {path}" for path in folder.made() if path.is_dir()]
     _say("\n  ".join(["This is removed:", *doomed]) if doomed else "There is nothing to remove.")
     if not delete_data:
-        _say(f"This stays: the data in the volume {ours}, and {folder.path}.")
+        _say(f"This stays: {f'the data in the volume {ours}, and ' if volume else ''}{folder.path}.")
     _say("The program stays, and so do the Docker images and ~/.local/state/panestria.")
+    if of_owner:
+        _say(f"The database that {installation.database_file()} names is yours. It stays, with Panestria's data in it.")
     if not doomed:
         return
+    if delete_data and volume:
+        command = _backup_command(folder)
+        how = f"with {command}" if command else "after `panestria setup`, which starts the database again"
+        _say(f"If you may need the data later, first make a backup {how}.")
     if (delete_data or not yes) and not _somebody_is_here():
         advice = "Run the command in a terminal" + (" to delete data." if delete_data else ", or with `--yes`.")
         raise SetupStopped("consent_required", "Nobody can be asked for a yes here", advice)
@@ -342,6 +456,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
             raise SetupStopped("consent_required", "Nothing was removed", "The name was another one.")
     elif not yes and not typer.confirm("Remove it?", err=True):
         raise SetupStopped("consent_required", "Nothing was removed", "Run the command again when you want to.")
+    _require_unused(folder)  # It can have been started while the question was open.
     database.remove_container(folder.path)
     if delete_data:
         # From here on, an interrupted uninstall leaves a database that setup would make anew.
@@ -351,4 +466,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         database.remove_volume(folder.path)
         if left := folder.delete_made():
             _say("\n  ".join(["These folders stay, because there are other files in them:", *map(str, left)]))
-    typer.echo("Panestria's data was deleted." if delete_data else "The container was removed. The data is still here.")
+    done = "The container was removed. The data is still here."
+    if delete_data:
+        done = "Panestria's data was deleted" + (", but not what is in your own database." if of_owner else ".")
+    typer.echo(done)

@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import ssl
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -49,8 +50,14 @@ MANIFEST = (
 _SCHEMES, _REDIRECTS = ("https",), 5
 _CHUNK = 1024 * 1024
 _TIMEOUT = httpx.Timeout(30.0, connect=15.0)
-# Seconds before the next try, if nothing at all has come since the last one. After some progress they start again.
+# Seconds before the next try. After some progress they start again.
 _WAITS = (1.0, 3.0, 10.0, 30.0)
+
+_CERTIFICATE = (
+    "The registry of Ollama, or a proxy on the way to it, shows a certificate that this computer does not accept",
+    "Look with `timedatectl` whether the clock is right. If your company has a proxy, name the file with its"
+    " certificate: `export SSL_CERT_FILE=/the/file.pem`.",
+)
 
 Progress = Callable[[int], None]  # How many more bytes are here.
 
@@ -108,6 +115,12 @@ def require_own_folder(models: Path) -> None:
         raise SetupStopped("model_folder_invalid", f"There is more than the model in {models}", advice)
     if any(node.is_symlink() for node in models.rglob("*")):
         raise SetupStopped("model_folder_invalid", f"There are links in {models}", advice)
+
+
+def missing_bytes(models: Path, parts: list[Part]) -> int:
+    """What still has to be written. A piece of an interrupted download is on the disk already."""
+    pieces = [(part.size, _partial(models, part)) for part in parts]
+    return sum(max(0, size - (piece.stat().st_size if piece.is_file() else 0)) for size, piece in pieces)
 
 
 def has_manifest(models: Path) -> bool:
@@ -207,15 +220,23 @@ def _download(part: Part, file: BinaryIO, progress: Progress) -> tuple[hashlib._
                         progress(len(chunk))
             except httpx.InvalidURL:
                 raise _damaged("The registry of Ollama names a wrong address") from None
-            except httpx.HTTPError:
-                pass  # Lost, or too slow. What has come is kept.
+            except httpx.HTTPError as error:  # Lost, or too slow. What has come is kept.
+                if _is_about_certificate(error):
+                    raise SetupStopped("model_download_failed", *_CERTIFICATE) from None
+            if file.tell() == part.size:
+                break
             if file.tell() > before:
                 waits = iter(_WAITS)
-            elif (pause := next(waits, None)) is None:
+            if (pause := next(waits, None)) is None:
                 raise _damaged("The registry of Ollama does not answer")
-            else:
-                time.sleep(pause)
+            time.sleep(pause)
     return whole, had > 0
+
+
+def _is_about_certificate(error: BaseException | None) -> bool:
+    while error is not None and not isinstance(error, ssl.SSLCertVerificationError):
+        error = error.__cause__ or error.__context__
+    return error is not None
 
 
 def _client() -> httpx.Client:
