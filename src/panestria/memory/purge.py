@@ -41,6 +41,7 @@ PATIENCE_SECONDS = STEP_SECONDS + 15.0
 _SHOWN = 20
 # To write more than this anew takes too long whatever the disk does, so one try is enough.
 _LARGE_BYTES = 32 * 1024 * 1024
+_CLEANING_SECONDS = 45.0
 
 OldCopies = Literal["in_use", "too_slow", "failed"]
 
@@ -205,8 +206,9 @@ def remove_old_copies(
                         large.add(name)
             if waiting.keys() <= large or time.monotonic() >= deadline:
                 break
-        # This stops nobody. A table that could not be written anew gets at least room for new texts, which then
-        # overwrite the old ones.
+        # This stops nobody, so it has time of its own: a table with a row for each question can be large. A table
+        # that could not be written anew gets at least room for new texts, which then overwrite the old ones.
+        deadline = time.monotonic() + _CLEANING_SECONDS
         for name in (*waiting, *(f"panestria.{name}" for name in _DIGEST_TABLES)):
             problem = _vacuum(connection, name, "", max(3.0, deadline - time.monotonic()))
             if problem is not None:
@@ -220,7 +222,7 @@ def _vacuum(connection: psycopg.Connection[Any], table: str, options: str, secon
     connection.execute(f"SET statement_timeout={max(1, int(seconds * 1000))}")
     # Whoever wants to read a table waits behind a VACUUM FULL that waits. A plain VACUUM lets everybody pass, and
     # PostgreSQL's own cleaning makes room for it after a second.
-    wait = min(seconds, 1.0) if options else seconds * 0.9
+    wait = min(seconds, 1.0 if options else 2.5)
     connection.execute(f"SET lock_timeout={max(1, int(wait * 1000))}")
     try:
         connection.execute(f"VACUUM {options} {table}")

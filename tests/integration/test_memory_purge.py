@@ -1064,6 +1064,22 @@ def test_a_table_that_takes_too_long_is_named_so_and_can_have_more_time(task, mo
         assert remove_old_copies(other, rewrite=True) is None and full[1] > 50
 
 
+def test_a_large_table_with_digests_has_time_to_be_cleaned(task, monkeypatch):
+    lost = add(task)
+    purge(task, lost.item_id)
+    vacuum, given = memory_purge._vacuum, {}
+
+    def seen(connection, table, options, seconds):
+        if not options:
+            given[table] = seconds
+        return vacuum(connection, table, options, seconds)
+
+    monkeypatch.setattr(memory_purge, "_vacuum", seen)
+    with psycopg.connect(task.dsn) as other:
+        assert remove_old_copies(other) is None
+    assert given["panestria.learning_record"] > 30
+
+
 def test_old_copies_that_another_transaction_still_reads_are_reported(task, monkeypatch):
     lost = add(task)
     with psycopg.connect(task.dsn) as reader, psycopg.connect(task.dsn, autocommit=True) as c:

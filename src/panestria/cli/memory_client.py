@@ -16,8 +16,8 @@ from panestria.config_local import LocalApplicationSettings
 from panestria.contracts.memory import MemoryPage, MemoryRecord, MemorySubmissionV2, PurgedMemory
 
 # The server begins no new part of a purge after 50 seconds, and a part may take up to 60. Then it removes old copies,
-# for a minute at most, and some seconds more for each table that it only cleans.
-PURGE_SECONDS = 200.0
+# for a minute at most, and cleans the other tables, for 45 seconds and some more.
+PURGE_SECONDS = 240.0
 PREVIEW_SECONDS = 10.0
 
 
