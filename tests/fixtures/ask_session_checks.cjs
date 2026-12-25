@@ -24,10 +24,10 @@ function harness() {
   vm.runInContext(fs.readFileSync(process.argv[2], "utf8"), context);
   const node = id => nodes.get(id);
   const submit = id => node(id).listeners.submit({preventDefault() {}});
-  const reply = (status, body, raw) => {
+  const reply = (status, body, raw, again = null) => {
     assert(pending.length, "expected HTTP request");
     const request = pending.shift();
-    request.resolve({status, ok: status >= 200 && status < 300, text: async () => raw === undefined ? JSON.stringify(body) : raw});
+    request.resolve({status, ok: status >= 200 && status < 300, headers: {get: () => again}, text: async () => raw === undefined ? JSON.stringify(body) : raw});
     return request;
   };
   const flush = async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); };
@@ -52,8 +52,8 @@ function harness() {
     assert.equal(node("receipt").textContent, ""); assert.equal(node("sources").children.length, 0);
     assert.equal(node("send").disabled, true); assert.equal(node("result").hidden, true);
   }
-  async function checkSession() {
-    const item = [...timers.entries()].find(([, t]) => t.delay === 5000);
+  async function checkSession(delay = 5000) {
+    const item = [...timers.entries()].find(([, t]) => t.delay === delay);
     assert(item, "paired page must monitor session"); timers.delete(item[0]);
     const job = item[1].callback(); await flush(); return {job};
   }
@@ -113,6 +113,16 @@ async function run() {
     h.clock.now = 119000; write(); assert.equal(h.pending.length, 0);
     h.clock.now = 121000; write(); assert.equal(h.pending.length, 1);
   }
-  process.stdout.write("8 session scenarios passed\n");
+  {
+    // The server says when to come back. The page says so too, and does not ask earlier.
+    const h = harness(); await h.pair();
+    const {job} = await h.checkSession(); h.reply(429, {code: "rate_limited"}, undefined, "42"); await job;
+    assert.equal(h.node("connection").textContent, "Session check unavailable: rate_limited, try again in 42 seconds.");
+    assert.deepEqual([...h.timers.values()].map(t => t.delay), [42000]);
+    const {job: later} = await h.checkSession(42000); h.reply(200, {project_id: project, profiles: "DISABLED"}); await later;
+    assert.match(h.node("connection").textContent, /^Connected to this workstation\./);
+    assert.deepEqual([...h.timers.values()].map(t => t.delay), [5000]);
+  }
+  process.stdout.write("9 session scenarios passed\n");
 }
 run().catch(error => { process.stderr.write(error.stack + "\n"); process.exitCode = 1; });

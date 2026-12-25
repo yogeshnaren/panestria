@@ -6,7 +6,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
+from panestria.api import security
+from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES, GoalApi
+from panestria.api.phone import PhoneBoundary
 from panestria.api.security import BrowserSecurity
 
 HOST = "127.0.0.1:8765"
@@ -23,17 +25,18 @@ def _run(
     scope_type="http",
     client="10.0.0.1",
     middleware=None,
+    app=None,
 ):
-    seen = {}
+    seen, server = {}, app
 
-    async def app(scope, receive, send):
+    async def answer(scope, receive, send):
         message = await receive()
         seen["body"] = message["body"]
         seen["again"] = await receive()
         await send({"type": "http.response.start", "status": 200, "headers": [(b"x-frame-options", b"SAMEORIGIN")]})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    security = middleware or BrowserSecurity(app, SimpleNamespace(host=HOST, origin=ORIGIN))
+    subject = middleware or BrowserSecurity(answer, SimpleNamespace(host=HOST, origin=ORIGIN))
     pending = [
         {"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1} for i, chunk in enumerate(chunks)
     ]
@@ -48,13 +51,15 @@ def _run(
 
     scope = {
         "type": scope_type,
+        "scheme": "https",
         "method": method,
         "path": path,
         "query_string": query,
         "client": (client, 5000),
         "headers": [(b"host", HOST.encode())] if headers is None else headers,
+        "app": server,
     }
-    asyncio.run(security(scope, receive, send))
+    asyncio.run(subject(scope, receive, send))
     start = next((m for m in sent if m["type"] == "http.response.start"), None)
     body = b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
     return start, body, seen, sent
@@ -135,18 +140,118 @@ def test_websocket_is_closed_with_policy_violation():
 
 
 def test_pairing_is_limited_to_five_per_minute_per_client_and_separately_from_the_api():
-    security = BrowserSecurity(None, SimpleNamespace(host=HOST, origin=ORIGIN))
+    subject = BrowserSecurity(None, SimpleNamespace(host=HOST, origin=ORIGIN))
 
     async def app(scope, receive, send):
         await receive()
         await send({"type": "http.response.start", "status": 200, "headers": []})
         await send({"type": "http.response.body", "body": b"{}"})
 
-    security.app = app
-    statuses = [_run(path="/v1/session/pair", middleware=security)[0]["status"] for _ in range(6)]
+    subject.app = app
+    statuses = [_run(path="/v1/session/pair", middleware=subject)[0]["status"] for _ in range(6)]
     assert statuses == [200] * 5 + [429]
-    assert _run(path="/v1/health", middleware=security)[0]["status"] == 200
-    assert _run(path="/v1/session/pair", client="10.0.0.2", middleware=security)[0]["status"] == 200
+    assert _run(path="/v1/health", middleware=subject)[0]["status"] == 200
+    assert _run(path="/v1/session/pair", client="10.0.0.2", middleware=subject)[0]["status"] == 200
+
+
+def test_the_phone_server_says_when_to_pair_again():
+    async def app(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": 401, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    boundary = PhoneBoundary(app, ("10.0.0.1",))
+    answers = [_run(method="POST", path="/v1/session/pair", middleware=boundary)[:2] for _ in range(11)]
+    assert [start["status"] for start, _ in answers] == [401] * 10 + [429]
+    start, body = answers[-1]
+    assert _code(body) == "rate_limited" and 1 <= int(dict(start["headers"])[b"retry-after"]) <= 60
+
+
+TOKEN = "the-owner-token-of-this-test"
+OWNER = {"token": [(b"authorization", f"Bearer {TOKEN}".encode())], "session": [(b"cookie", b"panestria_x=paired")]}
+WRONG = {
+    "token": [(b"authorization", b"Bearer the-wrong-token-of-this-test")],
+    "session": [(b"cookie", b"panestria_x=expired")],
+    "nothing": [],
+}
+
+
+class Clients:
+    """Requests to one server, in which only OWNER's credentials are good."""
+
+    def __init__(self, monkeypatch):
+        self.now = 1000.0
+        monkeypatch.setattr(security.time, "monotonic", lambda: self.now)
+        self.good = {"paired"}
+        self.app = SimpleNamespace(state=SimpleNamespace(goal_api=GoalApi(TOKEN, "owner", "project", "")))
+        self.security = BrowserSecurity(self.answer, SimpleNamespace(host=HOST, origin=ORIGIN))
+
+    async def answer(self, scope, receive, send):
+        await receive()
+        cookie = dict(scope["headers"]).get(b"cookie", b"").decode().rpartition("=")[2]
+        if cookie in self.good:
+            scope.setdefault("state", {})["session"] = cookie  # As ``authorize`` does.
+        bearer = dict(scope["headers"]).get(b"authorization") == OWNER["token"][0][1]
+        status = 200 if cookie in self.good or bearer or not scope["path"].startswith("/v1/") else 401
+        await send({"type": "http.response.start", "status": status, "headers": []})
+        await send({"type": "http.response.body", "body": b"{}"})
+
+    def send(self, headers, path="/v1/activity", times=1):
+        """The status of the last answer, and the seconds after which it says to come back."""
+        for _ in range(times):
+            headers_sent = [(b"host", HOST.encode()), *headers]
+            start, body, _, _ = _run(path=path, headers=headers_sent, middleware=self.security, app=self.app)
+        again = dict(start["headers"]).get(b"retry-after")
+        assert (start["status"] == 429) == (again is not None)
+        if again:
+            assert _code(body) == "rate_limited" and json.loads(body)["retryable"] is True
+        return start["status"], again and int(again)
+
+
+@pytest.fixture
+def clients(monkeypatch):
+    return Clients(monkeypatch)
+
+
+@pytest.mark.parametrize("wrong", WRONG)
+@pytest.mark.parametrize("owner", OWNER)
+def test_a_stranger_uses_up_a_budget_of_their_own(clients, owner, wrong):
+    clients.send(OWNER[owner])  # The first request of a session is still a stranger's.
+    clients.send(WRONG[wrong], times=security.STRANGER_REQUESTS)
+    assert clients.send(WRONG[wrong]) == (429, 60)
+    assert clients.send(OWNER[owner], times=security.OWNER_REQUESTS - (owner == "token")) == (200, None)
+    clients.now += 18.5
+    assert clients.send(OWNER[owner]) == (429, 42)
+    clients.now += 41.5
+    assert clients.send(OWNER[owner]) == (200, None)
+
+
+def test_a_wrong_token_does_not_keep_out_a_browser_after_a_restart(clients):
+    # The new process has not seen the browser's session yet.
+    clients.send(WRONG["token"], times=security.STRANGER_REQUESTS + 1)
+    assert clients.send(OWNER["session"]) == (200, None)
+    assert clients.send(OWNER["token"]) == (200, None)
+
+
+def test_different_wrong_credentials_do_not_buy_more_requests(clients):
+    for n in range(security.STRANGER_REQUESTS):
+        assert clients.send([(b"cookie", b"panestria_x=%d" % n)]) == (401, None)
+    assert clients.send([(b"cookie", b"panestria_x=another; panestria_y=one")])[0] == 429
+
+
+def test_a_session_that_ended_has_no_budget_of_its_own(clients):
+    assert clients.send(OWNER["session"]) == (200, None)
+    clients.good.clear()
+    assert clients.send(OWNER["session"], times=security.STRANGER_REQUESTS) == (401, None)
+    assert clients.send(OWNER["session"])[0] == 429
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/readyz", "/", "/ui/mission.js", "/ui/ask.css"])
+def test_health_and_static_files_do_not_use_the_owners_budget(clients, path):
+    clients.send(OWNER["session"])
+    assert clients.send(OWNER["session"], path, times=security.OPEN_REQUESTS) == (200, None)
+    assert clients.send(OWNER["session"], path)[0] == 429
+    assert clients.send(OWNER["session"], times=security.OWNER_REQUESTS) == (200, None)
 
 
 def test_client_disconnect_before_the_body_ends_reaches_nothing():

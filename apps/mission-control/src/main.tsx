@@ -1,6 +1,6 @@
 import { Component, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { Denied, json, mergeEvents, noticeChange, poll, validateTimeline, waitForChange, whenVisible, type Activity, type Timeline, type Event, type Scope } from './client';
+import { Busy, Denied, json, mergeEvents, noticeChange, pause, poll, validateTimeline, waitForChange, whenReadable, type Activity, type Timeline, type Event, type Scope } from './client';
 import './style.css';
 import {BuildEvidence} from './BuildEvidence';
 import {BuildReview} from './BuildReview';
@@ -40,7 +40,8 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
     let after = '0', backoff = 1000;
     void (async () => {
       while (!controller.signal.aborted) {
-        await whenVisible(controller.signal); if (controller.signal.aborted) return;
+        await whenReadable(controller.signal); if (controller.signal.aborted) return;
+        const began = performance.now();
         try {
           const page = validateTimeline(await json<Timeline>(`${path}?after=${after}`, controller.signal), goal, scope);
           if (controller.signal.aborted) return;
@@ -48,7 +49,10 @@ function useGoal(goal: string | null, scope: Activity | null, denied: () => void
             notice:page.resync ? 'History resynchronized. Older retained events are unavailable.' : 'Canonical snapshot confirmed.'}));
           const previous = after; after = page.next_cursor; backoff = 1000;
           if (!page.resync && page.events.length === 50 && after !== previous) continue;
-          if (await waitForChange(path, after, controller.signal)) noticeChange();
+          if (await waitForChange(path, after, controller.signal)) {
+            noticeChange();
+            await pause(1000 - (performance.now() - began), controller.signal);  // A busy Build changes many times a second.
+          }
         } catch (error) {
           if (controller.signal.aborted) return;
           if (error instanceof Denied) { setView({page:null,events:[],notice:'Access ended. Pair again.',fresh:false,observedAt:0}); denied(); return; }
@@ -162,7 +166,7 @@ function Dashboard() {
       if (error instanceof Denied) denied();
       setListFresh(false); setNotice(error instanceof OwnerModeMismatch
         ? 'This page and the server disagree on session scopes. Nothing new is shown; reload the page.'
-        : unconfirmed);
+        : error instanceof Busy ? error.message : unconfirmed);
     }};
     void poll(read,controller.signal);
     return () => controller.abort();
@@ -173,7 +177,7 @@ function Dashboard() {
       const data = await json<{csrf_token:string}>('/v1/session/pair',AbortSignal.timeout(5000),{code});
       setCode(''); setCsrf(data.csrf_token); setBefore(null);
       await load(null,AbortSignal.timeout(5000));
-    } catch {setCode('');denied();setNotice('Pairing failed. Request a new one-use code in your terminal.');}
+    } catch (error) {setCode('');denied();setNotice(error instanceof Busy ? `Not paired. ${error.message}` : 'Pairing failed. Request a new one-use code in your terminal.');}
     finally {setBusy(false);}
   }
   async function pairScope(scope: Scope, event: FormEvent) {
@@ -185,8 +189,9 @@ function Dashboard() {
       if (typeof data.csrf_token !== 'string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
       setSessions(prior => ({...prior, [scope]: {csrf:data.csrf_token, expires}}));
       setScopeNotice(prior => ({...prior, [scope]: `${scopeName[scope]} paired in this tab.`}));
-    } catch {
-      setScopeNotice(prior => ({...prior, [scope]: `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
+    } catch (error) {
+      setScopeNotice(prior => ({...prior, [scope]: error instanceof Busy ? `Not paired. ${error.message}`
+        : `Pairing failed. Run panestria pair-code --scope ${scope} for a new one-use code.`}));
       return;
     } finally {setBusy(false);}
     setBefore(null); setMayRead(true); setReadEpoch(value => value + 1);

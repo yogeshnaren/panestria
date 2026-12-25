@@ -5,10 +5,11 @@ import {readFileSync} from 'node:fs';
 import ts from 'typescript';
 const source = readFileSync(new URL('../src/client.ts',import.meta.url),'utf8');
 const {outputText} = ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.ESNext,target:ts.ScriptTarget.ES2023}});
+let now = 0;
+globalThis.performance = {now:() => now};
 globalThis.document = Object.assign(new EventTarget(),{visibilityState:'visible'});
 const {poll,pollEvidence,noticeChange,json} = await import('data:text/javascript,'+encodeURIComponent(outputText));
 mock.timers.enable({apis:['setTimeout']});
-let now = 0;
 const settle = () => new Promise(resolve => setImmediate(resolve));
 // `each` runs every 100 ms, as a page does where something happens all the time.
 async function wait(ms, each = () => {}) {
@@ -54,5 +55,19 @@ for (const [path,body,answer,expected] of [['/v1/ask',{},'ok',1],['/v1/ask',{},'
     await wait(1000);
   });
   assert.equal(at.length,1+expected,`${path} ${answer}`);
+}
+// The server says when to come back. No view reads earlier, whichever of them was told, and all of them read then.
+for (const status of [429,503]) {
+  globalThis.fetch = async () => new Response('{}',{status,headers:{'Retry-After':'30'}});
+  const other = [], stop = new AbortController(), start = now;
+  const second = poll(async () => {other.push(now-start);},stop.signal);
+  const at = await reads(async at => {
+    await wait(3000);
+    await assert.rejects(json('/v1/activity',new AbortController().signal),{message:'The server is busy. Try again in 30 seconds.',seconds:30});
+    await wait(29000,noticeChange); assert.equal(at.length,1);
+    await wait(2000);
+  });
+  assert.deepEqual([at,other.slice(0,2)],[[0,33000],[0,33000]]);
+  stop.abort(); await second;
 }
 console.log('OK');

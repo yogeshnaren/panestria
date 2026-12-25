@@ -204,3 +204,16 @@ def test_an_open_stream_ends_when_its_session_does(server: Served, monkeypatch: 
     assert last.startswith("event: error") and "unauthorized" in last
     assert len(checks) == 6  # The very check that finds it withdrawn is the last one.
     assert response.elapsed < timedelta(seconds=5)
+
+
+def test_a_wrong_token_does_not_use_up_the_requests_of_the_owner(server: Served) -> None:  # noqa: F811
+    client, session = server.owner.client(), _session(server.owner, "activity").headers()
+    wrong = {"Authorization": "Bearer " + "x" * 43}
+    answers = [client.get("/v1/activity", headers=wrong) for _ in range(security.STRANGER_REQUESTS + 1)]
+    assert {a.status_code for a in answers[:20]} == {401} and answers[-1].status_code == 429
+    assert answers[-1].json()["code"] == "rate_limited" and 1 <= int(answers[-1].headers["retry-after"]) <= 60
+    # More than the dashboard of a running Build reads in a minute.
+    for headers in (session, server.bearer):
+        seen = {client.get("/v1/mission/capabilities", headers=headers).status_code for _ in range(300)}
+        assert seen == {200}, headers.keys()
+    assert client.get("/healthz").status_code == 200

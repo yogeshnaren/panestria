@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {Denied, json} from './client';
+import {Busy, Denied, json} from './client';
 import type {components, operations} from './schema';
 
 type Receipt = components['schemas']['AskReceipt'];
@@ -64,6 +64,7 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
       if(generation !== epoch.current) return;
       setAnswer(null);
       if(error instanceof Denied) {denyRef.current(error);return;}
+      if(error instanceof Busy) {active.current=false;setPhase('IDLE');setNotice(`Question not submitted. ${error.message}`);return;}
       setPhase('UNKNOWN');setNotice('UNCONFIRMED. Inspect this request ID before starting another question. No automatic retry was sent.');
     } finally {if(generation===epoch.current) post.current=null;}
   }

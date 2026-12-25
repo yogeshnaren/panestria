@@ -74,11 +74,14 @@ def _admit(request: Request, api: GoalApi) -> BrowserAccess | None:
         raise LoopbackDenied("session_scope_denied", 403)
     if "origin" in request.headers:
         raise LoopbackDenied("origin_denied", 403)
-    header = request.headers.get("authorization", "")
-    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
-    if len(supplied) != len(api.token) or not hmac.compare_digest(supplied.encode(), api.token.encode()):
+    if not holds_token(request.headers.get("authorization", ""), api):
         raise LoopbackDenied("unauthorized", 401)
     return None
+
+
+def holds_token(header: str, api: GoalApi) -> bool:
+    supplied = header.removeprefix("Bearer ") if header.startswith("Bearer ") else ""
+    return len(supplied) == len(api.token) and hmac.compare_digest(supplied.encode(), api.token.encode())
 
 
 def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any] | None = None) -> Actor:
@@ -92,6 +95,7 @@ def authorize(request: Request, api: GoalApi, connection: psycopg.Connection[Any
         except UNAVAILABLE as exc:
             unavailable(exc)
             raise LoopbackDenied("database_unavailable", 503) from None
+        request.state.session = request.cookies[access.cookie_name]  # ``BrowserSecurity`` gives it its own budget.
     return actor
 
 
@@ -135,7 +139,7 @@ def authorized_snapshot(request: Request, api: GoalApi) -> Iterator[tuple[psycop
         authorize(request, api, connection)
 
 
-# The database could not do its work just now. Nothing is wrong with the request, which may succeed later.
+# The server or the database could not do it just now. Nothing is wrong with the request, which may succeed later.
 _RETRYABLE = frozenset(
     {
         "activity_unavailable",
@@ -144,6 +148,7 @@ _RETRYABLE = frozenset(
         "build_review_unavailable",
         "database_or_resource_unavailable",
         "database_unavailable",
+        "rate_limited",
         "research_intake_unavailable",
         "review_inbox_unavailable",
         "run_unavailable",
