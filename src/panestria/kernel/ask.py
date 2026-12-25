@@ -120,6 +120,7 @@ class AskService:
             token_budget=token_budget,
             model_manifest=self.model_manifest,
         )
+        policy = current_policy(uow, actor)  # It cannot change before this transaction ends: its project is locked.
         decision = PolicyEngine().authorize(
             PolicyRequest(
                 owner_id=actor.owner_id,
@@ -129,7 +130,7 @@ class AskService:
                 destination="local",
                 effect_digest=submission.sha256(),
             ),
-            current_policy(uow, actor),
+            policy,
         )
         if decision.outcome != "PERMIT":
             raise KernelDenied("ask_policy_denied")
@@ -194,7 +195,7 @@ class AskService:
         )
         evidence_prefix = {"authorized": "policy", "accessible": "context", "observed": "unobserved"}
         for dimension, value, source_kind, evidence in (
-            ("authorized", "yes", "policy", current_policy(uow, actor).sha256()),
+            ("authorized", "yes", "policy", policy.sha256()),
             ("accessible", "yes", "scope_manifest", payload_manifest),
             ("observed", "unknown", "os_network", payload_manifest),
         ):
