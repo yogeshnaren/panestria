@@ -35,6 +35,7 @@ try {
   }
   const another = () => ask.getByRole('button',{name:'New question',exact:true}).click();
 
+  if (f.journey==='interruptions') await page.clock.install();
   await page.goto(f.origin);
   if (f.journey==='sessions') {
     // An activity session shows the project, but neither the memories nor a way to change them.
@@ -128,6 +129,9 @@ try {
     await page.route(list,slow);
     await field.fill('Saved second.');await press(save);
     await field.pressSequentially(' And more');
+    // The list can be read meanwhile. That is not the end of the save.
+    const read = page.waitForResponse(response => list(new URL(response.url())) && response.request().method()==='GET');
+    await press(all);await (await read).finished();await page.waitForTimeout(100);await expect(notice).toHaveText('Saving…');
     answered();await expect(notice).toContainText('Saved.');
     await expect(field).toHaveValue('Saved second. And more');
     await expect(row('Saved second.')).toHaveCount(1);
@@ -171,10 +175,40 @@ try {
     await press(all);
     await expect(row('Written by somebody else.').getByLabel(/^New text of memory/)).toHaveValue('My careful correction');
     await expect(all).toBeFocused();
+    // The other text came with the list. Whoever saves over it is told first, also after a double click.
+    await correct.click({clickCount:2,delay:20});
+    await expect(notice).toHaveText(/^The text of this memory has changed since you began\. Nothing was saved\./);
+    await expect(row('Written by somebody else.')).toHaveCount(1);
     await press(correct);
     await expect(notice).toContainText('Corrected.');
     await expect(draft).toHaveCount(0);
     await expect(row('My careful correction')).toHaveCount(1);
+    // What is typed during the save starts from the text that was saved, and not from one of somebody else.
+    await press(row('My careful correction').getByRole('button',{name:/^Correct memory/}));
+    await draft.fill('My second correction');
+    go = await hold();await press(correct);await draft.press('End');await draft.pressSequentially(', and more');await go();
+    await expect(notice).toContainText('Corrected.');
+    await expect(draft).toHaveValue('My second correction, and more');
+    await press(correct);await expect(notice).toHaveText(/^Corrected\./);await expect(draft).toHaveCount(0);
+
+    // A key that is held down changes something once.
+    let changes = 0;
+    const counted = request => {if (/\/(un)?suppress$/.test(request.url())) changes++;};
+    page.on('request',counted);
+    const forgetting = row('My second correction, and more').getByRole('button',{name:/^(Forget|Restore) memory/});
+    await forgetting.focus();await page.keyboard.down('Enter');
+    await expect(notice).toContainText('Forgotten.');
+    for (let i=0;i<3;i++) {await page.keyboard.down('Enter');await page.waitForTimeout(100);}
+    await page.keyboard.up('Enter');assert.equal(changes,1);
+    page.off('request',counted);
+
+    // A change of a memory does not make the rest of the page read again. The clock stands still, so no timer does it either.
+    await page.clock.pauseAt(await page.evaluate(()=>Date.now()+3000));await page.waitForTimeout(500);
+    const others = [], seen = request => {if (!new URL(request.url()).pathname.startsWith('/v2/memory')) others.push(request.url());};
+    page.on('request',seen);
+    await press(forgetting);await expect(notice).toContainText('Restored.');await page.waitForTimeout(300);
+    page.off('request',seen);assert.deepEqual(others,[]);
+    await page.clock.resume();
 
     // What the page does not show about a memory is kept too. The test looks at it in the database.
     await memory.getByLabel('Search memories').fill('library');await page.keyboard.press('Enter');
@@ -247,9 +281,16 @@ try {
     await expect(there.getByRole('listitem')).toHaveCount(10);
     const left = await context.request.post(`${f.origin}/v1/session/ask/logout`,{data:{},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
     assert.equal(left.status(),200);
-    await second.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
-    await expect(there.getByRole('listitem')).toHaveCount(0);
-    await expect(there.getByRole('status')).toHaveText('The session for Ask is needed to use memories.');
+    // The same for text without a list: here the list could not be read.
+    const third = await context.newPage();await third.goto(f.origin);
+    const typed = third.getByRole('region',{name:'Memory',exact:true});
+    await typed.getByLabel('New memory').fill('Typed without a list');await expect(typed.getByRole('listitem')).toHaveCount(0);
+    for (const [tab,view] of [[second,there],[third,typed]]) {
+      await tab.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')));
+      await expect(view.getByRole('status')).toHaveText('The session for Ask is needed to use memories.');
+      await expect(view.getByRole('listitem')).toHaveCount(0);await expect(view.getByLabel('New memory')).toHaveValue('');
+    }
+    await third.close();
     await second.close();
     // In this tab a change is refused. It says so, although the text goes with the session.
     await field.fill('Too late.');await press(save);
