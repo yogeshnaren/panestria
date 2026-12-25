@@ -382,7 +382,7 @@ The final version is not measurably slower than the version of each change that 
 | Work the server adds to each Ask | 25 ms | `7c4130f1` (#339) | 24.9, 23.7 ms | 29.5, 28.6, 25.8, 29.9 ms | 28.8, 31.6, 28.1, 30.6 ms |
 | One trivial check in a worker's sandbox | 350 ms | `6043a529` (#328) | 309, 311 ms | 358, 367, 388, 376 ms | 371, 381, 370, 369 ms |
 
-The 24.9 and 23.7 ms are from `72cb8eda`, before a correction in the review of #339 that adds about 0.3 ms. The sandbox numbers are from the same commit, so the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
+The 24.9 and 23.7 ms are from `72cb8eda`, before a correction in the review of #339 that adds about 0.3 ms. The 309 and 311 ms are from `6043a529` itself, so there exactly the same code took longer on that day. The reason is not known. Other programs were open, for example a browser. Expect about 30 and 375 ms on a computer like this one.
 
 **Before and after.** `make perf`, twice each. "Before" is `main` right before the first change.
 
