@@ -2,7 +2,8 @@
 
 The unit is written by ``panestria service install`` with a systemctl that does nothing, so no service of this computer
 is touched. The process gets the environment that systemd gives, and the synthetic model: it takes the real lock of the
-model of this user and binds its socket, and it writes down when it starts and stops.
+model of this user and binds its socket, and it writes down when it starts and stops. Only the test of a crash has the
+real model runtime with its container.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from pathlib import Path
 import httpx2 as httpx
 import psycopg
 import pytest
+from test_ask_crash_recovery import CHILD, Installation, kill
+from test_ask_crash_recovery import owner as owner  # A fixture.
 from test_local_server import configuration
 
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
@@ -49,7 +52,6 @@ def note(what):
 class SyntheticModel(ModelRuntime):
     def start(self):
         self.primary.acquire()
-        self.socket_path.unlink(missing_ok=True)  # Of a killed server, as the real one does.
         self.socket_directory.mkdir(mode=0o700, exist_ok=True)
         self.listener = socket.socket(socket.AF_UNIX)
         self.listener.bind(str(self.socket_path))
@@ -194,14 +196,42 @@ def test_a_stop_during_the_start_stops_the_model_too(service: Service) -> None:
     assert service.model() in ([], ["started", "stopped"])
 
 
-def test_after_a_crash_the_same_command_starts_again(service: Service) -> None:
-    with service.started() as process:
-        service.wait_until_ready(process)
-        process.kill()
-        assert process.wait(10) == -signal.SIGKILL  # Restart=on-failure
-    with service.started() as process:
-        service.wait_until_ready(process)
-        assert service.model() == ["started", "started"]
+def test_after_a_crash_the_same_command_starts_again(owner: Installation) -> None:
+    """With the real model runtime. A server that is killed leaves the container and the socket of its model."""
+    local = owner.folder / "local"
+    local.mkdir(mode=0o700)
+    shutil.copy(owner.folder / "local.json", local)
+    address = owner.folder / "database.url"
+    address.touch(mode=0o600)
+    address.write_text(owner.database)
+    commands = owner.folder / "bin"  # Its docker shows only the containers of this test.
+    environment = {"HOME": str(owner.folder / "home"), "PATH": f"{commands}:{os.environ['PATH']}", "LANG": "C.UTF-8"}
+    unit = installed_unit(commands, environment, owner.folder)
+    name, _, chosen = value(unit, "Environment")[0].partition("=")
+    program, *arguments = value(unit, "ExecStart")
+    assert program == str(SCRIPT)
+    command = [sys.executable, str(CHILD), str(owner.folder), *arguments, "--assets", str(owner.folder / "assets")]
+
+    def start() -> subprocess.Popen[str]:
+        process = subprocess.Popen(
+            command,
+            env={**environment, name: chosen},
+            umask=0o077,
+            text=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        owner.servers.append(process)
+        return owner.ready(process)
+
+    kill(start())  # Restart=on-failure
+    (left,) = owner.containers()
+    again = start()
+    assert owner.ask().json()["text"] == "READY"
+    assert left not in owner.containers() and len(owner.containers()) == 1
+    again.terminate()
+    again.communicate(timeout=int(value(unit, "TimeoutStopSec")[0]))
+    assert owner.containers() == []
 
 
 def test_a_second_server_is_refused_and_the_first_goes_on(service: Service, r1_database: str) -> None:
