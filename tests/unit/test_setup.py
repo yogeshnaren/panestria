@@ -695,6 +695,15 @@ def test_setup_does_not_mix_two_databases(ready: Path, monkeypatch: pytest.Monke
     assert "chmod" in str(stopped["advice"]) and "synthetic-password" not in str(stopped)
 
 
+@pytest.mark.parametrize("end", ["short1@127.0.0.1:1/mine", "synthetic-password@127.0.0.1:1/mine?sslmode=disable"])
+def test_setup_is_not_ready_with_an_address_that_the_server_refuses(ready: Path, end: str) -> None:
+    make_private_folders(ready)
+    write_private(ready / "database.url", f"postgresql://someone:{end}".encode())
+    stopped = set_up()
+    assert stopped["code"] == "invalid_database_url" and "8 characters" in str(stopped["advice"])
+    assert end not in str(stopped)
+
+
 def test_a_folder_must_have_its_whole_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PANESTRIA_HOME", "a/folder")
     for command in (["setup"], ["model", "pull"], ["uninstall"]):

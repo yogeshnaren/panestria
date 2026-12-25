@@ -132,6 +132,8 @@ def _stored_database() -> str | None:
             "database_address_exported", "PANESTRIA_DATABASE_URL names another database than this installation",
             "Run `unset PANESTRIA_DATABASE_URL`, then `panestria setup` again.",
         )  # fmt: skip
+    if stored is not None and (refused := doctor.refused_address(stored)) is not None:
+        raise SetupStopped("invalid_database_url", *refused)
     return stored
 
 

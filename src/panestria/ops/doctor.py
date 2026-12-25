@@ -492,6 +492,21 @@ def _look_into_database(url: str, actor: Actor | None) -> str:
     return ""
 
 
+def refused_address(address: str) -> tuple[str, str] | None:
+    """What is wrong with a stored address that the server would refuse, and what to do."""
+    try:
+        Settings(database_url=address).validate_profile()
+    except (ProfileRejected, ValueError):
+        file = installation.database_file()
+        return (
+            f"The server does not accept the address in {file}",
+            "Correct it there. It has the form `postgresql://user:password@127.0.0.1:5432/name`, with a password of 8"
+            " characters or more and nothing after the name. If `panestria setup` had made the database, run"
+            f" `mv '{file}' '{file}.old'`, then `panestria setup`; the data stays.",
+        )
+    return None
+
+
 def _database() -> Check:
     address, settings = os.environ.get(installation.DATABASE_URL), own_settings()
     if address == "":
@@ -511,8 +526,9 @@ def _database() -> Check:
         url = Settings(database_url=address).validate_profile().database_url.get_secret_value()
         problem = _within(ANSWER_SECONDS, lambda: _look_into_database(url, actor))
     except (ProfileRejected, ValueError):
-        found, advice = "Its address is not valid", "Correct or unset `PANESTRIA_DATABASE_URL`."
-        return Check("database", "PROBLEM", found, SETUP if own else advice)
+        if own and (refused := refused_address(address)) is not None:
+            return Check("database", "PROBLEM", *refused)
+        return Check("database", "PROBLEM", "Its address is not valid", "Correct or unset `PANESTRIA_DATABASE_URL`.")
     except (psycopg.Error, TimeoutError):
         advice = "Start the database that `PANESTRIA_DATABASE_URL` names, or run `unset PANESTRIA_DATABASE_URL`."
         return Check("database", "PROBLEM", "The database does not answer", SETUP if own else advice)
