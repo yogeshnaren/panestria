@@ -76,7 +76,7 @@ No token, CSRF value, private content or view state is saved in localStorage.
 Expected behavior:
 
 - The project table shows the latest canonical entries, active-task/review counts,
-  attention flags and unknown held capacity. **Older activity** and **Latest**
+  attention flags and, for a Build, the capacity that it holds. **Older activity** and **Latest**
   navigate bounded pages. An empty project shows an explicit empty state.
 - **Open goal** shows canonical status, task state/version/epoch and the latest
   200 observed metadata events. Ask receipts have no invented goal timeline.
