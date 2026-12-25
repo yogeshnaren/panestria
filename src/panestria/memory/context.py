@@ -56,6 +56,13 @@ QUESTION_RESERVE = 256
 # first. They may fill the prompt up to this size, but there is room for some after a long question too.
 MEMORY_BUDGET, LEAST_MEMORY_BUDGET = 1792, 768
 PINNED_CONTEXT_BUDGET = DEFAULT_ASK_BUDGET - QUESTION_RESERVE
+
+
+def size_with_memories(size: int, budget: int = DEFAULT_ASK_BUDGET, memory_budget: int = MEMORY_BUDGET) -> int:
+    """How long a prompt may get by the memories that a search found. `size` is its length with the pinned ones."""
+    return min(budget, max(memory_budget, size + LEAST_MEMORY_BUDGET))
+
+
 _RETRIEVED = MemoryObservation(stage="retrieved", observer_kind="application", observer_id="ask")
 _INCLUDED = MemoryObservation(stage="included", observer_kind="application", observer_id="ask")
 
@@ -207,9 +214,7 @@ class ContextCompiler:
         size = len(render().encode())
         if size > token_budget:
             raise KernelDenied("context_budget_exceeded")
-        most = (
-            token_budget if memory_budget is None else min(token_budget, max(memory_budget, size + LEAST_MEMORY_BUDGET))
-        )
+        most = token_budget if memory_budget is None else size_with_memories(size, token_budget, memory_budget)
         hits = self.memory.search(uow, actor, question, limit=20)
         self._verify(uow, actor, hits)
         superseded = self._superseded(uow, actor, hits)

@@ -4105,21 +4105,21 @@
                 "additionalProperties": false,
                 "properties": {
                   "context_tokens": {
-                    "default": 2048,
+                    "default": 4096,
                     "maximum": 4096.0,
                     "minimum": 512.0,
                     "title": "Context Tokens",
                     "type": "integer"
                   },
                   "deadline_seconds": {
-                    "default": 30.0,
+                    "default": 60.0,
                     "maximum": 60.0,
                     "minimum": 0.1,
                     "title": "Deadline Seconds",
                     "type": "number"
                   },
                   "max_output_tokens": {
-                    "default": 128,
+                    "default": 512,
                     "maximum": 1024.0,
                     "minimum": 16.0,
                     "title": "Max Output Tokens",
