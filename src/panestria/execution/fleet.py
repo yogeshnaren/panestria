@@ -65,6 +65,7 @@ class Launcher(Protocol):
 class _Worker:
     def __init__(self) -> None:
         self.wake = threading.Event()
+        self.ended = False  # Only its program is not confirmed as gone yet.
         self.thread: threading.Thread | None = None
 
 
@@ -79,14 +80,26 @@ class Fleet:
         self._lock = threading.Lock()
         self._workers: dict[str, _Worker] = {}
         self._closing = threading.Event()
+        self._ready = threading.Event()
 
     def start(self) -> None:
-        """Before anything else: nobody holds the programs of an earlier server any more."""
-        self._do(threads.lose_open_runs)
-        self._confirm_gone()
+        """Give up what an earlier server held. `run` works after that; the new server does not wait for it."""
+        threading.Thread(target=self._take_over, daemon=True, name="panestria-agent-takeover").start()
+
+    def _take_over(self) -> None:
+        while not self._ready.is_set():
+            try:
+                self._do(threads.lose_open_runs)
+                self._ready.set()
+            except psycopg.Error:
+                if self._closing.wait(CHECK_SECONDS):
+                    return
+        self._until_gone()
 
     def run(self, thread_id: str) -> None:
         """Start a program for this thread, or a new one that continues it."""
+        if not self._ready.is_set():
+            raise KernelDenied("fleet_not_ready")
         self._confirm_gone(thread_id)
         agent = self._do(threads.thread, thread_id).agent
         version = self._launcher.version(agent)
@@ -94,8 +107,8 @@ class Fleet:
         with self._lock:
             if self._closing.is_set():
                 raise KernelDenied("fleet_closed")
-            if thread_id in self._workers:
-                raise KernelDenied("thread_already_running")
+            if (known := self._workers.get(thread_id)) is not None:
+                raise KernelDenied("old_program_not_confirmed_gone" if known.ended else "thread_already_running")
             if len(self._workers) >= self._limit:
                 raise KernelDenied("fleet_full")
             self._workers[thread_id] = worker
@@ -158,6 +171,8 @@ class Fleet:
                     while (event := program.next_event(0)) is not None:
                         left.append(event)
                 self._finish(run, left, state, reason)
+                worker.ended = True
+                self._until_gone(run.thread_id)  # Until then it takes one of the places, because it may still run.
             finally:
                 with self._lock:
                     del self._workers[run.thread_id]
@@ -229,12 +244,25 @@ class Fleet:
                     continue
                 if self._closing.wait(CHECK_SECONDS):
                     return  # The next start finds the run open and gives it up.
-        self._confirm_gone(run.thread_id)
 
-    def _confirm_gone(self, thread_id: str | None = None) -> None:
-        for run in self._do(threads.runs_not_gone):
-            if thread_id in (None, run.thread_id) and self._launcher.gone(run):
+    def _until_gone(self, thread_id: str | None = None) -> None:
+        while True:
+            try:
+                if self._confirm_gone(thread_id):
+                    return
+            except psycopg.Error:
+                pass
+            if self._closing.wait(CHECK_SECONDS):
+                return
+
+    def _confirm_gone(self, thread_id: str | None = None) -> bool:
+        """Whether every ended program, or that of one thread, is gone."""
+        waiting = [run for run in self._do(threads.runs_not_gone) if thread_id in (None, run.thread_id)]
+        for run in list(waiting):
+            if self._launcher.gone(run):
                 self._do(threads.confirm_gone, run)
+                waiting.remove(run)
+        return not waiting
 
     def _do(self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """One transaction."""

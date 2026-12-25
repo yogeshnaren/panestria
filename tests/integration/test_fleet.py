@@ -70,6 +70,7 @@ class Case:
         self.fleet = Fleet(self.stored.db.dsn, ME, self.stage, **kwargs)
         self.fleets.append(self.fleet)
         self.fleet.start()
+        assert self.fleet._ready.wait(10)
         return self.fleet
 
     def thread(self) -> str:
@@ -242,14 +243,16 @@ def test_a_limit_and_one_program_for_each_thread(case: Case) -> None:
     case.fleet.run(third)
 
 
-def test_a_new_program_waits_until_the_old_one_is_gone(case: Case) -> None:
+def test_a_new_program_waits_until_the_old_one_is_gone(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 0.2)
     thread_id = case.running()
     case.stage.not_gone = {1}
     case.say(thread_id, "CLOSE", "")
-    soon(lambda: case.state(thread_id) == "CLOSED" and not case.fleet._workers)
+    soon(lambda: case.state(thread_id) == "CLOSED" and case.fleet._workers[thread_id].ended)
     with denied("old_program_not_confirmed_gone"):
         case.fleet.run(thread_id)
     case.stage.not_gone = set()
+    soon(lambda: case.stored.thread(thread_id).can_start and not case.fleet._workers)  # Nobody has to ask again.
     case.stage.script(method="thread/resume")
     case.fleet.run(thread_id)
     assert case.stored.sql("SELECT max(run) FROM panestria.agent_thread_run") == [(2,)]
@@ -329,3 +332,25 @@ def test_six_threads_work_at_the_same_time(case: Case) -> None:
         soon(lambda thread_id=thread_id: "TURN_ENDED" in case.kinds(thread_id), 20)
         texts = [entry.event.text for entry in case.stored.history(thread_id) if entry.event]
         assert [text for text in texts if text] == [str(number) for number in range(50)]
+
+
+def test_the_fleet_starts_when_its_database_comes_back(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 0.2)
+    works, lost = threads.lose_open_runs, True
+
+    def lose(uow: Any, actor: Any) -> Any:
+        if lost:
+            raise psycopg.OperationalError
+        return works(uow, actor)
+
+    monkeypatch.setattr(threads, "lose_open_runs", lose)
+    late = Fleet(case.stored.db.dsn, ME, case.stage)
+    case.fleets.append(late)
+    late.start()
+    thread_id = case.thread()
+    with denied("fleet_not_ready"):
+        late.run(thread_id)
+    lost = False
+    assert late._ready.wait(10)
+    case.stage.script()
+    late.run(thread_id)

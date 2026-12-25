@@ -83,7 +83,7 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 
 ## What is stored
 
-Migration 0046 and `kernel/threads.py`. Nothing in the product uses them yet.
+Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
 
 | Table | One row is |
 |---|---|
@@ -104,6 +104,12 @@ Migration 0046 and `kernel/threads.py`. Nothing in the product uses them yet.
   another policy, means no.
 - **Who calls what.** Only the owner's signed-in requests may reach `order` and `decide`.
   This module cannot check that itself. The API step has to, with a test.
+- **The service.** `execution/fleet.py` runs the programs, up to six at a time. It stores
+  first and then acts. It checks about every five seconds, and at once after `wake`,
+  whether there is something to hand over. Without a database it stops the program and
+  stores the end when the database is back. A program that is not confirmed as gone keeps
+  its place, and the service looks again until it is. What starts the program is a
+  `Launcher`. The product has none before step 3.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
 
