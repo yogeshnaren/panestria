@@ -30,6 +30,7 @@ from typing import Any
 from panestria.brokers.harness.process_runner import _terminate
 from panestria.contracts.threads import (
     FILES,
+    MESSAGE_CHARS,
     TEXT_CHARS,
     FileChange,
     ThreadCapabilities,
@@ -45,7 +46,6 @@ CAPABILITIES = ThreadCapabilities(
     agent="codex", version=CODEX_VERSION, resume=True, steer=True, interrupt=True, asks_owner=True, limits=True
 )
 LINE_BYTES = 8 * 1024 * 1024
-MESSAGE_CHARS = 32 * 1024
 EVENTS = 10_000
 EVENT_CHARS = 32 * 1024 * 1024
 ITEMS = 1_000
