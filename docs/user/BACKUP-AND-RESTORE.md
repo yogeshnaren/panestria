@@ -61,6 +61,30 @@ PostgreSQL runs what is in the file. With the database of `compose.yaml` it can 
 and read every other database there. Panestria cannot see whether a file does that. The checksums protect you from
 damage, not from a person.
 
+### On a new computer
+
+[Install Panestria](GETTING-STARTED.md) in the same version or a newer one. Then, instead of `panestria setup`:
+
+```sh
+panestria setup --restore FILE
+```
+
+This does everything that `setup` does, and brings your data and your settings back. It asks before it downloads
+anything. You can interrupt it at any time and run the same command again; it goes on where it stopped. Then read what it
+says about the backup, start Panestria, and pair your browser and your phone again.
+
+It never replaces an installation that is already there. Then, or if the file is damaged or comes from a newer Panestria,
+it stops before it makes or downloads anything.
+
+If the backup has files of Build or research, they go into the installation folder: to `build` with `build.json`, and to
+`research` with `research.json`. `panestria uninstall --delete-data` leaves them there.
+
+If another program uses the port of the old installation, add `--port` with another number.
+
+### Into a database that you name
+
+This is for going back to a backup on the same computer, and for a database that you look after yourself.
+
 1. Stop Panestria. If it runs [as a service](RUN-AS-A-SERVICE.md): `systemctl --user stop panestria`.
 2. Name an empty database, or one that does not exist yet: see [below](#get-an-empty-database).
 3. Restore:
@@ -94,10 +118,9 @@ creates it. So you never have to delete your old data first:
 - **To go back to a backup**, change that last word to a new name, for example `panestria_2`. The old database stays
   as it is. Delete it when you are sure that you do not need it. The folder of Build has probably changed since the
   backup. So also name a new place for it and for its configuration.
-- **On a new computer**, [install Panestria](../operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) in the same
-  version or a newer one, and start its PostgreSQL server. Write the address into `database.url` (only you may read
-  this file: `chmod 600`) or export `PANESTRIA_DATABASE_URL`. Then restore. Do not set Panestria up first:
-  `local.json` and the token come from the backup. Afterwards bring the model and what the `notices` name.
+- **On a new computer with a PostgreSQL server of your own**, write its address into `database.url` (only you may read
+  this file: `chmod 600`). Then use [`panestria setup --restore`](#on-a-new-computer) all the same; it makes no
+  database of its own.
 
 ### If you stop it, or the power fails
 
@@ -153,6 +176,17 @@ panestria db upgrade
 `panestria db upgrade` does not wait or ask. It repeats the advice, but then it is already upgrading.
 
 ## If it says no
+
+`panestria setup --restore` says in words what is wrong and what to do. With `--json` it has these codes too, and three
+of its own:
+
+| Code | What to do |
+|---|---|
+| `installation_has_data` | There is an installation already. `panestria setup` goes on with it. To replace it, delete it first with `panestria uninstall --delete-data` |
+| `restore_not_finished` | An interrupted `setup --restore` has to end first. The message has the command |
+| `project_already_chosen` | Leave out `--project`. The project comes from the backup |
+
+For the other commands:
 
 A refused backup leaves no file. A refused restore has changed nothing, unless the connection broke at the last moment:
 then restore again, as after a power cut. `path` in the answer names the file or folder.

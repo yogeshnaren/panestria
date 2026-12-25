@@ -44,12 +44,21 @@ class SetupStopped(Exception):
         self.code, self.found, self.advice = code, found, advice
 
 
+class Restoring(BaseModel):
+    """The backup that setup is bringing back."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    file: str
+    sha256: str
+
+
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     schema_version: int = 1
     made: list[str] = []  # Files and folders, relative to the folder of the installation.
     addresses: list[str] = []  # The SHA-256 of each address that setup has written into database.url.
     database_unfinished: bool = False
+    restoring: Restoring | None = None
 
 
 def _sha256(address: str) -> str:
@@ -135,6 +144,17 @@ class Folder:
     def database_unfinished(self, value: bool) -> None:
         if value != self._record.database_unfinished:
             self._record.database_unfinished = value
+            self._save()
+
+    @property
+    def restoring(self) -> Restoring | None:
+        """The backup with which this installation begins, until setup is ready."""
+        return self._record.restoring
+
+    @restoring.setter
+    def restoring(self, value: Restoring | None) -> None:
+        if value != self._record.restoring:
+            self._record.restoring = value
             self._save()
 
 

@@ -60,6 +60,9 @@ panestria setup
 Setup first checks your computer. If something is missing, it says what to do. Then it shows what it has to download
 (about 1.2 GB) and waits for your yes. You can interrupt it at any time, and start it again; it goes on where it stopped.
 
+If you have a backup from another computer, begin with it: `panestria setup --restore FILE`.
+[Back up Panestria and bring it back](BACKUP-AND-RESTORE.md#on-a-new-computer) says more.
+
 Everything is in the folder `~/.local/share/panestria`. If you want another one, write
 `export PANESTRIA_HOME=/the/folder` into `~/.profile` and log in again before you run `setup`. If you only type it, it
 counts for that terminal alone, and the next steps need two of them.
@@ -137,7 +140,9 @@ panestria uninstall --delete-data
 
 It lists everything that it is going to delete, shows the command for a backup, and asks you to type a name before it
 deletes anything. This deletes the database with what you have saved (memory, corrections, goals) and the records of your
-questions, the settings and the model. After it, these commands remove the program and what is left:
+questions, the settings and the model. Backups that you have made stay in `~/.local/share/panestria/backups`, and
+`panestria setup --restore` can begin with one of them. After it, these commands remove the program and what is left. If
+there are backups, the third one refuses:
 
 ```sh
 rm ~/.local/bin/panestria
