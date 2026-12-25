@@ -21,4 +21,6 @@ if not TYPE_CHECKING:  # A type checker would accept every name otherwise.
     def __getattr__(name: str) -> Any:
         if name not in __all__:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-        return getattr(import_module("panestria.contracts." + ("acceptance" if name == __all__[0] else "goal")), name)
+        return getattr(
+            import_module("panestria.contracts." + ("acceptance" if name == "ContractRejected" else "goal")), name
+        )

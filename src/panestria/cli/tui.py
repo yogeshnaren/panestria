@@ -3,6 +3,7 @@
 import json
 import queue
 import sys
+import textwrap
 import threading
 import time
 import unicodedata
@@ -120,16 +121,24 @@ class AskTerminal:
                 continue
             if isinstance(result, TerminalUnavailable):
                 if result.clear:
+                    # The view of the activity has another server and one line for the notice, so it keeps the code.
+                    why = None if self.metadata_only else explain(result.code)
                     self.generation += 1
                     self.busy.clear()
                     self.view = TerminalView(
                         activity_active=self.metadata_only,
-                        notice=result.code + "; view cleared. Correct setup and refresh.",
+                        notice=(f"{why} View" if why else f"{result.code}; view")
+                        + " cleared. Correct setup and refresh.",
                     )
                 else:
-                    why = explain(result.code)
+                    code = result.code
+                    if code == "connection_unconfirmed_check_receipt" and not result.uncertain and kind != "cancel":
+                        code = "local_pairing_unavailable"  # Only a look at the server. It says how to start it.
+                    why = explain(code)
                     # The line may be cut, so the reason comes first.
-                    v.notice = (why or result.code + ";") + " No automatic retry. Refresh the receipt before new work."
+                    v.notice = why or code + ";"
+                    if v.request_id:
+                        v.notice += " No automatic retry. Refresh the receipt before new work."
                     if kind == "status":
                         v.connected = False
                     if kind in {"activity", "timeline"}:
@@ -139,9 +148,9 @@ class AskTerminal:
                     if kind == "ask" and not result.uncertain:
                         v.request_id, v.state = None, "Not submitted"
                         v.notice = (
-                            f"No answer. {why}"
+                            f"The question was not sent. {why}"
                             if why
-                            else result.code + "; question was not sent. Check the server, then submit explicitly."
+                            else code + "; question was not sent. Check the server, then submit explicitly."
                         )
                 continue
             if kind == "load":
@@ -379,6 +388,7 @@ class AskTerminal:
                     self.start("storage", self.client.storage)
                 screen.erase()
                 rows, cols = screen.getmaxyx()
+                extra = 0  # Lines of a notice after its first.
                 line(
                     0,
                     "Panestria | HOST STORAGE | read only"
@@ -491,11 +501,17 @@ class AskTerminal:
                         answer += ["", *wrapped(CUT, max(1, cols - 3))]
                     if v.sources:
                         answer += ["", "Context source IDs:", *v.sources]
-                    v.scroll = min(v.scroll, max(0, len(answer) - (rows - 15)))
+                    # The solution stands at the end of a notice, so it gets as many lines as it needs, up to all but
+                    # one. The answer gets the rest.
+                    notice = textwrap.wrap(literal(v.notice), max(1, cols - 3))[: max(1, rows - 15)] or [""]
+                    extra = len(notice) - 1
+                    visible = rows - 15 - extra
+                    v.scroll = min(v.scroll, max(0, len(answer) - visible))
                     line(10, f"Answer{self.unconfirmed()} [PgUp/PgDn scroll]")
-                    for row, value in enumerate(answer[v.scroll : v.scroll + rows - 15], 11):
+                    for row, value in enumerate(answer[v.scroll : v.scroll + visible], 11):
                         line(row, value)
-                    line(rows - 3, v.notice)
+                    for row, value in enumerate(notice, rows - 3 - extra):
+                        line(row, value)
                     line(rows - 2, "F2/n Question | F5/r Refresh | F6/c Cancel | F10/q Quit")
                     line(rows - 1, "F4/t Project tasks (read only). Build/research actions use their separate views.")
                 if v.storage_available and not v.storage_active:
@@ -511,7 +527,7 @@ class AskTerminal:
                             attention = warning.severity + " " + warning.code
                         else:
                             attention = "0 notices in last sample"
-                    line(rows - 4, "Storage " + attention + "; o opens read-only recommendations.")
+                    line(rows - 4 - extra, "Storage " + attention + "; o opens read-only recommendations.")
                 screen.refresh()
                 try:
                     key = screen.get_wch()
@@ -597,9 +613,9 @@ class AskTerminal:
                 elif key in {curses.KEY_F6, "c"} and v.request_id:
                     self.cancel()
                 elif key == curses.KEY_NPAGE:
-                    v.scroll += max(1, rows - 15)
+                    v.scroll += max(1, rows - 15 - extra)
                 elif key == curses.KEY_PPAGE:
-                    v.scroll = max(0, v.scroll - max(1, rows - 15))
+                    v.scroll = max(0, v.scroll - max(1, rows - 15 - extra))
         finally:
             self.close()
             screen.erase()

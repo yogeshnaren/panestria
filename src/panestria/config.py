@@ -40,7 +40,6 @@ from pydantic import (
     field_validator,
     model_validator,
 )
-from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _LOOPBACK_V4 = ipaddress.ip_network("127.0.0.0/8")
 _LOOPBACK_V6 = ipaddress.IPv6Address("::1")
@@ -124,13 +123,15 @@ class ValidatedSettings(BaseModel):
         return tuple(unique)
 
 
-class Settings(BaseSettings):
-    model_config = SettingsConfigDict(
-        env_prefix="PANESTRIA_",
-        extra="forbid",
-        hide_input_in_errors=True,
-        env_file=None,
-    )
+class Settings(BaseModel):
+    """What the caller gives, then the environment, then these defaults."""
+
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True, validate_default=True)
+
+    def __init__(self, **given: object) -> None:
+        names = {f"panestria_{name}": name for name in type(self).model_fields}
+        found = {names[key.lower()]: value for key, value in os.environ.items() if key.lower() in names}
+        super().__init__(**{**found, **given})
 
     schema_version: int = 1
     profile: str = "SYNTHETIC_DEV"
