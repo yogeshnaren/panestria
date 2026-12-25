@@ -81,8 +81,7 @@ def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str) -> st
 
 def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: str) -> ThreadRun:
     """Commit this before the program starts, so that no program runs without a record."""
-    lock_project(uow, actor)
-    policy_ref = active_policy_ref(uow, actor.owner_id, actor.project_id)
+    policy_ref = _hold_policy(uow, actor)
     if policy_ref is None:
         raise KernelDenied("policy_unconfigured")
     runs, vendor_thread_id = _lock_thread(uow, actor, thread_id)
@@ -210,8 +209,7 @@ def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *
 
 def decide(uow: UnitOfWork, actor: Actor, request_id: str, *, sha256: str, allow: bool) -> None:
     """The owner's answer to exactly what `sha256` stands for."""
-    lock_project(uow, actor)
-    policy_ref = active_policy_ref(uow, actor.owner_id, actor.project_id)
+    policy_ref = _hold_policy(uow, actor)
     row = uow.execute(
         "SELECT q.sha256,q.state,q.expires_at>clock_timestamp(),r.ended_at IS NULL,r.policy_ref"
         " FROM panestria.agent_thread_request q JOIN panestria.agent_thread_run r USING(thread_id,run)"
@@ -242,8 +240,7 @@ def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
     """
     if not _has(uow, actor, run, "agent_thread_request w WHERE w.delivered_at IS NULL AND w.state<>'WITHDRAWN'"):
         return []
-    lock_project(uow, actor)
-    policy_ref = active_policy_ref(uow, actor.owner_id, actor.project_id)
+    policy_ref = _hold_policy(uow, actor)
     _lock_run(uow, actor, run)
     rows = uow.execute(
         "SELECT q.id,q.request_id,q.sha256,q.state,q.expires_at>clock_timestamp() AND r.policy_ref IS NOT DISTINCT"
@@ -287,7 +284,7 @@ def end_run(uow: UnitOfWork, actor: Actor, run: ThreadRun, state: ThreadState, r
 
 def lose_open_runs(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
     """After a restart: nobody holds these programs any more, so nobody knows what they did."""
-    lock_project(uow, actor)
+    _hold_policy(uow, actor)
     rows = uow.execute(
         "SELECT r.thread_id::text,r.run,t.vendor_thread_id FROM panestria.agent_thread_run r"
         " JOIN panestria.agent_thread t ON t.id=r.thread_id"
@@ -386,7 +383,25 @@ def waiting_requests(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list
     return found
 
 
+def _hold_policy(uow: UnitOfWork, actor: Actor) -> str | None:
+    """The policy now. It cannot change before this transaction ends."""
+    row = uow.execute(
+        "SELECT 1 FROM panestria.project WHERE id=%s AND owner_id=%s FOR SHARE", (actor.project_id, actor.owner_id)
+    ).fetchone()
+    if row is None:
+        raise KernelDenied("not_found")
+    return active_policy_ref(uow, actor.owner_id, actor.project_id)
+
+
 def _lock_thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> tuple[int, str | None]:
+    """The project first, then the thread.
+
+    A second update of a thread in one transaction makes PostgreSQL lock the project (KEY SHARE). Without this lock from
+    the start, it could wait there for somebody who waits for the thread.
+    """
+    uow.execute(
+        "SELECT 1 FROM panestria.project WHERE id=%s AND owner_id=%s FOR KEY SHARE", (actor.project_id, actor.owner_id)
+    )
     row = uow.execute(
         "SELECT runs,vendor_thread_id FROM panestria.agent_thread"
         " WHERE id=%s AND owner_id=%s AND project_id=%s FOR UPDATE",

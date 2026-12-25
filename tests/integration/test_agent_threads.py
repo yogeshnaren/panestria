@@ -23,7 +23,7 @@ from panestria.contracts.threads import FileChange, ThreadEvent, ThreadRequest
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
-from panestria.kernel.repositories.policy import insert_revision
+from panestria.kernel.repositories.policy import insert_revision, lock_project
 from panestria.kernel.uow import UnitOfWork
 
 ME = Actor(OWNER, PROJECT)
@@ -391,7 +391,7 @@ def test_a_vendor_thread_belongs_to_one_thread(fleet: Threads) -> None:
 
 def together(*calls: Any) -> list[Any]:
     """Start all at once. A denial is a result too."""
-    barrier, results = threading.Barrier(len(calls)), [None] * len(calls)
+    barrier, results, failed = threading.Barrier(len(calls)), [None] * len(calls), []
 
     def work(number: int) -> None:
         barrier.wait()
@@ -399,12 +399,15 @@ def together(*calls: Any) -> list[Any]:
             results[number] = calls[number]()
         except KernelDenied as error:
             results[number] = error.code
+        except psycopg.Error as error:
+            failed.append(error)
 
     workers = [threading.Thread(target=work, args=(number,)) for number in range(len(calls))]
     for worker in workers:
         worker.start()
     for worker in workers:
         worker.join(30)
+    assert failed == []
     return results
 
 
@@ -435,7 +438,8 @@ def test_orders_and_answers_go_out_once_with_many_takers(fleet: Threads) -> None
     assert sum(map(len, together(*[lambda: fleet.take_answers(run)] * 6))) == 1
 
 
-def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads) -> None:
+@pytest.mark.parametrize("_again", range(3))
+def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads, _again: int) -> None:
     run = fleet.started()
     request = fleet.asked(run)
 
@@ -452,7 +456,17 @@ def test_writing_at_the_same_time_makes_no_gap_and_no_deadlock(fleet: Threads) -
         for _ in range(10):
             fleet.take_answers(run)
 
-    together(write, write, give, look, lambda: fleet.decide(request.id, sha256=request.sha256, allow=True))
+    def begin() -> None:
+        for _ in range(10):  # As every other part of the kernel locks the project.
+            with fleet.db.connect() as c:
+                lock_project(UnitOfWork(c), ME)
+            other = fleet.started()
+            fleet.end_run(other, "CLOSED", "closed_by_owner")
+
+    def answer() -> None:
+        fleet.decide(request.id, sha256=request.sha256, allow=True)
+
+    together(write, write, give, look, look, begin, begin, answer)
     entries = fleet.history(run.thread_id)
     assert [entry.seq for entry in entries] == list(range(1, 52))
 
