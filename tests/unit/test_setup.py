@@ -131,6 +131,9 @@ def registry(home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Registry]:
 def pull(*options: str) -> tuple[int, dict[str, object]]:
     result = CliRunner().invoke(app, ["model", "pull", "--json", *options])
     assert result.exception is None or isinstance(result.exception, SystemExit), result.exception
+    if result.exit_code:
+        assert result.stdout == ""
+        return result.exit_code, json.loads(result.stderr.splitlines()[-1])
     return result.exit_code, json.loads(result.stdout)
 
 
@@ -359,7 +362,9 @@ def test_no_command_ends_with_a_traceback(
         result = CliRunner().invoke(app, command)
         assert result.exit_code == 2 and result.stdout == "" and "Stopped:" in result.stderr, result.output
         if command[0] != "uninstall":
-            assert json.loads(CliRunner().invoke(app, [*command, "--json"]).stdout)["code"] == code
+            for_programs = CliRunner().invoke(app, [*command, "--json"])
+            assert for_programs.stdout == ""
+            assert json.loads(for_programs.stderr.splitlines()[-1])["code"] == code
         return result.stderr
 
     if command[0] != "uninstall":  # That one has nothing to do there.
@@ -521,8 +526,8 @@ def ready(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def set_up(*options: str) -> dict[str, object]:
     result = CliRunner().invoke(app, ["setup", "--json", "--yes", *options])
-    assert result.exit_code == 2, result.output
-    return json.loads(result.stdout)
+    assert result.exit_code == 2 and result.stdout == "", result.output
+    return json.loads(result.stderr.splitlines()[-1])
 
 
 def test_setup_stops_at_problems_that_it_cannot_repair(ready: Path, monkeypatch: pytest.MonkeyPatch) -> None:

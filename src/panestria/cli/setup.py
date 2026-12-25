@@ -66,7 +66,7 @@ def _say(text: str = "") -> None:
 def _stop(stopped: SetupStopped, json_output: bool = False) -> NoReturn:
     if json_output:
         body = {"schema_version": 1, "status": "STOPPED", "code": stopped.code}
-        typer.echo(json.dumps({**body, "found": stopped.found, "advice": stopped.advice}))
+        typer.echo(json.dumps({**body, "found": stopped.found, "advice": stopped.advice}), err=True)
     else:
         _say("\nStopped:")
         for found, advice in zip(stopped.found.splitlines(), stopped.advice.splitlines(), strict=True):

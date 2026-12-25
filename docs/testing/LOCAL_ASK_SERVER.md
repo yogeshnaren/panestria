@@ -118,7 +118,8 @@ signing preserves sessions across restart. Rotate the local token to invalidate
 them. `/healthz` is liveness. `/readyz` is 200 only when the database answers, its
 schema is at the packaged head and the owned model socket accepts a connection;
 the executor stays not configured ([readiness](READINESS.md)). Neither
-establishes release acceptance or completed inference.
+establishes release acceptance or completed inference. All refusals and failures
+have [one format](API_ERRORS.md).
 Profiles are **disabled**, and no goal/Build/merge/tool routes are mounted by this
 entrypoint. Owner memory/learning routes still require explicit scoped requests.
 

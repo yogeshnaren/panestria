@@ -33,17 +33,24 @@ class MemoryClient(LocalAskClient):
         except TerminalUnavailable as exc:
             if exc.code == "invalid_response":
                 lost = TerminalUnavailable("memory_answer_unusable")
-            elif exc.code == "database_unavailable":
+            elif exc.code in {"database_unavailable", "internal_error"}:
                 lost = exc
             else:
                 raise
         except (TimeoutError, httpx.HTTPError, OSError):
             lost = TerminalUnavailable("memory_unanswered")
-        except ValueError:  # Panestria always answers with a JSON object. Another program with its port does not.
+        except (
+            ValueError,
+            RecursionError,
+        ):  # Panestria always answers with a JSON object. Another program with its port does not.
             lost = TerminalUnavailable("memory_answer_unusable")
+        except KeyboardInterrupt:
+            if method == "GET":
+                raise
+            raise KeyboardInterrupt("memory_change_unconfirmed") from None
         if method == "GET":
             raise lost
-        # The change may be saved. The database, too, can be lost after it has saved one.
+        # The change may be saved: the database can be lost, and a fault can happen, after it has saved one.
         raise TerminalUnavailable("memory_change_unconfirmed")
 
     def page(self, *, item_id: str = "", before: str | None = None, limit: int = 20) -> MemoryPage:

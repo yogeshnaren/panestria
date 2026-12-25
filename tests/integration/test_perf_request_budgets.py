@@ -215,7 +215,7 @@ ATTACHED = 'docker start --attach "$1"; code=$?; docker wait "$1" >/dev/null; ex
 
 
 @pytest.mark.docker_boundary
-def test_docker_processes_per_sandbox_command(tmp_path: Path) -> None:
+def test_docker_processes_per_sandbox_command(tmp_path: Path, docker_way: str) -> None:
     root, workspace, profile = setup(tmp_path)
 
     def until_exit(command: list[str]) -> list[str]:
@@ -226,6 +226,9 @@ def test_docker_processes_per_sandbox_command(tmp_path: Path) -> None:
             workspace, ("/usr/local/bin/python", "-S", "-c", "pass"), replace(profile, wall_seconds=120)
         )
     assert receipt.reason == "completed", receipt.output
+    if docker_way == "socket":
+        assert commands == []
+        return
     check({"One sandbox command: docker processes": len(commands)}, "Started: " + ", ".join(c[1] for c in commands))
 
 

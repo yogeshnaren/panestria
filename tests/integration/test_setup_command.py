@@ -441,7 +441,7 @@ def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[s
         arguments = [*command, "-", "setup", "--yes", "--json", *options]
         done = subprocess.run(arguments, capture_output=True, text=True, timeout=200)
         assert done.returncode == code, done.stderr
-        return {**json.loads(done.stdout), "stderr": done.stderr}
+        return {**json.loads(done.stderr.splitlines()[-1] if code else done.stdout), "stderr": done.stderr}
 
     port = ("--port", free_port())
     set_up(*port)

@@ -52,6 +52,8 @@ uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --com
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
 start of each command and of the server does that and takes about twice as long.
 
+[Exit codes and errors](../testing/CLI_EXIT_CODES.md) lists what every command returns.
+
 Then run `panestria setup`; see [below](#set-up-and-remove-panestria-setup). To do each step yourself instead, export
 `PANESTRIA_DATABASE_URL` for a dedicated database and run `panestria db upgrade` and the owner setup in
 [local Ask setup](../testing/LOCAL_ASK_SETUP.md).
