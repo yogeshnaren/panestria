@@ -81,6 +81,32 @@ Each program is pinned by version and by hash. A newer one is refused until its 
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
 
+## What is stored
+
+Migration 0046 and `kernel/threads.py`. Nothing in the product uses them yet.
+
+| Table | One row is |
+|---|---|
+| `agent_thread` | One conversation: its agent, title, state and the vendor's own id |
+| `agent_thread_run` | One program, from its start until it is confirmed as gone |
+| `agent_thread_event` | One line of the history. It is never changed |
+| `agent_thread_order` | One message or stop of the owner |
+| `agent_thread_request` | One question of the agent, and the owner's answer |
+
+- **One program at a time.** The database allows one open run per thread. A new run starts
+  only when every earlier program is confirmed as gone. A program that was given up cannot
+  write any more.
+- **Nothing is sent twice.** An order and an answer are marked as handed over before the
+  program gets them. After a crash, an order that was handed over is `UNKNOWN`, one that
+  still waited is refused, and Panestria sends neither again.
+- **An answer** counts for one request, by its digest, until its end time (30 minutes, if
+  nothing else is set) and under the policy that the run began with. Too late, or under
+  another policy, means no.
+- **Who calls what.** Only the owner's signed-in requests may reach `order` and `decide`.
+  This module cannot check that itself. The API step has to, with a test.
+- **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
+  be deleted. A backup contains threads like all other tables.
+
 ## Order of work
 
 1. The contract and the Codex adapter, tested against a stand-in program.

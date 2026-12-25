@@ -95,12 +95,12 @@
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge).",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017).",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
@@ -527,6 +527,61 @@
       "match": "added cli/commands/explain",
       "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
       "finding": "PRODUCTION-READINESS-PLAN 3.8"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:effect_digest_mismatch]",
+      "reason": "The owner's answer names another request than the stored one. The code is known from approvals. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:invalid_thread_order]",
+      "reason": "A message without text, or a stop with one. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:invalid_thread_text]",
+      "reason": "A text that is empty, too long or cannot be stored. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:other_vendor_thread]",
+      "reason": "The program continued another conversation than the recorded one. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:request_not_waiting]",
+      "reason": "The request of an agent is answered, withdrawn or too old. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_not_running]",
+      "reason": "An order for a thread whose program does not run. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_order_not_taken]",
+      "reason": "An order is settled that was not handed over, or was settled before. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_request_corrupt]",
+      "reason": "A stored request does not match its digest. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_run_ended]",
+      "reason": "A program that was given up tries to write. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_run_not_ended]",
+      "reason": "A program is confirmed as gone before its run ended. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:too_many_thread_orders]",
+      "reason": "More than 32 orders of one thread wait. New with the stored agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
     }
   ]
 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from datetime import datetime
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
@@ -14,6 +15,12 @@ AgentKind = Literal["claude-code", "codex", "cursor", "copilot"]
 # No state proves that every program has ended: a command can start others. Only the end of the container does.
 ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED", "CLOSED", "UNKNOWN"]
 TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
+
+OrderKind = Literal["MESSAGE", "STEER", "INTERRUPT", "CLOSE"]
+# TAKEN: handed to the program, not yet confirmed. UNKNOWN: it may have arrived, and it is never sent again.
+OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
+# WITHDRAWN: no answer counts any more: too late, the turn or the program ended, or the policy changed.
+AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
 FILES = 200
@@ -97,3 +104,41 @@ class ThreadEvent(ThreadContract):
     files: tuple[str, ...] = Field(default=(), max_length=FILES)
     request: ThreadRequest | None = None
     result: TurnResult | None = None
+
+
+class ThreadSummary(ThreadContract):
+    """One line of the home screen."""
+
+    id: str
+    agent: AgentKind
+    title: str
+    state: ThreadState
+    started: StrictBool  # False: no program has run for it yet.
+    can_start: StrictBool  # False while a program runs, or while an old one is not confirmed as gone.
+    waiting_requests: StrictInt
+    events: StrictInt
+    created_at: datetime
+    changed_at: datetime
+
+
+class ThreadEntry(ThreadContract):
+    """One line of a thread's history: what the agent did, or an order of the owner."""
+
+    seq: StrictInt
+    run: StrictInt
+    at: datetime
+    event: ThreadEvent | None = None
+    order: OrderKind | None = None
+    order_state: OrderState | None = None
+    text: str = ""
+
+
+class StoredRequest(ThreadContract):
+    """A request as the owner sees it. `sha256` goes back with the answer."""
+
+    id: str
+    thread_id: str
+    request: ThreadRequest
+    sha256: str
+    state: AnswerState
+    expires_at: datetime
