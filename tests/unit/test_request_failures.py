@@ -227,6 +227,31 @@ def test_a_request_over_the_connection_limit_is_told_to_come_back(env):
                 connection.close()
 
 
+def test_work_whose_client_has_gone_still_counts_for_the_limit(env):
+    app = SERVER_MODES["goal-api"](env)
+    begun, end = threading.Semaphore(0), threading.Event()
+
+    @app.get("/slow")
+    def slow() -> None:
+        begun.release()
+        end.wait(20)
+
+    request = b"GET /%s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
+    with served(app) as port:
+        try:
+            for _ in range(16):
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as connection:
+                    connection.sendall(request % b"slow")
+                    assert begun.acquire(timeout=5)
+            # No connection is open now, but all of the work goes on.
+            assert b'"server_busy"' in exchange(port, request % b"healthz")
+        finally:
+            end.set()
+        until = time.monotonic() + 5
+        while not exchange(port, request % b"healthz").startswith(b"HTTP/1.1 200 "):
+            assert time.monotonic() < until
+
+
 def test_a_body_that_never_ends_does_not_hold_its_connection(env, monkeypatch):
     app = SERVER_MODES["connection-reviews"](env)
     monkeypatch.setitem(app.user_middleware[0].kwargs, "deadline_seconds", 0.2)
