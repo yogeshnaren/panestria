@@ -143,8 +143,10 @@ try {
     await field.fill('Saved second.');await press(save);
     await field.pressSequentially(' And more');
     // The list can be read meanwhile. That is not the end of the save.
-    const read = page.waitForResponse(response => list(new URL(response.url())) && response.request().method()==='GET');
-    await press(all);await (await read).finished();await page.waitForTimeout(100);await expect(notice).toHaveText('Saving…');
+    // Chromium sometimes reports a read as failed that the page has got whole. response.finished() then waits for ever.
+    const listed = request => list(new URL(request.url())) && request.method()==='GET';
+    const read = Promise.any(['requestfinished','requestfailed'].map(name => page.waitForEvent(name,listed)));
+    await press(all);await read;await page.waitForTimeout(100);await expect(notice).toHaveText('Saving…');
     answered();await expect(notice).toContainText('Saved.');
     await expect(field).toHaveValue('Saved second. And more');
     await expect(row('Saved second.')).toHaveCount(1);
