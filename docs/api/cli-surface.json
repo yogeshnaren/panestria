@@ -1764,6 +1764,20 @@
         }
       ]
     },
+    "doctor": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "examples": {
       "hidden": false,
       "params": [],

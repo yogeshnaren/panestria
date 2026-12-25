@@ -98,6 +98,7 @@ COMMANDS = {
     "db status": "",
     "db upgrade": "",
     "deny": DECISION,
+    "doctor": "--json",
     "examples export": f"--config {{file}} --review {SHA} {{new}}",
     "examples inspect": f"--config {{file}} {SHA}",
     "examples prepare": "--config {file} {file}",
@@ -202,7 +203,7 @@ COMMANDS = {
 # These need nothing that a row takes away.
 WORK_WITHOUT = {"version"}
 # These print a report that says what is not ready, on stdout, and exit with 1.
-REPORTS = {"native qualify-build"}
+REPORTS = {"doctor", "native qualify-build"}
 
 SECRET = "SECRET-IN-A-FILE"
 FILES: dict[str, Callable[[Path], object]] = {
