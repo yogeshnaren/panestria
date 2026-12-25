@@ -31,23 +31,19 @@ class _LiveText:
 
     def add(self, text: str) -> None:
         self.unconfirmed += text
-        typer.echo(self._safe(text), nl=False)
+        typer.echo(literal(text), nl=False)
 
     def finish(self, answer: str) -> None:
         """The complete answer is confirmed. Only what is not on the screen yet is written."""
         if not answer.startswith(self.unconfirmed):
             self.close()
             self.unconfirmed = ""
-        typer.echo(self._safe(answer[len(self.unconfirmed) :]))
+        typer.echo(literal(answer[len(self.unconfirmed) :]))
         self.unconfirmed = ""
 
     def close(self) -> None:
         if self.unconfirmed:
             typer.echo("\n[The text above is incomplete or unconfirmed. Do not rely on it.]")
-
-    @staticmethod
-    def _safe(text: str) -> str:
-        return literal(text.replace("\t", "    "))
 
 
 def _send(url: str, token: str, submission: AskSubmission, live: _LiveText | None) -> tuple[bool, dict[str, Any]]:

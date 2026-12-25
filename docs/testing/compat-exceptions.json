@@ -289,6 +289,11 @@
       "finding": "EFFICIENCY-REVIEW-2026-12-22 E8"
     },
     {
+      "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
+      "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.20"
+    },
+    {
       "match": "added cli/commands/explain",
       "reason": "New command. It prints the plain explanation of a code that Panestria has shown, or all of them. It reads no settings and changes nothing.",
       "finding": "PRODUCTION-READINESS-PLAN 3.8"
