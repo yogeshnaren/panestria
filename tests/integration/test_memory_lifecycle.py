@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -81,20 +83,18 @@ def test_ai_p2b_newest_fact_per_conflict_key_wins_and_pins_are_not_dropped(r1_ta
             (pack.id, old.item_id),
         ).fetchall() == [("retrieved",)]
         compiler.revalidate(uow, actor, pack)
-        # A pinned fact superseded by a newer one is surfaced as a conflict, never dropped.
-        service.correct(
-            uow,
-            actor,
-            old.item_id,
-            0,
-            MemorySubmission(
-                body="Database host is alpha",
-                label="INTERNAL",
-                conflict_key="db-host",
-                valid_from=now - timedelta(days=3),
-                pinned=True,
-            ),
+        # A pinned fact superseded by a newer one is surfaced as a conflict, never dropped. No write leads there
+        # any more, but a database from before that rule can hold it.
+        pin = MemorySubmission(
+            body="Database host is alpha",
+            label="INTERNAL",
+            conflict_key="db-host",
+            valid_from=now - timedelta(days=3),
+            pinned=True,
         )
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+            service.correct(uow, actor, old.item_id, 0, pin)
+        c.execute("UPDATE panestria.memory_item SET pinned=true WHERE id=%s", (old.item_id,))
         c.commit()
         with pytest.raises(KernelDenied, match="^pinned_memory_conflict$"), c.transaction():
             compiler.compose(uow, actor, str(uuid4()), "Which host and port?", "INTERNAL")
@@ -123,3 +123,33 @@ def test_ai_p2b_v2_http_unsuppress(r1_task, tmp_path):
     stale = client.post(path + "/unsuppress", json={"expected_version": 0}, headers=CLI)
     assert stale.status_code == 422 and stale.json()["code"] == "version_conflict"
     assert calls == []
+
+
+@pytest.mark.parametrize("second", ["correct", "suppress", "unsuppress"])
+def test_a_change_that_waited_for_a_correction_is_told_of_it(r1_task, second):
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    document = MemorySubmission(body="I drink water.", label="CONFIDENTIAL")
+    with psycopg.connect(r1_task["dsn"]) as c:
+        ref = service.add(UnitOfWork(c), actor, MemorySubmission(body="I drink tea.", label="CONFIDENTIAL"))
+
+    def change():
+        with psycopg.connect(r1_task["dsn"], application_name=ref.item_id) as c:
+            with pytest.raises(KernelDenied) as refused:
+                if second == "correct":
+                    service.correct(UnitOfWork(c), actor, ref.item_id, 0, document)
+                else:
+                    getattr(service, second)(UnitOfWork(c), actor, ref.item_id, 0)
+            return refused.value.code
+
+    with psycopg.connect(r1_task["dsn"]) as c, psycopg.connect(r1_task["dsn"], autocommit=True) as watch:
+        service.correct(UnitOfWork(c), actor, ref.item_id, 0, document)
+        with ThreadPoolExecutor(1) as pool:
+            waiting = pool.submit(change)
+            deadline = time.monotonic() + 10
+            while not watch.execute(
+                "SELECT 1 FROM pg_stat_activity WHERE application_name=%s AND wait_event_type='Lock'", (ref.item_id,)
+            ).fetchone():
+                assert time.monotonic() < deadline and not waiting.done()
+                time.sleep(0.01)
+            c.commit()
+            assert waiting.result(10) == "version_conflict"
