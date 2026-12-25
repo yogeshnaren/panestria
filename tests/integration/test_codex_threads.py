@@ -526,6 +526,24 @@ def test_one_command_id_is_for_one_command(play):
     stops(play.turn(begun, begun), "command_id_reused", "UNKNOWN")
 
 
+@pytest.mark.parametrize("identity", [None, 5, "", "x" * 129, [], {}])
+def test_a_command_needs_a_proper_id(play, identity):
+    thread = play.turn(item("started", type="commandExecution", id=identity, command="x"))
+    until(thread, "STOPPED")
+    assert thread.state == "UNKNOWN" and thread.stop_reason != "reader_failed"
+
+
+def test_an_error_that_nobody_expected_stops_the_thread(play, monkeypatch):
+    def broken(*_):
+        raise TypeError
+
+    thread = play.turn(["expect", "turn/steer"], item("completed", type="agentMessage", text="x"))
+    monkeypatch.setattr(thread, "_item", broken)
+    with pytest.raises(ThreadProtocolError, match="reader_failed"):
+        thread.steer("go")
+    stops(thread, "reader_failed", "UNKNOWN")
+
+
 def test_too_many_running_commands_stop_the_thread(play, monkeypatch):
     monkeypatch.setattr(codex_threads, "ITEMS", 2)
     steps = [item("started", type="commandExecution", id=f"c{number}", command="x") for number in range(3)]
