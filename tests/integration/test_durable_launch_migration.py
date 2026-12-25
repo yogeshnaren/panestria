@@ -65,10 +65,13 @@ def test_actual_backup_restore_retains_immutable_intent_and_event_counter_after_
         restricted_memory = c.execute(
             "SELECT EXISTS(SELECT 1 FROM panestria.memory_classification WHERE effective_label='RESTRICTED')"
         ).fetchone()[0]
+        purged_memory = c.execute("SELECT EXISTS(SELECT 1 FROM panestria.memory_tombstone)").fetchone()[0]
     refused = migrate(r1_task["dsn"], "downgrade", "0027_connection_reviews")
     # The newest populated guard refuses first.
     expected_guard = (
-        b"restricted memory exists"
+        b"panestria.memory_tombstone"
+        if purged_memory
+        else b"restricted memory exists"
         if restricted_memory
         else b"quota observation audit exists"
         if quota_history
