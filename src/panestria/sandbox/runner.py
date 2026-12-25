@@ -92,16 +92,10 @@ def workspace_usage(root: Path) -> int | None:
 class _WorkspaceWatch:
     """Follow the size of a writable workspace beside the output loop, and stop the worker once it is too large.
 
-    This is a watchdog, not a filesystem quota: the worker gets past the limit
-    by what it writes in some milliseconds, or in the time that one
-    measurement of a large tree takes. The tree is measured four times a
-    second, less often if that is slow, and at once when the disk has lost as
-    much space as the workspace had left. The free space costs microseconds to
-    ask for. Other programs change it too, so it only says when to measure.
-
-    ``FREE_DISK_BYTES`` holds for all space together, whether it shows in the
-    tree or not. The per-file size limit bounds any single file, and the
-    runner measures once more after the worker stops.
+    The tree is measured four times a second, less often if that is slow, and
+    at once when the disk has lost as much space as the workspace had left.
+    Other programs use the disk too, so its free space only says when to
+    measure. A worker also stops when less than ``FREE_DISK_BYTES`` are free.
     """
 
     def __init__(self, root: Path, limit: int, stop_worker: Callable[[], None]) -> None:

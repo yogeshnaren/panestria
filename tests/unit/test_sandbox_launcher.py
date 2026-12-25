@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import json
 import platform
+import signal
 import subprocess
 import sys
 
@@ -31,8 +32,8 @@ file = os.open(sys.argv[1], os.O_CREAT | os.O_RDWR, 0o600)
 """
 
 
-def launched(target, program: str) -> object:
-    command = [sys.executable, "-I", no_network.__file__, sys.executable, "-I", "-c", CALLS + program, str(target)]
+def launched(target, program: str, launcher: tuple[str, ...] = (sys.executable, "-I", no_network.__file__)) -> object:
+    command = [*launcher, sys.executable, "-I", "-c", CALLS + program, str(target)]
     done = subprocess.run(command, capture_output=True, text=True, timeout=30)
     assert done.returncode == 0, done.stderr
     return json.loads(done.stdout)
@@ -58,6 +59,30 @@ def test_the_c_library_writes_instead(tmp_path):
     assert launched(tmp_path / "file", "print(error(os.posix_fallocate, file, 0, 1 << 20))") == 0
     status = (tmp_path / "file").stat()
     assert status.st_size == 1 << 20 and status.st_blocks > 0
+
+
+def test_the_c_library_does_not_write_instead_into_a_file_opened_for_appending(tmp_path):
+    program = "print(error(os.posix_fallocate, os.open(sys.argv[1], os.O_WRONLY | os.O_APPEND), 0, 1 << 20))"
+    assert launched(tmp_path / "file", program) == errno.EBADF
+
+
+def test_calls_for_another_architecture_end_the_process(tmp_path):
+    program = """
+import mmap, resource
+code = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)
+code.write(bytes.fromhex("b814000000cd80c3"))  # The 32-bit call getpid: mov eax, 20; int 0x80; ret.
+getpid = ctypes.CFUNCTYPE(ctypes.c_int)(ctypes.addressof(ctypes.c_char.from_buffer(code)))
+child = os.fork()
+if child == 0:
+    resource.setrlimit(resource.RLIMIT_CORE, (1, 1))  # With this value the kernel starts no crash reporter.
+    os._exit(0 if getpid() == os.getpid() else 1)
+print(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+"""
+    if launched(tmp_path / "file", program, launcher=()) != 0:
+        pytest.skip("this kernel has no 32-bit calls")
+    assert launched(tmp_path / "file", program) == -signal.SIGSYS
+    # Numbers of the x32 variant, here getpid, do not exist.
+    assert launched(tmp_path / "file", "print(call(0x40000000 + 39))") == errno.ENOSYS
 
 
 def test_other_calls_are_not_changed(tmp_path):

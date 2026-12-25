@@ -302,6 +302,24 @@ def test_a_worker_ended_by_the_workspace_watch_is_reported_as_such(tmp_path, mon
     assert receipt.exit_code == 137
 
 
+def test_a_worker_that_only_docker_can_stop_does_not_go_on_until_its_deadline(tmp_path, monkeypatch, cgroup):
+    # There is no cgroup here, so the watch cannot stop the worker directly.
+    program = f"with open({str(tmp_path / 'large')!r}, 'wb') as stream: stream.truncate(2 * 1024**3)\n{SLEEP}"
+    started = time.monotonic()
+    receipt = run(tmp_path, monkeypatch, program, wall_seconds=30, workspace=tmp_path)
+    assert receipt.reason == "workspace_quota_exceeded" and receipt.exit_code == 137
+    assert time.monotonic() - started < 15
+
+
+@pytest.mark.parametrize("gib,reason", [(1, "completed"), (2, "workspace_quota_exceeded")])
+def test_the_last_measurement_decides_about_a_worker_that_ended_by_itself(tmp_path, monkeypatch, cgroup, gib, reason):
+    # The watch sees nothing here, as when a worker writes its last file just before its end.
+    monkeypatch.setattr(runner._WorkspaceWatch, "_look", lambda _: None)
+    program = f"with open({str(tmp_path / 'large')!r}, 'wb') as stream: stream.truncate({gib} * 1024**3)"
+    receipt = run(tmp_path, monkeypatch, program, workspace=tmp_path)
+    assert (receipt.reason, receipt.exit_code) == (reason, 0)
+
+
 def test_a_failure_after_the_watches_started_leaves_nothing_running(tmp_path, monkeypatch, cgroup):
     def refuse(descriptor, blocking):
         raise OSError("no blocking mode")

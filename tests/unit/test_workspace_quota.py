@@ -112,9 +112,20 @@ def test_sec_m1_what_other_programs_write_does_not_stop_a_worker(tmp_path, monke
     assert workspace.measured <= 0.6 / 0.04 + 1
 
 
-def test_sec_m1_a_worker_stops_when_the_disk_is_nearly_full(tmp_path, monkeypatch):
+def test_sec_m1_a_quiet_workspace_is_measured_four_times_a_second(tmp_path, monkeypatch):
+    began = time.monotonic()
     workspace = Workspace(monkeypatch, tmp_path)
-    workspace.free = runner.FREE_DISK_BYTES - 1
+    while workspace.measured < 3 and time.monotonic() - began < 10:
+        time.sleep(0.001)
+    assert 0.5 <= time.monotonic() - began < 5  # The upper bound leaves time for a busy computer.
+    workspace.watch.stop()
+
+
+def test_sec_m1_a_worker_stops_when_less_than_512_mib_are_free(tmp_path, monkeypatch):
+    workspace = Workspace(monkeypatch, tmp_path)
+    workspace.free = 512 * 1024**2
+    assert not workspace.stopped.wait(0.5)
+    workspace.free -= 1
     assert workspace.stopped.wait(5) and workspace.reasons == ["disk_space_low"]
     workspace.watch.stop()
 

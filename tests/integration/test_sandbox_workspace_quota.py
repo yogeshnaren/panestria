@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -67,14 +66,15 @@ for index in itertools.count():
 @pytest.mark.docker_boundary
 def test_sec_m1_a_worker_leaves_space_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root, worker = _worker(tmp_path)
-    # The worker may take 64 MiB. If nothing stops it, it ends by itself after 1 GiB.
-    monkeypatch.setattr(runner, "FREE_DISK_BYTES", shutil.disk_usage(worker).free - 64 * 1024**2)
-    program = """import os
-streams = []
-for index in range(64):
-    streams.append(os.open('/workspace/fill', os.O_CREAT | os.O_WRONLY))
-    os.unlink('/workspace/fill')
-    os.write(streams[-1], bytes(16 * 1024**2))
+    # A disk that only this worker uses. The real one can win or lose hundreds of MiB meanwhile through other programs.
+    # The worker may take 16 MiB of it, and its folder may have 64 MiB. If nothing stops it, it ends by itself after 48.
+    space = runner.FREE_DISK_BYTES + 16 * 1024**2
+    monkeypatch.setattr(runner._WorkspaceWatch, "_free", lambda watch: space - (workspace_usage(watch.root) or 0))
+    program = """import time
+for index in range(12):
+    with open(f'/workspace/fill-{index}', 'wb') as stream:
+        stream.write(bytes(4 * 1024**2))
+    time.sleep(0.1)
 print('all')
 """
     profile = replace(_profile(), workspace_bytes=64 * 1024**2)

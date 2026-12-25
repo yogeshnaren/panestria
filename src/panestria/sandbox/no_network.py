@@ -5,7 +5,8 @@ inherited across exec/fork. AF_UNIX remains available; AF_INET/AF_INET6 do not.
 
 Files take disk space only by being written, so the runner can follow their
 growth. A request to reserve space gets EOPNOTSUPP, as on a filesystem that
-cannot do it. Programs know that answer, and the C library writes instead.
+cannot do it. Programs know that answer, and posix_fallocate of the C library
+writes instead. For a file opened with O_APPEND it fails with EBADF.
 """
 
 from __future__ import annotations
