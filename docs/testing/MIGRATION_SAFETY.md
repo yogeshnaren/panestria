@@ -33,8 +33,9 @@ a migration run and what every later migration PR must prove.
 ## Installed package: `panestria db`
 
 An installed wheel carries the migrations under `panestria/_migrations` and
-runs them with `panestria db`. It reads `PANESTRIA_DATABASE_URL`, as the other
-commands do, and prints JSON. A source checkout uses the `migrations/`
+runs them with `panestria db`. It uses `PANESTRIA_DATABASE_URL`, or the stored
+address of [the installation](OWNER_APP.md), as the other commands do, and prints
+JSON. Before `upgrade` changes a stored database, it prints a notice with the folder. A source checkout uses the `migrations/`
 directory it already has.
 
 - `panestria db status` prints `current` (null for an empty database), the
@@ -46,7 +47,7 @@ directory it already has.
 
 | Code | Meaning |
 |---|---|
-| `invalid_database_url` | `PANESTRIA_DATABASE_URL` is missing or not a PostgreSQL URL. |
+| `invalid_database_url` | There is no `PANESTRIA_DATABASE_URL` and no stored address, or it is not a PostgreSQL URL. |
 | `invalid_migration_timeout` | A timeout is not a PostgreSQL duration such as `5s` or `10min`. Nothing connected. |
 | `database_unavailable` | The database could not be reached. |
 | `database_schema_newer_than_package` | A newer release migrated this database. Install that release, or restore the backup taken before it. |

@@ -14,7 +14,8 @@ memories that you saved for this project. A receipt records which memories were 
 keep the text of the answer.
 
 **Remember.** You [save, correct and forget memories](docs/user/MEMORY.md). Panestria saves none by itself.
-When you correct one, answers use the new version, and the old one stays in the history.
+When you correct one, answers use the new version, and the old one stays in the history. You can also
+[delete a memory for good](docs/user/MEMORY.md).
 
 **Build** (experimental, for public code only). Claude Code runs on your computer with its own tools turned
 off. The only thing it can do is send a command to a container that has no network, none of your files and no
@@ -25,14 +26,16 @@ Nothing is merged without you.
 
 ## What you need
 
-- Linux on x86-64, and a normal user account (Panestria refuses to run as root).
+- Linux on x86-64: Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a normal user account. Panestria refuses to run
+  as root.
+- 4 processor threads, 8 GB of memory and about 7 GB of free disk space. You need no graphics card.
 - [Docker Engine](https://docs.docker.com/engine/install/) 25 or newer. Your user must be allowed to use it.
   Whoever may use Docker can take over the computer, so give that right only to people you trust.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). It brings Python 3.12 along if you do not
   have it.
-- [Ollama](https://ollama.com/download/linux), about 1 GB for the model, and about 2 GB of free memory while
-  it answers. You need no graphics card. Without one, you can
-  [delete 3 GB of Ollama's files](docs/operations/OLLAMA-WITHOUT-GPU.md).
+- [Ollama](https://ollama.com) 0.7.1, which runs the model. [Getting started](docs/user/GETTING-STARTED.md) has
+  the command for this version. Without a graphics card, you can
+  [delete most of its files](docs/operations/OLLAMA-WITHOUT-GPU.md).
 - Only for Build: Claude Code, signed in with your own account. Build starts it for you, so read
   [Anthropic's rules for that](https://code.claude.com/docs/en/legal-and-compliance) first.
 
@@ -56,6 +59,7 @@ tells you what is missing and how to fix it.
 | save what it should remember | [Memory](docs/user/MEMORY.md) |
 | use the dashboard | [The owner app](docs/testing/OWNER_APP.md) |
 | let Claude Code work on public code | [Build](docs/testing/OWNER_BUILD_CLI.md) |
+| solve a problem | [What to do when something does not work](docs/user/TROUBLESHOOTING.md) |
 | know what is protected, and what is not | [Security](SECURITY.md) |
 
 ## Your data
@@ -73,7 +77,8 @@ you use Build. Features that are off by default, such as research and the phone 
 - **The local model is small** (1.5 billion parameters). It is good at finding and repeating what you saved.
   It is weak at reasoning and general knowledge, and it can be wrong.
 - **No external security review.**
-- **Linux on x86-64 only.**
+- **Linux on x86-64 only.** The whole way from the installation to an answer was tried on Ubuntu 22.04, and not yet
+  on a freshly installed computer.
 
 The [plan for the first release](docs/project/PRODUCTION-READINESS-PLAN.md) lists what is done and what is
 open.

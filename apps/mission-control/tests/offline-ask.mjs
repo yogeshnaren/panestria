@@ -1,6 +1,6 @@
 // Production assets, physical loopback HTTP/Postgres. Only the model/process/
 // hardware are Python fixtures. No route mocking, browser storage or provider fallback.
-import {readFileSync} from 'node:fs';
+import {readFileSync, writeFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
 import {chromium, expect} from '@playwright/test';
 const fixture = JSON.parse(readFileSync(process.env.PANESTRIA_BROWSER_FIXTURE,'utf8'));
@@ -72,13 +72,69 @@ try {
   await expect(ask.getByTestId('ask-state')).toHaveText('CANCELLED');outcomes[disconnected]='CANCELLED';
   await ask.getByRole('button',{name:'New question',exact:true}).click();
   const unavailable = await submit('SYNTHETIC MODEL_UNAVAILABLE');
-  // The existing controller returns an error response after retaining failure.
-  // A response error is not a completed answer: recover the canonical receipt.
-  await expect(ask.getByTestId('ask-notice')).toContainText('UNCONFIRMED');
+  // The server has recorded the failure before it replies, and says what to do. The receipt says the same.
+  await expect(ask.getByTestId('ask-notice')).toHaveText(/^No answer\. /);
+  await expect(ask.getByRole('button',{name:'New question',exact:true})).toBeVisible();
   await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();
   await expect(ask.getByTestId('ask-state')).toHaveText('UNAVAILABLE');
   await expect(ask).toContainText('Unavailable: no completed usage measurement.');
   await expect(ask.getByTestId('ask-answer')).toHaveCount(0);outcomes[unavailable]='UNAVAILABLE';
+  await ask.getByRole('button',{name:'New question',exact:true}).click();
+
+  // The model writes the first part of an answer and then waits: the page shows that part, as text and not as confirmed.
+  const partial = ask.getByTestId('ask-partial'), answer = ask.getByTestId('ask-answer');
+  async function begin(question) {
+    const id = await submit(question);
+    await expect(partial).toContainText('<img src=x');
+    await expect(ask).toContainText('Answer, still being written');
+    await state(id,'RUNNING');
+    await expect(answer).toHaveCount(0);
+    await expect(ask.locator('img,script')).toHaveCount(0);
+    // A screen reader does not read every part.
+    assert.equal(await partial.evaluate(node=>node.closest('[aria-live],[role=status]')),null);
+    return id;
+  }
+  const written = await begin('SYNTHETIC WRITE_SLOWLY');
+  const live = ask.locator('div[aria-live=polite]');
+  await expect(live).toBeEmpty();  // It is there before the answer, so that the answer is announced.
+  writeFileSync(fixture.release,'');
+  await expect(answer).toHaveText(/READY AND MORE$/);
+  await expect(live.getByTestId('ask-answer')).toHaveCount(1);
+  await expect(partial).toHaveCount(0);
+  await expect(ask.getByTestId('ask-cut')).toContainText('maximum length');
+  await state(written,'COMPLETED');outcomes[written]='COMPLETED';
+  assert.equal(await page.evaluate(()=>window.askInjected),undefined);
+  await ask.getByRole('button',{name:'New question',exact:true}).click();
+  await expect(answer).toHaveCount(0);
+
+  const stopped = await begin('SYNTHETIC WRITE_THEN_WAIT explicit');
+  await ask.getByRole('button',{name:'Cancel request',exact:true}).click();
+  await expect(ask.getByTestId('ask-notice')).toContainText('Canonical request state: CANCELLED');
+  await expect(partial).toHaveCount(0);
+  await state(stopped,'CANCELLED');outcomes[stopped]='CANCELLED';
+  await ask.getByRole('button',{name:'New question',exact:true}).click();
+
+  // Text of an unknown ending stays, marked, until the receipt says that it never became an answer.
+  const left = await begin('SYNTHETIC WRITE_THEN_WAIT disconnect');
+  await ask.getByRole('button',{name:'Stop waiting',exact:true}).click();
+  await expect(ask).toContainText('Incomplete answer, not confirmed');
+  await expect(partial).toHaveCount(1);
+  await state(left,'CANCELLED');outcomes[left]='CANCELLED';
+  await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();
+  await expect(partial).toHaveCount(0);
+  await ask.getByRole('button',{name:'New question',exact:true}).click();
+
+  const crashed = await begin('SYNTHETIC WRITE_THEN_CRASH');
+  writeFileSync(fixture.release,'');
+  await expect(ask.getByTestId('ask-notice')).toHaveText(/^No answer\. The model did not finish its answer in time/);
+  await expect(ask).toContainText('Incomplete answer, not confirmed');
+  await expect(partial).toContainText('<img src=x');
+  await expect(answer).toHaveCount(0);
+  await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();
+  await expect(ask.getByTestId('ask-state')).toHaveText('UNAVAILABLE');
+  await expect(partial).toHaveCount(0);
+  outcomes[crashed]='UNAVAILABLE';
+
   await page.reload();
   await ask.getByLabel('Recover receipt by request ID').fill(completed);
   await ask.getByRole('button',{name:'Inspect receipt',exact:true}).click();

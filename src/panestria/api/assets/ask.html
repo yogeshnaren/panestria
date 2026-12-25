@@ -43,12 +43,19 @@
           <div class="actions"><button id="send" type="submit" disabled>Ask locally</button><button id="cancel" type="button" class="secondary" disabled>Cancel</button></div>
         </form>
         <p id="status" role="status" aria-live="polite">Ready after connection. The first answer may take longer while the model loads.</p>
-        <section id="result" aria-labelledby="answer-title" hidden>
-          <h3 id="answer-title">Current answer</h3>
-          <div id="answer" class="answer"></div>
-          <p id="receipt" class="muted"></p>
-          <h3>Context sources</h3><ul id="sources"></ul>
+        <section id="draft" aria-labelledby="draft-title" hidden>
+          <h3 id="draft-title"></h3>
+          <div id="draft-text" class="answer"></div>
         </section>
+        <!-- Screen readers read what appears in here: the finished answer, once. -->
+        <div aria-live="polite">
+          <section id="result" aria-labelledby="answer-title" hidden>
+            <h3 id="answer-title">Current answer</h3>
+            <div id="answer" class="answer"></div>
+            <p id="receipt" class="muted"></p>
+            <h3>Context sources</h3><ul id="sources"></ul>
+          </section>
+        </div>
       </section>
     </div>
   </main>

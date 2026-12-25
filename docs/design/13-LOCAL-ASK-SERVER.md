@@ -38,9 +38,11 @@ Bind the exact port before starting a model. Refuse conflicts and preserve other
 listeners. Verify schema/current read-only policy/setup audit, actual hardware
 headroom and pinned model cache; catalog identity is rechecked per inference.
 Acquire the existing global primary
-lease; preserve every pre-existing model container, even stale ones. Start only
+lease; preserve every pre-existing model container that may be in use. Start only
 the owned network-none constrained runtime and stop only that exact identity.
-Never reap owner services during this launcher. Startup failure is redacted and
+Since readiness item 1.20, remove the container of a controller that is provably
+dead, and nothing else; see [after a crash](../testing/LOCAL_ASK_SERVER.md#after-a-crash).
+Startup failure is redacted and
 cleans owned resources; cancellation/shutdown stops admissions and active Ask.
 
 Mount only owner scope, pairing, memory/learning and Ask routes. No synthetic

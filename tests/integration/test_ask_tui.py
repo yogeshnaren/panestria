@@ -281,7 +281,10 @@ def test_actual_terminal_authentication_loss_clears_view(terminal_server):
         # The actual API authorization then returns401; no owner credential changes.
         object.__setattr__(f.app.state.goal_api, "token", "synthetic-replacement-local-token")
         os.write(t.master, b"r")
-        t.until(b"authentication_lost")
+        # The whole notice, on as many lines as it needs: the solution stands at its end.
+        t.until(b"The running Panestria does not accept the token of this installation.")
+        t.until(b"panestria serve`.", after=0)
+        t.until(b"View cleared. Correct setup and refresh.", after=0)
         os.write(t.master, b"q")
     assert f.state.calls == 1
 
@@ -293,8 +296,8 @@ def test_unconfirmed_post_is_not_replayed_and_receipt_recovers_actual_commit(ter
     terminal_app.view.connected, terminal_app.view.question = True, "PUBLIC lost acknowledgement"
     request = client._request
 
-    def lost(method, route, body=None):
-        result = request(method, route, body)
+    def lost(method, route, body=None, on_text=None):
+        result = request(method, route, body, on_text)
         if route == "/v1/ask":
             raise TerminalUnavailable("SYNTHETIC_COMMITTED_RESPONSE_LOST")
         return result
@@ -372,7 +375,7 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
     config, _ = configuration(tmp_path)
     client = LocalAskClient(config)
     answered = threading.Event()
-    client.ask = lambda identity, question: {"state": ended} if answered.wait(5) else {}
+    client.ask = lambda identity, question, on_text: {"state": ended} if answered.wait(5) else {}
     view = AskTerminal(client)
     view.view.connected, view.view.question = True, "PUBLIC slow question"
     try:
@@ -392,7 +395,54 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
 def test_terminal_text_is_inert_and_headless_cli_does_not_start_or_disclose():
     text = "中文\x1b]52;c;clipboard\x07\r\u202e literal\nnext"
     assert "\x1b" not in literal(text) and "\u202e" not in literal(text) and "中文" in literal(text)
+    # Every kind of space and line end stays one, so that words and numbers stay apart.
+    assert literal("10\u202f000 km, 5\xa0kg\u3000and\u2028a line\x85\tmore") == "10 000 km, 5 kg and\na line\n    more"
     assert "".join(wrapped("中文café", 4)) == "中文café"
     result = CliRunner().invoke(cli, ["tui", "--config", "/SYNTHETIC_PRIVATE_PATH"])
     assert result.exit_code == 1 and "interactive_terminal_required" in result.output
     assert "SYNTHETIC_PRIVATE_PATH" not in result.output
+
+
+class DrawnWindow:
+    """What the app draws in a window of this size, and the keys that somebody presses."""
+
+    def __init__(self, rows, cols, keys):
+        self.size, self.keys, self.rows, self.frames = (rows, cols), list(keys), {}, []
+
+    def getmaxyx(self):
+        return self.size
+
+    def erase(self):
+        self.rows = {}
+
+    def addnstr(self, row, _column, text, _length):
+        self.rows[row] = text
+
+    def refresh(self):
+        self.frames.append("\n".join(self.rows.values()))
+
+    def keypad(self, _on):
+        pass
+
+    def timeout(self, _milliseconds):
+        pass
+
+    def get_wch(self):
+        return self.keys.pop(0) if self.keys else "q"
+
+
+@pytest.mark.parametrize("size", [(18, 64), (24, 64), (24, 80), (40, 120)])
+@pytest.mark.parametrize("notice", ["Ready.", "word " * 25 + "END"], ids=["short", "long"])
+def test_paging_shows_every_line_of_an_answer(tmp_path, monkeypatch, size, notice):
+    from test_local_server import configuration
+
+    config, _ = configuration(tmp_path)
+    app = AskTerminal(LocalAskClient(config))
+    monkeypatch.setattr(app, "start", lambda *_: None)
+    lines = [f"L{number:03}" for number in range(60)]
+    app.view = TerminalView(connected=True, answer="\n".join(lines), state="COMPLETED", notice=notice)
+    down = DrawnWindow(*size, [curses.KEY_NPAGE] * 60)
+    monkeypatch.setattr(curses, "curs_set", lambda _: None)
+    app.run(down)
+    shown = "\n".join(down.frames)
+    assert [line for line in lines if line not in shown] == [] and notice.split()[-1] in down.frames[0]

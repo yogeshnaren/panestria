@@ -2,6 +2,7 @@
 
 import re
 import resource
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -60,7 +61,7 @@ class ProfileAskClient(ProfileClient):
             raise TerminalUnavailable("profile_scope_unconfirmed", clear=True)
         return result
 
-    def ask(self, request_id: str, question: str) -> dict[str, Any]:
+    def ask(self, request_id: str, question: str, on_text: Callable[[str], None] | None = None) -> dict[str, Any]:
         request = ProfileAskSubmission(
             schema_version=2,
             request_id=request_id,
@@ -70,6 +71,7 @@ class ProfileAskClient(ProfileClient):
             offline=True,
             retain_response=False,
             context_tokens=4096,
+            max_output_tokens=128,
             profile=self.selection,
         )
         self.status()  # No question disclosed until fixed scope/profile mode is confirmed.

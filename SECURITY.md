@@ -38,8 +38,9 @@ programs that run under your user name, or from someone with administrator right
 - **A memory is text that the model reads.** Text that somebody else wrote can influence an answer. Do not
   save text from strangers as a memory.
 - **Memories are not encrypted** in the database. Encrypt your disk if others can reach the computer.
-- **Forgetting is not deleting.** A forgotten memory is no longer used, but its text stays in the history and
-  in backups.
+- **Forgetting is not deleting.** A forgotten memory is no longer used, but its text stays in the history.
+  `panestria memory purge` deletes it for good, except in backups that you have made before. The
+  [guide](docs/user/MEMORY.md) says what else can stay.
 - **Passing checks do not prove that a change is safe.** Read the difference before you approve it.
 - **The model can be wrong.** Do not rely on an answer where a mistake would do harm.
 

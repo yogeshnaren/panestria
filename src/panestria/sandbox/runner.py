@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
 import re
 import select
 import selectors
+import shutil
+import signal
 import subprocess
 import threading
 import time
 from collections.abc import Callable, Iterable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -20,6 +24,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
 from panestria.sandbox.compiled import LIBRARY, compiled_library
+from panestria.sandbox.docker_socket import SocketAttachment, discard, docker_socket
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -28,22 +33,40 @@ from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRej
 OOM_SETTLE_DELAYS = (0.1, 0.2, 0.4, 0.6)
 # Entries a writable workspace may hold; also bounds the cost of one usage scan.
 MAX_WORKSPACE_ENTRIES = 500_000
+# Disks give space in blocks of this size. A file of one byte takes a whole one, and so does a folder.
+BLOCK_BYTES = 4096
+# No worker with a writable workspace goes on when the disk has less left than this, whoever took the space.
+# A Build needs 2 GiB to begin (resources/admission.py), so it does not begin just to be stopped.
+FREE_DISK_BYTES = 512 * 1024**2
+# More than a worker can write, also with several processes at once. The less room, the sooner the next look.
+FASTEST_WRITER = 16 * 1024**3
 # The host's cgroup v2 mount, where the kernel counts each worker's OOM kills.
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 # After the deadline, how long the runner still reads a worker that the daemon
 # reports exited within its budget; under host load the attach EOF trailed the
 # exit by up to 2.4 s. Output still open after this ends as deadline_exceeded.
 LATE_OUTPUT_SECONDS = 5.0
+# Linux system calls for a process that is held open, so that its number cannot come to mean another one.
+# Some builds of Python, Anaconda's for example, do not have os.pidfd_open and signal.pidfd_send_signal.
+PIDFD_SEND_SIGNAL, PIDFD_OPEN = 424, 434
+
+
+def _system_call(number: int, *arguments: int) -> int:
+    result = int(ctypes.CDLL(None, use_errno=True).syscall(*map(ctypes.c_long, (number, *arguments))))
+    if result < 0:
+        raise OSError(ctypes.get_errno(), "system call failed")
+    return result
 
 
 def workspace_usage(root: Path) -> int | None:
-    """Apparent bytes of regular files under ``root``, without following links.
+    """What the files and folders under ``root`` take in whole disk blocks, without following links.
 
-    Returns None when the tree cannot be fully measured (an unreadable
-    directory or more than ``MAX_WORKSPACE_ENTRIES`` entries). Callers treat
-    an unmeasured workspace as over quota.
+    A file counts as its size, rounded up to ``BLOCK_BYTES``, and a folder as
+    one block. Returns None when the tree cannot be fully measured (an
+    unreadable directory or more than ``MAX_WORKSPACE_ENTRIES`` entries).
+    Callers treat an unmeasured workspace as over quota.
     """
-    total = entries = 0
+    blocks = entries = 0
     pending = [root]
     while pending:
         try:
@@ -55,44 +78,68 @@ def workspace_usage(root: Path) -> int | None:
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(Path(entry.path))
+                            blocks += 1
                         elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
+                            blocks += (entry.stat(follow_symlinks=False).st_size + BLOCK_BYTES - 1) // BLOCK_BYTES
                     except FileNotFoundError:
                         continue  # Removed during the scan.
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
             return None
-    return total
+    return blocks * BLOCK_BYTES
 
 
 class _WorkspaceWatch:
-    """Poll a writable workspace's size off the output loop; flag once over quota.
+    """Follow the size of a writable workspace beside the output loop, and stop the worker once it is too large.
 
-    This is a watchdog, not a filesystem quota: a writer overshoots by its
-    throughput over one scan interval plus kill latency (hundreds of MiB on a
-    fast disk). The interval grows with scan cost; the per-file size limit
-    bounds any single file, and the runner rescans once after the worker stops.
-    A hard cap needs a quota-capable filesystem for the workspace root.
+    The tree is measured four times a second, less often if that is slow, and
+    at once when the disk has lost as much space as the workspace had left.
+    Other programs use the disk too, so its free space only says when to
+    measure. A worker also stops when less than ``FREE_DISK_BYTES`` are free.
     """
 
-    def __init__(self, root: Path, limit: int) -> None:
-        self.root, self.limit = root, limit
-        self.exceeded, self._stop = threading.Event(), threading.Event()
+    def __init__(self, root: Path, limit: int, stop_worker: Callable[[], None]) -> None:
+        self.root, self.limit, self._stop_worker = root, limit, stop_worker
+        self.reason: str | None = None  # Set before the worker is stopped.
+        self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="panestria-workspace-watch", daemon=True)
         self._thread.start()
 
-    def over(self) -> bool:
+    def room(self) -> int:
+        """Bytes left until the limit. Negative if there are too many, or if the tree cannot be measured."""
         usage = workspace_usage(self.root)
-        return usage is None or usage > self.limit
+        return -1 if usage is None else self.limit - usage
+
+    def _free(self) -> int:
+        return shutil.disk_usage(self.root).free
+
+    def _look(self) -> str | None:
+        """Why the worker has to stop, as soon as it has to. None if the run ends before."""
+        while True:
+            began, before = time.monotonic(), self._free()
+            room = self.room()
+            if room < 0:
+                return "workspace_quota_exceeded"
+            measured, free = time.monotonic(), before
+            took = measured - began
+            while (waited := time.monotonic() - measured) < max(0.25, 4 * took):
+                if free < FREE_DISK_BYTES:
+                    return "disk_space_low"
+                left = min(room - (before - free), free - FREE_DISK_BYTES)
+                if before - free > room and waited >= took:
+                    break  # Measure again, but never spend more than half of the time on it.
+                if self._stop.wait(min(0.05, max(0.002, left / FASTEST_WRITER))):
+                    return None
+                free = self._free()
 
     def _run(self) -> None:
-        while not self._stop.is_set():
-            began = time.monotonic()
-            if self.over():
-                self.exceeded.set()
-                return
-            self._stop.wait(max(0.25, 4 * (time.monotonic() - began)))
+        try:
+            self.reason = self._look()
+        except OSError:
+            self.reason = "workspace_quota_exceeded"  # The same as for a tree that cannot be measured.
+        if self.reason is not None:
+            self._stop_worker()
 
     def stop(self) -> None:
         self._stop.set()
@@ -122,6 +169,8 @@ class _CgroupOomWatch:
     host view of cgroup v2, a user namespace that does not map root (Docker's
     cgroups have an unknown owner there), or a cgroup that was removed before
     it was found.
+
+    ``kill`` ends all processes in the same cgroup.
     """
 
     # Sample every millisecond this long after a change, the first read included.
@@ -142,6 +191,7 @@ class _CgroupOomWatch:
         # A scope with the systemd driver, a plain directory with cgroupfs.
         self._names = (f"docker-{container_id}.scope", container_id)
         self.kills: int | None = None
+        self._folder: str | None = None
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="panestria-oom-watch", daemon=True)
         self._thread.start()
@@ -149,8 +199,9 @@ class _CgroupOomWatch:
     def _open_under(self, parents: Iterable[str]) -> int | None:
         for parent in parents:
             for name in self._names:
+                folder = f"{CGROUP_ROOT}/{parent}/{name}"
                 try:
-                    descriptor = os.open(f"{CGROUP_ROOT}/{parent}/{name}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
+                    descriptor = os.open(f"{folder}/memory.events", os.O_RDONLY | os.O_CLOEXEC)
                 except OSError:
                     continue
                 if os.fstat(descriptor).st_uid not in (0, os.geteuid()):
@@ -158,6 +209,7 @@ class _CgroupOomWatch:
                     continue
                 if parent not in self._parents:
                     _CgroupOomWatch._parents = (parent, *self._DEFAULT_PARENTS)
+                self._folder = folder
                 return descriptor
         return None
 
@@ -228,6 +280,29 @@ class _CgroupOomWatch:
         finally:
             os.close(descriptor)
 
+    def kill(self) -> None:
+        """End the worker at once. Through Docker that takes far longer than writing some more megabytes.
+
+        This works only if the cgroup was found and the worker runs as this
+        user. In any case the runner still stops the container through Docker,
+        and lets Docker say how it ended.
+        """
+        if self._folder is None:
+            return
+        processes = Path(self._folder, "cgroup.procs")
+        with suppress(OSError):  # The cgroup is gone, so the worker is too.
+            for line in processes.read_text().splitlines():
+                if int(line) <= 1:
+                    continue  # 0 stands for a process that this one cannot see.
+                with suppress(ProcessLookupError, PermissionError):
+                    process = _system_call(PIDFD_OPEN, int(line), 0)
+                    try:
+                        # The worker's process may have ended before this, and its number gone to another one.
+                        if line in processes.read_text().splitlines():
+                            _system_call(PIDFD_SEND_SIGNAL, process, signal.SIGKILL, 0, 0)
+                    finally:
+                        os.close(process)
+
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(timeout=5)
@@ -292,7 +367,7 @@ class SandboxLaunchUncertain(SandboxRejected):
         super().__init__("sandbox_launch_reconciliation_required")
 
 
-class _Attachment:
+class _ProgramAttachment:
     """The Docker program that starts a container and passes on its output, and the input of the controller."""
 
     def __init__(self, container_id: str, *, with_input: bool) -> None:
@@ -308,19 +383,17 @@ class _Attachment:
         self._draining: threading.Thread | None = None
 
     def drain(self) -> None:
-        """Read the rest and throw it away. Docker cannot stop a worker while nobody takes its output."""
+        """From now on nobody reads here. See ``discard``."""
+        os.set_blocking(self.output.fileno(), True)
+        self._draining = discard(lambda: os.read(self.output.fileno(), 65_536))
 
-        def read_all() -> None:
-            os.set_blocking(self.output.fileno(), True)
-            while os.read(self.output.fileno(), 65_536):
-                pass
+    def read(self) -> bytes | None:
+        """The next output, or None at the end."""
+        return os.read(self.output.fileno(), 16_384) or None
 
-        thread = threading.Thread(target=read_all, name="sandbox-output", daemon=True)
-        try:
-            thread.start()
-        except RuntimeError:
-            return  # The computer has no thread left. Most workers stop without this too.
-        self._draining = thread
+    def write(self, content: memoryview) -> int:
+        assert self.input is not None
+        return os.write(self.input.fileno(), content)
 
     def close_input(self) -> None:
         if self.input is not None:
@@ -336,9 +409,9 @@ class _Attachment:
         if not self.ended():
             self._process.kill()
 
-    def settled(self) -> bool:
-        """Wait for the end. True if neither the program nor the worker, whose exit code it passes on, failed."""
-        return self._process.wait(timeout=5) == 0
+    def exit_code(self) -> int | None:
+        """Wait for the end. The program passes the worker's exit code on, unless it fails itself."""
+        return self._process.wait(timeout=5)
 
     def close(self) -> None:
         self.close_input()
@@ -350,6 +423,10 @@ class _Attachment:
                 self._draining.join(timeout=5)  # The program has ended, so its output has too.
         finally:
             self.output.close()
+
+
+# How the runner is connected to its worker.
+_Attachment = _ProgramAttachment | SocketAttachment
 
 
 class DockerSandbox:
@@ -369,10 +446,14 @@ class DockerSandbox:
         )
         for mount in self.mounts:
             mount.validate()
+        self._socket = docker_socket()
 
     def _docker(self, args: list[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
         try:
-            result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
+            if self._socket is not None:
+                result = self._socket.run(args, timeout=timeout)
+            else:
+                result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
         except (OSError, subprocess.TimeoutExpired):
             raise SandboxRejected("container_runtime_unavailable") from None
         if result.returncode != 0:
@@ -452,20 +533,22 @@ class DockerSandbox:
         workspace = workspace.resolve()
         if workspace == self.root or not workspace.is_relative_to(self.root) or "," in str(workspace):
             raise SandboxRejected("workspace_scope_denied")
-        usage = 0
+        blocks = 0  # Counted as in workspace_usage.
         for entry in workspace.rglob("*"):
             if entry.is_symlink():
                 if not entry.resolve().is_relative_to(workspace):
                     raise SandboxRejected("workspace_link_escape")
+            elif entry.is_dir():
+                blocks += 1
             elif entry.is_file():
                 status = entry.stat()
                 if status.st_nlink > 1:
                     raise SandboxRejected("workspace_hardlink_denied")
-                usage += status.st_size
+                blocks += (status.st_size + BLOCK_BYTES - 1) // BLOCK_BYTES
             name = folded_name(entry.name)
             if name in {".ssh", ".aws", ".credentials.json", "secrets"} or name.startswith(".env"):
                 raise SandboxRejected("private_workspace_path")
-        if usage > profile.workspace_bytes:
+        if blocks * BLOCK_BYTES > profile.workspace_bytes:
             raise SandboxRejected("workspace_quota_exceeded")
         if not argv or any("\x00" in arg for arg in argv) or sum(map(len, argv)) > 256_000:
             raise SandboxRejected("invalid_command")
@@ -621,6 +704,12 @@ class DockerSandbox:
             return LaunchReconciliation("REMOVED", identifier, "owned_container_removed")
         except (SandboxRejected, ValueError, TypeError, KeyError):
             return LaunchReconciliation("UNCONFIRMED", None, "launch_runtime_unconfirmed")
+
+    def is_running(self, launch_id: str) -> bool:
+        """Whether a container of this launch runs. Changes nothing."""
+        label = "label=panestria.launch=" + launch_id
+        found = self._docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", label]).stdout.splitlines()
+        return any(self._inspect(identifier)["State"]["Running"] for identifier in found)
 
     def _inspect(self, container_id: str) -> dict[str, Any]:
         try:
@@ -779,24 +868,25 @@ class DockerSandbox:
         started = time.monotonic()
         # The daemon timestamps exits in wall-clock time; keep the budget's span in it too.
         budget_start = time.time()
+        # Not started at all: a container that has to stop while Docker starts it can end without a receipt.
+        not_started = None
         if cancel is not None and cancel.is_set():
-            return SandboxReceipt(
-                container_id,
-                profile.sha256(),
-                config_hash,
-                None,
-                "cancelled",
-                b"",
-                0,
-                False,
-            )
-        attached = self._attach(container_id, with_input=input_frame is not None)
+            not_started = "cancelled"
+        elif workspace is not None and shutil.disk_usage(workspace).free < FREE_DISK_BYTES:
+            not_started = "disk_space_low"
+        if not_started is not None:
+            return SandboxReceipt(container_id, profile.sha256(), config_hash, None, not_started, b"", 0, False)
+
+        def over() -> bool:
+            return (cancel is not None and cancel.is_set()) or time.monotonic() - started >= profile.wall_seconds
+
+        attached = self._attach(container_id, with_input=input_frame is not None, over=over)
         watch: _WorkspaceWatch | None = None
         oom_watch: _CgroupOomWatch | None = None
         try:
-            if workspace is not None:
-                watch = _WorkspaceWatch(workspace, profile.workspace_bytes)
             oom_watch = _CgroupOomWatch(container_id)
+            if workspace is not None:
+                watch = _WorkspaceWatch(workspace, profile.workspace_bytes, oom_watch.kill)
             reason, output = self._follow(
                 container_id,
                 profile,
@@ -807,6 +897,8 @@ class DockerSandbox:
                 input_frame=input_frame,
                 watch=watch,
             )
+            if watch is not None and watch.reason is not None and reason != "cancelled":
+                reason = watch.reason  # What else was seen can be a result of stopping the worker.
             attached.close_input()
             state, delivered = self._settle(container_id, attached, reason)
             # The worker is stopped, so its cgroup and final count are settled.
@@ -816,9 +908,8 @@ class DockerSandbox:
             exit_code = int(state["ExitCode"])
             if watch is not None and reason in {"completed", "deadline_exceeded", "output_limit"}:
                 watch.stop()
-                if watch.exceeded.is_set() or watch.over():
-                    # A stopped worker's final tree decides; never report it completed.
-                    reason = "workspace_quota_exceeded"
+                # A stopped worker's final tree decides; never report it completed.
+                reason = watch.reason or ("workspace_quota_exceeded" if watch.room() < 0 else reason)
             # Either source is the kernel OOM killer acting in this container:
             # Docker relays the same counter, but can lose it on a fast exit.
             if state["OOMKilled"] or oom_watch.kills:
@@ -847,9 +938,14 @@ class DockerSandbox:
                 oom_watch.stop()
             attached.close()
 
-    def _attach(self, container_id: str, *, with_input: bool) -> _Attachment:
-        """Start the container, connected to its output and, if it gets any, its input."""
-        return _Attachment(container_id, with_input=with_input)
+    def _attach(self, container_id: str, *, with_input: bool, over: Callable[[], bool]) -> _Attachment:
+        """Start the container, connected to its output and, if it gets any, its input. Not if the run is ``over``."""
+        if self._socket is None:
+            return _ProgramAttachment(container_id, with_input=with_input)
+        try:
+            return SocketAttachment(self._socket, container_id, with_input=with_input, over=over)
+        except (OSError, RuntimeError):  # Also if the computer has no thread left for it.
+            raise SandboxRejected("container_runtime_unavailable") from None
 
     def _follow(
         self,
@@ -868,6 +964,7 @@ class DockerSandbox:
         pending = memoryview(input_frame if input_frame is not None else b"")
         output_open = True
         late_output_until: float | None = None
+        pause = 0.005
         selector = selectors.DefaultSelector()
 
         def close_input() -> None:
@@ -884,8 +981,8 @@ class DockerSandbox:
             while True:
                 if cancel is not None and cancel.is_set():
                     return "cancelled", bytes(output)
-                if watch is not None and watch.exceeded.is_set():
-                    return "workspace_quota_exceeded", bytes(output)
+                if watch is not None and watch.reason is not None:
+                    return watch.reason, bytes(output)
                 remaining = profile.wall_seconds - (time.monotonic() - started)
                 if remaining <= 0 and late_output_until is None:
                     if not self._exited_within(container_id, budget_start, budget_start + profile.wall_seconds):
@@ -901,10 +998,10 @@ class DockerSandbox:
                 for key, _ in selector.select(min(0.1, remaining)):
                     if key.data == "input":
                         try:
-                            count = os.write(key.fd, pending[:16_384])
+                            count = attached.write(pending[:16_384])
                         except BlockingIOError:
                             continue
-                        except BrokenPipeError:
+                        except (BrokenPipeError, ConnectionResetError):
                             count = 0
                         if count <= 0:
                             return "input_incomplete", bytes(output)
@@ -912,8 +1009,8 @@ class DockerSandbox:
                         if not pending:
                             close_input()  # EOF after the last queued byte.
                         continue
-                    chunk = os.read(key.fd, 16_384)
-                    if chunk:
+                    chunk = attached.read()
+                    if chunk is not None:
                         capacity = profile.output_bytes - len(output)
                         output.extend(chunk[: max(0, capacity)])
                         if len(chunk) > capacity:
@@ -936,30 +1033,38 @@ class DockerSandbox:
                         stopped = True
                     if stopped:
                         return "input_incomplete" if pending else "completed", bytes(output)
-                    time.sleep(min(0.05, max(0, remaining)))
+                    time.sleep(min(pause, max(0, remaining)))
+                    pause = min(2 * pause, 0.05)  # Usually it stops within milliseconds.
         finally:
             selector.close()
 
     def _settle(self, container_id: str, attached: _Attachment, reason: str) -> tuple[dict[str, Any], bool]:
-        """Stop the worker unless it is done. Returns its final state, and whether the attachment reports success.
-
-        The Docker program ends like the worker, so that is no success either if the worker failed.
-        """
+        """Stop the worker unless it is done. Returns its final state, and whether the attachment confirms it."""
         if reason != "completed":
             attached.drain()
-            if self._inspect(container_id)["State"]["Running"]:
-                try:
-                    self._docker(["kill", container_id])
-                except SandboxRejected:
-                    if self._inspect(container_id)["State"]["Running"]:
-                        raise
-            if self._inspect(container_id)["State"]["Running"]:
+            for _ in range(2):  # Docker may still be starting the worker at the first look, and then nothing is killed.
+                self._kill(container_id)
+                if not self._inspect(container_id)["State"]["Running"]:
+                    break
+            else:
                 raise SandboxRejected("termination_unconfirmed")
             # Buffered attachment output can block docker after the container exits.
             # Stop only this attach client after proving the worker is stopped.
             attached.stop()
-        delivered = attached.settled()
+        code = attached.exit_code()
         state = self._inspect(container_id)["State"]
+        if state["Running"] and reason != "completed":
+            # Docker was still starting the worker at both looks above.
+            self._kill(container_id)
+            state = self._inspect(container_id)["State"]
         if state["Running"]:
             raise SandboxRejected("termination_unconfirmed")
-        return state, delivered
+        return state, code == state["ExitCode"]
+
+    def _kill(self, container_id: str) -> None:
+        if self._inspect(container_id)["State"]["Running"]:
+            try:
+                self._docker(["kill", container_id])
+            except SandboxRejected:
+                if self._inspect(container_id)["State"]["Running"]:
+                    raise

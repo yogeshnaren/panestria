@@ -26,13 +26,17 @@ exact plan hash, original nonce and the private operator configuration hash.
 5. The return fact describes the Python controller, not physical worker stop,
    released capacity, check PASS or merged output. Missing return remains
    `CLAIMED_UNCONFIRMED`; it is never inferred from thread death or timeout.
+   The next start of a server or a Build records the return `INTERRUPTED`, but only
+   if it holds the lock of the Build folder alone, which proves that the process of
+   the run has ended. `execution/interrupted_builds.py` has the rules.
 
 Exact request replay preserves its nonce/hash and original 90-second *start
 admission* deadline. It can explicitly wake only a still-unclaimed request.
 Claimed/returned requests cannot run twice; another nonce cannot bypass this.
 Already attempted plans use existing operator inspection/reconciliation and
 explicit terminal workflows, not browser automatic adoption/resume. A stalled
-claimed browser intent has no automatic release/reconciliation shortcut.
+claimed browser intent of a process that still runs has no automatic
+release/reconciliation shortcut.
 
 ## Withdrawal, observation and limits
 
@@ -41,7 +45,7 @@ lock ordering and same-transaction session fencing. It remains available after
 policy revocation, commits before signalling the local runner, and preserves
 unknown physical claims. Browser reload/logout does not cancel or repeat an
 accepted finite action. Server shutdown signals/withdraws its active plan; a
-failed withdrawal or process crash leaves canonical uncertainty, without cleanup.
+failed withdrawal or process crash leaves canonical uncertainty until the next start.
 
 The run view exposes bounded metadata, not native output, credentials or local
 paths. Explicitly enabled storage observations are committed before new claims;

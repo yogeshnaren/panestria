@@ -125,7 +125,7 @@ jobs:
     if: needs.quality.outputs.already_tested != 'true'
     name: behavioral (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -203,7 +203,7 @@ jobs:
     if: needs.quality.outputs.already_tested != 'true'
     name: hermeticity (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -334,6 +334,15 @@ jobs:
           PANESTRIA_DATABASE_URL: postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:5432/panestria_synthetic
           SMOKE_UMASK: ${{ matrix.umask }}
         run: python3 tools/wheel_smoke.py "$RUNNER_TEMP"/dist/panestria-*.whl --umask "$SMOKE_UMASK" --require-dashboard
+      - name: Install it with the script of a release
+        env:
+          SMOKE_UMASK: ${{ matrix.umask }}
+        run: |
+          umask "$SMOKE_UMASK"
+          python3 tools/release_files.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/release"
+          mkdir "$RUNNER_TEMP/home"
+          for _ in 1 2; do HOME="$RUNNER_TEMP/home" sh "$RUNNER_TEMP/release/install.sh" --from "$RUNNER_TEMP/release"; done
+          "$RUNNER_TEMP/home/.local/bin/panestria" setup --help # The script names this command.
 
   # Whole-suite coverage across every lane; per-package floors only rise.
   coverage:

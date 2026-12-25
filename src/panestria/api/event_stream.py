@@ -7,18 +7,22 @@ import json
 import time
 from collections.abc import AsyncIterator
 
-import psycopg
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, begin_snapshot, error_body, reauthorize_mutation
-from panestria.api.db import DatabaseUnavailable, open_database
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, unavailable
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.event_replay import EventReplay, ReplayPage, parse_cursor, sse_event
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 
 _REPLAY = EventReplay()
+STREAM_HEADERS = {
+    "Cache-Control": "no-store",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+}
 
 
 def _page(
@@ -31,8 +35,8 @@ def _page(
             else:
                 reauthorize_mutation(request, api, connection)  # GET: expiry/revocation, no mutation CSRF.
             return _REPLAY.read(UnitOfWork(connection), actor, goal_id, after, metadata_only=metadata_only)
-    except psycopg.Error:
-        raise DatabaseUnavailable from None
+    except UNAVAILABLE as exc:
+        raise unavailable(exc) from None
 
 
 async def stream_events(
@@ -76,12 +80,4 @@ async def stream_events(
         except DatabaseUnavailable:
             yield f"event: error\ndata: {json.dumps(error_body('database_unavailable'))}\n\n".encode()
 
-    return StreamingResponse(
-        frames(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Accel-Buffering": "no",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    return StreamingResponse(frames(), media_type="text/event-stream", headers=STREAM_HEADERS)

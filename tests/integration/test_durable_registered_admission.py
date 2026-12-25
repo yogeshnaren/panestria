@@ -7,11 +7,13 @@ from test_registered_check_authority import configured as configured
 from test_registered_check_authority import run
 
 from panestria.execution import registered_checks as checks
-from panestria.execution.tool_authority import DurableToolAuthority
+from panestria.execution.tool_authority import DurableToolAuthority, tool_binding
 from panestria.kernel.leases import LeaseService
 from panestria.kernel.uow import UnitOfWork
 from panestria.sandbox.runner import DockerSandbox
 from sandbox_launch_support import docker
+
+pytestmark = pytest.mark.usefixtures("docker_way")
 
 
 @pytest.mark.parametrize("fault", ["intent-ack", "start-revocation"])
@@ -82,7 +84,7 @@ def test_actual_registered_controller_never_starts_after_uncertain_intent_or_rev
         assert "SYNTHETIC_COMMIT_ACK_LOST" not in json.dumps(events)
     assert not docker("ps", "--all", "--quiet", "--filter", "label=panestria.launch=" + record[0]).strip()
     reconstructed = DurableToolAuthority(controller.connect, controller.actor, authority.identity)
-    observed = reconstructed.reconcile_launch(captured["permit"], controller.snapshot.directory.parent)
+    observed = reconstructed.reconcile_launch(tool_binding(captured["permit"]), controller.snapshot.directory.parent)
     assert observed.status == "NOT_OBSERVED"
     before = calls.count("create")
     assert run(checks.RegisteredCheckController(*args)).outcome == "UNKNOWN"

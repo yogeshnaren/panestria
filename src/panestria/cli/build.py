@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
 import typer
@@ -15,6 +15,7 @@ from panestria.config import Settings
 from panestria.config_build import BuildSettings, _directory, load_build_settings
 from panestria.config_local import read_private
 from panestria.execution.owner_build import OwnerBuild
+from panestria.explanations import explain
 from panestria.kernel.build import BuildEvidenceStore
 from panestria.kernel.errors import KernelDenied
 
@@ -36,20 +37,31 @@ def _service(config: Path) -> OwnerBuild:
     return OwnerBuild(settings, url.get_secret_value())
 
 
+def _explain(reasons: Iterable[object]) -> None:
+    """Say beside the result what each reason means, in plain words."""
+    for sentence in dict.fromkeys(explain(reason) for reason in reasons if isinstance(reason, str)):
+        if sentence:
+            typer.echo(sentence, err=True)
+
+
+def _unavailable(reason: str, exit_code: int = 1) -> NoReturn:
+    typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": reason}), err=True)
+    raise typer.Exit(exit_code)
+
+
 def _finish(operation: Callable[[], dict[str, Any]]) -> None:
     try:
         result = operation()
     except KeyboardInterrupt:
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": "owner_build_interrupted_check_status"}))
-        raise typer.Exit(130) from None
+        _unavailable("owner_build_interrupted_check_status", 130)
     except KernelDenied as exc:
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": exc.code}))
-        raise typer.Exit(1) from None
+        _unavailable(exc.code)
     except Exception:
         # Never echo config, database DSN, contract contents or native output.
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": "owner_build_not_confirmed_check_status"}))
-        raise typer.Exit(1) from None
+        _unavailable("owner_build_not_confirmed_check_status")
     typer.echo(json.dumps(result, sort_keys=True))
+    # A Build has one reason, and a plan has one for each worker.
+    _explain([result.get("reason"), *(seen.get("reason") for seen in result.get("worker_observations", ()))])
     if result.get("status") in {"FAILED", "UNAVAILABLE", "CANCELLED"}:
         raise typer.Exit(1)
 

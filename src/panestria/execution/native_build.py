@@ -407,7 +407,8 @@ class AdmittedNativeBuild:
                 self._stop_attempt()
                 reason = observation.process.reason if observation.process is not None else "native_build_not_candidate"
                 if reason not in {"quota_unavailable", "auth_required", "budget_exhausted", "turns_exhausted"}:
-                    reason = "native_build_not_candidate"
+                    # A stopped tool can be why there is no candidate, and says more.
+                    reason = controller.last_failure_code or "native_build_not_candidate"
                 return NativeBuildOutcome("UNAVAILABLE", reason, self.context_sha256, digest)
             review = controller.verify_for_review(
                 protected_root,

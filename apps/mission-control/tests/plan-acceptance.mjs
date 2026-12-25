@@ -11,10 +11,16 @@ try {
   await expect(view.getByTestId('build-intake-plan-state')).toHaveText('PROPOSED');
   await expect(view.getByRole('button',{name:'Accept exact plan',exact:true})).toBeDisabled();
   const retained=JSON.parse(await view.getByTestId('build-intake-retained').textContent());assert.deepEqual(retained.plan.proposal,f.bundle.proposal);
+  // A busy server took nothing: the same plan is still there to accept.
+  await page.route('**/accept',r=>r.fulfill({status:429,headers:{'Retry-After':'1'},json:{code:'rate_limited'}}),{times:1});
   await view.getByLabel('I reviewed the exact retained contract, checks, paths, DAG, inventory, budgets, digest and expiry.',{exact:false}).check();
   await view.getByRole('button',{name:'Accept exact plan',exact:true}).focus();await page.keyboard.press('Enter');
-  await expect(view.getByTestId('build-intake-notice')).toContainText('UNCONFIRMED acceptance');await expect(view.getByRole('button',{name:'Accept exact plan',exact:true})).toHaveCount(0);assert.equal(accepts,1);
-  await view.getByRole('button',{name:'Inspect staged plan',exact:true}).click();await expect(view.getByTestId('build-intake-plan-state')).toHaveText('ACCEPTED');await expect(view.getByTestId('build-intake-goal-state')).toHaveText('CREATED');assert.equal(accepts,1);
+  await expect(view.getByTestId('build-intake-notice')).toContainText('Not accepted. The server is busy.');
+  await view.getByRole('button',{name:'Inspect staged plan',exact:true}).click();await expect(view.getByTestId('build-intake-plan-state')).toHaveText('PROPOSED');
+  await view.getByLabel('I reviewed the exact retained contract, checks, paths, DAG, inventory, budgets, digest and expiry.',{exact:false}).check();
+  await view.getByRole('button',{name:'Accept exact plan',exact:true}).focus();await page.keyboard.press('Enter');
+  await expect(view.getByTestId('build-intake-notice')).toContainText('UNCONFIRMED acceptance');await expect(view.getByRole('button',{name:'Accept exact plan',exact:true})).toHaveCount(0);assert.equal(accepts,2);
+  await view.getByRole('button',{name:'Inspect staged plan',exact:true}).click();await expect(view.getByTestId('build-intake-plan-state')).toHaveText('ACCEPTED');await expect(view.getByTestId('build-intake-goal-state')).toHaveText('CREATED');assert.equal(accepts,2);
   await page.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT,fullPage:true});
-  await page.reload();await view.getByLabel('Recover staged plan by plan ID').fill(f.bundle.proposal.plan_id);await view.getByRole('button',{name:'Inspect staged plan',exact:true}).click();await expect(view.getByTestId('build-intake-plan-state')).toHaveText('ACCEPTED');assert.equal(accepts,1);
+  await page.reload();await view.getByLabel('Recover staged plan by plan ID').fill(f.bundle.proposal.plan_id);await view.getByRole('button',{name:'Inspect staged plan',exact:true}).click();await expect(view.getByTestId('build-intake-plan-state')).toHaveText('ACCEPTED');assert.equal(accepts,2);
 }finally{await browser.close();}

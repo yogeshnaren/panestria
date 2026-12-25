@@ -30,7 +30,8 @@ from typing import Any
 
 import uvicorn
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES, error_body
+from panestria.api.auth import error_body, unseen
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.local_protocol import AnsweringHttpProtocol, LocalHttpProtocol
 from panestria.config_local import LocalApplicationRejected
 
@@ -124,7 +125,7 @@ def _refusal(scope: Scope) -> tuple[int, str] | None:
     return None
 
 
-async def _respond(send: Send, status: int, code: str) -> None:
+async def _respond(scope: Scope, send: Send, status: int, code: str) -> None:
     payload = json.dumps(error_body(code), separators=(",", ":")).encode()
     await send(
         {
@@ -134,6 +135,7 @@ async def _respond(send: Send, status: int, code: str) -> None:
                 (b"content-type", b"application/json"),
                 (b"content-length", str(len(payload)).encode()),
                 (b"connection", b"close"),
+                *((name.encode(), value.encode()) for name, value in unseen(scope).items()),
             ],
         }
     )
@@ -152,7 +154,7 @@ class TransportLimits:
             return
         refusal = _refusal(scope)
         if refusal is not None:
-            await _respond(send, *refusal)
+            await _respond(scope, send, *refusal)
             return
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.deadline_seconds
@@ -171,7 +173,7 @@ class TransportLimits:
                 # Answer here rather than raise into the app, so no route-level
                 # exception handling can turn a stalled body into another reply.
                 answered = True
-                await _respond(send, 408, "request_deadline_exceeded")
+                await _respond(scope, send, 408, "request_deadline_exceeded")
                 return {"type": "http.disconnect"}
             if message["type"] != "http.request" or not message.get("more_body", False):
                 body_complete = True

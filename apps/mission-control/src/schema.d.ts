@@ -2582,17 +2582,17 @@ export interface operations {
                 "application/json": {
                     /**
                      * Context Tokens
-                     * @default 2048
+                     * @default 4096
                      */
                     context_tokens?: number;
                     /**
                      * Deadline Seconds
-                     * @default 30
+                     * @default 60
                      */
                     deadline_seconds?: number;
                     /**
                      * Max Output Tokens
-                     * @default 128
+                     * @default 512
                      */
                     max_output_tokens?: number;
                     /**
@@ -2623,13 +2623,14 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Successful Response */
+            /** @description The complete answer. With `Accept: text/event-stream`, events as soon as there is text: a `text` with `{"text": "..."}` for each new part, and at the end one `answer` with the complete answer, or one `error` with an error body. A stream without one of these two is incomplete. A request that ends before there is any text gets the ordinary reply. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["AskAnswer"];
+                    "text/event-stream": string;
                 };
             };
         };

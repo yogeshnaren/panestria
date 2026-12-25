@@ -1,6 +1,6 @@
 # Operational implementation and release runbook
 
-Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). Operator `backup`, `restore`, `upgrade`, `rollback` and service commands are planned in the [remediation plan](../project/R3-REMEDIATION-PLAN.md) and are not available yet.
+Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria service` runs the server in the background with systemd: see [run as a service](../user/RUN-AS-A-SERVICE.md). Operator `backup`, `restore`, `upgrade` and `rollback` commands are planned in the [remediation plan](../project/R3-REMEDIATION-PLAN.md) and are not available yet.
 
 | Situation | Observe | Safe action | Prohibited shortcut |
 |---|---|---|---|
@@ -52,12 +52,180 @@ uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --com
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
 start of each command and of the server does that and takes about twice as long.
 
-Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
-`panestria db upgrade` and the owner setup in [local Ask setup](../testing/LOCAL_ASK_SETUP.md).
+[Exit codes and errors](../testing/CLI_EXIT_CODES.md) lists what every command returns.
+
+Then run `panestria setup`; see [below](#set-up-and-remove-panestria-setup). To do each step yourself instead, export
+`PANESTRIA_DATABASE_URL` for a dedicated database and run `panestria db upgrade` and the owner setup in
+[local Ask setup](../testing/LOCAL_ASK_SETUP.md).
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
 `python3 tools/wheel_smoke.py <wheel> --umask 0002 --require-dashboard`, with a
-disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
-signing, provenance and `setup`/`service` commands are later plan items (4.4, 3.2, 3.4).
+disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. To start the server at every login,
+run [`panestria service install`](../user/RUN-AS-A-SERVICE.md).
+
+## Install a release
+
+There is no release yet. When there is one, its page on GitHub has these files: `install.sh`, the
+wheel, `runtime.txt` (every Python package with its hash), lists of all components for Python and the
+dashboard (`sbom-*.json`), and `SHA256SUMS`. Download `install.sh`, read it, and run it as your normal
+user:
+
+```bash
+sh install.sh
+```
+
+It needs Linux on x86-64, [uv](https://docs.astral.sh/uv/getting-started/installation/) and `curl`. It
+downloads the wheel and `runtime.txt` from the same release over HTTPS, and refuses them if their hashes
+are not the ones in `install.sh`. uv then installs the packages and refuses every file with another hash.
+
+- `~/.local/share/panestria/versions/<version>/` has the program, one folder for each version.
+  `XDG_DATA_HOME` counts.
+- `~/.local/bin/panestria` is a link to the version that you use.
+- uv keeps a copy of the packages in its cache. If it has no Python 3.12 of its own yet, it downloads one.
+  A Python of the system could change with its next update.
+
+If the program does not start any more, run the script again: it installs this version anew. If only a part
+of it fails, delete the version's folder first, because the script looks only whether the program starts.
+With `sh install.sh --from <folder>` it takes the two files from a folder. uv still fetches the packages.
+
+**Check where the script comes from.** `install.sh` has the hashes of everything that it installs, so
+this one check covers all of it. GitHub answers which workflow built the file, and from which tag:
+
+```bash
+gh attestation verify install.sh --repo yogeshnaren/panestria \
+  --signer-workflow yogeshnaren/panestria/.github/workflows/release.yml \
+  --source-ref refs/tags/v<version>
+```
+
+`SHA256SUMS` only finds a damaged download. It comes from the same place as the files.
+
+**Upgrade.** Stop the server with Ctrl+C, or with `systemctl --user stop panestria` if it is a service, and
+stop everything else that uses the database. Run the `install.sh` of the newer release, then
+`panestria setup`. If the tables have to change, setup shows the command for a backup and stops: make the
+backup, run `panestria db upgrade`, and run `panestria setup` again. Then start the server, or run
+`panestria service install`. Migrations only go forward. To go back to an older version, restore the backup
+that belongs to it, and point the link to `versions/<version>/bin/panestria` again.
+
+**If you have followed [Getting started](../user/GETTING-STARTED.md) before there was a release**, your
+`~/.local/bin/panestria` points to a folder `venv`, and `install.sh` does not touch a link that is not its own.
+Remove the link with `rm ~/.local/bin/panestria`, run `install.sh`, and then delete the folder
+`~/.local/share/panestria/venv`. Your data is next to it and stays.
+
+**Remove.** Run `panestria uninstall`, and then delete the link and the folder `versions`.
+
+## Make a release
+
+`.github/workflows/release.yml` builds the files, never a person's computer.
+
+1. Set the version in `pyproject.toml`, run `uv lock`, and merge both in a pull request.
+2. Wait until CI is green for that merge on `main`.
+3. Push the tag `v<version>` for that merge. The workflow refuses a tag that names another version, a
+   commit that `main` never pointed to (also one from inside a merged pull request), and one without a green
+   CI run of its push.
+4. It builds the dashboard and the package, installs the package twice (`tools/wheel_smoke.py` and
+   `install.sh`), signs all files with their origin, and creates a **draft** release.
+5. Read the draft. Download its files and test them on a clean computer with `--from`, because the script's
+   own addresses work only for a published release. Then publish it.
+
+The release is not public before step 5, but two other things are. The signatures are in a public and
+permanent log, with the names and hashes of the files, the commit and the workflow. And people with an
+account on GitHub can download the files that the workflow keeps for 30 days. If you reject a draft, its
+files stay validly signed, so use a new version for the next try.
+
+Started by hand (`workflow_dispatch`), the workflow only builds and tests. It signs and drafts nothing.
+
+The tools that build the wheel are not pinned by hash yet, except hatchling's version.
+
+## Set up and remove: `panestria setup`
+
+For people who install Panestria for themselves there is [Getting started](../user/GETTING-STARTED.md). This section says
+what the commands do.
+
+```bash
+panestria setup                    # --yes agrees to the downloads, --port N, --project ID, --json
+panestria model pull               # only the local model; --yes, --json
+panestria uninstall                # --yes; --delete-data also deletes the data
+```
+
+`setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
+after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
+`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped. With `--json`, the result is then one line on
+stderr, the last one, with a `code`, what was `found`, and an `advice`; stdout stays empty. The other two commands stop with
+2 as well. None of the three runs as root.
+
+1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once. Too little free memory
+   and a battery do not stop it: the server starts, and only refuses questions. Another program that uses the model does
+   not stop it either, although the server cannot start until that has ended. Setup says so at the end (`notes` in JSON).
+2. It shows what has to be downloaded, and asks. If nothing is missing, it neither asks nor downloads. The images come from
+   Docker Hub (about 45 and 160 MB), and the model from `registry.ollama.ai` (986 MB). First it looks whether there is
+   room for them, also on Docker's disk, and 2 GiB more.
+3. It makes the database, and its tables. Tables that an older version has made are not changed: setup shows the commands
+   for a backup and for `panestria db upgrade`, and stops.
+4. It prepares the worker image, like `panestria sandbox prepare-image`.
+5. It brings the model. If Ollama on this computer has the same files, they are copied; Ollama's own folder is only read.
+   Every file gets its name only after its size and its SHA-256 were right. An interrupted download goes on in the middle.
+6. It makes the settings, like `panestria local init`.
+
+**Lost settings.** What you save belongs to a project in the database, and `local.json` says which one. If only the token is
+missing, setup makes a new one, and each browser then needs a new code. If `local.json` is missing, setup uses the project
+that is in the database, and says so. If there are several, it stops and names each with its date and its number of
+questions; `panestria setup --project ID` chooses one. Your own changes to `local.json` do not come back.
+
+**The database** is a container `panestria-db-…` with a volume of the same name. The name comes from the installation
+folder, so two installations do not disturb each other. PostgreSQL runs in it as a normal user, without capabilities, with
+a read-only file system and at most 512 MB of memory. It is reachable only at `127.0.0.1`, on a port that setup chooses
+once, between 20000 and 32000. Docker starts it again with the computer. The password is only in `database.url`; if that
+file is lost, `setup` sets a new password and keeps the data. If another program takes the port, `setup` makes the
+container again with another port, on the same volume.
+
+To use a database of your own, write its address into `database.url` in the installation folder (mode 600). Setup then
+makes no container, and never replaces your address. It knows its own database by the port that its container has, however
+the address is written, and without the container by the SHA-256 of each address that it has written. If your database has
+the project of another installation, the new one uses that project too. For a new project, use an empty database.
+
+**What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
+or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
+`uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
+database. It shows the command for a backup of the database that setup has made.
+
+**A folder that was moved or copied.** The name of the container comes from the folder. After a move, Panestria goes on with
+the old container, but `uninstall` does not find it under the new name. It then stops, names the container and the old
+folder, and removes nothing, also if there is a link at the old place. In a copy, it says that the database belongs to
+the first installation, and leaves it.
+
+**Uninstall while something runs.** It stops if the service of this installation is installed, if its server runs, if a
+program of yours uses the port and gives no answer, if a program is connected with the database, or if the database runs
+but does not say so.
+
+## Find a problem: `panestria doctor`
+
+`panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
+changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
+`ollama --version`.
+
+```bash
+panestria doctor
+panestria doctor --json
+```
+
+Each check has one line: `OK`, `PROBLEM`, or `OPTIONAL` for what only Builds need. After a problem comes one sentence that
+says what to do. The exit code is 0 if Ask can run, and 1 if not. The output never contains a password, a token or the
+address of the database, so you can show it to others. It does contain the names of folders, and so your user name.
+
+| Check | What it means |
+|---|---|
+| `system`, `user`, `python` | Linux on x86-64, a normal user, Python 3.12 or newer |
+| `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, from a snap, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
+| `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them. Its version is shown; Panestria is tested with 0.7.1 |
+| `start` | Nothing stops the next start of the model: no other Panestria program of this user that uses it, and no model container that may belong to somebody else. It names the process or the container. What a killed server has left is no problem, because [the next start removes it](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
+| `processor`, `memory`, `power` | [The same rules by which Ask answers](../testing/LOCAL_ASK_SERVER.md): 4 processor threads, 4.5 GiB of memory available, and not on battery unless `allow_battery` is set. With too little memory or on battery the server starts, but refuses each question until that is over |
+| `disk` | 2 GiB stay free, and there is room for what setup still has to bring: 1.0 GB for the model and 0.6 GB for the images. Docker's folder counts too if it is on another disk |
+| `images` | The pinned images for the model, the workers and the database are here |
+| `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |
+| `files` | You can use the settings, the token and the stored address, nobody else can, and they belong together. No advice here costs you what you have saved |
+| `database` | It answers, has the tables of this version and knows the owner of the installation |
+| `port` | It is free, or the server of this installation runs. Its server holds the lock `local/runtime/primary.lock`, so another installation is not mistaken for it |
+| `dashboard` | The package contains it |
+| `claude` | Claude Code has the version that Builds need. It is not started |
 
 ## Trial record
 

@@ -4105,21 +4105,21 @@
                 "additionalProperties": false,
                 "properties": {
                   "context_tokens": {
-                    "default": 2048,
+                    "default": 4096,
                     "maximum": 4096.0,
                     "minimum": 512.0,
                     "title": "Context Tokens",
                     "type": "integer"
                   },
                   "deadline_seconds": {
-                    "default": 30.0,
+                    "default": 60.0,
                     "maximum": 60.0,
                     "minimum": 0.1,
                     "title": "Deadline Seconds",
                     "type": "number"
                   },
                   "max_output_tokens": {
-                    "default": 128,
+                    "default": 512,
                     "maximum": 1024.0,
                     "minimum": 16.0,
                     "title": "Max Output Tokens",
@@ -4184,9 +4184,14 @@
                 "schema": {
                   "$ref": "#/components/schemas/AskAnswer"
                 }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
               }
             },
-            "description": "Successful Response"
+            "description": "The complete answer. With `Accept: text/event-stream`, events as soon as there is text: a `text` with `{\"text\": \"...\"}` for each new part, and at the end one `answer` with the complete answer, or one `error` with an error body. A stream without one of these two is incomplete. A request that ends before there is any text gets the ordinary reply."
           }
         },
         "summary": "Ask Question"

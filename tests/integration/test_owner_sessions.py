@@ -27,6 +27,7 @@ from panestria.api.sessions import SESSION_SCOPES
 from panestria.config import Settings
 from panestria.config_local import load_local_settings
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
+from panestria.kernel.plan_run import PlanRunStore
 from panestria.kernel.uow import UnitOfWork
 
 
@@ -39,6 +40,10 @@ class _StubRun:
         del path, actor, dsn
         self.settings = SimpleNamespace(root=_StubRun.root)
         self.configuration = hashlib.sha256(b"owner-sessions").hexdigest()
+        self.store = PlanRunStore()
+
+    def start(self) -> None:
+        pass
 
     def close(self) -> None:
         pass

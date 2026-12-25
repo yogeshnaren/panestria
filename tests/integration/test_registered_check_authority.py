@@ -28,6 +28,8 @@ from panestria.policy.profiles import CertificateStore
 from panestria.sandbox.native_tool_gateway import ReviewedCommand
 from panestria.verification.git_snapshot import materialize
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 def git(path, *args):
     return subprocess.run(
