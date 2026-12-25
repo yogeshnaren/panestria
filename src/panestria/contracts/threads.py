@@ -131,6 +131,15 @@ class ThreadEntry(ThreadContract):
     order: OrderKind | None = None
     order_state: OrderState | None = None
     text: str = ""
+    # For an event of kind REQUEST, which does not repeat the request: it can be very long.
+    request_id: str | None = None
+    request_state: AnswerState | None = None
+
+
+class WaitingRequest(ThreadContract):
+    id: str
+    thread_id: str
+    expires_at: datetime
 
 
 class StoredRequest(ThreadContract):
