@@ -7,10 +7,11 @@ the review database without explicitly selecting that scope.
 
 Prerequisites: Linux/nonroot user, Docker with the existing pinned runtime image,
 installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
-adequate foreground headroom while not running on battery (see
+enough free disk space and processor cores (see
 [resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
-Missing or busy prerequisites return an error; there is no fallback.
+Missing or busy prerequisites return an error; there is no fallback. On battery, or
+with too little free memory, the server starts, and Ask waits.
 
 The supported local server currently selects CPU explicitly. A separately
 requested GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
@@ -58,8 +59,9 @@ uv run --frozen panestria local serve --config /ABSOLUTE/PRIVATE/DIRECTORY/local
 `STARTING` means startup began. The command stays in the foreground while you
 use Ask from another terminal. Ctrl+C gracefully stops its owned model/container
 and socket. Other listeners, models, DBs and the preserved demo are not stopped.
-Port conflicts fail as `local_bind_unavailable` before a model starts. An existing
-primary controller/model is preserved and admission fails rather than reaping it.
+Port conflicts fail as `local_bind_unavailable` before a model starts. The model of
+a program that still runs is preserved, and the server does not start beside it.
+What a killed server left is removed; see [after a crash](#after-a-crash).
 Do not use reload/multiple workers or expose/forward this loopback port publicly.
 
 5. Ask from a second terminal using the same project UUID and token file:
@@ -106,13 +108,57 @@ PANESTRIA_PROFILE_TEST_MODEL_CACHE=/ABSOLUTE/PUBLIC/OLLAMA/CACHE \
   uv run --frozen pytest tests/integration/test_local_server_live.py -m live -q
 ```
 
+## After a crash
+
+If the server is killed, or the computer loses power, start the same command again.
+There is nothing to remove by hand. This holds for `panestria serve` and
+`panestria local serve`. The new server first cleans up:
+
+- **The model container of the killed server, and its socket.** The container names the
+  process that started it, the time when that process began, the start of the computer
+  (Linux's boot ID) and the PID namespace. The server removes the container only if it
+  holds the lock of the model, the container belongs to the same user, and that process
+  has ended. A process ID that another program has now does not matter. A socket on
+  which somebody still listens stays.
+- **Questions without an answer.** Another server, also on another computer, may use
+  the same database and still work on a question. So a question ends ten seconds after
+  its deadline, which is at most 70 seconds after it was asked. The server does this
+  while it already runs, and tries again later if the database is busy. Until then
+  such a question still says `PREPARED` or `RUNNING`; new questions do not wait for it.
+  Then it is `UNAVAILABLE` with the code `server_stopped_before_answer`, and has the
+  same outcome record as every other question. If you repeat a request with its old
+  ID, you get this receipt; the question is not asked again. Ask it with a new ID.
+
+| Refusal | Meaning |
+|---|---|
+| `primary_in_use` | Another Panestria program of this user runs the model right now |
+| `existing_model_service_preserved` | There is a model container that may be in use, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
+| `model_socket_directory_not_private_or_busy` | The folder `model` in `runtime_directory` is open to other users, or something else is at the place of the socket |
+
+In three cases the server cannot see whether the process of a container still runs, and
+so refuses it. If you know that its server has ended, remove that one container with
+`docker rm --force` and its ID:
+
+- The server ran in another PID namespace, for example in a dev container that uses the
+  Docker of this computer, or in another WSL distribution.
+- The container runs, but names another start of a computer. Then another computer uses
+  the same Docker, for example through `DOCKER_HOST` or a Docker context. After a real
+  restart of this computer no model container runs, so its old one is removed.
+- The container runs, and an older version of Panestria started it.
+
+The tests kill real servers with synthetic models in real containers:
+
+```sh
+uv run --frozen pytest tests/integration/test_ask_crash_recovery.py -m "not live" -q
+```
+
 ## Resource admission
 
 The server checks the host once when it starts and again before every Ask; both
 `panestria local serve` and the [owner app](OWNER_APP.md) (`panestria serve`) use
-the same rules. On battery, or with too little free memory, the server starts, and
-each question is refused with the reason until this is over. With any other reason
-the startup exits. An Ask that must wait is retried for up to five seconds, then
+the same rules. On battery, or with too little free memory, the server starts and
+prints `{"notice": "ask_waits", "code": …}` on stderr. Each question is refused with
+that reason until this is over. With any other reason the startup exits. An Ask that must wait is retried for up to five seconds, then
 fails with the same reason. Nothing falls back to a cloud model.
 
 | Check | Admitted when | Otherwise |
@@ -159,11 +205,17 @@ Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
 Both together, or any value other than `true` or `false`, are rejected as
 `invalid_local_configuration`.
 
-The settings and the volume measurement cover this server only. `panestria plan
-propose-local`, `panestria research synthesize` and Build apply the same power
-rule (battery refused, unknown power allowed) but do not read the settings, and
-they still take free disk space from the hardware probe's own temporary directory.
-On battery, a Build waits with `foreground_capacity_wait`.
+`allow_battery` is for questions only. `panestria plan propose-local` and
+`panestria research synthesize` are refused on battery in any case. While this server
+runs, they use its model, and with it `require_ac_power` and the measurement of the
+volumes. Otherwise they do not read the settings, allow unknown power, and take free
+disk space from the hardware probe's own temporary directory.
+A Build does not read the settings either: it waits with `foreground_capacity_wait` on
+battery, and starts if the power is unknown.
+
+A laptop that is charged only through USB-C may show no mains supply. Then its
+battery decides: while it is discharging, the computer runs on battery. In a virtual
+machine the power stays unknown, also on a laptop that runs on battery.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
