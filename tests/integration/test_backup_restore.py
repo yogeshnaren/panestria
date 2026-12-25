@@ -1,6 +1,7 @@
 """The drill: back up while a client writes, destroy everything, restore, compare, and go on working.
 
-The commands run as a user runs them, in processes of their own. ``pg_dump`` and ``pg_restore`` are the ones of the
+Commands that get killed or run out of something have a process of their own, as a user's do. The others run in the
+one of the test, so that their coverage is measured. ``pg_dump`` and ``pg_restore`` are the ones of the
 pinned image. The Build is a real Git repository with evidence, as in ``test_aos_027a.py``.
 """
 
@@ -32,6 +33,7 @@ from pydantic import SecretStr
 from test_aos_027a import _approve, _target
 from test_local_server import configuration
 from test_profile_vault import TestKeys
+from typer.testing import CliRunner
 
 from migration_harness import (
     MigrationDatabase,
@@ -41,6 +43,7 @@ from migration_harness import (
     previous_head,
     seed_representative_rows,
 )
+from panestria.cli.main import app
 from panestria.config_local import load_local_settings
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.inference import InferenceResult, Usage
@@ -100,9 +103,16 @@ class Installation:
         return [sys.executable, "-m", "panestria.cli.main", *map(str, arguments)]
 
     def run(self, *arguments: object, **options: Any) -> subprocess.CompletedProcess[str]:
-        done = subprocess.run(
-            self.command(*arguments), env=self.environment, capture_output=True, text=True, timeout=300, **options
-        )
+        if options:
+            done = subprocess.run(
+                self.command(*arguments), env=self.environment, capture_output=True, text=True, timeout=300, **options
+            )
+        else:
+            environment = {**dict.fromkeys(os.environ), **self.environment}  # None takes a variable away.
+            result = CliRunner().invoke(app, [str(word) for word in arguments], env=environment)
+            if result.exception is not None and not isinstance(result.exception, SystemExit):
+                raise result.exception
+            done = subprocess.CompletedProcess(arguments, result.exit_code, result.stdout, result.stderr)
         assert PASSWORD not in done.stdout + done.stderr and "Traceback" not in done.stderr, done.stderr
         return done
 
