@@ -160,12 +160,10 @@ Both together, or any value other than `true` or `false`, are rejected as
 `invalid_local_configuration`.
 
 The settings and the volume measurement cover this server only. `panestria plan
-propose-local` and `panestria research synthesize` apply the same power rule
-(battery refused, unknown power allowed) but do not read the settings, and they
-still take free disk space from the hardware probe's own temporary directory.
-Build scheduling still waits with `foreground_capacity_wait` unless AC power is
-observed, so Build does not yet start on a desktop without a battery or in a
-virtual machine.
+propose-local`, `panestria research synthesize` and Build apply the same power
+rule (battery refused, unknown power allowed) but do not read the settings, and
+they still take free disk space from the hardware probe's own temporary directory.
+On battery, a Build waits with `foreground_capacity_wait`.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
