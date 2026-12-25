@@ -39,6 +39,8 @@ _PANELS = {
         ("health", "health", "health_command", "Say whether the database can be used."),
         ("storage", "storage", "storage_app", "Show the free disk space, or watch it and warn."),
         ("db", "db", "db_app", "Show and upgrade the tables of the database."),
+        ("backup", "backup", "backup_app", "Write everything that cannot be made again into one file."),
+        ("restore", "backup", "restore_command", "Bring a backup back, into an empty database only."),
         ("model", "setup", "model_app", "Get the files of the local model."),
         (
             "uninstall",

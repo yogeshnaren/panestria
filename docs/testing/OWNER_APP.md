@@ -59,6 +59,7 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
+| `backups/` | What [`panestria backup`](../user/BACKUP-AND-RESTORE.md) writes |
 
 `panestria setup` makes these files. With them, the commands need no options and no exported address:
 
@@ -71,6 +72,8 @@ panestria pair-code --scope ask
 ```
 
 [Memories](../user/MEMORY.md) explains the `panestria memory` commands.
+In a terminal, `pair-code` prints the code and where to enter it. In a script it prints one JSON object with `code`,
+`scope`, `expires_in_seconds` and `origin`.
 
 What you give explicitly comes first:
 

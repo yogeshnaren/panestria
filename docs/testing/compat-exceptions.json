@@ -229,6 +229,51 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.6 / R3-REMEDIATION-PLAN 2.1"
     },
     {
+      "match": "added cli/commands/backup/",
+      "reason": "New command `panestria backup` with `verify`: one private file with the database and the owner's files. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added cli/commands/restore/",
+      "reason": "New command `panestria restore`: brings such a file back into an empty database. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added denial_codes[BackupRejected:",
+      "reason": "Why `panestria backup` or `panestria restore` refused. A new exception with its own codes; existing codes are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "The commands `backup` and `restore` run the local operations in panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> (top-level)]",
+      "reason": "Backup and restore read the settings, the installation and the packaged migrations. An import contract keeps the API and the CLI out of panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> kernel]",
+      "reason": "A restore ends what was open when the backup was made (kernel/restored.py).",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> execution]",
+      "reason": "A restore cancels unfinished workflows of DBOS through its client. Backup and restore read the configuration of the research questions from the dashboard, which names the folder of research.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> contracts]",
+      "reason": "That configuration says only in its contract whose research it is.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
+      "match": "added import_graph[ops -> verification]",
+      "reason": "A restore lets Git check the Build repository with protected_git.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.6"
+    },
+    {
       "match": "added cli/commands/db/",
       "reason": "New `panestria db status` and `panestria db upgrade` run the migrations packaged in the wheel (panestria/_migrations) forward only; there is no command that moves a schema back (ADR 0016).",
       "finding": "PRODUCTION-READINESS-PLAN 1.7 / R3-REMEDIATION-PLAN 2.2"
