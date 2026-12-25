@@ -272,6 +272,11 @@
       "match": "added import_graph[sandbox -> (top-level)]",
       "reason": "The compiled library makes its folder with make_private_folders of panestria.fsutil, so that every private folder is made in one way. That module imports only the standard library, which an import contract keeps so.",
       "finding": "EFFICIENCY-PLAN E11"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_key_pinned]",
+      "reason": "A fact cannot take or get back the key of a pinned memory. It used to be saved, and then Ask refused every question that found both, with pinned_memory_conflict.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     }
   ]
 }

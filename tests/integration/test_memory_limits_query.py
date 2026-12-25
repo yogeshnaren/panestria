@@ -227,3 +227,36 @@ def test_pin_refusals_surface_through_http(r1_task: dict[str, str], tmp_path: Pa
     hits = client.get("/v1/memory/search", params={"q": "-5 degrees"}, headers=CLI).json()["hits"]
     assert all(hit["pinned"] for hit in hits)  # Only the pin, never stray negation matches.
     assert calls == []
+
+
+def test_a_key_of_a_pinned_memory_is_not_shared(r1_task: dict[str, str]) -> None:
+    """Ask refuses a question that finds a pin and a newer fact with the same key."""
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+
+    def keyed(body: str, **fields: Any) -> MemorySubmission:
+        return MemorySubmission(body=body, label="CONFIDENTIAL", conflict_key="drink", **fields)
+
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        older = service.add(uow, actor, keyed("I drink water."))
+        pinned = service.add(uow, actor, keyed("I drink tea.", pinned=True))
+        for change in (
+            lambda: service.add(uow, actor, keyed("I drink coffee.")),
+            lambda: service.add(uow, actor, keyed("I drink coffee.", pinned=True)),
+            lambda: service.correct(uow, actor, older.item_id, 0, keyed("I drink milk.")),
+        ):
+            with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+                change()
+        # The pin itself may change, and another key is free.
+        service.correct(uow, actor, pinned.item_id, 0, keyed("I drink green tea.", pinned=True))
+        service.add(uow, actor, MemorySubmission(body="I eat rice.", label="CONFIDENTIAL", conflict_key="food"))
+        # While the pin is forgotten its key is free, and then it cannot come back beside the newer fact.
+        service.suppress(uow, actor, pinned.item_id, 1)
+        newer = service.add(uow, actor, keyed("I drink coffee."))
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+            service.unsuppress(uow, actor, pinned.item_id, 2)
+        service.suppress(uow, actor, newer.item_id, 0)
+        service.suppress(uow, actor, older.item_id, 0)
+        service.unsuppress(uow, actor, pinned.item_id, 2)
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+            service.unsuppress(uow, actor, newer.item_id, 1)

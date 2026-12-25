@@ -127,6 +127,32 @@ class MemoryService:
         )
         return MemoryRef(item_id, revision_id, version, version - 1, source_id, digest)
 
+    def _lock_pins(self, uow: UnitOfWork, actor: Actor) -> None:
+        # Serialize pin-set changes per project; taken after any item row lock.
+        uow.execute(
+            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
+            (f"memory-pins:{actor.owner_id}:{actor.project_id}",),
+        )
+
+    def _guard_key(
+        self, uow: UnitOfWork, actor: Actor, item_id: str, conflict_key: str | None, *, any_other: bool = False
+    ) -> None:
+        """Refuse a fact whose key belongs to a pin, before anything is written.
+
+        The newest fact of a key wins, but Ask never drops a pin. It would refuse every question that finds
+        both, with pinned_memory_conflict. A pin that returns with its old time may lose to ``any_other``.
+        """
+        if conflict_key is None:
+            return
+        self._lock_pins(uow, actor)
+        if uow.execute(
+            "SELECT 1 FROM panestria.memory_item WHERE owner_id=%s AND project_id=%s AND conflict_key=%s AND id<>%s"
+            " AND status='ACTIVE' AND (pinned OR %s) AND (valid_until IS NULL OR valid_until>clock_timestamp())"
+            " AND (retain_until IS NULL OR retain_until>clock_timestamp()) LIMIT 1",
+            (actor.owner_id, actor.project_id, conflict_key, item_id, any_other),
+        ).fetchone():
+            raise KernelDenied("memory_key_pinned")
+
     def _guard_pins(self, uow: UnitOfWork, actor: Actor, item_id: str, body: str, conflict_key: str | None) -> None:
         """Refuse a pin set that the default Ask could not hold, before anything is written.
 
@@ -135,11 +161,7 @@ class MemoryService:
         """
         from panestria.memory import context  # context imports this module
 
-        # Serialize pin-set changes per project; taken after any item row lock.
-        uow.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
-            (f"memory-pins:{actor.owner_id}:{actor.project_id}",),
-        )
+        self._lock_pins(uow, actor)
         # Pins not valid yet will reach Ask later, so they count now.
         rows = uow.execute(
             "SELECT r.source_id::text,r.id::text,r.sha256,r.body,i.conflict_key"
@@ -161,6 +183,7 @@ class MemoryService:
     def add(self, uow: UnitOfWork, actor: Actor, document: MemorySubmission) -> MemoryRef:
         self._project(uow, actor)
         item_id = str(uuid4())
+        self._guard_key(uow, actor, item_id, document.conflict_key)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         uow.execute(
@@ -225,6 +248,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
+        self._guard_key(uow, actor, item_id, document.conflict_key)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         ref = self._revision(uow, actor, item_id, int(row[0]) + 1, document, review_id)
@@ -265,8 +289,10 @@ class MemoryService:
             raise KernelDenied("version_conflict")
         if row[1] == status:
             return int(row[0])
-        if status == "ACTIVE" and row[2]:
-            self._guard_pins(uow, actor, item_id, str(row[3]), row[4])
+        if status == "ACTIVE":
+            self._guard_key(uow, actor, item_id, row[4], any_other=bool(row[2]))
+            if row[2]:
+                self._guard_pins(uow, actor, item_id, str(row[3]), row[4])
         uow.execute(
             "UPDATE panestria.memory_item SET status=%s,row_version=row_version+1 WHERE id=%s", (status, item_id)
         )

@@ -51,6 +51,7 @@ Write-time refusals return HTTP 422 with `{"code": ...}` and write nothing.
 |---|---|---|---|
 | `memory_pin_budget_exceeded` | add, correct, unsuppress | The project's pins, with this item, would not fit the default Ask. | Shorten the item, keep it unpinned, or unpin or suppress another pin. |
 | `memory_pin_limit_exceeded` | add, correct, unsuppress | The project already has 10 pins. | Unpin or suppress one. |
+| `memory_key_pinned` | add, correct, unsuppress | The item has the `conflict_key` of a pin (see below). | Correct or unpin the pin, or use another key. |
 | `pinned_context_budget_exceeded` | Ask (unchanged) | This Ask's budget is smaller than the default and cannot hold the pins. | Raise `context_tokens`, lower `max_output_tokens`, or unpin. |
 | `pinned_memory_limit` | search, Ask (unchanged) | The requested search page is smaller than the pin count. | Request a larger `limit`. |
 
@@ -58,6 +59,22 @@ No CLI or TUI command adds or pins memory. `panestria build remember-reference`
 writes unpinned recall notes, and the Ask TUI only reads. The HTTP API is
 therefore the only surface for these refusals. The TUI still shows the Ask-time
 codes after `; question was not sent`.
+
+## A key and a pin
+
+Of the hits with one `conflict_key`, Ask uses only the newest, but it never
+drops a pin silently. A pin that loses to a newer fact therefore makes Ask refuse
+the question with `pinned_memory_conflict`. The writes that would lead there are
+now refused with `memory_key_pinned`:
+
+- an item takes the key of another ACTIVE pin, by adding, correcting or
+  unsuppressing it;
+- a suppressed pin comes back while another ACTIVE item has its key. It comes
+  back with its old time, so it could be the older one.
+
+A pinned item can still take a key that unpinned items have, because a write
+without `valid_from` makes it the newest. An owner who gives a pin an earlier
+`valid_from` on purpose still gets `pinned_memory_conflict` from Ask.
 
 ## Literal search
 
