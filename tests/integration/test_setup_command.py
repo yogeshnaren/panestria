@@ -215,6 +215,21 @@ def test_the_database_of_setup_is_known_without_the_record(home: Path) -> None:
     assert not exists("container", database.name(home)) and not exists("volume", database.name(home))
 
 
+def test_the_owner_has_the_port_of_a_stopped_container(home: Path) -> None:
+    known = database._own_address(provide())
+    assert known is not None
+    name, file = database.name(home), home / "database.url"
+    theirs = f"postgresql://someone:synthetic@127.0.0.1:{known[1]}/theirs"
+    docker("stop", name)
+    write_private(file, theirs.encode())
+    with socket.create_server(("127.0.0.1", known[1])):
+        assert provide() == theirs and file.read_text() == theirs and exists("container", name)
+        removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and str(file) not in removed.stderr.split("The program stays")[0]
+    assert f"stays, unless it is the one in {name}" in removed.stderr
+    assert file.read_text() == theirs and not exists("volume", name)
+
+
 def test_another_way_to_write_the_address(home: Path) -> None:
     address = provide()
     query(address, "CREATE TABLE kept AS SELECT 1 AS one")
@@ -237,6 +252,9 @@ def test_another_way_to_write_the_address(home: Path) -> None:
 
 def test_an_installation_that_was_moved(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provide()
+    with open_folder() as folder:
+        folder.will_make(home / "models")
+    (home / "models").mkdir()
     name, new = database.name(home), tmp_path / "new"
     home.rename(new)
     monkeypatch.setenv("PANESTRIA_HOME", str(new))
@@ -250,11 +268,29 @@ def test_an_installation_that_was_moved(home: Path, tmp_path: Path, monkeypatch:
 
     # Both ways out.
     subprocess.run(["sh", "-c", stopped.stderr.split("`")[1]], check=True)
-    assert uninstall("--delete-data").exit_code == 0 and exists("volume", name)
+    left = uninstall("--delete-data")
+    assert left.exit_code == 0 and exists("volume", name)
+    assert left.stdout.endswith("The files of this installation were deleted. No database was.\n")
     (new / "database.url.old").rename(new / "database.url")
     new.rename(home)
     monkeypatch.setenv("PANESTRIA_HOME", str(home))
     assert uninstall("--delete-data").exit_code == 0 and not exists("volume", name)
+
+
+def test_a_link_at_the_old_place_of_an_installation(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provide()
+    home.rename(tmp_path / "new")
+    home.symlink_to(tmp_path / "new")
+    name = database.name(home)
+    for place in (tmp_path / "new", home):
+        monkeypatch.setenv("PANESTRIA_HOME", str(place))
+        stopped = uninstall("--delete-data")
+        assert stopped.exit_code == 2 and f"is {name}, made for the folder {home}" in stopped.stderr
+        assert "in place of the link" in stopped.stderr
+    docker("rm", "--force", name)
+    assert f"is {name}, made for the folder {home}" in uninstall("--delete-data").stderr and exists("volume", name)
 
 
 def test_the_copy_of_an_installation(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -262,22 +298,29 @@ def test_the_copy_of_an_installation(home: Path, tmp_path: Path, monkeypatch: py
     with open_folder() as folder:
         folder.will_make(home / "models")
     (home / "models").mkdir()
-    shutil.copytree(home, tmp_path / "copy")
-    monkeypatch.setenv("PANESTRIA_HOME", str(tmp_path / "copy"))
-    removed = uninstall("--delete-data")
-    assert removed.exit_code == 0 and f"belongs to the installation in {home}. It stays" in removed.stderr
-    assert "not what is in the other database" in removed.stdout and query(address, "SELECT 1") == [(1,)]
-    assert not (tmp_path / "copy/models").exists() and (home / "models").exists()
+    for copy in (tmp_path / "copy", tmp_path / "copy2"):
+        shutil.copytree(home, copy)
+        monkeypatch.setenv("PANESTRIA_HOME", str(copy))
+        removed = uninstall("--delete-data")
+        assert removed.exit_code == 0, removed.stderr
+        assert f"belongs to the installation in {home}. It stays" in removed.stderr
+        assert removed.stdout.endswith("The files of this installation were deleted. No database was.\n")
+        assert not (copy / "models").exists() and (home / "models").exists()
+        # The second time, only the volume is there, as after `panestria uninstall` in the first folder.
+        if exists("container", database.name(home)):
+            assert query(address, "SELECT 1") == [(1,)]
+            docker("rm", "--force", database.name(home))
+    assert exists("volume", database.name(home))
 
 
 def test_a_database_that_was_removed_with_docker(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     provide()
     docker("rm", "--force", database.name(home))
     docker("volume", "rm", database.name(home))
-    monkeypatch.setattr(database, "left_behind", list)  # Other tests can have left something on this computer.
+    monkeypatch.setattr(database, "left_behind", lambda: [])  # Other tests can have left something on this computer.
     removed = uninstall("--delete-data")
     assert removed.exit_code == 0 and "no database of this installation any more" in removed.stderr
-    assert "It stays" not in removed.stderr and not home.exists()
+    assert "It stays" not in removed.stderr and "No database was." in removed.stdout and not home.exists()
 
 
 def test_the_backup_is_of_the_database_that_is_deleted(home: Path) -> None:
