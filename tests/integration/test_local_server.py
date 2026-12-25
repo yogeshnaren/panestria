@@ -82,6 +82,8 @@ def configuration(root, *, port=8766):
         {"require_ac_power": "true"},
         {"require_ac_power": 1},
         {"require_ac_power": None},
+        {"allow_battery": 1},
+        {"allow_battery": True, "require_ac_power": True},
     ],
 )
 def test_configuration_rejects_authority_and_version_overrides(tmp_path, mutation):
@@ -123,6 +125,7 @@ def test_required_ac_power_is_an_explicit_boolean_that_defaults_off(tmp_path):
     for required in (True, False):
         path.write_text(json.dumps({**body, "require_ac_power": required}))
         assert load_local_settings(path)[0].require_ac_power is required
+    assert load_local_settings(path)[0].allow_battery is False
 
 
 def test_port_conflict_preserves_original_listener(tmp_path):
@@ -364,7 +367,6 @@ def test_unconfigured_policy_stops_before_model_start(configured):
         ("schema", "local_schema_migration_required"),
         ("runtime_permissions", "local_runtime_directory_not_private"),
         ("resources", "capacity_unknown"),
-        ("battery", "battery_or_power_unknown"),
         ("model_volume_full", "disk_pressure"),
         ("data_volume_full", "disk_pressure"),
         ("model", "model_missing_or_digest_mismatch"),
@@ -380,9 +382,6 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
     elif fault == "resources":
         manifest = app.state.ask_api.probe().model_copy(update={"ram_available_gib": None})
         pretend_hardware(monkeypatch, manifest)
-    elif fault == "battery":
-        battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
-        pretend_hardware(monkeypatch, battery)
     elif fault == "model_volume_full":
         # The probe's own number stays ample; only the model cache's filesystem is nearly full.
         volumes_with_free_space(monkeypatch, {config.model_cache: 1.0})
@@ -401,6 +400,41 @@ def test_startup_denial_cleans_owned_state_and_preserves_fixed_reason(configured
         pass
     assert app.state.local_failure == code and app.state.local_model.stopped_fixture
     assert not calls and not app.state.local_model.socket_path.exists()
+
+
+def say_ready(client, config, token):
+    payload = {"request_id": str(uuid4()), "project_id": str(config.project_id), "question": "Say READY"}
+    return client.post("/v1/ask", json=payload | {"deadline_seconds": 1}, headers={"Authorization": "Bearer " + token})
+
+
+@pytest.mark.parametrize(
+    "shortage,code",
+    [({"on_ac_power": False}, "battery_or_power_unknown"), ({"ram_available_gib": 1.0}, "foreground_ram_pressure")],
+)
+def test_a_server_starts_on_battery_or_with_little_memory_and_answers_later(configured, monkeypatch, shortage, code):
+    config, token, settings, app, calls = configured
+    plugged_in = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": True})
+    pretend_hardware(monkeypatch, plugged_in.model_copy(update=shortage))
+    with TestClient(app, base_url=config.origin) as client:
+        refused = say_ready(client, config, token)
+        assert (refused.status_code, refused.json()["code"]) == (503, code) and not calls
+        pretend_hardware(monkeypatch, plugged_in)
+        assert say_ready(client, config, token).json()["text"] == "READY"
+    assert app.state.local_failure is None
+
+
+def test_ask_answers_on_battery_if_the_owner_allows_it(configured, monkeypatch):
+    config, token, settings, previous, _ = configured
+    previous.state.health.shutdown()
+    battery = HardwareProbe(ARCHIVE).collect(preset="omen-8gb").model_copy(update={"on_ac_power": False})
+    pretend_hardware(monkeypatch, battery)
+    config = config.model_copy(update={"allow_battery": True})
+    app = local_server.build_local_app(config, settings, token)
+    app.state.ask_api.provider.transport, _ = transport(valid_frames())
+    with TestClient(app, base_url=config.origin) as client:
+        headers = {"Authorization": "Bearer " + token}
+        assert client.get("/v1/local/status", headers=headers).json()["power_admission"] == "BATTERY_ALLOWED"
+        assert say_ready(client, config, token).json()["text"] == "READY"
 
 
 def test_ask_runs_without_an_observed_power_supply(configured, monkeypatch):

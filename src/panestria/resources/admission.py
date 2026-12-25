@@ -47,6 +47,7 @@ def admit(
     gpu: bool,
     foreground_active: bool = True,
     require_ac_power: bool = False,
+    allow_battery: bool = False,
     spare_gib: float = 0.0,
 ) -> Admission:
     # Resident host cgroup ceiling plus foreground reserve. Free capacity is unknown
@@ -58,7 +59,7 @@ def admit(
         return Admission("WAIT", ("foreground_ram_pressure",))
     if manifest.disk_free_gib < 2.0:
         return Admission("WAIT", ("disk_pressure",))
-    if manifest.on_ac_power is False:
+    if manifest.on_ac_power is False and not allow_battery:
         return Admission("UNAVAILABLE", ("battery_or_power_unknown",))
     # A desktop without a battery or a VM shows no mains supply, so its power is
     # unknown (None). That runs unless the owner requires observed AC power.
@@ -72,6 +73,11 @@ def admit(
     if gpu and not any(g.free_gib is not None and g.free_gib >= 2.5 + 1.0 for g in manifest.accelerators):
         return Admission("WAIT", ("gpu_pressure_or_unknown",))
     return Admission("PERMIT", ("coarse_caps_and_foreground_reserve",))
+
+
+# These end by themselves, so a server starts and refuses only the questions until then. Any other reason needs a
+# change of the computer or of the settings, and the start says so at once.
+PASSING_REASONS = frozenset({"battery_or_power_unknown", "foreground_ram_pressure"})
 
 
 class RuntimeGovernor:
