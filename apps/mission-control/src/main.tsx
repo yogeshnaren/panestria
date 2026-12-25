@@ -4,6 +4,7 @@ import { Denied, json, mergeEvents, noticeChange, poll, validateTimeline, waitFo
 import './style.css';
 import {BuildEvidence} from './BuildEvidence';
 import {BuildReview} from './BuildReview';
+import {Memory,type Used} from './Memory';
 import {OfflineAsk} from './OfflineAsk';
 import {ResearchIntake} from './ResearchIntake';
 import {BuildIntake} from './BuildIntake';
@@ -21,7 +22,7 @@ const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && 
 const scopeName: Record<Scope,string> = {activity:'Activity', ask:'Ask', build:'Build'};
 const scopeReach: Record<Scope,string> = {
   activity:'Observes project activity and Build progress only.',
-  ask:'Asks offline questions and reads their receipts.',
+  ask:'Asks offline questions, reads their receipts, and reads and changes your memories.',
   build:'Reads Build diffs, records decisions, accepts plans and starts runs.'};
 type Paired = {csrf:string, expires:number};
 // The page and the authenticated capabilities name different scopes or features.
@@ -95,11 +96,12 @@ function Dashboard() {
   const [buildRunMode,setBuildRunMode] = useState(false);
   const [storageMode,setStorageMode] = useState(false);
   const [planSelection,setPlanSelection]=useState<{id:string,version:number}|null>(null);
+  const [usedMemory,setUsedMemory]=useState<Used|null>(null);
   // Owner app: one memory-only CSRF token and expiry per scope paired in this tab.
   const [sessions,setSessions] = useState<Partial<Record<Scope,Paired>>>({});
   const [codes,setCodes] = useState<Partial<Record<Scope,string>>>({});
   const [scopeNotice,setScopeNotice] = useState<Partial<Record<Scope,string>>>({});
-  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setLastObserved(null);
+  const denied = (_reason?: Denied) => {setMayRead(false); setAuthenticated(false); setActivity(null); setGoal(null); setCsrf(null); setSessions({}); setListFresh(false);setPlanSelection(null);setUsedMemory(null);setLastObserved(null);
     setNotice(prior => prior === confirmed ? unconfirmed : prior);};  // Whichever read is refused first.
   const live = (scope: Scope) => {const session = sessions[scope]; return session && session.expires > now ? session : undefined;};
   const csrfFor = (scope: Scope) => owner ? live(scope)?.csrf ?? null : csrf;
@@ -235,11 +237,13 @@ function Dashboard() {
           className={phoneMode?'phone-code':undefined} pattern={phoneMode?'[0-9A-F]{32}':'[0-9A-F]{8}'} maxLength={phoneMode?32:8} minLength={phoneMode?32:8} required autoComplete="off" autoCapitalize="characters" spellCheck={false}/>
           <button disabled={busy}>Pair</button></div></form>}
       {!owner && csrf && <button onClick={()=>void logout()} disabled={busy}>Log out</button>}
-      <p className="muted">{askMode?'Enter questions only in Offline Ask below. Never enter credentials or bearer tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
+      <p className="muted">{askMode?'Enter questions only in Offline Ask and facts only in Memory below. Never enter credentials or bearer tokens.':researchMode?'Only explicitly PUBLIC questions belong in Delegate staging. Never enter credentials or private information.':buildIntakeMode?'Only explicitly PUBLIC zero-cash plan bundles belong here. Never include credentials or private information.':reviewMode?'Never enter credentials or private content. Protected PUBLIC evidence is displayed only below.':'No bearer token, private question, diff or source text belongs in this view.'}</p>
     </section>
     {authenticated && activity && <>
       {storageMode && <StorageNotices key={`storage:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} now={now} deny={denied}/>}
-      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}/>}
+      {askMode && <OfflineAsk key={`ask:${activity.project_id}`} project={activity.project_id} csrf={csrfFor('ask')} deny={denyFor('ask')}
+        openMemory={(item,revision)=>setUsedMemory(prior=>({item,revision,version:(prior?.version??0)+1}))}/>}
+      {askMode && <Memory key={`memory:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('ask')} used={usedMemory} deny={denyFor('ask')}/>}
       {researchMode && <ResearchIntake key={`research:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrf} deny={denied}/>}
       {buildIntakeMode && <BuildIntake key={`build-intake:${activity.project_id}`} owner={activity.owner_id} project={activity.project_id} csrf={csrfFor('build')} deny={denyFor('build')} allowAcceptance={planAcceptanceMode} allowRun={buildRunMode} selection={planSelection}/>}
       <ReviewInbox owner={activity.owner_id} project={activity.project_id} now={monotonicNow} paused={leaving} canInspectPlan={buildIntakeMode} onPlan={id=>setPlanSelection(prior=>({id,version:(prior?.version??0)+1}))} onGoal={setGoal} deny={denied}/>

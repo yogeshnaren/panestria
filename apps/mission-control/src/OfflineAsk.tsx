@@ -15,7 +15,7 @@ function validate(value: Receipt, id: string): Receipt {
   return value;
 }
 
-export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|null, deny:(reason:Denied)=>void}) {
+export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, csrf:string|null, deny:(reason:Denied)=>void, openMemory:(item:string, revision:string)=>void}) {
   const [question,setQuestion] = useState('');
   const [id,setId] = useState('');
   const [lookup,setLookup] = useState('');
@@ -135,6 +135,8 @@ export function OfflineAsk({project, csrf, deny}: {project:string, csrf:string|n
       <p>Context pack <code>{receipt.context_pack_id}</code> · trace <code>{receipt.trace_id}</code></p>
       <h3>Measured usage</h3>{receipt.usage===null?<p>Unavailable: no completed usage measurement.</p>:<pre>{JSON.stringify(receipt.usage,null,2)}</pre>}
       <p>Source context IDs: {receipt.sources.map((source,i)=><code key={i}>{i+1}: {String(source.source_id??source.id??'unavailable')} </code>)}</p>
+      <div className="actions">{receipt.sources.map(({item_id,revision_id},i)=>typeof item_id==='string' && typeof revision_id==='string' &&
+        <button type="button" key={i} onClick={()=>openMemory(item_id,revision_id)}>Open memory {i+1}</button>)}</div>
     </div>}
     {answer!==null && <div aria-label="Local answer"><h3>Local answer</h3><pre data-testid="ask-answer">{answer}</pre></div>}
   </section>;
