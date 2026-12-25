@@ -14,6 +14,7 @@ import pytest
 from typer.testing import CliRunner
 
 from panestria import installation
+from panestria.cli import tui
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings
 
@@ -69,6 +70,28 @@ def test_the_folder_follows_the_environment(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("XDG_DATA_HOME", "relative/is/invalid")
     monkeypatch.setenv("HOME", "/home/someone")
     assert installation.folder() == Path("/home/someone/.local/share/panestria")
+    monkeypatch.setenv("PANESTRIA_HOME", "relative/is/another/one/in/every/folder")
+    with pytest.raises(installation.NoFolder, match="^panestria_home_must_be_absolute$"):
+        installation.folder()
+
+
+def test_commands_without_a_usable_folder(tmp_path: Path) -> None:
+    relative = run(Path("relative"), "version")
+    assert relative.returncode == 0
+    assert json.loads(relative.stderr) == {"notice": "panestria_home_must_be_absolute"}
+    assert "panestria_home_must_be_absolute" in run(Path("relative"), "ask", "Say READY").stderr.splitlines()[-1]
+    # As in a container with a user that nobody has created.
+    code = (
+        "import os, pathlib, sys; os.environ.pop('PANESTRIA_HOME'); os.environ.pop('XDG_DATA_HOME', None)\n"
+        "def unknown(): raise RuntimeError('Could not determine home directory.')\n"
+        "pathlib.Path.home = unknown\n"
+        "from panestria.cli.main import app; app(sys.argv[1:])"
+    )
+    environment = {**os.environ, "PANESTRIA_HOME": str(tmp_path)}
+    for arguments, status, text in ((["version"], 0, ""), (["ask", "Say READY"], 2, "home_folder_unknown\n")):
+        command = [sys.executable, "-c", code, *arguments]
+        result = subprocess.run(command, env=environment, capture_output=True, text=True, timeout=60, check=False)
+        assert (result.returncode, result.stderr) == (status, text)
 
 
 def test_a_command_uses_the_stored_database(tmp_path: Path) -> None:
@@ -84,9 +107,57 @@ def test_the_environment_comes_first(tmp_path: Path) -> None:
     store(tmp_path)
     result = run(tmp_path, "db", "status", PANESTRIA_DATABASE_URL="not an address")
     assert json.loads(result.stderr) == {"code": "invalid_database_url"}
+    # An empty one means no database.
+    assert json.loads(run(tmp_path, "db", "status", PANESTRIA_DATABASE_URL="").stderr) == {
+        "code": "invalid_database_url"
+    }
 
 
-@pytest.mark.parametrize("problem", ["readable by others", "a link", "a folder", "empty", "not text"])
+def test_health_accepts_the_folder_and_the_stored_address(tmp_path: Path) -> None:
+    store(tmp_path)
+    result = run(tmp_path, "health")
+    assert result.returncode == 1 and "settings rejected" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["db", "upgrade"],
+        ["local", "setup", "--owner-id", str(uuid4()), "--project-id", str(uuid4()), "--offline-ask"],
+        ["local", "init", "--directory", "{new}", "--model-cache", "{models}", "--offline-ask"],
+    ],
+)
+def test_a_command_that_changes_the_stored_database_says_so(tmp_path: Path, command: list[str]) -> None:
+    store(tmp_path)
+    for part in ("blobs", "manifests"):
+        (tmp_path / "models" / part).mkdir(parents=True)
+    command = [part.format(new=tmp_path / "new", models=tmp_path / "models") for part in command]
+    notice, answer = run(tmp_path, *command).stderr.splitlines()
+    assert json.loads(notice) == {"notice": "stored_database_address_used", "folder": str(tmp_path)}
+    assert json.loads(answer)["code"] == "database_unavailable"
+    named = run(tmp_path, *command, PANESTRIA_DATABASE_URL=ADDRESS)
+    assert "notice" not in named.stderr and json.loads(named.stderr)["code"] == "database_unavailable"
+
+
+@pytest.mark.parametrize("command", [["serve"], ["local", "serve"]])
+def test_other_settings_need_the_address_of_their_database(tmp_path: Path, command: list[str]) -> None:
+    store(tmp_path)
+    other = tmp_path / "another installation" / "local.json"
+    refused = run(tmp_path, *command, "--config", str(other))
+    assert json.loads(refused.stderr) == {"code": "database_address_required_for_these_settings"}
+    own = tmp_path / "local" / ".." / "local" / "local.json"
+    for result in (
+        run(tmp_path, *command, "--config", str(own)),
+        run(tmp_path, *command, "--config", str(other), PANESTRIA_DATABASE_URL=ADDRESS),
+    ):
+        # Neither file exists, so this is the next refusal.
+        assert result.returncode == 2 and "database_address_required" not in result.stderr
+
+
+@pytest.mark.parametrize(
+    "problem",
+    ["readable by others", "a link", "a folder", "a pipe", "empty", "not text", "with a NUL byte", "too long"],
+)
 def test_an_unsafe_address_is_not_used(tmp_path: Path, problem: str) -> None:
     file = store(tmp_path)
     if problem == "readable by others":
@@ -97,13 +168,32 @@ def test_an_unsafe_address_is_not_used(tmp_path: Path, problem: str) -> None:
     elif problem == "a folder":
         file.unlink()
         file.mkdir()
+    elif problem == "a pipe":  # A command that opened it as usual would wait forever.
+        file.unlink()
+        os.mkfifo(file, 0o600)
     else:
-        file.write_bytes(b"" if problem == "empty" else b"\xff\xfe")
+        content = {
+            "empty": b"\n",
+            "not text": ADDRESS.encode() + b"\xff",
+            "with a NUL byte": ADDRESS.encode() + b"\0",
+            "too long": ADDRESS.encode() + b"?" + b"x" * 4096,  # Cut off, it would be another address.
+        }
+        file.write_bytes(content[problem])
     notice, answer = run(tmp_path, "db", "status").stderr.splitlines()
     assert json.loads(notice) == {"notice": "stored_database_address_not_private_or_invalid"}
     assert json.loads(answer) == {"code": "invalid_database_url"}
     # A command that needs no database still works.
     assert run(tmp_path, "version").returncode == 0
+
+
+def test_the_address_file_of_another_user_is_not_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store(tmp_path)
+    monkeypatch.setenv("PANESTRIA_HOME", str(tmp_path))
+    assert installation.stored_database() == ADDRESS
+    owner = os.getuid()
+    monkeypatch.setattr(os, "getuid", lambda: owner + 1)
+    with pytest.raises(ValueError, match="^stored_database_address_not_private_or_invalid$"):
+        installation.stored_database()
 
 
 @pytest.mark.parametrize("command", [["serve"], ["pair-code", "--scope", "ask"], ["ask", "Say READY"]])
@@ -112,9 +202,9 @@ def test_without_an_installation_a_command_asks_for_setup(tmp_path: Path, comman
     assert result.returncode == 2 and "setup_required" in result.stderr and "Traceback" not in result.stderr
 
 
-def test_ask_finds_project_address_and_token(
-    installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def requests(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """Every request that a command sends. The answer is always READY."""
     seen: list[httpx.Request] = []
 
     def answer(request: httpx.Request) -> httpx.Response:
@@ -124,16 +214,53 @@ def test_ask_finds_project_address_and_token(
 
     client = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **options: client(transport=httpx.MockTransport(answer), **options))
+    return seen
+
+
+def test_ask_finds_project_address_and_token(
+    installed: LocalApplicationSettings, requests: list[httpx.Request]
+) -> None:
     result = CliRunner().invoke(app, ["ask", "Say READY"])
     assert result.exit_code == 0, result.output
-    assert str(seen[0].url) == "http://127.0.0.1:8799/v1/ask"
-    assert UUID(json.loads(seen[0].content)["project_id"]) == installed.project_id
-    assert seen[0].headers["authorization"] == "Bearer " + installed.token_file.read_text()
+    assert str(requests[0].url) == "http://127.0.0.1:8799/v1/ask"
+    assert UUID(json.loads(requests[0].content)["project_id"]) == installed.project_id
+    assert requests[0].headers["authorization"] == "Bearer " + installed.token_file.read_text()
 
 
-@pytest.mark.parametrize("given", [["--project", str(uuid4())], ["--base-url", "http://127.0.0.1:8799"]])
+@pytest.mark.parametrize(
+    ("given", "code"),
+    [
+        (["--project"], "project_and_token_file_required"),
+        (["--base-url"], "project_and_token_file_required"),
+        (["--token-file"], "project_and_token_file_required"),
+        (["--project", "--base-url"], "project_and_token_file_required"),
+        (["--base-url", "--token-file"], "project_and_token_file_required"),
+        (["--project", "--token-file", "no address"], "ask_input_or_api_unavailable"),
+    ],
+)
 def test_ask_never_mixes_an_explicit_target_with_the_installation(
-    installed: LocalApplicationSettings, given: list[str]
+    installed: LocalApplicationSettings, requests: list[httpx.Request], tmp_path: Path, given: list[str], code: str
 ) -> None:
-    result = CliRunner().invoke(app, ["ask", "Say READY", *given])
-    assert result.exit_code == 2 and "ask_input_or_api_unavailable" in result.output
+    token = tmp_path / "another.token"
+    token.write_text("another-synthetic-token-not-an-api-key")
+    token.chmod(0o600)
+    values = {
+        "--project": ["--project", str(uuid4())],
+        "--base-url": ["--base-url", "http://127.0.0.1:8798"],
+        "--token-file": ["--token-file", str(token)],
+        "no address": ["--base-url", ""],
+    }
+    result = CliRunner().invoke(app, ["ask", "Say READY", *(part for name in given for part in values[name])])
+    assert (result.exit_code, result.output) == (2, code + "\n")
+    assert requests == []
+
+
+def test_the_terminal_application_finds_its_settings(
+    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opened: list[Path] = []
+    monkeypatch.setattr(tui, "LocalAskClient", opened.append)
+    monkeypatch.setattr(tui, "run_terminal", lambda client: client())
+    assert CliRunner().invoke(app, ["tui"]).exit_code == 0
+    assert CliRunner().invoke(app, ["tui", "--config", "/another/local.json"]).exit_code == 0
+    assert opened == [tmp_path / "local/local.json", Path("/another/local.json")]

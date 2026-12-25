@@ -32,6 +32,9 @@ _LABEL: CanonicalClass = "CONFIDENTIAL"
 
 _SENTENCES = {
     "setup_required": "Panestria is not set up on this computer; set it up, or name its local.json with --config.",
+    "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
+    "/home/you/panestria.",
+    "home_folder_unknown": "This user has no home folder; set PANESTRIA_HOME, or name local.json with --config.",
     "server_not_running": "Panestria is not running; start it in another terminal with: panestria serve",
     "server_scope_mismatch": "The running Panestria belongs to another installation; restart it, or name the right "
     "local.json with --config.",
