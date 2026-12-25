@@ -22,9 +22,10 @@ and runs; the Build configuration must name the same owner and project.
 Mission Control is served from the build packaged with panestria; `--assets DIR`
 serves another production build instead.
 
-The process prints one line, for example
-`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
-then starts the model, as `local serve` does. Ctrl+C stops the server and its
+In a terminal the process says when it answers, and at which address. If its output goes to a program or a file, it
+prints one line at the start instead, for example
+`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`.
+It starts the model as `local serve` does. Ctrl+C stops the server and its
 model, and so does closing the terminal. [`panestria service install`](../user/RUN-AS-A-SERVICE.md)
 starts it at every login instead. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
@@ -44,8 +45,8 @@ panestria ask "Name three prime numbers below 10." \
   --base-url http://127.0.0.1:8768
 ```
 
-`PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
-the `STARTING` line. The answer appears while the model writes it. Add `--json`
+`PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the
+address that the server prints. The answer appears while the model writes it. Add `--json`
 for the receipt and usage; then everything comes at the end. Every command follows
 the same [exit codes and form of errors](CLI_EXIT_CODES.md).
 
@@ -116,7 +117,7 @@ scope's earlier unused code.
 
 ## The dashboard
 
-Open the origin from the `STARTING` line. The page lists one session per
+Open the address that the server prints. The page lists one session per
 mounted scope (Build only with `--build-config`), each with its own pairing
 form and **Log out** button:
 
