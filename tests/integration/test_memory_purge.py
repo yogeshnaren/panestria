@@ -305,6 +305,24 @@ def test_two_purges_at_once_are_one(task):
     assert all(result == results[0] for result in results)
 
 
+def test_a_purge_that_is_repeated_while_the_first_one_still_runs_answers_the_same(task):
+    lost = add(task)
+    with psycopg.connect(task.dsn) as first, psycopg.connect(task.dsn) as again, ThreadPoolExecutor(1) as pool:
+        version = memory_v2._forget(UnitOfWork(first), task.actor, lost.item_id, 0)["row_version"]
+        first.commit()
+        MemoryPurge().purge(UnitOfWork(first), task.actor, lost.item_id, version)
+        repeated = pool.submit(memory_v2._forget, UnitOfWork(again), task.actor, lost.item_id, version)
+        with psycopg.connect(task.dsn, autocommit=True) as c:
+            until = time.monotonic() + 10
+            while not c.execute("SELECT cardinality(pg_blocking_pids(%s))>0", (again.info.backend_pid,)).fetchone()[0]:
+                assert time.monotonic() < until and not repeated.done()
+                time.sleep(0.01)
+        first.commit()
+        assert repeated.result(10) == {"row_version": version}
+        with pytest.raises(KernelDenied, match="^not_found$"):
+            memory_v2._forget(UnitOfWork(again), task.actor, str(uuid4()), 0)
+
+
 def test_a_forgotten_memory_can_be_purged_and_gives_its_key_back(task):
     lost = add(task, conflict_key="dentist", pinned=True)
     with psycopg.connect(task.dsn) as c:

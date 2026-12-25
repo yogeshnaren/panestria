@@ -195,8 +195,12 @@ async def purge_memory(item_id: UUID, request: Request) -> JSONResponse:
 
 def _forget(uow: UnitOfWork, actor: Actor, item_id: str, version: int) -> dict[str, object]:
     """The first step, saved on its own. From then on no question uses the memory, so none waits for the second."""
-    if not find_purged(uow, actor, item_id, limit=1):
+    try:
         version = _SERVICE.suppress(uow, actor, item_id, version)
+    except KernelDenied as exc:
+        # Only now: an earlier purge of it may still have been running, and this has waited for its end.
+        if exc.code != "not_found" or not find_purged(uow, actor, item_id, limit=1):
+            raise
     return {"row_version": version}
 
 
