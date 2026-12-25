@@ -62,7 +62,7 @@ def _objects(reader: Any, raw: bytes, maximum: int) -> Iterator[Any]:
     from pypdf.generic import StreamObject, read_object
 
     def following(source: io.BytesIO, position: int) -> bool:
-        """Go to the next object. False if nothing follows, and then ``read_object`` refuses."""
+        """Go to the next object. False if nothing follows."""
         found = _NOT_SPACE.search(source.getbuffer(), position)
         source.seek(found.start() if found else position)
         return found is not None
@@ -71,7 +71,8 @@ def _objects(reader: Any, raw: bytes, maximum: int) -> Iterator[Any]:
     for count, header in enumerate(_OBJECT.finditer(raw[::-1])):
         if count >= MAXIMUM_OBJECTS:
             raise ValueError("pdf_object_limit")
-        following(file, len(raw) - header.start())
+        if not following(file, len(raw) - header.start()):
+            raise ValueError("pdf_object")  # At the very end of a file, ``read_object`` would return a number.
         item = read_object(file, reader)
         yield item
         if isinstance(item, StreamObject) and "/N" in item and "/First" in item:  # An object stream.

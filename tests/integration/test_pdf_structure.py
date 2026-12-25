@@ -158,7 +158,7 @@ REFUSED = {
     ),
     # This could be an object, so the reader does not guess. In a compressed page it is only text.
     "text-that-looks-like-an-object": (write(objects(content=stream(page(b"see 4 0 obj here")))), ERROR),
-    "nothing-after-a-header": (write(objects()) + b"9 0 obj\n", ERROR),
+    "nothing-after-a-header": (write(objects()) + b"9 0 obj", ERROR),
     "an-action-further-inside-an-unused-object": (
         write(objects(o6=b"<< /Annots [<< /A << /S /GoToR >> >>] >>")),
         UNSUPPORTED,
