@@ -23,6 +23,7 @@ Passing checks create an exact merge approval request. The method never approves
 or merges. Existing protected Git CAS/outbox handling applies after a real owner
 decision. Worker-produced `.git`, secrets, links and special files are rejected
 before import; the importer never runs worker Git hooks, filters or tests.
+The files of a worker have a [size limit](../design/126-WORKSPACE-LIMIT.md).
 
 ## Run the qualification
 

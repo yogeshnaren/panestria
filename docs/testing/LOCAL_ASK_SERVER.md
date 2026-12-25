@@ -7,10 +7,11 @@ the review database without explicitly selecting that scope.
 
 Prerequisites: Linux/nonroot user, Docker with the existing pinned runtime image,
 installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
-adequate foreground headroom while not running on battery (see
+enough free disk space and processor cores (see
 [resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
-Missing or busy prerequisites return an error; there is no fallback.
+Missing or busy prerequisites return an error; there is no fallback. On battery, or
+with too little free memory, the server starts, and Ask waits.
 
 The supported local server currently selects CPU explicitly. A separately
 requested GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
@@ -76,6 +77,31 @@ Expect a COMPLETED offline receipt plus the answer and actual usage/provenance.
 The text appears only in this response and is not retained automatically. A
 repeat of the same request ID returns its receipt without rerunning the model.
 Ordinary CLI invocations generate a new request ID.
+
+Without `--json`, a terminal shows the answer while the model writes it. The answer
+is complete when the `Request: … | COMPLETED | offline` line follows. If the model,
+the server or the database fails in the middle, or you press Ctrl+C, the command
+says that the text above is incomplete or unconfirmed, and fails. Do not rely on
+that text. If the answer reached its maximum length, the command says that it was
+cut. With `--json`, or if the output goes to a file or another program, the whole
+answer is written at the end, as before.
+
+Your own program can get the text early too. Send `Accept: text/event-stream` with
+`POST /v1/ask`:
+
+| Event | Data | Meaning |
+|---|---|---|
+| `text` | `{"text": "..."}` | The next part of the text, at most about ten times a second. It is neither complete nor confirmed |
+| `answer` | The same JSON as without this header | The complete answer with its receipt. Replace the parts by its `text` |
+| `error` | The usual error body with `code` | There is no answer. Discard the parts or mark them |
+
+Each stream ends with exactly one `answer` or `error`. If it ends without either of
+them, the answer is incomplete: read `GET /v1/ask/{request_id}` before you ask
+again. A request that ends before there is any text, for example a refused one or a
+repeated request ID, gets the ordinary JSON reply with its ordinary status. So look
+at the `Content-Type` of the reply. The server checks your access again before it
+sends text. If you close the connection, the model stops. `POST /v2/ask` never sends
+text early, because the profile is checked once more before its answer is published.
 
 The server loads the model as soon as it starts, and again when you begin to
 write a question in Mission Control, on the Ask page or in the terminal app. It
@@ -156,9 +182,9 @@ uv run --frozen pytest tests/integration/test_ask_crash_recovery.py -m "not live
 
 The server checks the host once when it starts and again before every Ask; both
 `panestria local serve` and the [owner app](OWNER_APP.md) (`panestria serve`) use
-the same rules. On battery, or with too little free memory, the server starts, and
-each question is refused with the reason until this is over. With any other reason
-the startup exits. An Ask that must wait is retried for up to five seconds, then
+the same rules. On battery, or with too little free memory, the server starts and
+prints `{"notice": "ask_waits", "code": …}` on stderr. Each question is refused with
+that reason until this is over. With any other reason the startup exits. An Ask that must wait is retried for up to five seconds, then
 fails with the same reason. Nothing falls back to a cloud model.
 
 | Check | Admitted when | Otherwise |
@@ -205,13 +231,17 @@ Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
 Both together, or any value other than `true` or `false`, are rejected as
 `invalid_local_configuration`.
 
-The settings and the volume measurement cover this server only. `panestria plan
-propose-local` and `panestria research synthesize` apply the same power rule
-(battery refused, unknown power allowed) but do not read the settings, and they
-still take free disk space from the hardware probe's own temporary directory.
-Build scheduling still waits with `foreground_capacity_wait` unless AC power is
-observed, so Build does not yet start on a desktop without a battery or in a
-virtual machine.
+`allow_battery` is for questions only. `panestria plan propose-local` and
+`panestria research synthesize` are refused on battery in any case. While this server
+runs, they use its model, and with it `require_ac_power` and the measurement of the
+volumes. Otherwise they do not read the settings, allow unknown power, and take free
+disk space from the hardware probe's own temporary directory.
+A Build does not read the settings either: it waits with `foreground_capacity_wait` on
+battery, and starts if the power is unknown.
+
+A laptop that is charged only through USB-C may show no mains supply. Then its
+battery decides: while it is discharging, the computer runs on battery. In a virtual
+machine the power stays unknown, also on a laptop that runs on battery.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
