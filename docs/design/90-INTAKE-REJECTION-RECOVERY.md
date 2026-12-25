@@ -15,8 +15,8 @@ escaping the handler. Existing privacy/policy/session/atomicity guards remain.
 
 A refusal before the transaction begins has the marker too: a body that is
 ambiguous, over the limit or of another type, a missing or wrong credential, and
-whatever is refused before a route sees the POST, such as `408`, `429` and
-`server_busy`. An answer about a failed database (503) never has it.
+whatever Panestria's own limits refuse before a route sees the POST, such as `408`,
+`429` and `server_busy`. An address that does not exist (404, 405) has no marker. An answer about a failed database (503) never has it.
 
 The shared browser client recognizes the header only on Build mutation409/422
 responses for the fixed plan/accept paths. It never renders error bodies. A known

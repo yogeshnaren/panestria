@@ -8,6 +8,7 @@ import json
 import re
 import select
 import socket
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -296,6 +297,38 @@ def test_a_fault_in_the_middle_says_so_and_leaves_its_line_in_the_log(
     receipt = page.receipt(asked)
     assert (receipt["state"], receipt["code"]) == ("UNAVAILABLE", "internal_error")
     assert len(lines) == 1
+
+
+@pytest.mark.parametrize("first", ["the fault", "the client"])
+def test_a_fault_leaves_its_line_in_the_log_also_if_the_client_has_gone(
+    page: Page, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    lines: list[str] = []
+    monkeypatch.setattr(failure_log, "_to_stderr", lines.append)
+    stop, closing, gone = ask_routes.AskService.stop, threading.Event(), threading.Event()
+
+    def slow(*args: Any, **values: Any) -> Any:
+        closing.set()
+        assert gone.wait(10)
+        time.sleep(0.3)  # Time for the server to notice it.
+        return stop(*args, **values)
+
+    def broken(*_: object, **__: object) -> None:
+        raise TypeError("the text of the question")
+
+    asked = begin(page)
+    monkeypatch.setattr(ask_routes.AskService, "stop", slow if first == "the fault" else broken)
+    if first == "the fault":
+        page.model._frames.put(RuntimeError("the text of the question"))
+        assert closing.wait(10)
+    asked.response.close()
+    asked.connection.close()
+    gone.set()
+    until(lambda: bool(lines))
+    assert json.loads(lines[0])["error"] == ("builtins.RuntimeError" if first == "the fault" else "builtins.TypeError")
+    assert len(lines) == 1 and "the text of the question" not in lines[0]
+    if first == "the fault":
+        assert page.receipt(asked)["code"] == "internal_error"
 
 
 @pytest.mark.parametrize("model", ["finishes", "crashes"])

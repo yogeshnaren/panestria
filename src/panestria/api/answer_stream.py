@@ -63,13 +63,14 @@ class AnswerStream(Response):
 
     def __init__(self, live: LiveText, execute: Callable[[], Coroutine[Any, Any, Response]]) -> None:
         super().__init__()
-        self.live, self.execute = live, execute
+        self.live, self.execute, self.told = live, execute, False
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         asking = asyncio.create_task(self.execute())
         asking.add_done_callback(lambda _: self.live.news.set())
         try:
             await self.live.news.wait()
+            self.told = asking.done()
             reply = (
                 asking.result()
                 if asking.done()
@@ -81,7 +82,9 @@ class AnswerStream(Response):
         finally:
             # If the client has gone or the server stops, the question ends too, with everything that it holds.
             asking.cancel()
-            await asyncio.gather(asking, return_exceptions=True)
+            [left] = await asyncio.gather(asking, return_exceptions=True)
+            if isinstance(left, Exception) and not isinstance(left, DatabaseUnavailable) and not self.told:
+                await unexpected(Request(scope), left)  # Nobody is there to be told, but the log is.
 
     async def _events(self, asking: asyncio.Task[Response], request: Request) -> AsyncIterator[bytes]:
         while not asking.done():
@@ -95,6 +98,7 @@ class AnswerStream(Response):
         except DatabaseUnavailable:  # Not even the failure could be recorded.
             reply = JSONResponse(error_body("database_or_resource_unavailable"), status_code=503)
         except Exception as exc:  # The status was sent long ago, so the fault is told here.
+            self.told = True
             reply = await unexpected(request, exc)
         yield _event("answer" if reply.status_code == 200 else "error", bytes(reply.body))
 
