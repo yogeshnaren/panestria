@@ -11,7 +11,8 @@ from urllib.parse import parse_qsl
 from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES, error_body, unseen
+from panestria.api.auth import error_body, unseen
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.sessions import SESSION_SCOPES, BrowserAccess
 
 _SECURITY_HEADERS = {
