@@ -4,7 +4,8 @@ For people who change Panestria. If you only want to use it, start with [the REA
 
 Read [CONTRIBUTING.md](../CONTRIBUTING.md) for the checks and [SETUP.md](SETUP.md) for the synthetic R0
 walkthrough. [START_HERE.md](START_HERE.md) leads to the plan, the specification and the evidence. The
-[phase tracker](phase-tracker.json) separates the state of the code from the state of a release.
+[phase tracker](phase-tracker.json) separates the state of the code from the state of a release. The terminal
+application is described in [Ask](testing/LOCAL_ASK_TUI.md) and [Build review](testing/BUILD_REVIEW_TUI.md).
 
 ## Requirements
 

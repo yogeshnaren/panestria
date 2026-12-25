@@ -105,7 +105,8 @@ gh attestation verify install.sh --repo yogeshnaren/panestria \
 stop everything else that uses the database. Run the `install.sh` of the newer release, then
 `panestria setup`. If the tables have to change, setup shows the command for a backup and stops: make the
 backup, run `panestria db upgrade`, and run `panestria setup` again. Then start the server, or run
-`panestria service install`. Migrations only go forward. To go back to an older version, restore the backup
+`panestria service install`. With a service, the shorter way in
+[After an upgrade](../user/RUN-AS-A-SERVICE.md#after-an-upgrade) does the same. Migrations only go forward. To go back to an older version, restore the backup
 that belongs to it, and point the link to `versions/<version>/bin/panestria` again.
 
 **If you have followed [Getting started](../user/GETTING-STARTED.md) before there was a release**, your
