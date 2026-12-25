@@ -71,6 +71,7 @@ EXPECTED: dict[str, str | set[str]] = {
     "doctor": "Check whether Ask can run on this computer, and say how to s",
     "model": {"pull"},
     "uninstall": "Remove the container that setup has made. All data stays, un",
+    "explain": "Say in plain words what a code means that Panestria has shown",
     "version": "Print the installed package version",
     "health": "Print bounded readiness of the database and its schema revis",
     "goal": {"cancel", "events", "status", "submit"},

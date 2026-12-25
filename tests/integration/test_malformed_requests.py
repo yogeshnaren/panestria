@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 from panestria.api import failure_log
 from panestria.api.routes.ask import AskApi
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.explanations import explain
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from request_cases_support import (
@@ -85,7 +86,10 @@ def refusal(response: Any, case: str) -> dict[str, Any]:
     assert response.headers.get("content-type") == JSON, (case, response.status_code, response.text[:200])
     body = response.json()
     # Some of the newer routes put the version of their contract beside it.
-    assert set(body) - {"schema_version"} == ENVELOPE and body["message"] == body["code"], (case, body)
+    assert set(body) - {"schema_version"} == ENVELOPE and body["message"] == (explain(body["code"]) or body["code"]), (
+        case,
+        body,
+    )
     assert 400 <= response.status_code < 500 or body["code"] in NOT_OFFERED, (case, response.status_code, body)
     assert body["retryable"] is False, (case, body)
     return body

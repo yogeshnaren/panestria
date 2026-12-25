@@ -7,6 +7,7 @@ import os
 import pty
 import select
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -206,7 +207,7 @@ def test_the_terminal_app_marks_or_removes_text_that_never_became_an_answer(page
     object.__setattr__(page.server.config.app.state.goal_api, "token", "synthetic-replacement-local-token")
     page.model.write(" that nobody may see")
     until(lambda: app.drain() or not app.view.connected)
-    assert app.view.notice.startswith("authentication_lost") and app.view.answer == ""
+    assert app.view.notice.startswith("The running Panestria does not accept the token") and app.view.answer == ""
     object.__setattr__(page.server.config.app.state.goal_api, "token", page.owner.token)
     app.close()
 
@@ -286,5 +287,32 @@ def test_the_terminal_app_says_that_a_refused_question_was_not_sent(
     app.submit()
     until(lambda: app.drain() or "ask" not in app.busy)
     assert (app.view.request_id, app.view.state) == (None, "Not submitted")
-    assert app.view.notice.startswith("rate_limited; question was not sent.")
+    assert app.view.notice.startswith("The question was not sent. Too many requests came within one minute.")
+    app.close()
+
+
+def test_the_terminal_app_explains_why_a_question_has_no_answer(page: Page) -> None:  # noqa: F811
+    app = AskTerminal(LocalAskClient(page.owner.path))
+    app.view.connected, app.view.question = True, "Say READY"
+    page.model.crash()
+    app.submit()
+    until(lambda: app.drain() or "ask" not in app.busy)
+    assert app.view.notice.startswith("The model did not finish its answer in time, or it stopped. Ask again;")
+    app.close()
+
+
+def test_the_terminal_app_says_how_to_start_a_server_that_does_not_run(page: Page) -> None:  # noqa: F811
+    client = LocalAskClient(page.owner.path)
+    with socket.create_server(("127.0.0.1", 0)) as unused:
+        client.config = client.config.model_copy(update={"bind_port": unused.getsockname()[1]})
+    app = AskTerminal(client)
+    app.refresh()
+    until(lambda: app.drain() or not app.busy)
+    assert app.view.notice.startswith("The server does not answer") and "panestria serve" in app.view.notice
+    assert "receipt" not in app.view.notice
+    app.view.connected, app.view.question = True, "Say READY"
+    app.submit()
+    until(lambda: app.drain() or "ask" not in app.busy)
+    assert (app.view.request_id, app.view.state) == (None, "Not submitted")
+    assert app.view.notice.startswith("The question was not sent. The server does not answer")
     app.close()

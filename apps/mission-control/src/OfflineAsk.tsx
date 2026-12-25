@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
-import {Busy, Denied, ask, json} from './client';
+import {Busy, Denied, Refused, ask, json} from './client';
 import type {components, operations} from './schema';
 
 type Receipt = components['schemas']['AskReceipt'];
@@ -70,6 +70,7 @@ export function OfflineAsk({project, csrf, deny, openMemory}: {project:string, c
       // The server refused the question or ended it, so nothing runs. Without this the form would wait for good.
       if(error instanceof Denied) {setPartial('');active.current=false;setPhase('TERMINAL');denyRef.current(error);return;}
       if(error instanceof Busy) {active.current=false;setId('');setLookup('');setPhase('IDLE');setNotice(`Question not submitted. ${error.message}`);return;}
+      if(error instanceof Refused) {active.current=false;setPhase('TERMINAL');setNotice(`No answer. ${error.message}`);return;}
       setPhase('UNKNOWN');setNotice('UNCONFIRMED. Inspect this request ID before starting another question. No automatic retry was sent.');
     } finally {if(generation===epoch.current) post.current=null;}
   }

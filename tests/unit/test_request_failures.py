@@ -149,7 +149,7 @@ def test_an_unexpected_failure_gives_a_500_and_one_line_in_the_log(mode, kind, e
             assert not lines
             continue
         body = envelope(response, route)
-        assert body["code"] == body["message"] == "internal_error" and body["retryable"] is False
+        assert body["code"] == "internal_error" and body["retryable"] is False
         assert response.headers.items() >= _SECURITY_HEADERS.items()
         assert len(lines) == 1, (route, lines)
         line = lines[0]
