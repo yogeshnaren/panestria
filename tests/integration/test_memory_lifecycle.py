@@ -83,20 +83,18 @@ def test_ai_p2b_newest_fact_per_conflict_key_wins_and_pins_are_not_dropped(r1_ta
             (pack.id, old.item_id),
         ).fetchall() == [("retrieved",)]
         compiler.revalidate(uow, actor, pack)
-        # A pinned fact superseded by a newer one is surfaced as a conflict, never dropped.
-        service.correct(
-            uow,
-            actor,
-            old.item_id,
-            0,
-            MemorySubmission(
-                body="Database host is alpha",
-                label="INTERNAL",
-                conflict_key="db-host",
-                valid_from=now - timedelta(days=3),
-                pinned=True,
-            ),
+        # A pinned fact superseded by a newer one is surfaced as a conflict, never dropped. No write leads there
+        # any more, but a database from before that rule can hold it.
+        pin = MemorySubmission(
+            body="Database host is alpha",
+            label="INTERNAL",
+            conflict_key="db-host",
+            valid_from=now - timedelta(days=3),
+            pinned=True,
         )
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+            service.correct(uow, actor, old.item_id, 0, pin)
+        c.execute("UPDATE panestria.memory_item SET pinned=true WHERE id=%s", (old.item_id,))
         c.commit()
         with pytest.raises(KernelDenied, match="^pinned_memory_conflict$"), c.transaction():
             compiler.compose(uow, actor, str(uuid4()), "Which host and port?", "INTERNAL")

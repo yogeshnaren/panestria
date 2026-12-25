@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from panestria.contracts.classification import classification_rank
@@ -154,23 +155,58 @@ class MemoryService:
         )
 
     def _guard_key(
-        self, uow: UnitOfWork, actor: Actor, item_id: str, conflict_key: str | None, *, any_other: bool = False
+        self,
+        uow: UnitOfWork,
+        actor: Actor,
+        item_id: str,
+        conflict_key: str | None,
+        *,
+        pinned: bool,
+        valid_from: datetime | None,
+        valid_until: datetime | None,
+        retain_until: datetime | None,
     ) -> None:
-        """Refuse a fact whose key belongs to a pin, before anything is written.
+        """Refuse a pin beside a newer fact with its key, before anything is written.
 
-        The newest fact of a key wins, but Ask never drops a pin. It would refuse every question that finds
-        both, with pinned_memory_conflict. A pin that returns with its old time may lose to ``any_other``.
+        The newest fact of a key wins, but Ask never drops a pin. It would refuse every question that finds both,
+        with pinned_memory_conflict. So the older one may not be a pin, unless the two never count together.
         """
         if conflict_key is None:
             return
         self._lock_pins(uow, actor)
         if uow.execute(
-            "SELECT 1 FROM panestria.memory_item WHERE owner_id=%s AND project_id=%s AND conflict_key=%s AND id<>%s"
-            " AND status='ACTIVE' AND (pinned OR %s) AND (valid_until IS NULL OR valid_until>clock_timestamp())"
-            " AND (retain_until IS NULL OR retain_until>clock_timestamp()) LIMIT 1",
-            (actor.owner_id, actor.project_id, conflict_key, item_id, any_other),
+            "WITH mine AS (SELECT %s::uuid AS id,%s::boolean AS pinned,"
+            " COALESCE(%s::timestamptz,clock_timestamp()) AS valid_from,"
+            " LEAST(%s::timestamptz,%s::timestamptz) AS ends)"
+            " SELECT 1 FROM panestria.memory_item i,mine WHERE i.owner_id=%s AND i.project_id=%s"
+            " AND i.conflict_key=%s AND i.id<>mine.id AND i.status='ACTIVE'"
+            " AND CASE WHEN (i.valid_from,i.id)<(mine.valid_from,mine.id) THEN i.pinned ELSE mine.pinned END"
+            " AND GREATEST(clock_timestamp(),i.valid_from,mine.valid_from)"
+            " <COALESCE(LEAST(i.valid_until,i.retain_until,mine.ends),'infinity') LIMIT 1",
+            (
+                item_id,
+                pinned,
+                valid_from,
+                valid_until,
+                retain_until,
+                actor.owner_id,
+                actor.project_id,
+                conflict_key,
+            ),
         ).fetchone():
             raise KernelDenied("memory_key_pinned")
+
+    def _guard_document_key(self, uow: UnitOfWork, actor: Actor, item_id: str, document: MemorySubmission) -> None:
+        self._guard_key(
+            uow,
+            actor,
+            item_id,
+            document.conflict_key,
+            pinned=document.pinned,
+            valid_from=document.valid_from,
+            valid_until=document.valid_until,
+            retain_until=document.retain_until,
+        )
 
     def _guard_pins(self, uow: UnitOfWork, actor: Actor, item_id: str, body: str, conflict_key: str | None) -> None:
         """Refuse a pin set that the default Ask could not hold, before anything is written.
@@ -202,7 +238,7 @@ class MemoryService:
     def add(self, uow: UnitOfWork, actor: Actor, document: MemorySubmission) -> MemoryRef:
         self._project(uow, actor)
         item_id = str(uuid4())
-        self._guard_key(uow, actor, item_id, document.conflict_key)
+        self._guard_document_key(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         uow.execute(
@@ -267,7 +303,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
-        self._guard_key(uow, actor, item_id, document.conflict_key)
+        self._guard_document_key(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         ref = self._revision(uow, actor, item_id, int(row[0]) + 1, document, review_id)
@@ -297,7 +333,8 @@ class MemoryService:
     def _set_status(self, uow: UnitOfWork, actor: Actor, item_id: str, expected_version: int, status: str) -> int:
         self._lock_item(uow, actor, item_id)
         row = uow.execute(
-            "SELECT i.row_version,i.status,i.pinned,r.body,i.conflict_key FROM panestria.memory_item i"
+            "SELECT i.row_version,i.status,i.pinned,r.body,i.conflict_key,i.valid_from,i.valid_until,i.retain_until"
+            " FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
             (item_id, actor.owner_id, actor.project_id),
@@ -309,7 +346,16 @@ class MemoryService:
         if row[1] == status:
             return int(row[0])
         if status == "ACTIVE":
-            self._guard_key(uow, actor, item_id, row[4], any_other=bool(row[2]))
+            self._guard_key(
+                uow,
+                actor,
+                item_id,
+                row[4],
+                pinned=bool(row[2]),
+                valid_from=row[5],
+                valid_until=row[6],
+                retain_until=row[7],
+            )
             if row[2]:
                 self._guard_pins(uow, actor, item_id, str(row[3]), row[4])
         uow.execute(

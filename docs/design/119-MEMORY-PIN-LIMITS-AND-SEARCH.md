@@ -51,7 +51,7 @@ Write-time refusals return HTTP 422 with `{"code": ...}` and write nothing.
 |---|---|---|---|
 | `memory_pin_budget_exceeded` | add, correct, unsuppress | The project's pins, with this item, would not fit the default Ask. | Shorten the item, keep it unpinned, or unpin or suppress another pin. |
 | `memory_pin_limit_exceeded` | add, correct, unsuppress | The project already has 10 pins. | Unpin or suppress one. |
-| `memory_key_pinned` | add, correct, unsuppress | The item has the `conflict_key` of a pin (see below). | Correct or unpin the pin, or use another key. |
+| `memory_key_pinned` | add, correct, unsuppress | A pin would lose to a newer item with its `conflict_key` (see below). | Suppress the other item, or correct the pin instead of adding a fact. |
 | `pinned_context_budget_exceeded` | Ask (unchanged) | This Ask's budget is smaller than the default and cannot hold the pins. | Raise `context_tokens`, lower `max_output_tokens`, or unpin. |
 | `pinned_memory_limit` | search, Ask (unchanged) | The requested search page is smaller than the pin count. | Request a larger `limit`. |
 
@@ -64,17 +64,24 @@ The TUI still shows the Ask-time codes after `; question was not sent`.
 
 Of the hits with one `conflict_key`, Ask uses only the newest, but it never
 drops a pin silently. A pin that loses to a newer fact therefore makes Ask refuse
-the question with `pinned_memory_conflict`. The writes that would lead there are
-now refused with `memory_key_pinned`:
+the question with `pinned_memory_conflict`. The write that would lead there is
+refused with `memory_key_pinned`. The rule is exact: of two ACTIVE items with one
+key, the older one may not be a pin if there is a moment, now or later, at which
+both count.
 
-- an item takes the key of another ACTIVE pin, by adding, correcting or
-  unsuppressing it;
-- a suppressed pin comes back while another ACTIVE item has its key. It comes
-  back with its old time, so it could be the older one.
+- "Older" is what Ask compares: `valid_from`, then the item id.
+- An item counts from `valid_from` until the earlier one of `valid_until` and
+  `retain_until`. A fact that begins when the pin ends is therefore accepted, and
+  one that begins while the pin still counts is not.
+- A pin that is the newer one wins, so it can share its key with older facts.
+- Adding, correcting and unsuppressing are checked, for pins and for other items.
+  Suppressing an item and unsuppressing it again works, unless a newer fact with
+  the key was saved in the meantime.
 
-A pinned item can still take a key that unpinned items have, because a write
-without `valid_from` makes it the newest. An owner who gives a pin an earlier
-`valid_from` on purpose still gets `pinned_memory_conflict` from Ask.
+The check takes the lock of the pin set, so two simultaneous writes cannot
+overlook each other. A database from before this rule can still hold such a pair;
+Ask then refuses with `pinned_memory_conflict` until the pin is corrected
+or unpinned, or one of the two is suppressed.
 
 ## Literal search
 
