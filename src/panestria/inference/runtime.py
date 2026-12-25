@@ -201,7 +201,7 @@ class ModelRuntime:
             try:
                 orphans = [json.loads(self._docker(["inspect", identity]))[0] for identity in containers]
                 for orphan in orphans:
-                    self._require_orphan(orphan)
+                    self.require_orphan(orphan)
                 for orphan in orphans:
                     self._remove_orphan(orphan)
             except InferenceUnavailable as reason:
@@ -211,7 +211,7 @@ class ModelRuntime:
                 time.sleep(0.2)
         raise InferenceUnavailable("model_runtime_operation_failed")
 
-    def _require_orphan(self, container: dict[str, Any]) -> None:
+    def require_orphan(self, container: dict[str, Any]) -> None:
         """Refuse a container unless its labels, and the lock that we hold, prove that its controller has died."""
         try:
             config = container["Config"]
