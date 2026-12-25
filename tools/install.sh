@@ -12,6 +12,7 @@
 #
 # Settings, database and models stay as they are. To upgrade, run the install.sh of the newer release.
 set -eu
+unset PYTHONHOME PYTHONPATH # They belong to another Python, and would keep this one from starting.
 
 # tools/release_files.py fills these in. So whoever trusts this file can trust everything that it installs.
 version='@VERSION@'
@@ -107,7 +108,11 @@ fi
 
 new=$(mktemp -u "$link.XXXXXXXX")
 ln -s "$target/bin/panestria" "$new"
-mv -T "$new" "$link" # At once: there is no moment without a working command.
+# At once: there is no moment without a working command.
+mv -T "$new" "$link" || {
+    rm -f "$new"
+    fail "$link could not be made."
+}
 
 say "Panestria $version is installed."
 case ":$PATH:" in

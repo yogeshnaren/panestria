@@ -19,7 +19,7 @@ WHEEL = f"panestria-{VERSION}-py3-none-any.whl"
 # Makes a program that prints the version, as the real one does. UV_FAILS stops at that step.
 UV = f"""#!/bin/sh
 echo "$PWD: $*" >>"$HOME/uv.log"
-case "$*" in *"${{UV_FAILS:-nothing}}"*) exit 1 ;; esac
+case "$*" in *"${{UV_FAILS:-no such step}}"*) exit 1 ;; *"${{UV_STOPS:-no such step}}"*) kill "$PPID" ;; esac
 for last; do :; done
 [ "$1" = venv ] || exit 0
 mkdir -p "$last/bin"
@@ -105,8 +105,8 @@ def test_it_installs_once_and_can_be_repeated(computer: Computer) -> None:
     assert subprocess.check_output([computer.link], text=True) == VERSION + "\n"
     environment, dependencies, package = computer.log("uv")
     assert "venv --quiet --no-config --managed-python --python 3.12" in environment
-    assert "--no-deps --only-binary :all: --require-hashes -r runtime.txt" in dependencies
-    assert package.endswith(f"--no-deps ./{WHEEL}")
+    assert "--compile-bytecode --no-deps --only-binary :all: --require-hashes -r runtime.txt" in dependencies
+    assert package.endswith(f"--compile-bytecode --no-deps ./{WHEEL}")
     for call in (environment, dependencies, package):
         # A project or settings in the user's current folder have no effect.
         assert call.startswith(str(computer.temporary)) and "--no-config" in call
@@ -150,6 +150,8 @@ def test_an_upgrade_switches_the_link_and_keeps_the_rest(computer: Computer) -> 
     data.write_text("private")
     computer.link.parent.mkdir(parents=True)
     computer.link.symlink_to(older)
+    move = shutil.which("mv", path="/usr/bin:/bin")
+    computer.program("mv", f'#!/bin/sh\n[ -L "$3" ] || exit 1 # Never a moment without a command.\nexec {move} "$@"\n')
     for _ in range(2):  # Also somebody who repeats it reads what to do.
         result = computer.install()
         assert result.returncode == 0 and "panestria setup" not in result.stdout
@@ -182,6 +184,25 @@ def test_a_program_that_does_not_start_is_never_called_installed(computer: Compu
     assert computer.install().returncode == 0
     assert len(computer.log("uv")) == before + 3
     assert subprocess.check_output([computer.link], text=True) == VERSION + "\n"
+
+
+def test_a_signal_leaves_nothing_behind(computer: Computer) -> None:
+    assert computer.install(UV_STOPS="runtime.txt").returncode == 130
+    assert not computer.link.exists() and list(computer.temporary.iterdir()) == []
+    assert computer.install(PYTHONHOME="/another", PYTHONPATH="/another").returncode == 0
+
+
+def test_the_files_are_on_the_disk_before_the_version_counts_as_complete(computer: Computer) -> None:
+    computer.program("sync", '#!/bin/sh\n[ -e "$2/.complete" ] || echo "$*" >>"$HOME/sync.log"\n')
+    assert computer.install().returncode == 0
+    assert computer.log("sync") == [f"-f {computer.versions / VERSION}"]
+
+
+def test_a_file_that_changes_while_it_is_copied_is_refused(computer: Computer) -> None:
+    copy = shutil.which("cp", path="/usr/bin:/bin")
+    computer.program("cp", f'#!/bin/sh\n{copy} "$1" "$2"\necho >>"$2"\n')
+    result = computer.install("--from", str(computer.release))
+    assert result.returncode == 1 and "is damaged or was changed" in result.stderr and computer.log("uv") == []
 
 
 @pytest.mark.parametrize("source", ["download", "folder"])

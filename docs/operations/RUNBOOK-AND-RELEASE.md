@@ -79,8 +79,9 @@ are not the ones in `install.sh`. uv then installs the packages and refuses ever
 - uv keeps a copy of the packages in its cache. If it has no Python 3.12 of its own yet, it downloads one.
   A Python of the system could change with its next update.
 
-Run the script again if something broke: it repairs the installation. With `sh install.sh --from <folder>`
-it takes the two files from a folder. uv still fetches the packages.
+If the program does not start any more, run the script again: it installs this version anew. If only a part
+of it fails, delete the version's folder first, because the script looks only whether the program starts.
+With `sh install.sh --from <folder>` it takes the two files from a folder. uv still fetches the packages.
 
 **Check where the script comes from.** `install.sh` has the hashes of everything that it installs, so
 this one check covers all of it. GitHub answers which workflow built the file, and from which tag:
@@ -114,8 +115,8 @@ folder again.
 
 The release is not public before step 5, but two other things are. The signatures are in a public and
 permanent log, with the names and hashes of the files, the commit and the workflow. And people with an
-account on GitHub can download the files that the workflow keeps for 30 days. If you reject a draft, its files stay validly
-signed, so use a new version for the next try.
+account on GitHub can download the files that the workflow keeps for 30 days. If you reject a draft, its
+files stay validly signed, so use a new version for the next try.
 
 Started by hand (`workflow_dispatch`), the workflow only builds and tests. It signs and drafts nothing.
 
