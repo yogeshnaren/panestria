@@ -3,25 +3,25 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+from urllib.parse import quote
 from urllib.request import Request
 
 import typer
 
 from panestria.api.views import ApprovalList, DecisionReceipt
-from panestria.cli.goals import Send, _default_send, _finish, loopback_base
+from panestria.cli.goals import TOKEN, TOKEN_FILE, Send, _default_send, _finish, api_token, loopback_base
 
 _APPROVE_ID = typer.Argument(...)
 _APPROVE_DIGEST = typer.Option(..., "--effect-digest")
 _APPROVE_VERSION = typer.Option(..., "--expected-version")
 _APPROVE_KEY = typer.Option(..., "--idempotency-key")
 _APPROVE_BASE = typer.Option(..., "--base-url")
-_APPROVE_TOKEN = typer.Option(..., "--token")
 _DENY_ID = typer.Argument(...)
 _DENY_DIGEST = typer.Option(..., "--effect-digest")
 _DENY_VERSION = typer.Option(..., "--expected-version")
 _DENY_KEY = typer.Option(..., "--idempotency-key")
 _DENY_BASE = typer.Option(..., "--base-url")
-_DENY_TOKEN = typer.Option(..., "--token")
 
 
 def decide_approval(
@@ -42,7 +42,7 @@ def decide_approval(
         sort_keys=True,
     ).encode()
     request = Request(
-        f"{base}/v1/approvals/{approval_id}/decision",
+        f"{base}/v1/approvals/{quote(approval_id, safe='')}/decision",
         data=body,
         headers={
             "Authorization": f"Bearer {token}",
@@ -72,15 +72,15 @@ def list_approvals(
 
 
 _LIST_BASE = typer.Option(..., "--base-url")
-_LIST_TOKEN = typer.Option(..., "--token")
 
 
 def list_command(
     base_url: str = _LIST_BASE,
-    token: str = _LIST_TOKEN,
+    token: str | None = TOKEN,
+    token_file: Path | None = TOKEN_FILE,
 ) -> None:
     """List pending approvals for this owner and project."""
-    _status, body = list_approvals(base_url=base_url, token=token)
+    _status, body = list_approvals(base_url=base_url, token=api_token(token, token_file))
     typer.echo(json.dumps(body))
 
 
@@ -90,12 +90,13 @@ def approve_command(
     expected_version: int = _APPROVE_VERSION,
     idempotency_key: str = _APPROVE_KEY,
     base_url: str = _APPROVE_BASE,
-    token: str = _APPROVE_TOKEN,
+    token: str | None = TOKEN,
+    token_file: Path | None = TOKEN_FILE,
 ) -> None:
     """Approve one exact digest. A mismatched digest is not a decision."""
     _status, body = decide_approval(
         base_url=base_url,
-        token=token,
+        token=api_token(token, token_file),
         approval_id=approval_id,
         effect_digest=effect_digest,
         expected_version=expected_version,
@@ -111,12 +112,13 @@ def deny_command(
     expected_version: int = _DENY_VERSION,
     idempotency_key: str = _DENY_KEY,
     base_url: str = _DENY_BASE,
-    token: str = _DENY_TOKEN,
+    token: str | None = TOKEN,
+    token_file: Path | None = TOKEN_FILE,
 ) -> None:
     """Deny one exact digest."""
     _status, body = decide_approval(
         base_url=base_url,
-        token=token,
+        token=api_token(token, token_file),
         approval_id=approval_id,
         effect_digest=effect_digest,
         expected_version=expected_version,

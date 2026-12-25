@@ -90,6 +90,8 @@ def ask_command(
                         raise ValueError("api_response_limit")
                     chunks.append(chunk)
                 status, body = response.status_code, json.loads(b"".join(chunks))
+        if not isinstance(body, dict):
+            raise ValueError("invalid_api_answer")
         if status != 200:
             code = body.get("code", "ask_unavailable")
             if (
@@ -98,8 +100,10 @@ def ask_command(
                 or not all(c.islower() or c.isdigit() or c == "_" for c in code)
             ):
                 code = "ask_unavailable"
-            typer.echo(code, err=True)
+            typer.echo(json.dumps({"code": code}), err=True)
             raise typer.Exit(1)
+        if body.get("request_id") != submission.request_id:
+            raise ValueError("invalid_api_answer")
         if json_output:
             typer.echo(json.dumps(body))
         else:
@@ -108,8 +112,9 @@ def ask_command(
             for number, source in enumerate(body.get("sources", []), 1):  # The answer cites these numbers.
                 typer.echo(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
     except LocalApplicationRejected as exc:
-        typer.echo(exc.code, err=True)
+        typer.echo(json.dumps({"code": exc.code}), err=True)
         raise typer.Exit(2) from None
-    except (ValueError, ValidationError, OSError, httpx.HTTPError):
-        typer.echo("ask_input_or_api_unavailable", err=True)
+    except (ValueError, ValidationError, OSError, httpx.HTTPError, KeyError, TypeError, RecursionError):
+        # The last three: another program answers on this port.
+        typer.echo(json.dumps({"code": "ask_input_or_api_unavailable"}), err=True)
         raise typer.Exit(2) from None

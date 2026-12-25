@@ -85,7 +85,7 @@ class LocalAskClient:
     def _request(self, method: str, route: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
         try:
             return asyncio.run(self._bounded(method, route, body))
-        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+        except (TimeoutError, httpx.HTTPError, OSError, ValueError, RecursionError):
             # A failed POST can already exist durably. Never replay it here.
             raise TerminalUnavailable("connection_unconfirmed_check_receipt") from None
 

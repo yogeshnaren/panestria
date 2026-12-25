@@ -6,7 +6,7 @@ import json
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 from uuid import UUID
 
 import typer
@@ -36,19 +36,21 @@ def _service(config: Path) -> OwnerBuild:
     return OwnerBuild(settings, url.get_secret_value())
 
 
+def _unavailable(reason: str, exit_code: int = 1) -> NoReturn:
+    typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": reason}), err=True)
+    raise typer.Exit(exit_code)
+
+
 def _finish(operation: Callable[[], dict[str, Any]]) -> None:
     try:
         result = operation()
     except KeyboardInterrupt:
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": "owner_build_interrupted_check_status"}))
-        raise typer.Exit(130) from None
+        _unavailable("owner_build_interrupted_check_status", 130)
     except KernelDenied as exc:
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": exc.code}))
-        raise typer.Exit(1) from None
+        _unavailable(exc.code)
     except Exception:
         # Never echo config, database DSN, contract contents or native output.
-        typer.echo(json.dumps({"status": "UNAVAILABLE", "reason": "owner_build_not_confirmed_check_status"}))
-        raise typer.Exit(1) from None
+        _unavailable("owner_build_not_confirmed_check_status")
     typer.echo(json.dumps(result, sort_keys=True))
     if result.get("status") in {"FAILED", "UNAVAILABLE", "CANCELLED"}:
         raise typer.Exit(1)

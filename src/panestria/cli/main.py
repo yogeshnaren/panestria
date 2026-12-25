@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import MutableMapping
 from importlib import import_module
 from typing import Any
@@ -78,6 +79,17 @@ class _Commands(TyperGroup):
         """Typer passes what is registered on ``app``. A command there would never be found."""
         if registered:
             raise TypeError(f"Add {', '.join(registered)} to _COMMANDS instead of registering it on app")
+
+    def main(self, *args: Any, **extra: Any) -> Any:
+        """Runs a command. An error that the command did not handle becomes one line instead of a traceback."""
+        try:
+            return super().main(*args, **extra)
+        except Exception as error:
+            from panestria.cli.failure import describe
+
+            line, exit_code = describe(error)
+            typer.echo(line, err=True)
+            sys.exit(exit_code)
 
 
 app = typer.Typer(cls=_Commands, add_completion=False, no_args_is_help=True)
