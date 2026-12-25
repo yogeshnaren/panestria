@@ -52,6 +52,9 @@ DEFAULT_ASK_BUDGET = (
     - 128
 )
 QUESTION_RESERVE = 256
+# The model reads about 100 tokens a second, so more memories would make every first word later. The best ones come
+# first. They may fill the prompt up to this size, but there is room for some after a long question too.
+MEMORY_BUDGET, LEAST_MEMORY_BUDGET = 1792, 768
 PINNED_CONTEXT_BUDGET = DEFAULT_ASK_BUDGET - QUESTION_RESERVE
 _RETRIEVED = MemoryObservation(stage="retrieved", observer_kind="application", observer_id="ask")
 _INCLUDED = MemoryObservation(stage="included", observer_kind="application", observer_id="ask")
@@ -185,6 +188,7 @@ class ContextCompiler:
         question_label: DataLabel,
         *,
         token_budget: int = 2048,
+        memory_budget: int | None = None,
         model_manifest: ModelManifest | None = None,
     ) -> ContextPack:
         try:
@@ -200,8 +204,12 @@ class ContextCompiler:
 
         # UTF-8 bytes bound textual tokens conservatively. Do not silently lose pins,
         # the user's question or standing rules to a tokenizer estimate/truncation.
-        if len(render().encode()) > token_budget:
+        size = len(render().encode())
+        if size > token_budget:
             raise KernelDenied("context_budget_exceeded")
+        most = (
+            token_budget if memory_budget is None else min(token_budget, max(memory_budget, size + LEAST_MEMORY_BUDGET))
+        )
         hits = self.memory.search(uow, actor, question, limit=20)
         self._verify(uow, actor, hits)
         superseded = self._superseded(uow, actor, hits)
@@ -212,7 +220,7 @@ class ContextCompiler:
             reference_data.append(
                 reference_entry(hit.ref.source_id, hit.ref.revision_id, hit.ref.sha256, hit.body, hit.conflict_key)
             )
-            if len(render().encode()) > token_budget:
+            if len(render().encode()) > (token_budget if hit.pinned else most):  # Every pinned memory has to fit.
                 reference_data.pop()
                 if hit.pinned:
                     raise KernelDenied("pinned_context_budget_exceeded")

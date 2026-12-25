@@ -21,9 +21,10 @@ class AskSubmission(BaseModel):
     privacy_label: DataLabel = "PRIVATE"
     offline: Literal[True] = True
     retain_response: Literal[False] = False
-    context_tokens: int = Field(default=2048, ge=512, le=4096)
-    max_output_tokens: int = Field(default=128, ge=16, le=1024)
-    deadline_seconds: float = Field(default=30.0, ge=0.1, le=60.0)
+    # The model always has room for 4,096 tokens. The question and its memories may fill what the answer leaves.
+    context_tokens: int = Field(default=4096, ge=512, le=4096)
+    max_output_tokens: int = Field(default=512, ge=16, le=1024)
+    deadline_seconds: float = Field(default=60.0, ge=0.1, le=60.0)
 
     @model_validator(mode="after")
     def bounded(self) -> Self:

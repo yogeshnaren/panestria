@@ -19,7 +19,7 @@ from panestria.contracts.memory import MemoryObservation, MemorySubmission
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
-from panestria.memory.context import ContextCompiler, ContextPack
+from panestria.memory.context import MEMORY_BUDGET, ContextCompiler, ContextPack
 from panestria.memory.service import MemoryHit, MemoryRef, MemoryService
 
 
@@ -374,3 +374,36 @@ def test_a_memory_that_expires_while_the_check_waits_for_another_is_refused(
             owner.rollback()
             with pytest.raises(KernelDenied, match="^memory_stale$"):
                 checked.result(10)
+
+
+def test_more_room_does_not_mean_more_memories_than_the_model_reads_quickly(r1_task: dict[str, str]) -> None:
+    actor, service, compiler = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), ContextCompiler()
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        for number in range(15):
+            body = f"Release note {number}: " + "z" * 180
+            service.add(uow, actor, MemorySubmission(body=body, label="INTERNAL"))
+        c.commit()
+
+        def compose(question: str, budget: int | None = MEMORY_BUDGET) -> ContextPack:
+            return compiler.compose(
+                uow, actor, str(uuid4()), question, "PUBLIC", token_budget=3456, memory_budget=budget
+            )
+
+        short, everything = compose("Which release note?"), compose("Which release note?", None)
+        assert 3 <= len(short.sources) < len(everything.sources)
+        assert short.token_upper_bound <= MEMORY_BUDGET < everything.token_upper_bound <= 3456
+        assert short.sources == everything.sources[: len(short.sources)]  # the best ones
+        # After a long question there is still room for some, and never more than the model can hold.
+        long = compose("Which release note? " + "y" * 1800)
+        assert len(long.sources) >= 2 and MEMORY_BUDGET < long.token_upper_bound <= 3456
+        longest = compose("Which release note? " + "y" * 2900)
+        assert longest.token_upper_bound <= 3456
+        with pytest.raises(KernelDenied, match="^context_budget_exceeded$"):
+            compose("Which release note? " + "y" * 3400)
+        c.rollback()
+        # A pinned memory goes in even where the others have no room left.
+        pinned = service.add(uow, actor, MemorySubmission(body="Pinned: " + "p" * 1700, label="INTERNAL", pinned=True))
+        c.commit()
+        assert compose("Which release note?").sources == (pinned,)
+        c.rollback()

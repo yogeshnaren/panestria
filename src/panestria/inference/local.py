@@ -51,6 +51,8 @@ class LocalProvider:
         if type(json_output) is not bool:
             raise ValueError("invalid_local_output_format")
         self.json_output = json_output
+        # Slower than any computer that we measured. Each longer answer replaces it.
+        self.tokens_per_second = 2.5 * threads
         self._manifest: ModelManifest | None = None
         self._require_engine: Callable[[], None] = lambda: None
 
@@ -107,6 +109,11 @@ class LocalProvider:
             follow_redirects=False,
             timeout=deadline,
         )
+
+    def within_deadline(self, request: InferenceRequest) -> InferenceRequest:
+        """On a slow computer a long answer is cut before the time is over. Otherwise nothing of it would count."""
+        possible = int(self.tokens_per_second * request.deadline_seconds * 2 / 3)  # The rest is for the question.
+        return request.model_copy(update={"max_output_tokens": min(request.max_output_tokens, max(128, possible))})
 
     def generate(self, request: InferenceRequest) -> InferenceResult:
         return asyncio.run(self.agenerate(request))
@@ -234,6 +241,8 @@ class LocalProvider:
                     raise InferenceUnavailable("model_manifest_mismatch")
                 eval_ns = terminal.get("eval_duration")
                 tps = counts[1] * 1e9 / eval_ns if type(eval_ns) is int and eval_ns > 0 else None
+                if tps is not None and counts[1] >= 16:
+                    self.tokens_per_second = tps
                 yield InferenceResult(
                     MODEL,
                     text,
@@ -245,6 +254,8 @@ class LocalProvider:
                     model_manifest_sha256=binding,
                 )
         except (TimeoutError, httpx.HTTPError):
+            if first is not None:
+                self.tokens_per_second /= 2  # The next answer is shorter, so that it ends in time.
             raise InferenceUnavailable("model_timeout_or_response_unknown") from None
         except (ValueError, TypeError, KeyError):
             raise InferenceUnavailable("model_stream_invalid") from None

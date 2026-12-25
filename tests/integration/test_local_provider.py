@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 from uuid import uuid4
 
@@ -189,3 +190,51 @@ def test_structured_output_is_explicit_local_json_only() -> None:
     assert "format" not in json.loads(calls[-1].content)
     with pytest.raises(ValueError, match="invalid_local_output_format"):
         LocalProvider(Path("/synthetic"), json_output="json", threads=MIN_MODEL_THREADS)  # type: ignore[arg-type]
+
+
+def test_a_slow_computer_gets_shorter_answers_that_end_in_time() -> None:
+    def timed(tokens: int, seconds: float) -> list[dict[str, object]]:
+        first, last = valid_frames()
+        return [first, {**last, "eval_count": tokens, "eval_duration": int(seconds * 1e9)}]
+
+    def provider(frames: list[dict[str, object]], threads: int = 6) -> LocalProvider:
+        return LocalProvider(Path("/synthetic"), transport=transport(frames)[0], threads=threads)
+
+    wanted = request(context_tokens=4096, max_output_tokens=512, deadline_seconds=60.0)
+
+    def allowed(local: LocalProvider) -> int:
+        return local.within_deadline(wanted).max_output_tokens
+
+    # Nothing is measured yet: with few threads the first answer is shorter.
+    assert (allowed(provider([])), allowed(provider([], threads=2))) == (512, 200)
+    slow = provider(timed(40, 10))
+    slow.generate(request())
+    assert allowed(slow) == 160  # 4 tokens a second for two thirds of a minute
+    hardly_moving = provider(timed(20, 20))
+    hardly_moving.generate(request())
+    assert allowed(hardly_moving) == 128  # never less than before
+    fast = provider(timed(40, 1), threads=2)
+    fast.generate(request())
+    assert allowed(fast) == 512
+    assert fast.within_deadline(request(max_output_tokens=32)).max_output_tokens == 32
+    few_words = provider(timed(2, 10))
+    few_words.generate(request())
+    assert allowed(few_words) == 512  # Two words say nothing about the speed.
+
+
+def test_an_answer_that_ran_out_of_time_makes_the_next_one_shorter() -> None:
+    class Endless(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield (json.dumps(valid_frames()[0]) + "\n").encode()
+            await asyncio.sleep(5)
+
+    async def handle(r: httpx.Request) -> httpx.Response:
+        if r.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": MODEL, "digest": MODEL_DIGEST}]})
+        return httpx.Response(200, stream=Endless())
+
+    provider = LocalProvider(Path("/synthetic"), transport=httpx.MockTransport(handle), threads=6)
+    before = provider.tokens_per_second
+    with pytest.raises(InferenceUnavailable, match="model_timeout_or_response_unknown"):
+        provider.generate(request(deadline_seconds=0.3))
+    assert provider.tokens_per_second == before / 2
