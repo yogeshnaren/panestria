@@ -69,6 +69,10 @@ ANSWER_SECONDS, ALL_SECONDS = 5.0, 8.0
 
 RUNNING = "Panestria is running"  # The beginning of what the port check finds then.
 SETUP = "Run `panestria setup`."
+OWN_FOLDER = (
+    "See `ls -ld '{}'`, or choose another folder with `export PANESTRIA_HOME=/a/short/folder`, in each terminal or in "
+    "`~/.profile`."
+)
 INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'
@@ -176,10 +180,14 @@ def _python() -> Check:
     return Check("python", "OK", found)
 
 
+def _named_docker() -> str:
+    """The variables that name another Docker than the usual one."""
+    return " ".join(name for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if os.environ.get(name))
+
+
 def _usual_docker() -> str:
     """How to come back to the Docker of this computer. A variable counts more than the context."""
-    named = " ".join(name for name in ("DOCKER_HOST", "DOCKER_CONTEXT") if os.environ.get(name))
-    if named:
+    if named := _named_docker():
         return f"Run `unset {named}`, and remove it from the start files of your shell, for example `~/.bashrc`."
     return "Use the Docker of this computer with `docker context use default`."
 
@@ -191,13 +199,16 @@ def _docker() -> Check:
     try:
         answer = _run("docker", "info", "--format", "{{json .}}")
     except TimeoutError:
-        return Check("docker", "PROBLEM", "Docker does not answer", restart)
+        return Check("docker", "PROBLEM", "Docker does not answer", _usual_docker() if _named_docker() else restart)
     try:
         info = json.loads(answer.stdout)
         version = str(info["ServerVersion"])
     except (ValueError, KeyError, TypeError):
         info, version = {}, ""
     if not version:
+        if named := _named_docker():  # What to do with the Docker of this computer would not help.
+            found = f"The Docker that {named.replace(' ', ' and ')} names does not answer"
+            return Check("docker", "PROBLEM", found, _usual_docker())
         if "permission denied" in answer.stdout + answer.stderr:
             return Check(
                 "docker", "PROBLEM", "You may not use Docker",
@@ -318,6 +329,11 @@ def image_folder() -> Path:
     return Path("/var/lib/containerd" if "containerd" in str(info.get("DriverStatus")) else info["DockerRootDir"])
 
 
+def _present(folder: Path) -> Path:
+    """The folder, or the nearest one above it that is there and that this user can see."""
+    return next((path for path in (folder, *folder.parents) if os.path.isdir(path)), Path("/"))
+
+
 def disk_problem(needs: Iterable[tuple[Path, int]]) -> tuple[str, str] | None:
     """What is wrong, and the advice, if a disk has too little space for what will be written to these folders.
 
@@ -325,7 +341,7 @@ def disk_problem(needs: Iterable[tuple[Path, int]]) -> tuple[str, str] | None:
     """
     disks: dict[int, tuple[Path, int]] = {}
     for folder, size in needs:
-        present = next((path for path in (folder, *folder.parents) if path.is_dir()), Path("/"))
+        present = _present(folder)
         disk = present.stat().st_dev
         first, before = disks.get(disk, (present, 0))
         disks[disk] = first, before + size
@@ -351,7 +367,7 @@ def _disk() -> Check:
             needs.append((image_folder(), sum(IMAGE_BYTES[image] for image in missing)))
     if (problem := disk_problem(needs)) is not None:
         return Check("disk", "PROBLEM", *problem)
-    free = capacity(next(path for path in (folder, *folder.parents) if path.is_dir())).available_bytes or 0
+    free = capacity(_present(folder)).available_bytes or 0
     return Check("disk", "OK", f"{free / GB:.0f} GB of disk space free")
 
 
@@ -377,15 +393,17 @@ def _power() -> Check:
 def _not_private() -> Check | None:
     """The first file or folder of the installation that others can read or change, or that its owner cannot use."""
     settings, folder = own_settings(), installation.folder().resolve()
+    is_set_up = os.path.lexists(installation.settings_file())
     # Others may see the names in the folder itself, but must not put other files there. Before the first setup, it can
     # exist with only the program in it, and setup repairs its mode.
-    folders = {folder: 0o022 if os.path.lexists(installation.settings_file()) else 0}
+    folders = {folder: 0o022 if is_set_up else 0}
     folders |= {folder / "local": 0o077, state_directory(): 0o077}
     files = [folder / name for name in ("database.url", "local/local.json", "local/local.token")]
     if settings is not None:
         folders |= {settings.runtime_directory: 0o077, settings.runtime_directory / "model": 0o077}
         files.append(settings.token_file)
-    for path, forbidden in (folders | dict.fromkeys(files, 0o077)).items():
+    lock = state_directory() / "primary.lock"
+    for path, forbidden in (folders | dict.fromkeys(files, 0o077) | {lock: 0}).items():
         try:
             info = path.lstat()
         except (FileNotFoundError, NotADirectoryError):
@@ -396,8 +414,12 @@ def _not_private() -> Check | None:
         if stat.S_ISLNK(info.st_mode):
             return Check("files", "PROBLEM", f"{path} is a link", f"Put the real one there, see `ls -l '{path}'`.")
         if info.st_uid != os.getuid():
-            command = f"""`sudo chown -R "$USER" '{path}'`"""
-            return Check("files", "PROBLEM", f"{path} belongs to another user", f"Take it back with {command}.")
+            advice = OWN_FOLDER.format(path)
+            if path != folder or is_set_up:
+                # With everything in it only where all is Panestria's. The rest can be a folder like /opt or a disk.
+                everything = "-R " if path.is_relative_to(folder / "local") else ""
+                advice = f"""Take it back with `sudo chown {everything}"$USER" '{path}'`."""
+            return Check("files", "PROBLEM", f"{path} belongs to another user", advice)
         if stat.S_ISDIR(info.st_mode) != (path in folders):
             found = f"Something else is at the place of the {'folder' if path in folders else 'file'} {path}"
             return Check("files", "PROBLEM", found, f"Move it away with `mv '{path}' '{path}.old'`.")
