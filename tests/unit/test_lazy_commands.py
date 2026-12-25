@@ -60,7 +60,11 @@ def test_a_command_that_runs_does_not_load_the_web_server(command: str) -> None:
 def test_the_first_page_names_every_command_and_loads_none() -> None:
     for arguments in ([], ["--help"], ["versio"]):
         result = subprocess.run(
-            [sys.executable, "-c", LOADED, *arguments], capture_output=True, text=True, timeout=60, check=False,
+            [sys.executable, "-c", LOADED, *arguments],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
             env={**os.environ, "COLUMNS": "80"},
         )
         assert result.stdout.strip().splitlines()[-1] == "LOADED panestria.cli panestria.cli.main", result.stdout
