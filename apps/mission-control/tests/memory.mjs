@@ -337,6 +337,10 @@ try {
     const first = id => entry(id).getByRole('button',{name:/^(Delete|Go on deleting) memory \d+$/});
     const panel = id => entry(id).getByRole('group',{name:/^Delete memory \d+ for good$/});
     const second = id => panel(id).getByRole('button',{name:/^Delete for good/});
+    // As somebody who reads the question first. The button does not work in the first second.
+    async function confirm(id) {await expect(second(id)).toHaveAttribute('aria-disabled','false');await press(second(id));}
+    const middle = button => button.evaluate(element => {
+      const {x,y,width,height} = element.getBoundingClientRect();return [x+width/2,y+height/2];});
     // The answer to the POST with this number is kept back until the returned function is called.
     async function hold(number) {
       let release, count = 0;const open = new Promise(resolve => {release = resolve;});
@@ -372,6 +376,7 @@ try {
     await expect(panel(soup)).toContainText(`Other memories with the same words stay: ${short(same)}.`);
     await expect(panel(soup)).toContainText(`These have it only as a part of longer words, and stay: memory ${short(cake)}.`);
     await expect(panel(soup)).toContainText('every copy outside of the database, such as backups');
+    await expect(panel(soup)).toContainText('An answer that is still on this page stays until you leave the page.');
     await expect(panel(soup)).not.toContainText('single word');  // No correction and no example goes with it.
     await press(first(soup));await expect(panel(soup)).toHaveCount(0);
     await page.route('**/purge',async route => {
@@ -395,17 +400,77 @@ try {
     await expect(notice).toHaveText(/^This memory has changed since it was shown here/);await expect(panel(cake)).toHaveCount(0);
     await press(all);await expect(entry(cake)).toContainText('good fact');await press(first(soup));
 
+    // Nothing that is pressed by accident deletes. A question opens where the pointer rests, because the one above closes.
+    await press(panel(soup).getByRole('button',{name:'Keep it',exact:true}));
+    await press(first(same));await expect(panel(same)).toBeVisible();
+    await first(soup).evaluate(button => button.scrollIntoView({block:'center'}));
+    const spot = await middle(first(soup));
+    await page.mouse.click(...spot);await page.waitForTimeout(700);await page.mouse.click(...spot);
+    await page.waitForTimeout(300);assert.equal(purges.length,0);
+    // The same with the button itself under the pointer, wherever the page has put it.
+    await press(all);await expect(notice).toHaveText('9 shown, the newest text first.');
+    await press(first(same));await expect(panel(same)).toBeVisible();await press(first(soup));
+    await expect(panel(soup).getByRole('button').first()).toHaveText('Keep it');
+    await press(panel(soup).getByRole('button',{name:'Keep it',exact:true}));
+    // Inside the page, so that a slow computer cannot make 700 milliseconds longer than the page waits.
+    const waited = await first(soup).evaluate(async button => {
+      button.click();
+      const find = () => [...document.querySelectorAll('[role=group] button')].find(each => each.textContent==='Delete for good');
+      while (!find()) await new Promise(done => setTimeout(done,5));
+      const opened = performance.now(), disabled = find().getAttribute('aria-disabled');
+      await new Promise(done => setTimeout(done,700));
+      const now = performance.now()-opened;if (now<900) find().click();
+      return {now,disabled};
+    });
+    assert.ok(waited.now<900,`The computer was too slow for this test: ${waited.now}`);assert.equal(waited.disabled,'true');
+    await expect(notice).toHaveText('Nothing was deleted now. The question had just opened or moved. Read it, then choose again.');
+    // It has rested, and then a field opens above it.
+    await expect(second(soup)).toHaveAttribute('aria-disabled','false');
+    await first(same).evaluate(button => button.closest('li').querySelector('button').click());
+    await second(soup).evaluate(button => button.click());
+    await page.waitForTimeout(300);assert.equal(purges.length,0);
+    await expect(second(soup)).toHaveAttribute('aria-disabled','false');
+    await press(entry(same).getByRole('button',{name:/^Correct memory/}));
+
+    // Only the newest question opens. The reply to the one before it comes late.
+    async function late(id) {
+      let release;const open = new Promise(resolve => {release = resolve;});
+      // Without `times`: Playwright lets a held request go as soon as no route is left.
+      const wait = async route => {const response = await route.fetch();await open;await route.fulfill({response}).catch(()=>{});};
+      await page.route(`**/${id}/purge`,wait);
+      const asked = page.waitForRequest(`**/${id}/purge`);
+      await press(first(id));await asked;
+      return async () => {release();await page.waitForTimeout(400);await page.unroute(`**/${id}/purge`,wait);};
+    }
+    let reply = await late(cake);
+    await press(first(same));await expect(panel(same)).toBeVisible();await reply();
+    await expect(panel(cake)).toHaveCount(0);await expect(panel(same)).toBeVisible();
+    await expect(panel(same).getByText(/^This deletes for good:/)).toBeFocused();
+    // Nor does it come into a change that has begun since.
+    await press(panel(same).getByRole('button',{name:'Keep it',exact:true}));
+    reply = await late(cake);
+    let letGo;const held = new Promise(resolve => {letGo = resolve;});
+    const forgetting = async route => {await held;await route.fallback();};
+    await page.route('**/suppress',forgetting);
+    await press(entry(same).getByRole('button',{name:/^Forget memory/}));await reply();
+    await expect(notice).toHaveText('Saving…');await expect(panel(cake)).toHaveCount(0);
+    letGo();await expect(notice).toContainText('Forgotten.');await page.unroute('**/suppress',forgetting);
+    await press(entry(same).getByRole('button',{name:/^Restore memory/}));await expect(notice).toContainText('Restored.');
+    await press(first(soup));
+
     // It goes on by itself and says how far it is. A logout ends that, and takes the texts away.
     let go = await hold(2);
+    await expect(second(soup)).toHaveAttribute('aria-disabled','false');
     await second(soup).click({clickCount:2,delay:20});
     await expect(notice).toHaveText('Still deleting: 1 answer done. If you leave this page or log out, it stops, and you can go on later.');
     await expect(entry(soup)).toContainText('deleting, but not finished');
+    await expect(entry(soup).getByRole('button',{name:/^(Correct|Pin|Forget|Restore)/})).toHaveCount(0);
     await page.getByRole('button',{name:'Log out of Ask',exact:true}).click();
     await expect(memory).toHaveCount(0);await expect(page.getByText('Onionsoup')).toHaveCount(0);
     await go();assert.equal(purges.length,2);
     // The same when another session keeps the view on the page. Then it says that the deletion was stopped.
     await pair('activity');await pair('ask');
-    await press(first(soup));go = await hold(1);await press(second(soup));
+    await press(first(soup));go = await hold(1);await confirm(soup);
     await expect(notice).toHaveText('Deleting. This can take a minute.');
     await page.getByRole('button',{name:'Log out of Ask',exact:true}).click();
     await expect(notice).toHaveText(/^The deletion was stopped and may not be finished\. Show the memories again to go on\./);
@@ -422,8 +487,9 @@ try {
     await expect(entry(soup).getByRole('button',{name:/^Restore/})).toHaveCount(0);
     await press(first(soup));
     await expect(panel(soup)).toContainText('The deletion of this memory has begun, so it does not come back. This deletes for good:');
+    await expect(notice).toHaveText('The deletion is not finished. Read what is left, then decide.');
     await press(panel(soup).getByRole('button',{name:'Not now',exact:true}));
-    await press(first(soup));await press(second(soup));
+    await press(first(soup));await confirm(soup);
     await expect(notice).toHaveText(/^Deleted for good\. Copies outside of the database stay, for example in backups\. \d+ shown, the newest text first\.$/,{timeout:30000});
     await expect(notice).toBeFocused();
     await expect(unfinished).toHaveCount(0);await expect(entry(soup)).toHaveCount(0);await expect(entry(same)).toBeVisible();
@@ -433,7 +499,7 @@ try {
     await question('Is this fact about something?');await question('And is that fact?');
     await press(all);await press(first(left));
     go = await hold(1);const before = purges.length;
-    await press(second(left));await expect(notice).toHaveText('Deleting. This can take a minute.');
+    await confirm(left);await expect(notice).toHaveText('Deleting. This can take a minute.');
     assert.equal(await page.evaluate(()=>{
       window.dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true}));return document.querySelectorAll('.memories li').length;}),0);
     await go();assert.equal(purges.length,before+1);
@@ -451,10 +517,10 @@ try {
     // The server refuses in the middle, or its answer is lost.
     await press(first(begun));await expect(panel(begun)).toBeVisible();
     await page.route('**/purge',route => route.fulfill({status:429,headers:{'Retry-After':'7'},json:{code:'rate_limited'}}),{times:1});
-    await press(second(begun));
+    await confirm(begun);
     await expect(notice).toHaveText('The deletion is not finished. The server is busy. Try again in 7 seconds.');
     await page.route('**/purge',async route => {await route.fetch();await route.abort();},{times:1});
-    await press(second(begun));
+    await confirm(begun);
     await expect(notice).toHaveText('UNCONFIRMED. The deletion may or may not be finished. Show the memories again. If this one is still there, delete it again.');
 
     // Old copies stay in the files of the database: the page says why, and what helps. It also waits longer than for other changes.
@@ -462,7 +528,11 @@ try {
     for (const [reason,[why,option]] of Object.entries(reasons)) {
       const id = others.shift(), text = await entry(id).locator('pre').textContent();
       await question('Is this fact about something?');await expect(used).toContainText(text);
-      await press(all);await press(first(id));
+      if (reason==='failed') {  // Also from a search, which does not tell what is not finished.
+        await memory.getByLabel('Search memories').fill('bricks');await page.keyboard.press('Enter');
+        await expect(rows.filter({hasText:'bricks'})).toHaveCount(1);
+      } else await press(all);
+      await press(first(id));
       const change = async route => {
         if (route.request().method()!=='POST') return route.fallback();
         const response = await route.fetch(), answer = await response.json();
@@ -470,13 +540,27 @@ try {
         await route.fulfill({response,json:answer.state==='PURGED' ? {...answer,old_copies_removed:false,old_copies_reason:reason} : answer});
       };
       await page.route('**/purge',change);
-      await press(second(id));
+      await confirm(id);
       await expect(notice).toContainText(`But the files of the database still have old copies of it, because ${why}`,{timeout:30000});
       await expect(notice).toContainText(`run: panestria memory purge ${short(id)}${option}. `);
       await page.unroute('**/purge',change);
+      await expect(unfinished.getByRole('button',{name:`Show ${short(id)}`,exact:true})).toHaveCount(0);
       // Its first line leaves the list below the answer as well.
       await expect(used).not.toContainText(text);await expect(used).toContainText('A memory that was deleted for good');
     }
+    // One is deleted elsewhere. As soon as this page knows it, the first line goes. One that is only missing is not called deleted.
+    await question('Is this fact about something?');
+    const line = used.getByRole('listitem').filter({hasText:'Onionsoups are a good fact.'}), place = await line.evaluate(element => [...element.parentElement.children].indexOf(element));
+    await page.route(/\/v2\/memory\?item_id=/,async route => {
+      const response = await route.fetch();await route.fulfill({response,json:{...await response.json(),memories:[],purged:[]}});},{times:1});
+    await press(line.getByRole('button'));
+    await expect(notice).toHaveText('This memory does not exist in this project.');await expect(line).toHaveCount(1);
+    cli('memory','purge',cake,'--yes');
+    await press(line.getByRole('button'));
+    await expect(notice).toHaveText(/^This memory was deleted for good: /);
+    await expect(used.getByRole('listitem').nth(place)).toContainText('A memory that was deleted for good');
+    await expect(used).not.toContainText('Onionsoups');
+    await press(all);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
     await press(first(same));await expect(panel(same)).toBeVisible();
     await memory.screenshot({path:process.env.PANESTRIA_BROWSER_SCREENSHOT});
@@ -615,13 +699,15 @@ try {
     const {memories:both} = JSON.parse(cli('memory','list','--limit','2','--json')), green = both.find(memory => memory.body==='My bike is green.');
     await press(last);await expect(really).toBeVisible();
     cli('memory','correct',green.item_id,'My bike is red.');
+    await expect(really.getByRole('button',{name:/^Delete for good/})).toHaveAttribute('aria-disabled','false');
     await press(really.getByRole('button',{name:/^Delete for good/}));
     await expect(notice).toHaveText(conflict);
     await press(all);
     const red = row('My bike is red.');
     await press(red.getByRole('button',{name:/^Delete memory/}));
     await expect(red).toContainText('2 texts of this memory');
-    await page.keyboard.press('Tab');await page.keyboard.press('Enter');
+    await expect(red.getByRole('button',{name:/^Delete for good/})).toHaveAttribute('aria-disabled','false');
+    await page.keyboard.press('Tab');await page.keyboard.press('Tab');await page.keyboard.press('Enter');
     await expect(notice).toHaveText('Deleted for good. Copies outside of the database stay, for example in backups. 10 shown, the newest text first.',{timeout:30000});
     await expect(notice).toBeFocused();
     await expect(red).toHaveCount(0);

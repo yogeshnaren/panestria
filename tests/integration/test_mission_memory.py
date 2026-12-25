@@ -157,7 +157,7 @@ def test_browser_deletes_in_parts_and_only_after_a_second_step(
     with psycopg.connect(owner_setup.task["dsn"]) as c:
         rows = c.execute("SELECT body FROM panestria.memory_source WHERE body = ANY(%s)", (texts,)).fetchall()
     # The fourth and the fifth one were not deleted to the end.
-    assert {body for (body,) in rows} == {"onionsoup!", *texts[2:5]}
+    assert {body for (body,) in rows} == {"onionsoup!", *texts[3:5]}
 
 
 @pytest.mark.requires_browser

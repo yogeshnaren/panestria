@@ -21,6 +21,7 @@ const LIMIT = 4096;  // As in `panestria memory`.
 const PAGE = 10;  // So that ten of the longest texts stay below the size that this page accepts.
 const FOUND = 20;  // The most that one search shows.
 const PURGE_MS = 240_000;  // As in `panestria memory purge`: one part of a deletion takes a minute, with the cleaning longer.
+const REST_MS = 1000;  // A second click where the first one was, and a hand that is already moving, come sooner than this.
 const STOPPED = 'The deletion was stopped and may not be finished. Show the memories again to go on. ';
 const EMPTY = 'Your memories are not shown yet.', SESSION = 'The session for Ask is needed to use memories.';
 // Where these say more than the server does.
@@ -66,6 +67,19 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
   // What a deletion would take, for the memory that it is asked for. And the memories whose deletion is not finished.
   const [loss,setLoss]=useState<Loss&{item:string}|null>(null),[unfinished,setUnfinished]=useState<string[]>([]);
   const question=useRef<HTMLParagraphElement>(null),deleting=useRef<AbortController|null>(null),now=useRef(view);now.current=view;
+  // "Delete for good" works only after it has rested in one place for a moment. Whatever opens or closes above it can
+  // move it below a pointer that was meant for something else.
+  const confirm=useRef<HTMLDivElement>(null),place=useRef({at:'',since:0}),[rested,setRested]=useState(false);
+  function hasRested() {
+    const box=confirm.current?.getBoundingClientRect(),at=box ? `${Math.round(box.left)},${Math.round(box.top+window.scrollY)}` : '';
+    if(at!==place.current.at) place.current={at,since:performance.now()};
+    return at!=='' && performance.now()-place.current.since>=REST_MS;
+  }
+  useEffect(()=>{
+    place.current={at:'',since:0};setRested(false);if(!loss) return;
+    hasRested();const timer=setInterval(()=>setRested(hasRested()),100);return()=>clearInterval(timer);
+  },[loss]);
+  const asking=useRef(new AbortController());  // The newest question about a deletion.
   const [notice,setNotice]=useState(EMPTY),[saving,setSaving]=useState(false);
   const busy=useRef(false),reads=useRef(new AbortController()),status=useRef<HTMLParagraphElement>(null),
     heading=useRef<HTMLHeadingElement>(null),field=useRef<HTMLTextAreaElement>(null),results=useRef<HTMLDivElement>(null);
@@ -78,6 +92,10 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
     setView({name:'all'});  // Why it ended is still worth knowing.
     setNotice(now=>stopped+(now.endsWith(SESSION) || now.startsWith(STOPPED) ? now : EMPTY));
   }
+  // Nothing on the page says any more that this memory is there.
+  function gone(item:string) {
+    deleted(item);setUnfinished(now=>now.filter(each=>each!==item));setDrafts(now=>({...now,[item]:undefined}));
+  }
   const one=(item:string,signal:AbortSignal)=>list(`item_id=${item}&limit=1`,signal);
   const list=(query:string,signal:AbortSignal)=>readMemories(owner,project,query,signal);
   function explain(error:unknown,otherwise:string,said='') {
@@ -89,15 +107,15 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
   async function show(wanted:View,said=''):Promise<boolean> {
     reads.current.abort();const {signal}=reads.current=new AbortController();
     try {
-      let begun=unfinished,found:Shown[],more:string|null=null,summary:string;
+      let begun:string[]|null=null,dead='',found:Shown[],more:string|null=null,summary:string;
       if(wanted.name==='search') {
         const {hits}=await json<{hits:Hit[]}>(`/v2/memory/search?${new URLSearchParams({q:wanted.words,limit:String(FOUND)})}`,signal);
         found=hits.map(hit=>({...hit.ref,body:hit.body,label:hit.label,pinned:hit.pinned}));
         const matching=hits.filter(hit=>hit.rank>0).length;
         summary=`${hits.length<FOUND ? '' : 'The first '}${matching} in use with one of these words${found.length>matching ? `, and ${found.length-matching} pinned` : ''}.${hits.length<FOUND ? '' : ' There may be more.'}`;
       } else if(wanted.name==='one') {
-        const {memories:[memory],purged:[gone],purging}=await one(wanted.item,signal);found=memory ? [memory] : [];begun=purging;
-        summary=!memory ? gone ? `This memory was deleted for good: ${new Date(gone.purged_at).toLocaleString()}.` :
+        const {memories:[memory],purged:[lost],purging}=await one(wanted.item,signal);found=memory ? [memory] : [];begun=purging;dead=memory ? '' : lost?.item_id ?? '';
+        summary=!memory ? lost ? `This memory was deleted for good: ${new Date(lost.purged_at).toLocaleString()}.` :
           'This memory does not exist in this project.' : !wanted.used ? '' : memory.sha256===wanted.used ?
           'The answer used this text.' : 'This memory was changed after the answer. The answer used an older text.';
       } else {
@@ -106,7 +124,9 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
           wanted.before ? 'Nothing older is saved.' : 'Nothing is saved here.';
       }
       if(signal.aborted) return false;
-      setView(wanted);setMemories(found);setNext(more);setUnfinished(begun);setLoss(null);
+      setView(wanted);setMemories(found);setNext(more);setLoss(null);
+      if(begun) setUnfinished(begun);  // A search does not tell.
+      if(dead) gone(dead);  // Perhaps it was deleted elsewhere.
       if(said || !busy.current) setNotice(`${said}${summary}`);  // Otherwise "Saving…" is still true.
       return true;
     } catch(error) {
@@ -192,18 +212,23 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
       view.name==='search' ? {name:'one',item:memory.item_id} : view);  // A search would hide it now, and the way back.
   // The first step only reads and says what a deletion would take. The second one is a button of its own below that.
   async function askToDelete(memory:Shown) {
-    const item=memory.item_id,{signal}=reads.current,still=stayed();
+    const item=memory.item_id,still=stayed();
     if(busy.current) return;
+    asking.current.abort();asking.current=new AbortController();
+    const signal=AbortSignal.any([reads.current.signal,asking.current.signal]);
+    // Its reply is late if another question, another list or a change has come in the meantime.
+    const late=()=>signal.aborted || busy.current;
     if(loss?.item===item) {setLoss(null);setNotice('Nothing was deleted now.');return;}
     setNotice('Looking what this would delete…');
     try {
       const found=await json<Loss>(route(memory,'purge'),signal,undefined,undefined,12_000);
-      if(signal.aborted || busy.current) return;
-      if(found.state==='PURGED') {deleted(item);await show(now.current,'This memory is already deleted for good. ');return;}
+      if(late()) return;
+      if(found.state==='PURGED') {gone(item);await show(now.current,'This memory is already deleted for good. ');return;}
       if(found.state!=='PURGING' && found.row_version!==memory.row_version) throw new Refused('version_conflict');
-      flushSync(()=>{setLoss({...found,item});setNotice('Nothing is deleted yet. Read what would go, then decide.');});
+      flushSync(()=>{setLoss({...found,item});setNotice(found.state==='PURGING' ?
+        'The deletion is not finished. Read what is left, then decide.' : 'Nothing is deleted yet. Read what would go, then decide.');});
       if(still()) question.current?.focus();
-    } catch(error) {if(!signal.aborted) explain(error,'It cannot be read now what this would delete. Nothing was deleted.','Nothing was deleted. ');}
+    } catch(error) {if(!late()) explain(error,'It cannot be read now what this would delete. Nothing was deleted.','Nothing was deleted. ');}
   }
   function keep(memory:Shown) {
     setLoss(null);setNotice('Nothing was deleted now.');document.getElementById(`delete-${memory.item_id}`)?.focus();
@@ -212,6 +237,7 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
   // until the page is left or the session ends. The server remembers what has begun.
   async function purge(memory:Shown,asked:Loss) {
     if(!csrf || busy.current) return;
+    if(!hasRested()) {setNotice('Nothing was deleted now. The question had just opened or moved. Read it, then choose again.');return;}
     const item=memory.item_id,stop=deleting.current=new AbortController(),still=stayed();let begun=asked.state==='PURGING';
     busy.current=true;setSaving(true);setNotice('Deleting. This can take a minute.');
     try {
@@ -219,7 +245,7 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
         const part=await json<Purged>(route(memory,'purge'),stop.signal,{expected_version:asked.row_version},csrf,PURGE_MS);
         if(stop.signal.aborted) return;
         if(part.state==='PURGED') {
-          deleting.current=null;deleted(item);setDrafts(now=>({...now,[item]:undefined}));
+          deleting.current=null;gone(item);
           await show(now.current.name==='one' ? {name:'all'} : now.current,
             `Deleted for good. Copies outside of the database stay, for example in backups. ${oldCopies(part,item)}`);
           if(still()) status.current?.focus();
@@ -270,13 +296,13 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
         const button=(label:string,act:()=>unknown,more={})=><button type="button" aria-label={`${label} memory ${i+1}`} disabled={!csrf} aria-disabled={saving}
           // The second click of a double click would hit what the first one has brought here, such as another memory.
           onClick={event=>{if(event.detail<2) void act();}} {...more}>{label}</button>;
-        const begun=unfinished.includes(memory.item_id),asked=loss?.item===memory.item_id ? loss : null;
+        const begun=unfinished.includes(memory.item_id),changes=!begun && memory.state!=='SUPPRESSED',asked=loss?.item===memory.item_id ? loss : null;
         const draft=drafts[memory.item_id],corrected=size((draft?.text ?? '').trim());
         return <li key={memory.item_id} data-item={memory.item_id}>
           <pre dir="auto">{memory.body}</pre>
           <p className="muted">{i+1} · {begun ? 'deleting, but not finished' : state(memory)}{memory.pinned && ' · pinned'} · <code>{memory.item_id.slice(0,8)}</code></p>
-          <div className="actions">{memory.state!=='SUPPRESSED' && button('Correct',()=>edit(memory),{'aria-expanded':draft!==undefined})}
-            {memory.state!=='SUPPRESSED' && button(memory.pinned ? 'Unpin' : 'Pin',()=>togglePin(memory))}
+          <div className="actions">{changes && button('Correct',()=>edit(memory),{'aria-expanded':draft!==undefined})}
+            {changes && button(memory.pinned ? 'Unpin' : 'Pin',()=>togglePin(memory))}
             {!begun && button(memory.state==='SUPPRESSED' ? 'Restore' : 'Forget',()=>toggleUse(memory))}
             {button(begun ? 'Go on deleting' : 'Delete',()=>askToDelete(memory),{'aria-expanded':asked!==null,id:`delete-${memory.item_id}`})}</div>
           {asked && <div role="group" aria-label={`Delete memory ${i+1} for good`}>
@@ -285,10 +311,11 @@ export function Memory({owner,project,csrf,used,deny,deleted}:{owner:string,proj
             {asked.other_memories.length>0 && <p>Other memories with the same words stay: {named(asked.other_memories.map(short))}.</p>}
             {asked.similar_count>0 && <p>These have it only as a part of longer words, and stay: {named(asked.similar.map(({kind,id})=>`${kind} ${short(id)}`),asked.similar_count)}.</p>}
             <p>This also stays: the ID of the memory, with the time of the deletion and how much went; records of old answers, with that ID; for some time the
-              log of the database; and every copy outside of the database, such as backups, exported files and what you copied. The guide to memories lists it all.</p>
-            <div className="actions">{button('Delete for good',()=>purge(memory,asked))}
-              <button type="button" aria-disabled={saving} onClick={()=>{if(!saving) keep(memory);}}>{asked.state==='PURGING' ? 'Not now' : 'Keep it'}</button></div></div>}
-          {draft!==undefined && memory.state!=='SUPPRESSED' && <form onSubmit={event=>void correct(event,memory)}><label htmlFor={`correct-${memory.item_id}`}>New text of memory {i+1}</label>
+              log of the database; and every copy outside of the database, such as backups, exported files and what you copied. An answer that is still on this page
+              stays until you leave the page. The guide to memories lists it all.</p>
+            <div className="actions" ref={confirm}><button type="button" aria-disabled={saving} onClick={()=>{if(!saving) keep(memory);}}>{asked.state==='PURGING' ? 'Not now' : 'Keep it'}</button>
+              {button('Delete for good',()=>purge(memory,asked),{'aria-disabled':saving || !rested})}</div></div>}
+          {draft!==undefined && changes && <form onSubmit={event=>void correct(event,memory)}><label htmlFor={`correct-${memory.item_id}`}>New text of memory {i+1}</label>
             <textarea id={`correct-${memory.item_id}`} rows={3} value={draft.text} onChange={e=>setDrafts({...drafts,[memory.item_id]:{...draft,text:e.target.value}})} autoComplete="off" spellCheck={false}/>
             <p className="muted">{corrected} / {LIMIT} UTF-8 bytes.{long(corrected)} The old text stays in the history.</p>
             <div className="actions"><button aria-label={`Save correction of memory ${i+1}`}

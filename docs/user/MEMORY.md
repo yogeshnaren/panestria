@@ -228,10 +228,13 @@ Mission Control has a view **Memory** below **Ask**. Pair an Ask session first, 
 restore, pin and [delete](#delete-for-good) memories. A key, a first day and a last day need the commands.
 
 **Delete** deletes nothing yet. It says what would go and what stays, as the command does. Only **Delete for good**
-below that deletes the memory. If very many answers used it, the page says how far it is. Leave the page open until it
-says "Deleted for good". If you leave it or log out, the deletion stops after the part that is running. The memory is
-forgotten then, but its text can still be there. The next time, the page tells you that a deletion is not finished.
-Choose **Show** and then **Go on deleting**.
+below that deletes the memory. It works after a second, so that a second click cannot delete by accident. An answer that
+is still on the page stays there until you leave the page.
+
+If very many answers used the memory, the page says how far it is. Leave the page open until it says "Deleted for good".
+If you leave it or log out, the deletion stops after the part that is running. The memory is forgotten then, but its
+text is still there. The next time, the page tells you that a deletion is not finished. Choose **Show** and then **Go on
+deleting**.
 
 If the files of the database still have old copies, the page says why, and which command to run. The page cannot do
 that itself.
