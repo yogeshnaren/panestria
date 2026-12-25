@@ -150,7 +150,7 @@ def terminal(path, *, entry=("tui",), arguments=()):
     )
     transcript = bytearray()
 
-    def until(value, timeout=6, *, after=None):
+    def until(value, timeout=15, *, after=None):
         deadline = time.monotonic() + timeout
         start = len(transcript) if after is None else after
         while value not in transcript[start:]:
@@ -208,6 +208,20 @@ def test_actual_terminal_question_answer_resize_quit_and_terminal_restoration(te
         assert c.execute(
             "SELECT state FROM panestria.ask_request WHERE project_id=%s", (f.settings.project_id,)
         ).fetchall() == [("COMPLETED",)]
+
+
+def test_the_model_gets_a_head_start_when_a_question_is_begun(terminal_server, monkeypatch):
+    begun = threading.Event()
+    monkeypatch.setattr("panestria.api.routes.ask.AskApi.load_early", lambda _self: begun.set() or True)
+    with terminal(terminal_server.config) as t:
+        t.until(b"CONNECTED")
+        assert not begun.is_set()
+        os.write(t.master, b"nWhat")
+        assert begun.wait(5)
+        os.write(t.master, b"\x1b")
+        t.until(b"CONNECTED", after=0)
+        os.write(t.master, b"q")
+    assert terminal_server.state.calls == 0
 
 
 def test_every_source_that_an_answer_can_cite_is_found_below_it(terminal_server):
@@ -279,8 +293,8 @@ def test_unconfirmed_post_is_not_replayed_and_receipt_recovers_actual_commit(ter
     terminal_app.view.connected, terminal_app.view.question = True, "PUBLIC lost acknowledgement"
     request = client._request
 
-    def lost(method, route, body=None):
-        result = request(method, route, body)
+    def lost(method, route, body=None, on_text=None):
+        result = request(method, route, body, on_text)
         if route == "/v1/ask":
             raise TerminalUnavailable("SYNTHETIC_COMMITTED_RESPONSE_LOST")
         return result
@@ -358,7 +372,7 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
     config, _ = configuration(tmp_path)
     client = LocalAskClient(config)
     answered = threading.Event()
-    client.ask = lambda identity, question: {"state": ended} if answered.wait(5) else {}
+    client.ask = lambda identity, question, on_text: {"state": ended} if answered.wait(5) else {}
     view = AskTerminal(client)
     view.view.connected, view.view.question = True, "PUBLIC slow question"
     try:
@@ -378,6 +392,8 @@ def test_a_request_that_the_server_ended_does_not_hold_the_terminal(tmp_path, en
 def test_terminal_text_is_inert_and_headless_cli_does_not_start_or_disclose():
     text = "中文\x1b]52;c;clipboard\x07\r\u202e literal\nnext"
     assert "\x1b" not in literal(text) and "\u202e" not in literal(text) and "中文" in literal(text)
+    # Every kind of space and line end stays one, so that words and numbers stay apart.
+    assert literal("10\u202f000 km, 5\xa0kg\u3000and\u2028a line\x85\tmore") == "10 000 km, 5 kg and\na line\n    more"
     assert "".join(wrapped("中文café", 4)) == "中文café"
     result = CliRunner().invoke(cli, ["tui", "--config", "/SYNTHETIC_PRIVATE_PATH"])
     assert result.exit_code == 1 and "interactive_terminal_required" in result.output

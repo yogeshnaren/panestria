@@ -52,6 +52,7 @@ SUBJECTS: list[tuple[str, list[str]]] = [
     ),
 ]
 TOKENS = 60
+WRITING_SECONDS = 4
 
 
 def prepare(url: str, folder: Path) -> Actor:
@@ -89,7 +90,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
             def answer(question: str) -> dict[str, float]:
                 """One answer, counted as if it had 60 tokens: the last ones come at an even speed on all its CPUs."""
                 used, began = container_cpu_seconds(identity), time.monotonic()
-                receipt = client.ask(question, deadline_seconds=60.0)
+                receipt, first_text = client.ask_live(question, deadline_seconds=60.0)
                 client.close()  # The server closes an idle connection after two seconds.
                 elapsed, used = time.monotonic() - began, container_cpu_seconds(identity) - used
                 usage = receipt["usage"]
@@ -98,6 +99,7 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
                 return {
                     "seconds": elapsed + missing,
                     "cpu": used + missing * cpus,
+                    "first_text": first_text,
                     "first": usage["first_token_seconds"],
                     "read": usage["input_tokens"],
                     "written": written,
@@ -117,14 +119,25 @@ def measure(report: Report, folder: Path, quick: bool) -> None:
                     tokens_written=middle["written"],
                     tokens_per_s=middle["rate"],
                 )
+                report.add(f"{name}_first_text", "  Until its first words are here", "s", columns["first_text"])
                 report.add(f"{name}_cpu", "  CPU time for it", "core-seconds", columns["cpu"])
 
             answer(subjects[-1][0])  # Loads the model.
             warm = [answer(question) for _ in range(1 if quick else 2) for question, _ in subjects]
             add("answer", f"Answer of {TOKENS} tokens, new question with three memories", warm)
-            after_break = []
-            for question, _ in subjects:
+
+            def after_break(question: str, *, writes: bool) -> dict[str, float]:
+                """With ``writes``, the page has the model loaded while the owner writes the question."""
                 asyncio.run(LocalProvider(app.model_socket, threads=threads_for()).unload())
                 time.sleep(2)
-                after_break.append(answer(question))
-            add("answer_after_break", f"Answer of {TOKENS} tokens after a break (model unloaded)", after_break)
+                if writes:
+                    client.request("POST", "/v1/ask/load", {}, app.bearer)
+                    client.close()
+                    time.sleep(WRITING_SECONDS)
+                return answer(question)
+
+            unloaded = [after_break(question, writes=False) for question, _ in subjects]
+            add("answer_after_break", f"Answer of {TOKENS} tokens after a break (model unloaded)", unloaded)
+            loaded = [after_break(question, writes=True) for question, _ in subjects]
+            title = f"The same, if the owner wrote the question for {WRITING_SECONDS} s in the dashboard"
+            add("answer_after_writing", title, loaded)

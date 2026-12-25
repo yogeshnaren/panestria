@@ -23,6 +23,7 @@ from panestria.contracts.approval import ActionPreview, effect_digest, load_prev
 from panestria.contracts.build import BuildEvidenceBundle, canonical_sha256
 from panestria.contracts.effects import EffectIntent
 from panestria.contracts.goal import GoalContract, contract_sha256, load_contract
+from panestria.fsutil import make_private_folders
 from panestria.kernel.approvals import ApprovalService, ApprovalView
 from panestria.kernel.effects import DispatchClaim
 from panestria.kernel.errors import KernelDenied
@@ -43,7 +44,7 @@ class BuildEvidenceStore:
         if root.is_symlink():
             raise KernelDenied("unsafe_evidence_store")
         if not read_only:
-            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            make_private_folders(root)
         self.root = root.resolve()
         if self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o077:
             raise KernelDenied("unsafe_evidence_store")

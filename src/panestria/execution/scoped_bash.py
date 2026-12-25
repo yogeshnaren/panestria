@@ -57,6 +57,8 @@ from panestria.verification.registry import CommandRegistry
 
 # Gateway outcomes that stopped a dispatched tool, named in the stop reason.
 _GATEWAY_STOPS = frozenset({"deadline_exceeded", "authority_revoked", "cancelled"})
+# Stops of the sandbox itself for lack of space, named there too. The owner can do something about them.
+_SANDBOX_STOPS = frozenset({"disk_space_low", "workspace_quota_exceeded"})
 
 
 class ScopedBashUnavailable(ValueError):
@@ -424,9 +426,13 @@ class ScopedBashController:
             ):
                 # Name the gateway's stop so a worker that ran out of its wall
                 # budget is not reported like one whose authority was revoked.
-                stopped = result.outcome if result.outcome in _GATEWAY_STOPS else None
+                stopped: str | None = result.unconfirmed_reason
+                if stopped is None and result.outcome in _GATEWAY_STOPS:
+                    stopped = result.outcome
+                if sandbox is not None and sandbox.reason in _SANDBOX_STOPS:
+                    stopped = sandbox.reason  # It came first: a sandbox that the gateway stops says "cancelled".
                 self.last_failure_code = self.last_failure_code or "scoped_gateway_" + (
-                    result.unconfirmed_reason or stopped or "receipt_unconfirmed"
+                    stopped or "receipt_unconfirmed"
                 )
                 raise ScopedBashUnavailable("unconfirmed_bash_execution")
             report = json.dumps(

@@ -120,7 +120,10 @@ result into a working checkout separately; the CLI does not reset it.
 Repeating `submit` with its original key returns canonical state with
 `replayed: true`; it does not spend another subscription turn. An unavailable,
 cancelled or uncertain invocation is not automatically retried. Inspect state
-before deciding on fresh work. To cancel during execution, use another terminal
+before deciding on fresh work. If a worker was stopped because the disk is
+nearly full or its folder became too large, the command
+[says so](../design/126-WORKSPACE-LIMIT.md#what-the-owner-sees) on the error
+output. To cancel during execution, use another terminal
 and the current task `row_version` from `status`:
 
 ```bash

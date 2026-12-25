@@ -5,19 +5,21 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field, replace
-from typing import TypeVar
+from functools import partial
+from typing import Any, TypeVar
 
 import psycopg
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
 from panestria.api.auth import GoalApi, LoopbackDenied, authorized, error_body, read_capped_body, reauthorize_mutation
 from panestria.api.db import DatabaseUnavailable, open_database
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
-from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt
+from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
@@ -26,6 +28,7 @@ from panestria.kernel.ask import AskService, PreparedAsk
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
+from panestria.memory.context import ContextCompiler
 from panestria.memory.presentation import present
 from panestria.resources.admission import RuntimeGovernor, admit
 from panestria.resources.hardware import ProbeUnavailable
@@ -33,6 +36,8 @@ from panestria.resources.hardware import ProbeUnavailable
 T = TypeVar("T")
 router = APIRouter()
 _SERVICE = AskService()
+_LOAD_SECONDS = 30.0
+_LOADED_GIB = 1.5  # What the loaded model takes from the free memory. Measured: 0.9 to 1.3.
 
 
 @dataclass
@@ -45,6 +50,8 @@ class AskApi:
     lossless_presentation: bool = False
     pin_model_manifest: bool = False
     require_ac_power: bool = False
+    allow_battery: bool = False
+    loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.provider, LocalProvider):
@@ -55,17 +62,53 @@ class AskApi:
             raise TypeError("invalid_presentation_setting")
         if type(self.pin_model_manifest) is not bool:
             raise TypeError("invalid_model_manifest_setting")
-        if type(self.require_ac_power) is not bool:
+        if type(self.require_ac_power) is not bool or type(self.allow_battery) is not bool:
             raise TypeError("invalid_power_setting")
 
+    def load_early(self) -> bool:
+        """Begin to load the model for a question that will probably follow. False if somebody uses it already."""
+        ticket = self.governor.begin_loading()
+        if ticket is None:
+            return False
+        self.loading = asyncio.create_task(self._load(ticket))
+        return True
+
+    async def _load(self, ticket: str) -> None:
+        try:
+            async with asyncio.timeout(_LOAD_SECONDS):
+                if await self.provider.is_loaded():
+                    # It only stays longer. The next question may be like the last one, which it still knows.
+                    await self.require_capacity(0)
+                    await self.provider.load(None, _LOAD_SECONDS)
+                    return
+                # The question has to find room beside the loaded model, or it would fail because of the head start.
+                await self.require_capacity(0, spare_gib=_LOADED_GIB)
+                # An ordinary question begins with the same rules, and with the charter if that is on.
+                rules = ContextCompiler(include_charter=self.include_charter).render("", [])
+                await self.provider.load(rules, _LOAD_SECONDS)
+        except Exception:
+            pass  # Nobody waits for this. A question tries again and says what is wrong.
+        finally:
+            self.governor.release(ticket)
+
     async def require_capacity(
-        self, wait_seconds: float = 5.0, still_wanted: Callable[[], Awaitable[None]] | None = None
+        self,
+        wait_seconds: float = 5.0,
+        still_wanted: Callable[[], Awaitable[None]] | None = None,
+        *,
+        spare_gib: float = 0.0,
     ) -> None:
         """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
         deadline = time.monotonic() + wait_seconds
         while True:
             snapshot = await asyncio.to_thread(self.probe)
-            admission = admit(snapshot, gpu=self.provider.gpu, require_ac_power=self.require_ac_power)
+            admission = admit(
+                snapshot,
+                gpu=self.provider.gpu,
+                require_ac_power=self.require_ac_power,
+                allow_battery=self.allow_battery,
+                spare_gib=spare_gib,
+            )
             if admission.decision == "PERMIT":
                 return
             if admission.decision == "UNAVAILABLE" or time.monotonic() >= deadline:
@@ -98,7 +141,16 @@ def _status(code: str) -> int:
 
 @router.post(
     "/v1/ask",
-    responses={200: {"model": AskAnswer}},
+    responses={
+        200: {
+            "model": AskAnswer,
+            "description": "The complete answer. With `Accept: text/event-stream`, events as soon as there is text: "
+            'a `text` with `{"text": "..."}` for each new part, and at the end one `answer` with the complete answer, '
+            "or one `error` with an error body. A stream without one of these two is incomplete. A request that ends "
+            "before there is any text gets the ordinary reply.",
+            "content": {"text/event-stream": {"schema": {"type": "string"}}},
+        }
+    },
     openapi_extra={
         "requestBody": {
             "required": True,
@@ -106,9 +158,12 @@ def _status(code: str) -> int:
         }
     },
 )
-async def ask_question(request: Request) -> JSONResponse:
+async def ask_question(request: Request) -> Response:
     ask = getattr(request.app.state, "ask_api", None)
     service = AskService(include_charter=True) if isinstance(ask, AskApi) and ask.include_charter else _SERVICE
+    if wants_events(request):
+        live = LiveText()
+        return AnswerStream(live, lambda: _execute_ask(request, service, AskSubmission, live))
     return await _execute_ask(request, service, AskSubmission)
 
 
@@ -166,7 +221,23 @@ async def profile_ask_question(request: Request) -> JSONResponse:
     return response
 
 
-async def _execute_ask(request: Request, service: AskService, submission_type: type[AskSubmission]) -> JSONResponse:
+async def _to_its_end(work: Coroutine[Any, Any, None]) -> None:
+    """Wait for this also while someone cancels the waiting task, and let the cancellation go on afterwards."""
+    task, cancelled = asyncio.ensure_future(work), False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    task.result()
+    if cancelled:
+        raise asyncio.CancelledError()
+
+
+async def _execute_ask(
+    request: Request, service: AskService, submission_type: type[AskSubmission], live: LiveText | None = None
+) -> JSONResponse:
+    """``live`` gets the text while the model writes it. The reply is the same with and without it."""
     prepared: PreparedAsk | None = None
     ticket, model_task = None, None
     client_disconnected = False
@@ -176,6 +247,23 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         if await request.is_disconnected():
             client_disconnected = True
             raise asyncio.CancelledError()
+
+    async def record_end(code: str, *, cancelled: bool = False) -> None:
+        """Stop the model, then record why there is no answer."""
+
+        async def end() -> None:
+            if model_task:
+                if not model_task.cancelling():  # A second time would interrupt its own cleaning up.
+                    model_task.cancel()
+                await asyncio.gather(model_task, return_exceptions=True)
+            if prepared:
+                request_id = prepared.submission.request_id
+                stop = partial(service.stop, actor=actor, request_id=request_id, cancelled=cancelled, code=code)
+                await asyncio.to_thread(_transaction, request, api, stop, auth=False)
+
+        # Both this function and the response look for a client that has gone, and the second one to notice it cancels
+        # while the first one cleans up. Without its end, the question would count as running for good.
+        await _to_its_end(end())
 
     try:
         api, ask, actor = await _configured(request)
@@ -195,17 +283,40 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
         except ValidationError:
             return JSONResponse(status_code=422, content=error_body("invalid_ask"))
         prepared = await asyncio.to_thread(_transaction, request, api, lambda u: service.prepare(u, actor, submission))
-        ticket = await ask.governor.acquire(wait_seconds=min(5.0, submission.deadline_seconds))
+        until = time.monotonic() + submission.deadline_seconds  # It counts while the model is loading, too.
+
+        async def still_wanted() -> None:
+            # Not asyncio.timeout: is_disconnected can swallow its cancellation, and the question would wait on.
+            if time.monotonic() >= until:
+                raise InferenceUnavailable("queued_deadline_exceeded")
+            await still_connected()
+
+        ticket = await ask.governor.acquire(
+            wait_seconds=min(5.0, submission.deadline_seconds), still_wanted=still_wanted
+        )
         await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
-        model_task = asyncio.create_task(ask.provider.agenerate(inference))
+        model_task = asyncio.create_task(
+            ask.provider.agenerate(inference, live.add) if live else ask.provider.agenerate(inference)
+        )
         ask.active[submission.request_id] = model_task
         while not model_task.done():
-            await asyncio.wait({model_task}, timeout=0.1)
+            # The first text goes out at once, and then all new text about every 0.1 s.
+            awaited: set[asyncio.Future[Any]] = {model_task}
+            if live and not live.begun.done():
+                awaited.add(live.begun)
+            await asyncio.wait(awaited, timeout=0.1, return_when=asyncio.FIRST_COMPLETED)
             if not model_task.done() and await request.is_disconnected():
                 client_disconnected = True
                 model_task.cancel()
                 raise asyncio.CancelledError()
+            if live and not model_task.done():
+                try:
+                    await live.allow(request, api)
+                except BaseException:  # Usually the session has ended. The model stops before anything else happens.
+                    model_task.cancel()
+                    await asyncio.gather(model_task, return_exceptions=True)
+                    raise
         result = await model_task
 
         def finish(uow: UnitOfWork) -> InferenceResult:
@@ -243,77 +354,20 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
             )
             version = {"schema_version": 2} if isinstance(submission, ProfileAskSubmission) else {}
             return JSONResponse(status_code=200, content={**receipt, **version, "replayed_receipt": True})
-        if prepared:
-            await asyncio.to_thread(
-                _transaction,
-                request,
-                api,
-                lambda u: service.stop(
-                    u,
-                    actor,
-                    prepared.submission.request_id,
-                    cancelled=False,
-                    code=code,
-                ),
-                auth=False,
-            )
+        await record_end(code)
         return JSONResponse(status_code=_status(exc.code), content=error_body(exc.code))
     except InferenceUnavailable as exc:
-        code = exc.code
-        if prepared:
-            await asyncio.to_thread(
-                _transaction,
-                request,
-                api,
-                lambda u: service.stop(
-                    u,
-                    actor,
-                    prepared.submission.request_id,
-                    cancelled=False,
-                    code=code,
-                ),
-                auth=False,
-            )
+        await record_end(exc.code)
         return JSONResponse(status_code=503, content=error_body(exc.code))
     except (DatabaseUnavailable, ProbeUnavailable, OSError) as exc:
-        if prepared is not None and isinstance(exc, ProbeUnavailable):
+        if isinstance(exc, ProbeUnavailable):
             try:
-                await asyncio.to_thread(
-                    _transaction,
-                    request,
-                    api,
-                    lambda u: service.stop(
-                        u,
-                        actor,
-                        prepared.submission.request_id,
-                        cancelled=False,
-                        code="database_or_resource_unavailable",
-                    ),
-                    auth=False,
-                )
+                await record_end("database_or_resource_unavailable")
             except DatabaseUnavailable:
                 pass  # Retain the durable admission for deadline reconciliation.
         return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable"))
     except asyncio.CancelledError:
-        if model_task:
-            model_task.cancel()
-            await asyncio.gather(model_task, return_exceptions=True)
-        if prepared:
-            await asyncio.shield(
-                asyncio.to_thread(
-                    _transaction,
-                    request,
-                    api,
-                    lambda u: service.stop(
-                        u,
-                        actor,
-                        prepared.submission.request_id,
-                        cancelled=True,
-                        code="request_cancelled",
-                    ),
-                    auth=False,
-                )
-            )
+        await record_end("request_cancelled", cancelled=True)
         current = asyncio.current_task()
         if not client_disconnected and current is not None and current.cancelling() == 0:
             return JSONResponse(status_code=409, content=error_body("ask_cancelled"))
@@ -331,6 +385,21 @@ async def ask_receipt(request_id: str, request: Request) -> JSONResponse:
         api, _ask, actor = await _configured(request)
         receipt = await asyncio.to_thread(_transaction, request, api, lambda u: _SERVICE.receipt(u, actor, request_id))
         return JSONResponse(status_code=200, content=receipt)
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    except KernelDenied as exc:
+        return JSONResponse(status_code=_status(exc.code), content=error_body(exc.code))
+    except DatabaseUnavailable:
+        return JSONResponse(status_code=503, content=error_body("database_unavailable"))
+
+
+@router.post("/v1/ask/load", responses={200: {"model": ModelLoading}})
+async def load_model(request: Request) -> JSONResponse:
+    """The owner begins to write a question. Load the model now, so that the answer comes sooner."""
+    try:
+        api, ask, _ = await _configured(request)
+        await asyncio.to_thread(_transaction, request, api, lambda _: None)  # The checks of a mutation.
+        return JSONResponse(content={"state": "LOADING" if ask.load_early() else "IN_USE"})
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     except KernelDenied as exc:

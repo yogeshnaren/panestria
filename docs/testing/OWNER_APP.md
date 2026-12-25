@@ -23,8 +23,10 @@ serves another production build instead.
 The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model. A startup failure prints one fixed code, such as
-`local_setup_policy_conflict` or `mission_build_required`, and exits 2.
+model. [`panestria service install`](../user/RUN-AS-A-SERVICE.md) starts it at every login instead. A startup failure prints one fixed code, such as
+`local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
+server was killed, just start it again; see
+[after a crash](LOCAL_ASK_SERVER.md#after-a-crash).
 
 `panestria tui --config` works against it with the same `local.json`.
 `panestria ask` takes the project, the token file and the origin instead of
@@ -37,7 +39,48 @@ panestria ask "Name three prime numbers below 10." \
 ```
 
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
-the `STARTING` line. Add `--json` for the receipt and usage.
+the `STARTING` line. The answer appears while the model writes it. Add `--json`
+for the receipt and usage; then everything comes at the end.
+
+## One installation, no paths
+
+An installation can keep everything in one folder, `~/.local/share/panestria`. `XDG_DATA_HOME` counts, and
+`PANESTRIA_HOME` names another folder, for example for a second installation.
+
+| File | What it is |
+|---|---|
+| `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
+| `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
+| `models/` | The files of the local model |
+
+With these files, the commands need no options and no exported address:
+
+```sh
+panestria serve
+panestria ask "Name three prime numbers below 10."
+panestria tui
+panestria memory add "I drink tea, not coffee."
+panestria pair-code --scope ask
+```
+
+[Memories](../user/MEMORY.md) explains the `panestria memory` commands.
+
+What you give explicitly comes first:
+
+- `PANESTRIA_DATABASE_URL` in the environment replaces the stored address. An empty value means no database.
+- `--config` names other settings. It does not choose the database. If the settings are not those of the
+  installation, `panestria serve` needs `PANESTRIA_DATABASE_URL` too, or it answers
+  `database_address_required_for_these_settings`.
+- `panestria ask` uses the installation only without `--project`, `--base-url` and `--token-file`, so a
+  question never goes to a mixture of two servers.
+
+**If you develop Panestria on the same computer:** every command without `PANESTRIA_DATABASE_URL` uses the stored
+database, also from a checkout. `panestria db upgrade`, `local init` and `local setup` print the notice
+`stored_database_address_used` with the folder before they change it. Migrations only go forward. To keep your
+installation out of reach, export the address of a test database, or set `PANESTRIA_HOME` to another folder.
+
+Without an installation these commands answer `setup_required`. An address file that others can read is not
+used, and a notice says so. `PANESTRIA_HOME` has to be an absolute path.
 
 ## Browser sessions
 

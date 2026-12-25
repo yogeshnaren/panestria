@@ -365,8 +365,14 @@ def test_actual_mount_crossing_is_refused_before_content_read():
         os.close(fd)
 
 
+def open_now() -> set[str]:
+    """What earlier tests left behind goes first. Otherwise it could be closed at any moment, and be missing later."""
+    gc.collect()
+    return set(os.listdir("/proc/self/fd"))
+
+
 def test_descriptors_close_on_remove_context_failure_and_gc(directory):
-    baseline = set(os.listdir("/proc/self/fd"))
+    baseline = open_now()
     session = roots.ConnectionRootSession(ACTOR)
     reference = session.enroll(ACTOR, str(directory))
     assert all(not os.get_inheritable(fd) for fd in session._roots.values())
@@ -390,7 +396,7 @@ def test_descriptors_close_on_remove_context_failure_and_gc(directory):
 
 
 def test_enrollment_capacity_and_failed_enrollment_close_only_owned_fds(directory):
-    baseline = set(os.listdir("/proc/self/fd"))
+    baseline = open_now()
     with roots.ConnectionRootSession(ACTOR) as session:
         for _ in range(roots.MAX_ROOTS):
             session.enroll(ACTOR, str(directory))
@@ -480,7 +486,7 @@ def test_actual_exec_closes_root_even_without_subprocess_close_fds(directory):
 def test_read_io_failure_is_sanitized_and_closes_transient_descriptors(directory, monkeypatch):
     with roots.ConnectionRootSession(ACTOR) as session:
         reference = session.enroll(ACTOR, str(directory))
-        baseline = set(os.listdir("/proc/self/fd"))
+        baseline = open_now()
 
         def failed_read(*args):
             raise OSError("PUBLIC_FIXTURE_LOCATOR:" + str(directory))
@@ -556,7 +562,7 @@ def test_actual_controller_sigkill_leaves_no_root_authority_or_persisted_locator
 def test_reference_collision_refuses_without_retarget_or_fd_leak(directory, monkeypatch):
     with roots.ConnectionRootSession(ACTOR) as session:
         reference = session.enroll(ACTOR, str(directory))
-        baseline = set(os.listdir("/proc/self/fd"))
+        baseline = open_now()
         monkeypatch.setattr(roots.secrets, "token_hex", lambda count: reference)
         with pytest.raises(KernelDenied, match="^connection_root_unavailable$"):
             session.enroll(ACTOR, str(directory))

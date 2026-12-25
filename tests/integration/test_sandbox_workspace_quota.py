@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
+from panestria.sandbox import runner
 from panestria.sandbox.profiles import SandboxProfile
 from panestria.sandbox.runner import DockerSandbox, workspace_usage
 
@@ -41,11 +44,64 @@ for index in itertools.count():
     receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), _profile())
     assert receipt.reason == "workspace_quota_exceeded", receipt
     assert receipt.elapsed_seconds < 25
-    # Not a hard filesystem quota: overshoot is the writer's throughput over one
-    # scan interval plus kill latency (about 415 MiB on a CI runner's disk).
+    # Not a hard filesystem quota: the writer gets on for some milliseconds.
+    # That is a few MiB on a fast disk, but a busy computer can take longer.
     usage = workspace_usage(worker)
-    assert usage is not None and QUOTA < usage < 2 * 1024**3
+    assert usage is not None and QUOTA < usage < QUOTA + 256 * 1024**2
     assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+
+
+@pytest.mark.docker_boundary
+def test_sec_m1_space_is_taken_only_by_writing(tmp_path: Path) -> None:
+    root, worker = _worker(tmp_path)
+    program = """import itertools, os
+for index in itertools.count():
+    stream = os.open(f'/workspace/fill-{index}', os.O_CREAT | os.O_WRONLY)
+    os.posix_fallocate(stream, 0, 4 * 1024**2)
+"""
+    receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), _profile())
+    assert receipt.reason == "workspace_quota_exceeded", receipt
+    usage = workspace_usage(worker)
+    assert usage is not None and QUOTA < usage < QUOTA + 256 * 1024**2
+
+
+@pytest.mark.docker_boundary
+def test_sec_m1_a_worker_leaves_space_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, worker = _worker(tmp_path)
+    # A disk that only this worker uses. The real one can win or lose hundreds of MiB meanwhile through other programs.
+    # The worker may take 16 MiB of it, and its folder may have 64 MiB. If nothing stops it, it ends by itself after 48.
+    space = runner.FREE_DISK_BYTES + 16 * 1024**2
+    monkeypatch.setattr(runner._WorkspaceWatch, "_free", lambda watch: space - (workspace_usage(watch.root) or 0))
+    program = """import time
+for index in range(12):
+    with open(f'/workspace/fill-{index}', 'wb') as stream:
+        stream.write(bytes(4 * 1024**2))
+    time.sleep(0.1)
+print('all')
+"""
+    profile = replace(_profile(), workspace_bytes=64 * 1024**2)
+    receipt = DockerSandbox(root).run(worker, ("/usr/local/bin/python", "-u", "-c", program), profile)
+    assert receipt.reason == "disk_space_low" and receipt.output == b"", receipt
+
+
+@pytest.mark.docker_boundary
+def test_sec_m1_a_worker_does_not_start_when_the_disk_is_nearly_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, worker = _worker(tmp_path)
+    monkeypatch.setattr(runner, "FREE_DISK_BYTES", 1 << 60)
+    monkeypatch.setattr(DockerSandbox, "_attach", lambda *_, **__: pytest.fail("started"))
+    argv = ("/usr/local/bin/python", "-c", "pass")
+    receipt = DockerSandbox(root).run(worker, argv, _profile())
+    assert (receipt.reason, receipt.exit_code, receipt.output) == ("disk_space_low", None, b"")
+    assert subprocess.run(["docker", "inspect", receipt.container_id], capture_output=True).returncode != 0
+    # Cancelled at the last moment. That is the reason then, not the disk.
+    cancel = threading.Event()
+    sandbox = DockerSandbox(root, before_start=cancel.set)
+    assert sandbox.run(worker, argv, _profile(), cancel=cancel).reason == "cancelled"
+    # A worker that cannot write needs no space.
+    with pytest.raises(pytest.fail.Exception, match="started"):
+        DockerSandbox(root).run(worker, argv, replace(_profile(), name="restricted-offline"))
 
 
 @pytest.mark.docker_boundary
