@@ -122,7 +122,9 @@ class LocalAskClient:
                         data.extend(chunk)
                         if streamed and (text := events.feed(chunk)) and on_text:
                             on_text(text)
-                    accepted, result = events.end() if streamed else (response.status_code == 200, json.loads(data))
+                    accepted, result = (
+                        events.end() if streamed else (response.status_code in {200, 201}, json.loads(data))
+                    )
                     if not isinstance(result, dict):
                         raise TerminalUnavailable("invalid_response")
                     if not accepted:

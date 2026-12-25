@@ -14,15 +14,8 @@ from fastapi.responses import JSONResponse
 from starlette.requests import cookie_parser
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from panestria.api.auth import (
-    MAX_BODY_BYTES,
-    MAX_HEADER_BYTES,
-    MAX_HEADER_LINE_BYTES,
-    GoalApi,
-    error_body,
-    holds_token,
-    unseen,
-)
+from panestria.api.auth import GoalApi, error_body, holds_token, unseen
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.sessions import SESSION_SCOPES, BrowserAccess
 
 _SECURITY_HEADERS = {

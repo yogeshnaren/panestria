@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import pytest
 
 from panestria.api import security
-from panestria.api.auth import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES, GoalApi
+from panestria.api.auth import GoalApi
+from panestria.api.limits import MAX_BODY_BYTES, MAX_HEADER_LINE_BYTES
 from panestria.api.phone import PhoneBoundary
 from panestria.api.security import BrowserSecurity
 

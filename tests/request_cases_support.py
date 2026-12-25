@@ -25,8 +25,14 @@ Document = dict[str, Any]
 
 
 def _memory(version: int) -> Document:
-    text = {"body": "synthetic", "label": "PUBLIC", "kind": "fact", "source_uri": "owner", "conflict_key": "a"}
-    return {**text, "pinned": False, **({"schema_version": 2} if version == 2 else {})}
+    text = {"body": "synthetic", "label": "PUBLIC", "kind": "fact", "source_uri": "owner"}
+    # A key of its own: next to a pinned memory with the same key, a valid one may be refused.
+    return {
+        **text,
+        "conflict_key": f"synthetic-{uuid4()}",
+        "pinned": False,
+        **({"schema_version": 2} if version == 2 else {}),
+    }
 
 
 def _correction(version: int, **more: Any) -> Document:
