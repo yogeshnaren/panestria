@@ -73,6 +73,10 @@ def create(
     research = None if research_file is None else _research_settings(research_file)
     if research is not None:
         projects["research_of_another_installation"] = _project_of(research[1])
+    if build is not None and research is not None:
+        one, other = build[1].root.resolve(), research[1].root.resolve()
+        if one.is_relative_to(other) or other.is_relative_to(one):  # A restore could not put them back there.
+            raise BackupRejected("backup_folders_overlap", path=str(research[1].root))
     postgres_client.require_image()
     writer = BackupWriter(target)
     try:
@@ -310,7 +314,7 @@ def _add_folder(writer: BackupWriter, part: str, root: Path) -> None:
         with suppress(FileNotFoundError):  # Git removes a folder of names when it has packed them.
             writer.folder(name, stat.S_IMODE(folder.lstat().st_mode))
     for turn in range(4):
-        for path in _files(root):
+        for path in files_of(root):
             relative = path.relative_to(root).as_posix()
             if _copied_when("/" + relative) != turn:
                 continue
@@ -363,7 +367,8 @@ def _folders(root: Path) -> list[Path]:
     return [folder for folder, _, _ in _walk(root)]
 
 
-def _files(root: Path) -> Iterator[Path]:
+def files_of(root: Path) -> Iterator[Path]:
+    """What a backup takes from this folder."""
     for folder, _, files in _walk(root):
         # The lock of a program that runs now would stop everybody after a restore. And what evidence, research or Git
         # is just writing gets another name when it is complete.

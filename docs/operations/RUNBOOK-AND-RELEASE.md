@@ -178,7 +178,9 @@ of ended attempts and approvals have the cause `restored_from_backup`.
 | Background queue | Unchanged. The restore reports how many items wait |
 
 The files get their names before the database does, and the database gets its name in one transaction. After that nothing
-removes the files. So a restore that is killed never leaves a database without its files.
+removes the files. So a restore that is killed never leaves a database without its files. Before the files are unpacked,
+the restore locks every folder into which it writes, and looks again whether the files that were already there are still
+the ones of the backup.
 
 The restore also needs the role of the database to create and rename a database. `pg_dump` and `pg_restore` are the ones
 of the image in `compose.yaml`; they run in a container of their own on the network of the host, and nothing is pulled.

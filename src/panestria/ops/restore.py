@@ -53,6 +53,9 @@ from panestria.verification.git_snapshot import SnapshotRejected, protected_git
 type _Configuration = BuildSettings | ResearchConfiguration
 # A migrated database without any other row is empty too.
 _ALWAYS_FILLED = {"public.alembic_version", "dbos.dbos_migrations"}
+_LONGEST_NAME = 63  # Bytes. PostgreSQL cuts a longer name without a word.
+# In a folder that a restore has made, until it is complete and in its place. A name like this is in no backup.
+_MARK = ".pending-restore"
 
 
 @dataclass(frozen=True)
@@ -145,8 +148,10 @@ class _Database:
     def __init__(self, admin: psycopg.Connection[Any], url: str, exists: bool) -> None:
         self.admin, self.final_url, self.exists = admin, url, exists
         self.final_name = urlsplit(url).path.removeprefix("/")
-        self.name = f"{self.final_name[:30]}_restore_{secrets.token_hex(8)}"
-        self.empty_name, self.taken = self.name + "_empty", False
+        own, empty = f"_restore_{secrets.token_hex(8)}", "_empty"
+        most = _LONGEST_NAME - len(own + empty)
+        self.name = self.final_name.encode()[:most].decode(errors="ignore") + own
+        self.empty_name, self.taken = self.name + empty, False
         self.url = _at(url, self.name)
         self.server = postgres_client.Server.of(admin)
 
@@ -209,9 +214,13 @@ def _new_database(url: str) -> Iterator[_Database]:
             if mine is not None:
                 _require_empty(url)
             # What a killed restore left. The lock proves that none is running.
-            for (left,) in admin.execute(
-                "SELECT datname FROM pg_database WHERE shobj_description(oid,'pg_database')=%s", (mark,)
+            for left, is_mine in admin.execute(
+                "SELECT datname,pg_has_role(datdba,'USAGE') FROM pg_database"
+                " WHERE shobj_description(oid,'pg_database')=%s",
+                (mark,),
             ).fetchall():
+                if not is_mine:
+                    raise BackupRejected("restore_database_of_another_role", database=left)
                 admin.execute(sql.SQL("DROP DATABASE {} WITH (FORCE)").format(sql.Identifier(left)))
             database = _Database(admin, url, mine is not None)
             name = sql.Identifier(database.name)
@@ -282,11 +291,11 @@ class _Tree:
 
     part: str
     root: Path
-    is_there: bool = False
+    mode: int
 
     @property
     def unpacked(self) -> Path:
-        return self.root.parent / f".{self.root.name}.restoring"
+        return self.root.with_name(f".{self.root.name}.restoring")
 
 
 class _Files:
@@ -294,6 +303,7 @@ class _Files:
 
     def __init__(self, saved: BackupFile, build: Places, research: Places) -> None:
         self.saved, self.notices, self.trees = saved, list[str](), list[_Tree]()
+        self.new: list[_Tree] = []  # Those that are not there yet. Known only when nobody else can change them.
         # The settings come last: with them, this computer has an installation.
         self.small: list[tuple[Path, bytes]] = []
         old, new = Path(saved.manifest.installation), installation.folder().absolute()
@@ -315,6 +325,10 @@ class _Files:
         for path, wanted in self.small:
             if os.path.lexists(path) and not _same(path, wanted):
                 raise BackupRejected("restore_file_exists", path=str(path))
+        with _write_errors():
+            for tree in self.trees:  # Only to refuse early. ``unpacked`` looks again.
+                self._is_there(tree)
+                _is_left(tree.unpacked)
         self.places = [path for path, _ in self.small] + [tree.root for tree in self.trees]
 
     def _plan_folders(self, build: Places, research: Places) -> None:
@@ -354,14 +368,8 @@ class _Files:
         if root != settings.root:
             body = settings.model_copy(update={"root": root}).model_dump_json().encode()
         self.small.append((file, body))
-        tree = _Tree(root_part, root)
-        if root.is_dir() and any(root.iterdir()):
-            if not self._is_same(tree):
-                raise BackupRejected("restore_folder_not_empty", path=str(root))
-            tree = _Tree(root_part, root, is_there=True)
-        elif root.exists() and not root.is_dir():
-            raise BackupRejected("restore_file_exists", path=str(root))
-        self.trees.append(tree)
+        mode = next((folder.mode for folder in self.saved.manifest.folders if folder.name == root_part), 0o700)
+        self.trees.append(_Tree(root_part, root, mode))
         for name in backup.NOT_IN_A_BACKUP:
             needed = getattr(settings, name, None)
             if needed is not None and not needed.exists():
@@ -372,36 +380,78 @@ class _Files:
             if name.startswith(tree.part + "/"):
                 yield name, name.removeprefix(tree.part + "/")
 
-    def _is_same(self, tree: _Tree) -> bool:
+    def _is_there(self, tree: _Tree) -> bool:
         """After an interrupted restore, or if only the database was lost. Files that came later may stay."""
-        for name, relative in self._parts(tree):
-            path = tree.root / relative
-            if path.is_symlink() or not path.is_file() or path.stat().st_size != self.saved.parts[name].size:
-                return False
-            with path.open("rb") as stream:
-                if any(chunk != stream.read(len(chunk)) for chunk in self.saved.read(name)):
-                    return False
+        if os.path.lexists(tree.root) and (tree.root.is_symlink() or not tree.root.is_dir()):
+            raise BackupRejected("restore_file_exists", path=str(tree.root))
+        if not tree.root.is_dir() or not any(tree.root.iterdir()):
+            return False
+        self._require_same(tree)
         return True
+
+    def _require_same(self, tree: _Tree, *, only_sizes: bool = False) -> None:
+        for name, relative in self._parts(tree):
+            path, size = tree.root / relative, self.saved.parts[name].size
+            if any(path == place and _same(path, body) for place, body in self.small):
+                continue  # A configuration in its own folder, with its new place in it. Not the one of the backup.
+            same = path.is_file() and not path.is_symlink() and path.stat().st_size == size
+            if same and not only_sizes:
+                with path.open("rb") as stream:
+                    same = all(chunk == stream.read(len(chunk)) for chunk in self.saved.read(name))
+            if not same:
+                raise BackupRejected("restore_folder_not_empty", path=str(tree.root))
+
+    def _tell_of_newer_files(self, tree: _Tree) -> None:
+        known = {tree.root / relative for _, relative in self._parts(tree)} | {path for path, _ in self.small}
+        try:
+            newer = next((str(path) for path in backup.files_of(tree.root) if path not in known), None)
+        except BackupRejected as error:  # Something that no backup would take.
+            newer = error.details["path"]
+        if newer is not None:
+            self.notices.append(
+                f"{tree.root} has files that are not in the backup, for example {newer}. They stay there, but the"
+                " restored database may not know them."
+            )
+
+    def _folders(self) -> set[Path]:
+        """Everywhere that this restore writes. A link can give a folder a second name, and it is locked only once."""
+        roots = [tree.root for tree in self.trees]
+        settings = {path.parent.resolve() for path, _ in self.small}
+        return {root.parent for root in roots} | {
+            folder for folder in settings if not any(folder.is_relative_to(root) for root in roots)
+        }
 
     @contextmanager
     def unpacked(self) -> Iterator[None]:
-        """All that takes long, under other names. Nothing of it stays if the restore ends before ``in_place``."""
-        new = [tree for tree in self.trees if not tree.is_there]
-        with _only_restore_in({tree.root.parent for tree in new}):
+        """All that takes long, under other names. Nothing of it stays if the restore ends before ``in_place``.
+
+        From here on no other restore can put something into these folders, or take away what this one has found there.
+        """
+        with _only_restore_in(self._folders()):
             try:
                 with _write_errors():
-                    for tree in new:
-                        self._unpack(tree)
+                    for path, _ in self.small:
+                        _unfinished(path).unlink(missing_ok=True)
+                    for tree in self.trees:
+                        if _is_left(tree.unpacked):
+                            _remove(tree.unpacked)
+                    self.new = [tree for tree in self.trees if not self._is_there(tree)]
+                    for tree in self.trees:
+                        if tree in self.new:
+                            self._unpack(tree)
+                        else:
+                            self._tell_of_newer_files(tree)
                     for path, body in self.small:
-                        for tree in new:
+                        for tree in self.new:
                             if path.is_relative_to(tree.root):  # The settings of Build may be in its own folder.
                                 (tree.unpacked / path.relative_to(tree.root)).unlink(missing_ok=True)
                                 _write_private(tree.unpacked / path.relative_to(tree.root), body)
                     os.sync()
                 yield
             finally:
-                for tree in new:
-                    shutil.rmtree(tree.unpacked, ignore_errors=True)
+                for tree in self.new:
+                    with suppress(OSError):
+                        _remove(tree.unpacked)
 
     @contextmanager
     def in_place(self, database: _Database) -> Iterator[None]:
@@ -410,9 +460,16 @@ class _Files:
         try:
             with _write_errors():
                 for tree in self.trees:
-                    if not tree.is_there:
+                    if tree in self.new:
                         os.rename(tree.unpacked, tree.root)  # Only if there is nothing, or an empty folder.
                         undo.append(partial(os.rename, tree.root, tree.unpacked))
+                    else:  # Not every byte again, because Ctrl-C does nothing now.
+                        self._require_same(tree, only_sizes=True)
+                    mark = tree.root / _MARK
+                    if mark.exists():  # In a new one, or if a restore was killed here.
+                        mark.unlink()
+                        undo.append(mark.touch)
+                        tree.root.chmod(tree.mode)
                 for path, body in self.small:
                     if not os.path.lexists(path):
                         _write_private(path, body)
@@ -431,11 +488,10 @@ class _Files:
 
     def _unpack(self, tree: _Tree) -> None:
         unpacked = tree.unpacked
-        if unpacked.exists():
-            shutil.rmtree(unpacked)  # From a restore that was killed.
         prefix = tree.part + "/"
         folders = {f.name: f.mode for f in self.saved.manifest.folders if f"{f.name}/".startswith(prefix)}
         make_private_folders(unpacked)
+        (unpacked / _MARK).touch(mode=0o600)
         for name in sorted(folders):
             make_private_folders(unpacked / Path(name).relative_to(tree.part))
         for name, relative in self._parts(tree):
@@ -445,7 +501,7 @@ class _Files:
                 for chunk in self.saved.read(name):
                     stream.write(chunk)
                 os.fchmod(stream.fileno(), self.saved.parts[name].mode)
-        for name in sorted(folders, reverse=True):
+        for name in sorted(folders.keys() - {tree.part}, reverse=True):  # Its own is given when the mark is gone.
             (unpacked / Path(name).relative_to(tree.part)).chmod(folders[name])
         for repository in unpacked.glob("protected/*/*/*.git"):
             try:
@@ -462,6 +518,25 @@ def _write_errors() -> Iterator[None]:
     except OSError as error:
         full = error.errno in {errno.ENOSPC, errno.EDQUOT}
         raise BackupRejected("restore_disk_full" if full else "restore_write_failed") from None
+
+
+def _is_left(folder: Path) -> bool:
+    """Whether a killed restore has left it. One without the mark is the owner's, unless there is nothing in it."""
+    if not os.path.lexists(folder):
+        return False
+    if folder.is_symlink() or not folder.is_dir() or (any(folder.iterdir()) and not (folder / _MARK).is_file()):
+        raise BackupRejected("restore_folder_not_empty", path=str(folder))
+    return True
+
+
+def _remove(folder: Path) -> None:
+    """The mark goes last. So if this is interrupted too, the next restore can go on with it."""
+    for path in folder.iterdir():
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        elif path.name != _MARK:
+            path.unlink()
+    shutil.rmtree(folder)
 
 
 @contextmanager
@@ -504,10 +579,15 @@ def _same(path: Path, wanted: bytes) -> bool:
         return False
 
 
+def _unfinished(path: Path) -> Path:
+    """Always the same name, so that the next restore finds what is left. Nobody else uses it."""
+    return path.with_name(f".{path.name}.panestria-restoring")
+
+
 def _write_private(path: Path, body: bytes) -> None:
     """Complete or not at all, and never over an existing file."""
     make_private_folders(path.parent)
-    unfinished = path.with_name(f".{path.name}.{secrets.token_hex(8)}")
+    unfinished = _unfinished(path)
     descriptor = os.open(unfinished, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     try:
         with os.fdopen(descriptor, "wb") as stream:
