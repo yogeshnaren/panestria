@@ -42,8 +42,8 @@ bypassed permissions) are never used.
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent --print` with JSON output and `--resume` | 2026.05.04; this mode has write and shell tools; no way to ask was found, and this is not tested; see above |
-| Copilot | not examined yet | installed |
+| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04, adapter with a stand-in; not run with an account |
+| Copilot | `copilot --acp`, the same protocol | not installed, not examined. GitHub calls it a [public preview](https://docs.github.com/en/copilot/reference/acp-server) |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
 
@@ -175,3 +175,27 @@ and an early stop. The automatic trust with a writable start was seen by hand on
 and the withdrawn request are tested with the stand-in program only.
 
 Not tried: a real sign-in, a real model, the container, and Codex plugins.
+
+## The Agent Client Protocol
+
+`brokers/harness/acp_threads.py`, for every vendor that speaks
+[version 1](https://agentclientprotocol.com/protocol/overview). `agent_thread.py` has what
+it shares with the Codex adapter. Only Cursor has been looked at: its opening was run
+without network and account, and the rest was read in its program, version 2026.05.04.
+
+- **The protocol promises less than Codex does.** An agent may ask before it acts, but does
+  not have to. Cursor reads files without a question and allows what its settings allow. It
+  also approves an operation by itself when that has no id. So its settings must come from
+  Panestria, and only the container is a boundary.
+- **What the owner sees.** Cursor announces a command while the model still writes it. Only
+  the request has all of it, in its title, which is read back in the one possible way. A
+  request in any other form is declined. In the history, a command that no request confirmed
+  is marked as shortened.
+- **The folder** of a command is not reported. The request says so (`folder_is_told`), and
+  every screen that shows it must say so too.
+- **Never sent:** "allow always". A question with several answers is declined, as are web
+  access and MCP tools.
+- **Not possible:** adding a message to a running turn, and reading the quota.
+- **The version** is not reported either. Whoever launches the program has to check it.
+- **Sign-in.** The adapter asks Cursor to use the sign-in that it has. Without one, Cursor
+  tries to open a browser. In the container there is none, so the thread fails.

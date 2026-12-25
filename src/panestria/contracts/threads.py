@@ -64,6 +64,8 @@ class ThreadRequest(ThreadContract):
     kind: Literal["COMMAND", "FILES"]
     command: str = Field(default="", max_length=TEXT_CHARS)
     folder: str = Field(default="", max_length=4096)
+    # False: the vendor does not say where the command runs, and `folder` is only the project's. Show that too.
+    folder_is_told: StrictBool = True
     files: tuple[FileChange, ...] = Field(default=(), max_length=FILES)
     reason: str = Field(default="", max_length=4096)
     reason_shortened: StrictBool = False
