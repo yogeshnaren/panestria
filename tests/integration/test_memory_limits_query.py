@@ -249,7 +249,7 @@ def _asked(uow: UnitOfWork, actor: Actor) -> list[str] | str:
 def test_two_memories_with_one_key_are_refused_exactly_if_a_pin_would_lose(r1_task: dict[str, str]) -> None:
     """Every combination of two facts: pinned or not, and when they begin and end, in days from now."""
     actor, service, now = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), datetime.now(UTC)
-    times = [(-3, None), (0, None), (2, None), (-3, 2), (-3, -1), (1, 3), (2, 4)]
+    times = [(-3, None), (0, None), (2, None), (-3, 2), (-3, -1), (-4, -1), (1, 3), (2, 4)]
     facts = [(pinned, begin, end) for pinned in (False, True) for begin, end in times]
 
     def document(fact: tuple[bool, int, int | None], *, retained: bool) -> MemorySubmission:

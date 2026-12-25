@@ -257,7 +257,11 @@ def test_a_text_from_before_the_labels_has_no_date(panestria: Installed) -> None
     )
     with psycopg.connect(panestria.owner.task["dsn"]) as c:
         c.execute("SET LOCAL session_replication_role=replica")  # Such records are immutable.
-        c.execute("UPDATE panestria.memory_classification SET origin='MIGRATION'")
+        c.execute(
+            "UPDATE panestria.memory_classification SET origin='MIGRATION' WHERE source_id IN"
+            " (SELECT source_id FROM panestria.memory_revision WHERE item_id=%s)",
+            (item_id,),
+        )
     assert "\nText 1 (current):\n" in panestria.run("memory", "show", item_id).stdout
 
 
@@ -278,7 +282,7 @@ def test_a_memory_counts_only_in_its_time(panestria: Installed) -> None:
     for wrong in (
         ["--from", "soon"],
         ["--until", "9999-12-31"],
-        ["--from", "9999-12-31T23:00"],
+        ["--from", "9999-12-31T01:00+00:00"],
         ["--from", "0001-01-01"],
     ):
         assert panestria.refused("memory", "add", "x", *wrong, status=2) == "memory_time_invalid"
