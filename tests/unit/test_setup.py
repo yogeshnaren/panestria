@@ -394,11 +394,29 @@ def test_setup_does_not_mix_two_databases(ready: Path, monkeypatch: pytest.Monke
     monkeypatch.setenv(installation.DATABASE_URL, "postgresql://someone:synthetic-password@127.0.0.1:1/other")
     stopped = set_up()
     assert stopped["code"] == "database_address_exported" and "synthetic-password" not in str(stopped)
+    monkeypatch.setenv(installation.DATABASE_URL, "")
+    assert set_up()["code"] == "database_address_exported"
     monkeypatch.delenv(installation.DATABASE_URL)
     (ready / "database.url").write_text("postgresql://someone:synthetic-password@127.0.0.1:1/other")
     (ready / "database.url").chmod(0o644)
     stopped = set_up()
-    assert stopped["code"] == "stored_database_address_unsafe" and "synthetic-password" not in str(stopped)
+    assert stopped["code"] == "stored_database_address_not_private_or_invalid" and "synthetic-password" not in str(
+        stopped
+    )
+
+
+def test_a_folder_must_have_its_whole_path(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PANESTRIA_HOME", "a/folder")
+    for command in (["setup"], ["model", "pull"], ["uninstall"]):
+        result = CliRunner().invoke(app, command)
+        assert result.exit_code == 2 and "unset PANESTRIA_HOME" in result.stderr, command
+
+
+@pytest.mark.parametrize("command", [["setup"], ["model", "pull"], ["uninstall"]])
+def test_the_help(command: list[str]) -> None:
+    """The installer sends new users to `panestria setup --help`."""
+    result = CliRunner().invoke(app, [*command, "--help"])
+    assert result.exit_code == 0 and "--yes" in result.stdout
 
 
 def test_the_text_for_people_goes_to_stderr(home: Path, registry: Registry) -> None:

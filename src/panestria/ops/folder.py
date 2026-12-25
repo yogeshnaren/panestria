@@ -21,6 +21,15 @@ from panestria.fsutil import LocalStateUnavailable, exclusive_lock, make_private
 
 RECORD, LOCK = ".setup.json", ".setup.lock"
 AGAIN = "Run the same command again; it goes on where it stopped."
+# What to say and to do if there is no place for an installation, for each code of installation.NoFolder.
+NO_FOLDER = {
+    "panestria_home_must_be_absolute": (
+        "PANESTRIA_HOME does not begin with /", "Run `unset PANESTRIA_HOME`, or give it the whole path of the folder."
+    ),
+    "home_folder_unknown": (
+        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`."
+    ),
+}  # fmt: skip
 
 
 class SetupStopped(Exception):
@@ -97,10 +106,17 @@ class Folder:
             self._save()
 
 
+def chosen_folder() -> Path:
+    try:
+        return installation.folder().resolve()
+    except installation.NoFolder as error:
+        raise SetupStopped(str(error), *NO_FOLDER[str(error)]) from None
+
+
 @contextmanager
 def open_folder(*, create: bool = True) -> Iterator[Folder]:
     """The folder, for one command at a time. It is made if ``create``, and then others can no longer write to it."""
-    path = installation.folder().resolve()
+    path = chosen_folder()
     if "," in str(path) or not str(path).isprintable():
         raise SetupStopped(
             "installation_folder_name_invalid", f"Docker cannot use a folder with the name {str(path)!r}",

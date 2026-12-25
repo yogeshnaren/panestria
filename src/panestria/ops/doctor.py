@@ -49,6 +49,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
+from panestria.ops.folder import NO_FOLDER
 from panestria.resources.admission import admit
 from panestria.resources.hardware import read_host_capacity
 from panestria.resources.primary import state_directory
@@ -72,15 +73,6 @@ INSTALL_DOCKER = (
 )
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
 INSTALL_OLLAMA = "Install Ollama with `curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.7.1 sh`."
-# What to say and to do if there is no place for an installation, for each code of installation.NoFolder.
-NO_FOLDER = {
-    "panestria_home_must_be_absolute": (
-        "PANESTRIA_HOME does not begin with /", "Run `unset PANESTRIA_HOME`, or give it the whole path of the folder."
-    ),
-    "home_folder_unknown": (
-        "This user has no home folder", "Name another folder with `export PANESTRIA_HOME=/a/folder`."
-    ),
-}  # fmt: skip
 INSTALL_CLAUDE = f"Only for Builds: `curl -fsSL https://claude.ai/install.sh | bash -s {CLAUDE_VERSION}`."
 
 

@@ -30,7 +30,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database, doctor, model_files
-from panestria.ops.folder import AGAIN, Folder, SetupStopped, open_folder
+from panestria.ops.folder import AGAIN, Folder, SetupStopped, chosen_folder, open_folder
 from panestria.resources.storage import GIB
 from panestria.sandbox.compiled import CompiledLibraryUnavailable, prepare_compiled_library
 from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
@@ -70,6 +70,7 @@ def _somebody_is_here() -> bool:
 
 def _require_ready(port: int | None) -> None:
     """The problems that setup cannot repair, all at once."""
+    chosen_folder()
     settings, checks = doctor.own_settings(), list(doctor.BEFORE_SETUP)
     if installation.settings_file().exists():
         checks += [entry for entry in doctor.EVERYTHING if entry[0] == "files"]
@@ -87,10 +88,12 @@ def _stored_database() -> str | None:
     file = installation.database_file()
     try:
         stored = installation.stored_database()
-    except ValueError:
-        advice = f"If it is yours, run `chmod 600 '{file}'`. Otherwise move it away."
-        raise SetupStopped("stored_database_address_unsafe", f"{file} is empty or not private", advice) from None
-    if os.environ.get(installation.DATABASE_URL) not in (None, "", stored):
+    except ValueError as error:
+        found = f"{file} is not private, or there is no address in it"
+        advice = f"If the address in it is right, run `chmod 600 '{file}'`. Otherwise run `mv '{file}' '{file}.old'`."
+        raise SetupStopped(str(error), found, advice) from None
+    # An empty one counts too: it means no database.
+    if os.environ.get(installation.DATABASE_URL, stored) != stored:
         raise SetupStopped(
             "database_address_exported", "PANESTRIA_DATABASE_URL names another database than this installation",
             "Run `unset PANESTRIA_DATABASE_URL`, then `panestria setup` again.",
@@ -314,8 +317,8 @@ def uninstall_command(
 
 def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     ours = database.name(folder.path)
-    if doctor.port_check(doctor.own_settings()).found.startswith("Panestria is running"):
-        raise SetupStopped("panestria_is_running", "Panestria is running", "End `panestria serve` first, with Ctrl+C.")
+    if doctor.port_check(doctor.own_settings()).found.startswith(doctor.RUNNING):
+        raise SetupStopped("panestria_is_running", doctor.RUNNING, "End `panestria serve` first, with Ctrl+C.")
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     if delete_data:

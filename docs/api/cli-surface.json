@@ -2607,6 +2607,35 @@
         }
       }
     },
+    "model": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "pull": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "yes",
+              "opts": [
+                "--yes"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            },
+            {
+              "name": "json_output",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        }
+      }
+    },
     "native": {
       "hidden": false,
       "params": [],
@@ -4922,6 +4951,38 @@
         }
       ]
     },
+    "setup": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "port",
+          "opts": [
+            "--port"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "int range"
+        },
+        {
+          "name": "json_output",
+          "opts": [
+            "--json"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        }
+      ]
+    },
     "storage": {
       "hidden": false,
       "params": [],
@@ -4976,6 +5037,29 @@
           "kind": "option",
           "required": false,
           "type": "path"
+        }
+      ]
+    },
+    "uninstall": {
+      "hidden": false,
+      "params": [
+        {
+          "name": "delete_data",
+          "opts": [
+            "--delete-data"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
+        },
+        {
+          "name": "yes",
+          "opts": [
+            "--yes"
+          ],
+          "kind": "option",
+          "required": false,
+          "type": "boolean"
         }
       ]
     },
