@@ -42,8 +42,8 @@ bypassed permissions) are never used.
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent --print` with JSON output and `--resume` | 2026.05.04; this mode has write and shell tools; no way to ask was found, and this is not tested; see above |
-| Copilot | not examined yet | installed |
+| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04; its code asks with `session/request_permission`, not run yet. `--print` has write and shell tools and no way to ask was found, so it is not used |
+| Copilot | not examined yet | not installed; only the starter that VS Code brings |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
 

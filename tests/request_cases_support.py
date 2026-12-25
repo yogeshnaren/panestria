@@ -154,9 +154,17 @@ DOCUMENTS: dict[str, Callable[[Env], Document]] = {
         "question": "synthetic",
         "public_question": True,
     },
+    "/v1/agents/threads": lambda env: {"agent": "codex", "title": "synthetic"},
+    "/v1/agents/threads/{thread_id}/run": _nothing,
+    "/v1/agents/threads/{thread_id}/orders": lambda env: {
+        "order_id": str(uuid4()),
+        "kind": "MESSAGE",
+        "text": "synthetic",
+    },
+    "/v1/agents/requests/{request_id}/decision": lambda env: {"sha256": SHA, "allow": True},
     **{
         f"/v1/session{scope}/{action}": document
-        for scope in ("", "/activity", "/ask", "/build")
+        for scope in ("", "/agents", "/activity", "/ask", "/build")
         for action, document in (
             ("code", _nothing),
             ("pair", lambda env: {"code": "0" * 8}),
