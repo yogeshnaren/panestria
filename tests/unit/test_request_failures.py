@@ -21,6 +21,7 @@ from anyio.from_thread import start_blocking_portal
 from fastapi.testclient import TestClient
 
 from panestria.api import failure_log
+from panestria.api.db import reuse_connections
 from panestria.api.routes.ask import AskApi
 from panestria.api.security import _SECURITY_HEADERS
 from panestria.api.serving import TransportLimits
@@ -88,7 +89,7 @@ def answers(mode: str, env: Env) -> Iterator[tuple[str, Any]]:
     client = TestClient(app, base_url=mode_origin(mode, env), client=peer, raise_server_exceptions=False)
     client.headers.update({"authorization": f"Bearer {TOKEN}", "idempotency-key": str(uuid4())})
     try:
-        with start_blocking_portal() as client.portal:
+        with reuse_connections(DSN), start_blocking_portal() as client.portal:  # As in a running server.
             for method, path in routes(app):
                 document = DOCUMENTS[path](env) if path in DOCUMENTS else None
                 url = address(path) + ("?q=synthetic" if path.endswith("/search") else "")
