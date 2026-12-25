@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
+from itertools import product
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -229,34 +231,110 @@ def test_pin_refusals_surface_through_http(r1_task: dict[str, str], tmp_path: Pa
     assert calls == []
 
 
-def test_a_key_of_a_pinned_memory_is_not_shared(r1_task: dict[str, str]) -> None:
-    """Ask refuses a question that finds a pin and a newer fact with the same key."""
-    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+def _keyed(body: str, **fields: Any) -> MemorySubmission:
+    return MemorySubmission(body=body, label="CONFIDENTIAL", conflict_key="car", **fields)
 
-    def keyed(body: str, **fields: Any) -> MemorySubmission:
-        return MemorySubmission(body=body, label="CONFIDENTIAL", conflict_key="drink", **fields)
 
+def _asked(uow: UnitOfWork, actor: Actor) -> list[str] | str:
+    """The memories that reach a question which finds all of them, or why Ask refuses it."""
+    try:
+        with uow.connection.transaction():
+            compiler = ContextCompiler()
+            pack = compiler.compose(uow, actor, str(uuid4()), "Which car?", "PRIVATE", token_budget=DEFAULT_ASK_BUDGET)
+            return [source.item_id for source in pack.sources]
+    except KernelDenied as refusal:
+        return refusal.code
+
+
+def test_two_memories_with_one_key_are_refused_exactly_if_a_pin_would_lose(r1_task: dict[str, str]) -> None:
+    """Every combination of two facts: pinned or not, and when they begin and end, in days from now."""
+    actor, service, now = Actor(r1_task["owner"], r1_task["project"]), MemoryService(), datetime.now(UTC)
+    times = [(-3, None), (0, None), (2, None), (-3, 2), (-3, -1), (1, 3), (2, 4)]
+    facts = [(pinned, begin, end) for pinned in (False, True) for begin, end in times]
+
+    def document(fact: tuple[bool, int, int | None], *, retained: bool) -> MemorySubmission:
+        pinned, begin, end = fact
+        ends = {"retain_until" if retained else "valid_until": end and now + timedelta(days=end)}
+        # Today without a time, as the commands send it.
+        return _keyed("My car", pinned=pinned, valid_from=now + timedelta(days=begin) if begin else None, **ends)
+
+    def counts(fact: tuple[bool, int, int | None], day: float) -> bool:
+        return fact[1] <= day and (fact[2] is None or day < fact[2])
+
+    refused = 0
     with psycopg.connect(r1_task["dsn"]) as c:
         uow = UnitOfWork(c)
-        older = service.add(uow, actor, keyed("I drink water."))
-        pinned = service.add(uow, actor, keyed("I drink tea.", pinned=True))
-        for change in (
-            lambda: service.add(uow, actor, keyed("I drink coffee.")),
-            lambda: service.add(uow, actor, keyed("I drink coffee.", pinned=True)),
-            lambda: service.correct(uow, actor, older.item_id, 0, keyed("I drink milk.")),
-        ):
-            with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
-                change()
-        # The pin itself may change, and another key is free.
-        service.correct(uow, actor, pinned.item_id, 0, keyed("I drink green tea.", pinned=True))
-        service.add(uow, actor, MemorySubmission(body="I eat rice.", label="CONFIDENTIAL", conflict_key="food"))
-        # While the pin is forgotten its key is free, and then it cannot come back beside the newer fact.
-        service.suppress(uow, actor, pinned.item_id, 1)
-        newer = service.add(uow, actor, keyed("I drink coffee."))
+        for first, second in product(facts, repeat=2):
+            if first[1] == second[1] != 0:
+                continue  # Their random ids decide which one is newer.
+            older = second if second[1] < first[1] else first
+            both = any(counts(first, day) and counts(second, day) for day in (0.1, 1.1, 2.1, 3.1, 9))
+            expected = older[0] and both
+            with c.transaction(force_rollback=True):
+                service.add(uow, actor, document(first, retained=bool(refused % 2)))
+                try:
+                    with c.transaction():
+                        service.add(uow, actor, document(second, retained=bool(refused % 3)))
+                    saved = True
+                except KernelDenied as refusal:
+                    saved = False
+                    assert refusal.code == "memory_key_pinned"
+                assert saved is not expected, (first, second)
+                assert not saved or isinstance(_asked(uow, actor), list), (first, second)
+            refused += not saved
+    assert refused > 20
+
+
+def test_forgetting_a_memory_with_a_key_can_always_be_undone(r1_task: dict[str, str]) -> None:
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        red = service.add(uow, actor, _keyed("My car is red."))
+        blue = service.add(uow, actor, _keyed("My car is blue.", pinned=True))
+        assert _asked(uow, actor) == [blue.item_id]
+        for forgotten in (blue, red):
+            service.suppress(uow, actor, forgotten.item_id, 0)
+            service.unsuppress(uow, actor, forgotten.item_id, 1)
+            assert _asked(uow, actor) == [blue.item_id]
+        # Only a newer fact that was saved in the meantime stands in the way, and only until it is forgotten.
+        service.suppress(uow, actor, blue.item_id, 2)
+        green = service.add(uow, actor, _keyed("My car is green."))
         with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
-            service.unsuppress(uow, actor, pinned.item_id, 2)
-        service.suppress(uow, actor, newer.item_id, 0)
-        service.suppress(uow, actor, older.item_id, 0)
-        service.unsuppress(uow, actor, pinned.item_id, 2)
+            service.unsuppress(uow, actor, blue.item_id, 3)
+        service.suppress(uow, actor, green.item_id, 0)
+        service.unsuppress(uow, actor, blue.item_id, 3)
         with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
-            service.unsuppress(uow, actor, newer.item_id, 1)
+            service.unsuppress(uow, actor, green.item_id, 1)
+        assert _asked(uow, actor) == [blue.item_id]
+
+
+def test_a_correction_and_other_keys_and_projects_follow_the_same_rule(r1_task: dict[str, str]) -> None:
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    other = Actor(actor.owner_id, str(uuid4()))
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (other.project_id, other.owner_id))
+        red = service.add(uow, actor, _keyed("My car is red."))
+        blue = service.add(uow, actor, _keyed("My car is blue.", pinned=True))
+        # A corrected fact counts from now, so it would be newer than the pin.
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"), c.transaction():
+            service.correct(uow, actor, red.item_id, 0, _keyed("My car is green."))
+        service.correct(uow, actor, blue.item_id, 0, _keyed("My car is black.", pinned=True))
+        service.add(uow, actor, MemorySubmission(body="Car food", label="CONFIDENTIAL", conflict_key="food"))
+        service.add(uow, other, _keyed("Another car, in another project."))
+        assert blue.item_id in _asked(uow, actor)
+
+
+def test_two_simultaneous_facts_with_one_key_follow_the_same_rule(r1_task: dict[str, str]) -> None:
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    with psycopg.connect(r1_task["dsn"]) as first, psycopg.connect(r1_task["dsn"]) as second:
+        second.execute("SET lock_timeout='200ms'")
+        second.commit()
+        service.add(UnitOfWork(first), actor, _keyed("My car is blue.", pinned=True))
+        with pytest.raises(psycopg.errors.LockNotAvailable):  # It waits, instead of overlooking the pin.
+            service.add(UnitOfWork(second), actor, _keyed("My car is red."))
+        second.rollback()
+        first.commit()
+        with pytest.raises(KernelDenied, match="^memory_key_pinned$"):
+            service.add(UnitOfWork(second), actor, _keyed("My car is red."))
+        second.rollback()

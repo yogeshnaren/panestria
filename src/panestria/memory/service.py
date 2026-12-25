@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID, uuid4
 
 from panestria.contracts.classification import classification_rank
@@ -44,20 +45,21 @@ _SEARCH = (
     " ORDER BY pinned DESC,10 DESC,id LIMIT %s"
 )
 
-# Forgotten and ended items too: whoever wants one back has to find it. An answer names the source of the text
-# that it used, so the id of any source of an item finds it as well.
+# Forgotten and ended items too: whoever wants one back has to find it. An answer names the source and the revision
+# of the text that it used, so the id of any source or revision of an item finds it as well.
 _PAGE = (
     "SELECT i.id::text AS item_id,r.id::text AS revision_id,i.current_revision AS revision,i.row_version,"
     " r.source_id::text,r.sha256,r.body,s.privacy_label AS label,i.kind,i.pinned,i.conflict_key,s.source_uri,"
-    " i.status AS state,CASE WHEN i.valid_from>clock_timestamp() THEN 'LATER'"
-    " WHEN LEAST(i.valid_until,i.retain_until)<=clock_timestamp() THEN 'ENDED' ELSE 'CURRENT' END AS validity,"
+    " i.status AS state,"
+    " CASE WHEN LEAST(i.valid_until,i.retain_until)<=GREATEST(clock_timestamp(),i.valid_from) THEN 'ENDED'"
+    " WHEN i.valid_from>clock_timestamp() THEN 'LATER' ELSE 'CURRENT' END AS validity,"
     " i.valid_from,i.valid_until,i.retain_until,r.created_at AS written_at"
     " FROM panestria.memory_item i JOIN panestria.memory_revision r"
     " ON r.item_id=i.id AND r.version=i.current_revision"
     " JOIN panestria.memory_source s ON s.id=r.source_id"
     " WHERE i.owner_id=%s AND i.project_id=%s"
     " AND (starts_with(i.id::text,%s) OR EXISTS (SELECT 1 FROM panestria.memory_revision h"
-    " WHERE h.item_id=i.id AND starts_with(h.source_id::text,%s)))"
+    " WHERE h.item_id=i.id AND (starts_with(h.source_id::text,%s) OR starts_with(h.id::text,%s))))"
     " AND (%s::timestamptz IS NULL OR (r.created_at,r.id)<(%s::timestamptz,%s::uuid))"
     " ORDER BY r.created_at DESC,r.id DESC LIMIT %s"
 )
@@ -154,23 +156,58 @@ class MemoryService:
         )
 
     def _guard_key(
-        self, uow: UnitOfWork, actor: Actor, item_id: str, conflict_key: str | None, *, any_other: bool = False
+        self,
+        uow: UnitOfWork,
+        actor: Actor,
+        item_id: str,
+        conflict_key: str | None,
+        *,
+        pinned: bool,
+        valid_from: datetime | None,
+        valid_until: datetime | None,
+        retain_until: datetime | None,
     ) -> None:
-        """Refuse a fact whose key belongs to a pin, before anything is written.
+        """Refuse a pin beside a newer fact with its key, before anything is written.
 
-        The newest fact of a key wins, but Ask never drops a pin. It would refuse every question that finds
-        both, with pinned_memory_conflict. A pin that returns with its old time may lose to ``any_other``.
+        The newest fact of a key wins, but Ask never drops a pin. It would refuse every question that finds both,
+        with pinned_memory_conflict. So the older one may not be a pin, unless the two never count together.
         """
         if conflict_key is None:
             return
         self._lock_pins(uow, actor)
         if uow.execute(
-            "SELECT 1 FROM panestria.memory_item WHERE owner_id=%s AND project_id=%s AND conflict_key=%s AND id<>%s"
-            " AND status='ACTIVE' AND (pinned OR %s) AND (valid_until IS NULL OR valid_until>clock_timestamp())"
-            " AND (retain_until IS NULL OR retain_until>clock_timestamp()) LIMIT 1",
-            (actor.owner_id, actor.project_id, conflict_key, item_id, any_other),
+            "WITH mine AS (SELECT %s::uuid AS id,%s::boolean AS pinned,"
+            " COALESCE(%s::timestamptz,clock_timestamp()) AS valid_from,"
+            " LEAST(%s::timestamptz,%s::timestamptz) AS ends)"
+            " SELECT 1 FROM panestria.memory_item i,mine WHERE i.owner_id=%s AND i.project_id=%s"
+            " AND i.conflict_key=%s AND i.id<>mine.id AND i.status='ACTIVE'"
+            " AND CASE WHEN (i.valid_from,i.id)<(mine.valid_from,mine.id) THEN i.pinned ELSE mine.pinned END"
+            " AND GREATEST(clock_timestamp(),i.valid_from,mine.valid_from)"
+            " <COALESCE(LEAST(i.valid_until,i.retain_until,mine.ends),'infinity') LIMIT 1",
+            (
+                item_id,
+                pinned,
+                valid_from,
+                valid_until,
+                retain_until,
+                actor.owner_id,
+                actor.project_id,
+                conflict_key,
+            ),
         ).fetchone():
             raise KernelDenied("memory_key_pinned")
+
+    def _guard_document_key(self, uow: UnitOfWork, actor: Actor, item_id: str, document: MemorySubmission) -> None:
+        self._guard_key(
+            uow,
+            actor,
+            item_id,
+            document.conflict_key,
+            pinned=document.pinned,
+            valid_from=document.valid_from,
+            valid_until=document.valid_until,
+            retain_until=document.retain_until,
+        )
 
     def _guard_pins(self, uow: UnitOfWork, actor: Actor, item_id: str, body: str, conflict_key: str | None) -> None:
         """Refuse a pin set that the default Ask could not hold, before anything is written.
@@ -202,7 +239,7 @@ class MemoryService:
     def add(self, uow: UnitOfWork, actor: Actor, document: MemorySubmission) -> MemoryRef:
         self._project(uow, actor)
         item_id = str(uuid4())
-        self._guard_key(uow, actor, item_id, document.conflict_key)
+        self._guard_document_key(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         uow.execute(
@@ -267,7 +304,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
-        self._guard_key(uow, actor, item_id, document.conflict_key)
+        self._guard_document_key(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
         ref = self._revision(uow, actor, item_id, int(row[0]) + 1, document, review_id)
@@ -297,7 +334,8 @@ class MemoryService:
     def _set_status(self, uow: UnitOfWork, actor: Actor, item_id: str, expected_version: int, status: str) -> int:
         self._lock_item(uow, actor, item_id)
         row = uow.execute(
-            "SELECT i.row_version,i.status,i.pinned,r.body,i.conflict_key FROM panestria.memory_item i"
+            "SELECT i.row_version,i.status,i.pinned,r.body,i.conflict_key,i.valid_from,i.valid_until,i.retain_until"
+            " FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
             (item_id, actor.owner_id, actor.project_id),
@@ -309,7 +347,16 @@ class MemoryService:
         if row[1] == status:
             return int(row[0])
         if status == "ACTIVE":
-            self._guard_key(uow, actor, item_id, row[4], any_other=bool(row[2]))
+            self._guard_key(
+                uow,
+                actor,
+                item_id,
+                row[4],
+                pinned=bool(row[2]),
+                valid_from=row[5],
+                valid_until=row[6],
+                retain_until=row[7],
+            )
             if row[2]:
                 self._guard_pins(uow, actor, item_id, str(row[3]), row[4])
         uow.execute(
@@ -378,7 +425,7 @@ class MemoryService:
             written_at = anchor[0]
         found = uow.execute(
             _PAGE,
-            (actor.owner_id, actor.project_id, item_id, item_id, written_at, written_at, before, limit + 1),
+            (actor.owner_id, actor.project_id, item_id, item_id, item_id, written_at, written_at, before, limit + 1),
         )
         names = [column.name for column in found.description or ()]
         memories = tuple(MemoryRecord(**dict(zip(names, row, strict=True))) for row in found.fetchall())
@@ -398,33 +445,51 @@ class MemoryService:
         *,
         context_pack_id: str | None = None,
     ) -> str:
-        row = uow.execute(
-            "SELECT 1 FROM panestria.memory_revision WHERE id=%s AND item_id=%s AND owner_id=%s AND project_id=%s",
-            (ref.revision_id, ref.item_id, actor.owner_id, actor.project_id),
+        return self.record_uses(uow, actor, [(ref, observation)], context_pack_id=context_pack_id)[0]
+
+    def record_uses(
+        self,
+        uow: UnitOfWork,
+        actor: Actor,
+        uses: list[tuple[MemoryRef, MemoryObservation]],
+        *,
+        context_pack_id: str | None = None,
+    ) -> list[str]:
+        """Records any number of uses with two statements. If one revision is unknown, nothing is recorded."""
+        if not uses:
+            return []
+        items, revisions = [ref.item_id for ref, _ in uses], [ref.revision_id for ref, _ in uses]
+        unknown = uow.execute(
+            "SELECT 1 FROM unnest(%s::uuid[],%s::uuid[]) AS u(item_id,revision_id) WHERE NOT EXISTS"
+            " (SELECT 1 FROM panestria.memory_revision r WHERE r.id=u.revision_id AND r.item_id=u.item_id"
+            " AND r.owner_id=%s AND r.project_id=%s) LIMIT 1",
+            (items, revisions, actor.owner_id, actor.project_id),
         ).fetchone()
-        if row is None:
+        if unknown is not None:
             raise KernelDenied("not_found")
-        event_id = str(uuid4())
+        event_ids = [str(uuid4()) for _ in uses]
         uow.execute(
             "INSERT INTO panestria.memory_use_event"
             " (id,owner_id,project_id,item_id,revision_id,context_pack_id,stage,observer_kind,"
             " observer_id,confidence,evidence_ref)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            " SELECT e.id,%s,%s,e.item_id,e.revision_id,%s,e.stage,e.kind,e.observer,e.confidence,e.evidence"
+            " FROM unnest(%s::uuid[],%s::uuid[],%s::uuid[],%s::text[],%s::text[],%s::text[],%s::float8[],%s::text[])"
+            " AS e(id,item_id,revision_id,stage,kind,observer,confidence,evidence)",
             (
-                event_id,
                 actor.owner_id,
                 actor.project_id,
-                ref.item_id,
-                ref.revision_id,
                 context_pack_id,
-                observation.stage,
-                observation.observer_kind,
-                observation.observer_id,
-                observation.confidence,
-                observation.evidence_ref,
+                event_ids,
+                items,
+                revisions,
+                [seen.stage for _, seen in uses],
+                [seen.observer_kind for _, seen in uses],
+                [seen.observer_id for _, seen in uses],
+                [seen.confidence for _, seen in uses],
+                [seen.evidence_ref for _, seen in uses],
             ),
         )
-        return event_id
+        return event_ids
 
     def history(self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0) -> dict[str, object]:
         if after_revision < 0:

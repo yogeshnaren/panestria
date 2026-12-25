@@ -290,7 +290,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:memory_key_pinned]",
-      "reason": "A fact cannot take or get back the key of a pinned memory. It used to be saved, and then Ask refused every question that found both, with pinned_memory_conflict.",
+      "reason": "A write is refused if a pinned memory would lose to a newer one with the same key. It used to be saved, and then Ask refused every question that found both, with pinned_memory_conflict.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     },
     {

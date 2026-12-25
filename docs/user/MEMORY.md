@@ -21,8 +21,8 @@ $ panestria ask "Do I drink coffee?"
 
 `5b1f0c2e` is the beginning of the id of this memory. You use it to change the memory later.
 
-Below the answer, `Context source 1:` names the text that the answer used. `panestria memory show` accepts that
-id too.
+Below the answer, `Context source 1:` names the text that the answer used, with two ids. `panestria memory show`
+accepts both of them too.
 
 ## Write a good memory
 
@@ -76,8 +76,9 @@ $ panestria memory correct 5b1f0c2e "I drink coffee, but no tea."
 Corrected 5b1f0c2e. Ask uses it for questions that share a word with it.
 ```
 
-From now on answers use the new text. The old text stays in the history. Everything else about the memory stays as
-it was.
+From the next question on, answers use the new text. The old text stays in the history. Everything else about the
+memory stays as it was, with one exception: the new text counts from now, so it is the newest fact of its
+[key](#facts-with-a-time-or-a-key).
 
 If somebody else changed the memory at the same moment, the command says so and saves nothing. Look at the memory,
 then decide again.
@@ -91,9 +92,11 @@ $ panestria memory restore 5b1f0c2e
 Restored 5b1f0c2e. Ask uses it for questions that share a word with it.
 ```
 
-**Forgetting is not deleting.** Answers stop using the memory at once. Its text stays in the database, in its
-history and in every backup. Panestria has no command yet that deletes a text. So do not save a password or
-another secret.
+From the next question on, answers do not use the memory. An answer that is being written at that moment may still
+use it.
+
+**Forgetting is not deleting.** The text stays in the database, in its history and in every backup. Panestria has
+no command yet that deletes a text. So do not save a password or another secret.
 
 ## Pin a memory
 
@@ -130,7 +133,11 @@ $ panestria memory add "My car is blue." --key car
 Saved as d2705b88. Ask uses it for questions that share a word with it.
 ```
 
-A question that finds only the older fact still uses it. The key of a pinned memory cannot be used again.
+A question that finds only the older fact still uses it.
+
+A pinned memory is part of every question, so it has to be the newest one with its key. Panestria refuses to pin an
+older one, and to save a newer fact beside a pinned one. Correct the pinned memory instead. Pinning and unpinning
+do not make a fact newer.
 
 ## In the browser
 
@@ -154,14 +161,17 @@ Saved as f58c27d3. Ask uses it for questions that share a word with it.
 $ panestria memory list --json
 ```
 
+A text that you write after the command stays in the history of your shell. With `--file` or with standard input it
+does not. (An `echo` like the one above does, of course.)
+
 Every command has `--json`. It prints the exact text. Without it, a command leaves out characters that could
-control your terminal.
+control your terminal. If Ask cannot use a text that you just saved, the output has a `warning`.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | It worked. |
 | 1 | Panestria refused it. The message says why. |
-| 2 | The input or the settings are wrong, or Panestria did not answer. |
+| 2 | The input or the settings are wrong, or Panestria did not answer. After a change without an answer, the message says that it may or may not be saved. |
 
 ## What is stored where
 
@@ -176,8 +186,8 @@ control your terminal.
 
 | What | Limit |
 |---|---|
-| Text of one memory | 4096 bytes. English letters take one byte, other characters two to four. |
-| Text that Ask can use | About 1000 bytes, less for a long question. Longer ones are left out. `panestria memory add` tells you so. |
+| Text of one memory | 4096 bytes. English letters, digits, spaces and punctuation take one byte each, other characters two to four. |
+| Text that Ask can use | About 1000 bytes, or about 550 if `assistant_charter` is on in `local.json`. A long question and pinned memories leave less. A text that does not fit is left out. The command that saves it tells you so, the view in the browser does not. |
 | Memories for one question | 20, if they fit. |
 | Pinned memories | 10, but the space ends earlier: one text of about 440 bytes, or two of about 110 bytes each. |
 | Key | 128 characters. |

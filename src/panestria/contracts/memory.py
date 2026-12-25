@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from panestria.contracts.classification import CanonicalClass
 from panestria.contracts.policy import DataLabel
+
+# Every time zone has to be able to show a time. Closer to the ends of the calendar some would need the year 0 or
+# 10000, which Python does not have, and then nobody could read the stored memory again.
+EARLIEST = datetime.min.replace(tzinfo=UTC) + timedelta(days=1)
+LATEST = datetime.max.replace(tzinfo=UTC) - timedelta(days=1)
 
 
 class MemorySubmission(BaseModel):
@@ -30,6 +35,8 @@ class MemorySubmission(BaseModel):
         for when in (self.valid_from, self.valid_until, self.retain_until):
             if when is not None and when.tzinfo is None:
                 raise ValueError("memory_requires_timezone")
+            if when is not None and not EARLIEST <= when <= LATEST:
+                raise ValueError("memory_time_out_of_range")
         if self.valid_from and self.valid_until and self.valid_from >= self.valid_until:
             raise ValueError("invalid_validity")
         return self
