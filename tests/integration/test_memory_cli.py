@@ -515,7 +515,7 @@ def test_a_change_without_an_answer_is_reported_as_uncertain(
 ) -> None:
     bounded = memory_client.MemoryClient._bounded
 
-    async def silent(self: Any, method: str, route: str, body: Any) -> dict[str, Any]:
+    async def silent(self: Any, method: str, route: str, body: Any, on_text=None) -> dict[str, Any]:
         answer = await bounded(self, method, route, body)
         if method == "POST":
             raise lost
