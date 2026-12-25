@@ -99,6 +99,55 @@ EXPLANATIONS: dict[str, str] = {
     "local_pairing_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
     "rate_limited": "Too many requests came within one minute. Wait a minute, then try again.",
     "not_found": "This does not exist, or it belongs to another project.",
+    # Memories.
+    "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
+    "/home/you/panestria.",
+    "home_folder_unknown": "This user has no home folder; set PANESTRIA_HOME, or name local.json with --config.",
+    "memory_unanswered": "Panestria did not answer in time; try again.",
+    "memory_answer_unusable": "Another program answers at the address of Panestria; stop it, or choose another "
+    "bind_port in local.json.",
+    "memory_change_unconfirmed": "Panestria did not confirm the change, so it may or may not be saved; look at it "
+    "with `panestria memory list`.",
+    "ask_not_configured": "The running Panestria has no Ask and so no memories; start it with `panestria serve`.",
+    "memory_text_missing": "There is no text to save; write it after the command, for example "
+    '`panestria memory add "I drink tea, not coffee."`.',
+    "memory_text_twice": "The text is given twice; use either the argument or --file.",
+    "memory_text_too_long": "The text is longer than 4096 bytes; save one fact at a time.",
+    "memory_text_invalid": "The text is not plain UTF-8 text; save it as UTF-8 and try again.",
+    "memory_file_unreadable": "The file cannot be read; check its name and its permissions.",
+    "memory_key_invalid": "A key needs 1 to 128 characters; choose a short word such as `drink`.",
+    "memory_time_invalid": "This is not a day or a time; write it like 2027-01-31 or 2027-01-31T18:00.",
+    "memory_time_order": "The end has to be later than now and later than the start; choose another --until or --from.",
+    "memory_words_invalid": "Search needs some words, at most 1000 bytes; write words from the memory.",
+    "memory_id_invalid": "This is not the id of a memory; write at least its first 4 characters, as shown by "
+    "`panestria memory list`.",
+    "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it, as "
+    "shown by `panestria memory list --json`.",
+    "memory_unknown": "No memory has this id; look at the ids with `panestria memory list`.",
+    "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with "
+    "`panestria memory list`.",
+    "memory_suppressed": "This memory is forgotten; restore it first with `panestria memory restore`.",
+    "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
+    "unpin another one.",
+    "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
+    "memory_key_pinned": "Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin "
+    "the pinned one, or forget the newer one.",
+    "pinned_memory_limit": "Too many memories are pinned to search; unpin some of them first.",
+    # Any command.
+    "version_conflict": "Somebody changed this at the same moment, so your change was not saved. Look at it again, "
+    "then repeat your change.",
+    "server_not_running": "Panestria is not running. Start it in another terminal with `panestria serve`.",
+    "api_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
+    "ask_input_or_api_unavailable": "The server does not answer, or the question cannot be read. Is `panestria serve` "
+    "running?",
+    "interactive_terminal_required": "This command asks you something, so it needs a terminal and not a pipe or a "
+    "file.",
+    "invalid_database_url": "PANESTRIA_DATABASE_URL is missing or is no address of a PostgreSQL database. "
+    "`panestria setup` makes a database and remembers its address.",
+    "database_disk_full": "The disk of the database is full. Free some space, then try again.",
+    "operating_system_error": "The computer refused to read or write something. The word after `error` says why, for "
+    "example ENOSPC for a full disk.",
+    "unexpected_error": "This is a mistake in Panestria. Please report it with this line and what you did.",
     # Build.
     "foreground_capacity_wait": "The Build waits for more free memory, disk space or processor cores, or for mains "
     "power.",

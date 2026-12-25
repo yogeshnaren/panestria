@@ -47,6 +47,6 @@ def test_a_refusal_is_explained_too_and_the_sentences_have_the_real_limits(capsy
     with pytest.raises(typer.Exit):
         _finish(refuse)
     printed = capsys.readouterr()
-    assert json.loads(printed.out)["reason"] == "foreground_capacity_wait"
-    assert printed.err == EXPLANATIONS["foreground_capacity_wait"] + "\n"
+    assert printed.out == "" and json.loads(printed.err)["reason"] == "foreground_capacity_wait"
+    assert "foreground_capacity_wait" in EXPLANATIONS  # On a terminal it follows; see test_explanations.
     assert (FREE_DISK_BYTES, DEFAULT_WORKSPACE_BYTES) == (512 * 1024**2, 1024**3)

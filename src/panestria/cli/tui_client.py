@@ -94,7 +94,7 @@ class LocalAskClient:
         """``on_text`` gets the text of an answer while the model writes it."""
         try:
             return asyncio.run(self._bounded(method, route, body, on_text))
-        except (TimeoutError, httpx.HTTPError, OSError, ValueError):
+        except (TimeoutError, httpx.HTTPError, OSError, ValueError, RecursionError):
             # A failed POST can already exist durably. Never replay it here.
             raise TerminalUnavailable("connection_unconfirmed_check_receipt") from None
 
@@ -122,7 +122,9 @@ class LocalAskClient:
                         data.extend(chunk)
                         if streamed and (text := events.feed(chunk)) and on_text:
                             on_text(text)
-                    accepted, result = events.end() if streamed else (response.status_code == 200, json.loads(data))
+                    accepted, result = (
+                        events.end() if streamed else (response.status_code in {200, 201}, json.loads(data))
+                    )
                     if not isinstance(result, dict):
                         raise TerminalUnavailable("invalid_response")
                     if not accepted:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -128,6 +129,20 @@ def test_sec_m1_a_worker_stops_when_less_than_512_mib_are_free(tmp_path, monkeyp
     workspace.free -= 1
     assert workspace.stopped.wait(5) and workspace.reasons == ["disk_space_low"]
     workspace.watch.stop()
+
+
+def test_sec_m1_the_watch_reads_the_free_space_of_the_disk_with_the_workspace(tmp_path, monkeypatch):
+    asked, used = [], shutil.disk_usage(tmp_path)
+
+    def disk_usage(path):
+        asked.append(path)
+        return used._replace(free=512 * 1024**2 - 1)
+
+    monkeypatch.setattr(runner.shutil, "disk_usage", disk_usage)
+    stopped = threading.Event()
+    watch = runner._WorkspaceWatch(tmp_path, 1024**2, stopped.set)
+    assert stopped.wait(5) and watch.reason == "disk_space_low" and set(asked) == {tmp_path}
+    watch.stop()
 
 
 def test_sec_m1_a_disk_that_cannot_be_asked_counts_as_full(tmp_path):

@@ -23,7 +23,7 @@ serves another production build instead.
 The process prints one line, for example
 `{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`,
 then starts the model, as `local serve` does. Ctrl+C stops the server and its
-model. A startup failure prints one fixed code, such as
+model. [`panestria service install`](../user/RUN-AS-A-SERVICE.md) starts it at every login instead. A startup failure prints one fixed code, such as
 `local_setup_policy_conflict` or `mission_build_required`, and exits 2. If the
 server was killed, just start it again; see
 [after a crash](LOCAL_ASK_SERVER.md#after-a-crash).
@@ -40,7 +40,8 @@ panestria ask "Name three prime numbers below 10." \
 
 `PROJECT_UUID` is the `project_id` in `local.json`, and the origin is the one on
 the `STARTING` line. The answer appears while the model writes it. Add `--json`
-for the receipt and usage; then everything comes at the end.
+for the receipt and usage; then everything comes at the end. Every command follows
+the same [exit codes and form of errors](CLI_EXIT_CODES.md).
 
 ## One installation, no paths
 
@@ -59,8 +60,11 @@ With these files, the commands need no options and no exported address:
 panestria serve
 panestria ask "Name three prime numbers below 10."
 panestria tui
+panestria memory add "I drink tea, not coffee."
 panestria pair-code --scope ask
 ```
+
+[Memories](../user/MEMORY.md) explains the `panestria memory` commands.
 
 What you give explicitly comes first:
 

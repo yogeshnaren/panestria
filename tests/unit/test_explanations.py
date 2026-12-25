@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import json
+import os
+import pty
 import re
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -55,3 +59,27 @@ def test_the_command_explains_one_code_or_lists_all() -> None:
     assert listed.exit_code == 0 and all(code in listed.stdout for code in EXPLANATIONS)
     unknown = CliRunner().invoke(app, ["explain", "no_such_code"])
     assert unknown.exit_code == 1 and unknown.stdout == "" and "code_without_explanation" in unknown.stderr
+
+
+@pytest.mark.parametrize("command", ["ask Hello", "serve", "db status", "memory list", "goal status 1"])
+def test_a_person_at_a_terminal_reads_a_sentence_and_a_program_only_the_line(command: str, tmp_path: Path) -> None:
+    if command == "goal status 1":
+        command += " --base-url http://127.0.0.1:1 --token t"
+    program = [sys.executable, "-m", "panestria.cli.main", *command.split()]
+    environment = {**os.environ, "HOME": str(tmp_path), "PANESTRIA_HOME": str(tmp_path / "none")}
+    environment.pop("PANESTRIA_DATABASE_URL", None)
+    screen, terminal = pty.openpty()
+    try:
+        subprocess.run(program, stdout=subprocess.DEVNULL, stderr=terminal, env=environment, timeout=60, check=False)
+        seen = os.read(screen, 65536).decode().splitlines()
+    finally:
+        os.close(screen)
+        os.close(terminal)
+    piped = subprocess.run(program, capture_output=True, text=True, env=environment, timeout=60, check=False)
+    assert piped.stdout == ""
+    if command == "memory list":  # It has only the sentence.
+        assert seen == piped.stderr.splitlines() and seen[0].endswith(".")
+        return
+    (line,) = piped.stderr.splitlines()
+    code = json.loads(line)["code"]
+    assert json.loads(seen[0])["code"] == code and seen[1:] == [EXPLANATIONS[code]]
