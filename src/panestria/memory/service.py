@@ -45,20 +45,21 @@ _SEARCH = (
     " ORDER BY pinned DESC,10 DESC,id LIMIT %s"
 )
 
-# Forgotten and ended items too: whoever wants one back has to find it. An answer names the source of the text
-# that it used, so the id of any source of an item finds it as well.
+# Forgotten and ended items too: whoever wants one back has to find it. An answer names the source and the revision
+# of the text that it used, so the id of any source or revision of an item finds it as well.
 _PAGE = (
     "SELECT i.id::text AS item_id,r.id::text AS revision_id,i.current_revision AS revision,i.row_version,"
     " r.source_id::text,r.sha256,r.body,s.privacy_label AS label,i.kind,i.pinned,i.conflict_key,s.source_uri,"
-    " i.status AS state,CASE WHEN i.valid_from>clock_timestamp() THEN 'LATER'"
-    " WHEN LEAST(i.valid_until,i.retain_until)<=clock_timestamp() THEN 'ENDED' ELSE 'CURRENT' END AS validity,"
+    " i.status AS state,"
+    " CASE WHEN LEAST(i.valid_until,i.retain_until)<=GREATEST(clock_timestamp(),i.valid_from) THEN 'ENDED'"
+    " WHEN i.valid_from>clock_timestamp() THEN 'LATER' ELSE 'CURRENT' END AS validity,"
     " i.valid_from,i.valid_until,i.retain_until,r.created_at AS written_at"
     " FROM panestria.memory_item i JOIN panestria.memory_revision r"
     " ON r.item_id=i.id AND r.version=i.current_revision"
     " JOIN panestria.memory_source s ON s.id=r.source_id"
     " WHERE i.owner_id=%s AND i.project_id=%s"
     " AND (starts_with(i.id::text,%s) OR EXISTS (SELECT 1 FROM panestria.memory_revision h"
-    " WHERE h.item_id=i.id AND starts_with(h.source_id::text,%s)))"
+    " WHERE h.item_id=i.id AND (starts_with(h.source_id::text,%s) OR starts_with(h.id::text,%s))))"
     " AND (%s::timestamptz IS NULL OR (r.created_at,r.id)<(%s::timestamptz,%s::uuid))"
     " ORDER BY r.created_at DESC,r.id DESC LIMIT %s"
 )
@@ -424,7 +425,7 @@ class MemoryService:
             written_at = anchor[0]
         found = uow.execute(
             _PAGE,
-            (actor.owner_id, actor.project_id, item_id, item_id, written_at, written_at, before, limit + 1),
+            (actor.owner_id, actor.project_id, item_id, item_id, item_id, written_at, written_at, before, limit + 1),
         )
         names = [column.name for column in found.description or ()]
         memories = tuple(MemoryRecord(**dict(zip(names, row, strict=True))) for row in found.fetchall())

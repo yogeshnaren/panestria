@@ -76,6 +76,59 @@ def test_the_newest_text_is_first_and_pages_do_not_overlap(client: Any, r1_task:
     assert bodies(listed(client))[0] == "Fact 3, corrected"
 
 
+def test_texts_saved_at_the_same_time_are_each_on_one_page(client: Any, r1_task: dict[str, str]) -> None:
+    with psycopg.connect(r1_task["dsn"]) as c:
+        # Records are immutable, so the time is given to them when they are written.
+        c.execute(
+            "CREATE FUNCTION pg_temp.same_time() RETURNS trigger LANGUAGE plpgsql AS"
+            " $$ BEGIN NEW.created_at:='2026-01-01T12:00Z'; RETURN NEW; END $$"
+        )
+        c.execute(
+            "CREATE TRIGGER same_time BEFORE INSERT ON panestria.memory_revision"
+            " FOR EACH ROW EXECUTE FUNCTION pg_temp.same_time()"
+        )
+        actor = Actor(r1_task["owner"], r1_task["project"])
+        for number in range(5):
+            document = MemorySubmission(body=f"Fact {number}", label="CONFIDENTIAL")
+            SERVICE.add(UnitOfWork(c), actor, document)
+        c.execute("DROP TRIGGER same_time ON panestria.memory_revision")
+    seen, before = [], None
+    while True:
+        page = listed(client, limit=2, **({"before": before} if before else {}))
+        seen += bodies(page)
+        before = page["next_cursor"]
+        if before is None:
+            break
+    assert sorted(seen) == [f"Fact {number}" for number in range(5)]
+
+
+def test_the_list_refuses_a_memory_whose_label_does_not_fit_its_text(client: Any, r1_task: dict[str, str]) -> None:
+    ref = save(r1_task, "I drink tea.")
+    with psycopg.connect(r1_task["dsn"]) as c:
+        # Only somebody who may switch the protection off can damage a record.
+        c.execute("SET LOCAL session_replication_role=replica")
+        c.execute(
+            "UPDATE panestria.memory_classification SET source_sha256=%s WHERE source_id=%s", ("0" * 64, ref.source_id)
+        )
+    response = client.get("/v2/memory", headers=CLI)
+    assert (response.status_code, response.json()["code"]) == (422, "classification_corrupt")
+
+
+def test_a_time_that_a_database_connection_cannot_read_back_is_refused(client: Any, r1_task: dict[str, str]) -> None:
+    """One such memory would make every list fail."""
+    document = {"schema_version": 2, "body": "I like rice.", "label": "CONFIDENTIAL"}
+    far = ["9999-12-31T23:59:59-05:00", "9999-12-31T23:59:59Z", "0001-01-01T00:00:00+05:00"]
+    for name in ("valid_from", "valid_until", "retain_until"):
+        for moment in far:
+            for version in (1, 2):
+                sent = {**document, name: moment} if version == 2 else {"body": "x", "label": "PUBLIC", name: moment}
+                response = client.post(f"/v{version}/memory", json=sent, headers=CLI)
+                assert response.status_code == 422, (name, moment)
+    saved = client.post("/v2/memory", json={**document, "valid_until": "9999-12-30T00:00:00-11:00"}, headers=CLI)
+    assert saved.status_code == 201
+    assert bodies(listed(client)) == ["I like rice."]
+
+
 def test_a_memory_carries_everything_a_correction_must_keep(client: Any, r1_task: dict[str, str]) -> None:
     now = datetime.now(UTC)
     until = now + timedelta(days=3)
@@ -101,9 +154,14 @@ def test_forgotten_ended_and_later_memories_are_listed_as_such(client: Any, r1_t
     forgotten = save(r1_task, "Forgotten")
     save(r1_task, "Ended", valid_from=now - timedelta(days=2), valid_until=now - timedelta(days=1))
     save(r1_task, "Later", valid_from=now + timedelta(days=1))
+    save(r1_task, "Not kept", retain_until=now - timedelta(days=1), valid_until=now + timedelta(days=1))
+    # It would begin after its end, so it never counts.
+    save(r1_task, "Never", valid_from=now + timedelta(days=5), retain_until=now + timedelta(days=2))
     with psycopg.connect(r1_task["dsn"]) as c:
         SERVICE.suppress(UnitOfWork(c), Actor(r1_task["owner"], r1_task["project"]), forgotten.item_id, 0)
     assert [(m["body"], m["state"], m["validity"]) for m in listed(client)["memories"]] == [
+        ("Never", "ACTIVE", "ENDED"),
+        ("Not kept", "ACTIVE", "ENDED"),
         ("Later", "ACTIVE", "LATER"),
         ("Ended", "ACTIVE", "ENDED"),
         ("Forgotten", "SUPPRESSED", "CURRENT"),
@@ -122,14 +180,14 @@ def test_every_label_is_listed_as_the_one_that_counts(client: Any, r1_task: dict
     }
 
 
-def test_the_beginning_of_an_id_or_of_any_of_its_sources_finds_a_memory(client: Any, r1_task: dict[str, str]) -> None:
+def test_the_beginning_of_an_id_that_an_answer_names_finds_a_memory(client: Any, r1_task: dict[str, str]) -> None:
     ref = save(r1_task, "Old text")
     save(r1_task, "Another memory")
     with psycopg.connect(r1_task["dsn"]) as c:
         document = MemorySubmission(body="New text", label="CONFIDENTIAL")
         SERVICE.correct(UnitOfWork(c), Actor(r1_task["owner"], r1_task["project"]), ref.item_id, 0, document)
-    # An answer from before the correction names the source of the old text.
-    for given in (ref.item_id, ref.item_id[:13], ref.source_id, ref.source_id[:13]):
+    # An answer from before the correction names the source and the revision of the old text.
+    for given in (ref.item_id, ref.item_id[:13], ref.source_id, ref.source_id[:13], ref.revision_id[:13]):
         assert bodies(listed(client, item_id=given)) == ["New text"], given
 
 

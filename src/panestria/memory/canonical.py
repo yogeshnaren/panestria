@@ -35,9 +35,10 @@ class CanonicalMemoryView:
         self, uow: UnitOfWork, actor: Actor, *, item_id: str = "", before: str | None = None, limit: int = 20
     ) -> MemoryPage:
         page = self.memory.page(uow, actor, item_id=item_id, before=before, limit=limit)
+        rows = self.classification.rows(uow, actor, [memory.source_id for memory in page.memories])
         memories = []
         for memory in page.memories:
-            record = self.classification.get(uow, actor, memory.source_id)
+            record = self.classification.check(rows.get(memory.source_id))
             if (record.source_sha256, record.original_label) != (memory.sha256, memory.label):
                 raise KernelDenied("classification_corrupt")
             memories.append(memory.model_copy(update={"label": record.effective_label}))
