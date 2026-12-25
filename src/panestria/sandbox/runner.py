@@ -705,6 +705,12 @@ class DockerSandbox:
         except (SandboxRejected, ValueError, TypeError, KeyError):
             return LaunchReconciliation("UNCONFIRMED", None, "launch_runtime_unconfirmed")
 
+    def is_running(self, launch_id: str) -> bool:
+        """Whether a container of this launch runs. Changes nothing."""
+        label = "label=panestria.launch=" + launch_id
+        found = self._docker(["ps", "--all", "--quiet", "--no-trunc", "--filter", label]).stdout.splitlines()
+        return any(self._inspect(identifier)["State"]["Running"] for identifier in found)
+
     def _inspect(self, container_id: str) -> dict[str, Any]:
         try:
             inspected = json.loads(self._docker(["inspect", container_id]).stdout)

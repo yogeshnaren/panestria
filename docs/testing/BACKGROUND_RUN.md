@@ -114,7 +114,11 @@ panestria background reconcile-run --config /absolute/private/build.json \
 
 This records coordinator return only. It releases no claim, changes no task
 outcome and grants no dispatch/approval. An unknown invocation or held claim
-refuses reconciliation. Do not delete events/claims or retry an ambiguous call.
+refuses reconciliation. The next Build in the same folder ends the workers of the
+crashed controller ([after a crash](OWNER_BUILD_CLI.md#after-a-crash)), but it does
+not record the return of the coordinator. A tool call that was under way then stays
+unknown for ever, and the reconciliation is refused for ever. Until this is solved,
+no background item can start again on this database. Do not delete events/claims or retry an ambiguous call.
 Use the existing exact goal cancellation separately when cancellation is intended.
 Withdrawal stops future background claims without cancelling the underlying goal.
 

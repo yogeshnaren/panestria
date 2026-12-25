@@ -6,6 +6,7 @@ The existing no-tools safe-mode proposal adapter remains separate.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -18,6 +19,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from panestria.brokers.harness.claude_proposal import PINNED_BINARY_SHA256, ClaudeProposalAdapter, ProposalUnavailable
 from panestria.brokers.harness.cli_profile import _unchanged, run_metadata
@@ -88,9 +90,21 @@ def _hostile_fixture(root: Path) -> tuple[Path, Path, Path]:
     return hook, mcp, pretool
 
 
+def _lock_of_its_own(held: IO[str]) -> int:
+    """Shared, and on the very file that is open here, whatever its path shows by now."""
+    own = os.open(f"/proc/self/fd/{held.fileno()}", os.O_RDONLY)
+    try:
+        fcntl.flock(own, fcntl.LOCK_SH)
+    except BaseException:
+        os.close(own)
+        raise
+    return own
+
+
 class ClaudeRegisteredCheckAdapter:
-    def __init__(self, native: ClaudeProposalAdapter) -> None:
-        self.native = native
+    def __init__(self, native: ClaudeProposalAdapter, *, files_lock: IO[str] | None = None) -> None:
+        """The native process holds ``files_lock`` too, shared. It can live longer than a controller that is killed."""
+        self.native, self.files_lock = native, files_lock
 
     def check(
         self,
@@ -146,8 +160,10 @@ class ClaudeRegisteredCheckAdapter:
         if Path("/etc/claude-code").exists() or Path("/etc/claude-code").is_symlink():
             raise ProposalUnavailable("managed_configuration_present")
         deadline = time.monotonic() + (20 if startup_only else 90)
-        binary_fd = config_fd = -1
+        binary_fd = config_fd = lock_fd = -1
         try:
+            if self.files_lock is not None:
+                lock_fd = _lock_of_its_own(self.files_lock)
             binary_fd = os.open(self.native.pin.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             _unchanged(self.native.pin, binary_fd, deadline)
             with tempfile.TemporaryDirectory(prefix="pns-native-check-", dir="/tmp") as folder:
@@ -285,7 +301,7 @@ class ClaudeRegisteredCheckAdapter:
                             wall_seconds=max(0.1, deadline - time.monotonic()),
                             cancel=cancel,
                             output_bytes=256 * 1024,
-                            pass_fds=(binary_fd, config_fd),
+                            pass_fds=(binary_fd, config_fd, *((lock_fd,) if lock_fd >= 0 else ())),
                         )
                         digest = process.stdout_sha256
                 _unchanged(self.native.pin, binary_fd, time.monotonic() + 5)
@@ -306,6 +322,6 @@ class ClaudeRegisteredCheckAdapter:
         except OSError:
             raise ProposalUnavailable("native_check_launch_unavailable") from None
         finally:
-            for fd in (binary_fd, config_fd):
+            for fd in (binary_fd, config_fd, lock_fd):
                 if fd >= 0:
                     os.close(fd)

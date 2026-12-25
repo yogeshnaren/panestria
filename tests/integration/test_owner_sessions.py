@@ -42,6 +42,9 @@ class _StubRun:
         self.configuration = hashlib.sha256(b"owner-sessions").hexdigest()
         self.store = PlanRunStore()
 
+    def start(self) -> None:
+        pass
+
     def close(self) -> None:
         pass
 
