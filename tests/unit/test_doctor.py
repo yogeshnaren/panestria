@@ -175,6 +175,18 @@ def test_a_variable_that_names_another_docker(programs: Path, monkeypatch: pytes
     assert "context use default" in look("docker").advice
 
 
+@pytest.mark.parametrize("answer", ["echo Cannot connect >&2; exit 1", "echo permission denied >&2; exit 1", "sleep 9"])
+def test_a_variable_that_names_a_docker_that_does_not_answer(
+    programs: Path, monkeypatch: pytest.MonkeyPatch, answer: str
+) -> None:
+    """Nothing is wrong with the Docker of this computer."""
+    monkeypatch.setattr(doctor, "ANSWER_SECONDS", 0.3)
+    fake_docker(programs, answer)
+    assert "sudo" in look("docker").advice
+    monkeypatch.setenv("DOCKER_CONTEXT", "old")
+    assert look("docker").status == "PROBLEM" and look("docker").advice.startswith("Run `unset DOCKER_CONTEXT`")
+
+
 def test_ollama(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime, "OLLAMA_BINARY", tmp_path / "ollama")
     monkeypatch.setattr(runtime, "OLLAMA_LIBRARIES", tmp_path / "lib")
@@ -377,7 +389,7 @@ def test_folders_that_their_owner_cannot_use(
         local.chmod(0)
         with monkeypatch.context() as patch:
             patch.setattr(os, "getuid", lambda: 4711)
-            assert look("files").advice.startswith("Take it back with `sudo chown -R")
+            assert "chown" not in look("files").advice  # There may be no installation, and the folder may be /opt.
         lstat = Path.lstat
         with monkeypatch.context() as patch:
             patch.setattr(Path, "lstat", lambda self: SimpleNamespace(**ROOTS) if self == local else lstat(self))
@@ -395,6 +407,45 @@ def test_folders_that_their_owner_cannot_use(
 
 
 ROOTS = {"st_mode": stat.S_IFDIR | 0o700, "st_uid": 0}
+
+
+def test_only_what_is_panestrias_is_taken_back_with_everything_in_it(
+    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder, lstat = installation.folder(), Path.lstat
+
+    def advice_for(foreign: Path) -> str:
+        with monkeypatch.context() as patch:
+            patch.setattr(Path, "lstat", lambda self: SimpleNamespace(**ROOTS) if self == foreign else lstat(self))
+            check = look("files")
+        assert check.status == "PROBLEM" and str(foreign) in check.found
+        return check.advice
+
+    for inside in (folder / "local", folder / "local/local.token", installed.runtime_directory):
+        assert f"`sudo chown -R \"$USER\" '{inside}'`" in advice_for(inside)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o700)
+    state = doctor.state_directory()
+    state.mkdir(mode=0o700, parents=True)
+    (state / "primary.lock").touch(mode=0o600)
+    settings = installed.model_copy(update={"runtime_directory": elsewhere})
+    installation.settings_file().write_text(settings.model_dump_json())
+    for outside in (folder, folder / "database.url", elsewhere, state, state / "primary.lock"):
+        if not outside.exists():
+            outside.touch(mode=0o600)
+        assert f"`sudo chown \"$USER\" '{outside}'`" in advice_for(outside)
+    # Nothing was set up there. It can be /opt or a whole disk.
+    installation.settings_file().unlink()
+    assert "chown" not in advice_for(folder) and "PANESTRIA_HOME=" in advice_for(folder)
+
+
+def test_the_disk_is_measured_also_if_the_installation_is_closed(installed: LocalApplicationSettings) -> None:
+    local = installation.folder() / "local"
+    local.chmod(0)
+    try:
+        assert look("disk").status == "OK" and "free" in look("disk").found
+    finally:
+        local.chmod(0o700)
 
 
 def test_something_else_at_the_place_of_a_folder(installed: LocalApplicationSettings) -> None:
