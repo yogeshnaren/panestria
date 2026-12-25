@@ -1,0 +1,99 @@
+"""One form for agent threads of every vendor. An agent's text is data and gives no permission."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from typing import Literal, Self
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
+
+AgentKind = Literal["claude-code", "codex", "cursor", "copilot"]
+# STILL_RUNNING: the turn ended, but a command that it started did not.
+# UNKNOWN: contact was lost while something could still have effects. It is not the same as stopped or finished.
+# No state proves that every program has ended: a command can start others. Only the end of the container does.
+ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED", "CLOSED", "UNKNOWN"]
+TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
+
+TEXT_CHARS = 64 * 1024
+FILES = 200
+
+
+class ThreadContract(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", frozen=True, hide_input_in_errors=True)
+
+
+class ThreadCapabilities(ThreadContract):
+    """What a vendor can do. What it cannot do is not imitated."""
+
+    agent: AgentKind
+    version: str = Field(pattern=r"^[0-9A-Za-z][0-9A-Za-z.+-]{0,63}$")
+    resume: StrictBool
+    steer: StrictBool
+    interrupt: StrictBool
+    asks_owner: StrictBool
+    limits: StrictBool
+
+
+class FileChange(ThreadContract):
+    path: str = Field(min_length=1, max_length=4096)
+    change: Literal["add", "update", "delete"]
+    diff: str = Field(max_length=TEXT_CHARS)
+    replaces_a_file: StrictBool = False  # An "add" can overwrite, and its diff does not show what is lost.
+    outside_the_project: StrictBool = False
+
+
+class ThreadRequest(ThreadContract):
+    """One thing the agent asks for, complete. An answer is for this request alone.
+
+    `reason` is the agent's own text and can be false.
+    """
+
+    request_id: str = Field(min_length=1, max_length=128)
+    thread_id: str = Field(min_length=1, max_length=128)
+    turn_id: str = Field(min_length=1, max_length=128)
+    item_id: str = Field(min_length=1, max_length=128)
+    kind: Literal["COMMAND", "FILES"]
+    command: str = Field(default="", max_length=TEXT_CHARS)
+    folder: str = Field(default="", max_length=4096)
+    files: tuple[FileChange, ...] = Field(default=(), max_length=FILES)
+    reason: str = Field(default="", max_length=4096)
+    reason_shortened: StrictBool = False
+    # True: the vendor may run an allowed command more than once and outside its own sandbox, with every right that the
+    # container leaves. Whoever shows the request must show this too.
+    can_leave_agent_sandbox: StrictBool
+
+    @model_validator(mode="after")
+    def says_what_it_wants(self) -> Self:
+        if (self.kind == "COMMAND") != bool(self.command and self.folder) or (self.kind == "FILES") != bool(self.files):
+            raise ValueError("request_shape")
+        return self
+
+    def sha256(self) -> str:
+        """Binds an answer to exactly what the owner saw."""
+        raw = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(raw.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+class ThreadLimit(ThreadContract):
+    """One quota window as the vendor reports it."""
+
+    name: str = Field(min_length=1, max_length=128)
+    used_percent: StrictInt = Field(ge=0, le=100)
+    window_minutes: StrictInt | None = Field(default=None, ge=1)
+    resets_at: StrictInt | None = Field(default=None, ge=0)
+
+
+class ThreadEvent(ThreadContract):
+    seq: StrictInt = Field(ge=1)
+    kind: Literal[
+        "TURN_STARTED", "MESSAGE", "COMMAND", "FILES", "REQUEST", "REQUEST_CLOSED", "NOTICE", "TURN_ENDED", "STOPPED"
+    ]
+    turn_id: str | None = Field(default=None, max_length=128)
+    text: str = Field(default="", max_length=TEXT_CHARS)
+    shortened: StrictBool = False
+    exit_code: StrictInt | None = None
+    still_running: StrictInt = Field(default=0, ge=0)  # Commands of a turn that has ended.
+    files: tuple[str, ...] = Field(default=(), max_length=FILES)
+    request: ThreadRequest | None = None
+    result: TurnResult | None = None
