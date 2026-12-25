@@ -289,6 +289,26 @@
       "finding": "PRODUCTION-READINESS-PLAN 1.9 / R3-REMEDIATION-PLAN 2.9"
     },
     {
+      "match": "added cli/commands/service/",
+      "reason": "New command group `panestria service` (install, uninstall, status, logs) for a systemd user unit that runs `panestria serve`. Existing commands and options are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added denial_codes[ServiceRejected:",
+      "reason": "Why `panestria service` refused. A new exception with its own codes; existing codes are unchanged.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[cli -> ops]",
+      "reason": "The new operator commands of the CLI run the local operations in panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
+      "match": "added import_graph[ops -> (top-level)]",
+      "reason": "panestria.ops writes private files with panestria.fsutil. An import contract keeps the API and the CLI out of panestria.ops.",
+      "finding": "PRODUCTION-READINESS-PLAN 3.4"
+    },
+    {
       "match": "added cli/commands/pair-code/",
       "reason": "New `panestria pair-code --scope activity|ask|build` issues a one-use browser pairing code for one owner-app session scope from /v1/session/{scope}/code, using the local bearer token without printing it.",
       "finding": "PRODUCTION-READINESS-PLAN 1.9 / R3-REMEDIATION-PLAN 2.9"
@@ -337,6 +357,36 @@
       "match": "added denial_codes[LocalApplicationRejected:local_runtime_path_too_long]",
       "reason": "`panestria local init` refuses a new directory in which the name of the model's socket would have more than the 107 bytes that Linux allows. No question could reach the model there. Existing settings stay valid; existing codes unchanged.",
       "finding": "PRODUCTION-READINESS-PLAN 1.20"
+    },
+    {
+      "match": "added cli/commands/memory/",
+      "reason": "New command group. An owner can save, list, search, read, correct, forget, restore and pin memories; until now only the HTTP API could. The commands talk to the running app.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_key_pinned]",
+      "reason": "A write is refused if a pinned memory would lose to a newer one with the same key. It used to be saved, and then Ask refused every question that found both, with pinned_memory_conflict.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_time_order]",
+      "reason": "A memory whose end is over is refused if it has no start, because it would begin now. The database refused it before, and the answer was database_unavailable.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:memory_",
+      "reason": "The memory commands refuse a text, a key, a time, an id or an answer that they cannot use. People read a sentence; --json gives the code too.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:request_unavailable]",
+      "reason": "The memory commands use this existing code of the terminal client also for an answer without the expected list, as from an older app that is still running.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:server_not_running]",
+      "reason": "The memory commands tell an app that does not run from one that does not answer in time. After the first nothing can have been saved.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
     }
   ]
 }

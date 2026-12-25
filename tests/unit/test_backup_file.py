@@ -330,7 +330,8 @@ def test_a_build_folder_with_something_strange_is_refused(tmp_path: Path, what: 
 
 def test_the_guide_explains_every_code() -> None:
     codes = set[str]()
-    for path in (*(ROOT / "src/panestria/ops").glob("*.py"), ROOT / "src/panestria/cli/backup.py"):
+    modules = ("ops/backup.py", "ops/backup_file.py", "ops/postgres_client.py", "ops/restore.py", "cli/backup.py")
+    for path in (ROOT / "src/panestria" / module for module in modules):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call):
                 raised = getattr(node.func, "id", "") == "BackupRejected"

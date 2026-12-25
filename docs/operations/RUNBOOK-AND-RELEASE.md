@@ -1,6 +1,6 @@
 # Operational implementation and release runbook
 
-Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria backup` and `panestria restore` are available: see [backup and restore](../user/BACKUP-AND-RESTORE.md) and [what a restore ends](#what-a-restore-ends). `panestria db upgrade` upgrades the database, and the way back is to restore a backup; there is no `rollback` command. Service commands are planned in the [production readiness plan](../project/PRODUCTION-READINESS-PLAN.md) (3.4) and are not available yet.
+Implement diagnostics/recovery with their owning slices. The table below states the required behavior; it is not a list of available commands. Recovery today is through the per-feature CLI commands in the [testing runbooks](../testing/) (for example `build`, `plan`, `background reconcile-run`). `panestria backup` and `panestria restore` are available: see [backup and restore](../user/BACKUP-AND-RESTORE.md) and [what a restore ends](#what-a-restore-ends). `panestria service` runs the server in the background with systemd: see [run as a service](../user/RUN-AS-A-SERVICE.md). `panestria db upgrade` upgrades the database, and the way back is to restore a backup; there is no `rollback` command.
 
 | Situation | Observe | Safe action | Prohibited shortcut |
 |---|---|---|---|
@@ -60,7 +60,8 @@ Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
 `python3 tools/wheel_smoke.py <wheel> --umask 0002 --require-dashboard`, with a
 disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
-signing, provenance and `setup`/`service` commands are later plan items (4.4, 3.2, 3.4).
+signing, provenance and the `setup` command are later plan items (4.4, 3.2). To start the server at every login,
+run [`panestria service install`](../user/RUN-AS-A-SERVICE.md).
 
 ## What a restore ends
 

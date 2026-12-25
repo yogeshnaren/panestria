@@ -61,7 +61,7 @@ PostgreSQL runs what is in the file. With the database of `compose.yaml` it can 
 and read every other database there. Panestria cannot see whether a file does that. The checksums protect you from
 damage, not from a person.
 
-1. Stop Panestria.
+1. Stop Panestria. If it runs [as a service](RUN-AS-A-SERVICE.md): `systemctl --user stop panestria`.
 2. Name an empty database, or one that does not exist yet: see [below](#get-an-empty-database).
 3. Restore:
 
