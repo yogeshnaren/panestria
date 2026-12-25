@@ -94,7 +94,7 @@ async def propose_connection(request: Request) -> JSONResponse:
     try:
         api = _api(request)
         actor = await authorized(request, api)
-        raw = await read_capped_body(request)
+        raw = await read_capped_body(request, "invalid_connection_request")
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)
             return raw
@@ -126,7 +126,7 @@ async def decide_connection(proposal_id: str, request: Request) -> JSONResponse:
     try:
         api = _api(request)
         actor = await authorized(request, api)
-        raw = await read_capped_body(request)
+        raw = await read_capped_body(request, "invalid_connection_request")
         if isinstance(raw, JSONResponse):
             raw.headers.update(_HEADERS)
             return raw

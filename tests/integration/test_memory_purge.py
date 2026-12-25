@@ -26,6 +26,7 @@ from test_profile_vault import profile  # noqa: F401
 from test_profile_vault_restore import restore
 
 from migration_harness import MigrationDatabase
+from panestria.api.db import DatabaseUnavailable
 from panestria.api.main import mount_ask_api
 from panestria.api.routes import memory_v2
 from panestria.api.routes.ask import AskApi
@@ -630,6 +631,19 @@ def test_the_routes_refuse_what_they_must_and_then_change_nothing(api, task):
     api.headers.pop("Authorization")
     assert api.get(route).status_code == api.post(route, json={"expected_version": 0}).status_code == 401
     assert MigrationDatabase(task.dsn).data_snapshot() == before
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [(psycopg.errors.LockNotAvailable, DatabaseUnavailable), (psycopg.errors.CheckViolation, psycopg.Error)],
+)
+def test_only_a_database_that_cannot_work_now_is_called_unavailable(task, monkeypatch, error, told):
+    def broken(*_: object) -> None:
+        raise error("no")
+
+    monkeypatch.setattr(memory_v2._PURGE, "purge", broken)
+    with pytest.raises(told):
+        memory_v2._purge(task.dsn, task.actor, str(uuid4()), {"row_version": 1})
 
 
 def test_a_purge_that_fails_in_the_middle_leaves_the_memory_forgotten_and_can_be_repeated(api, task, monkeypatch):

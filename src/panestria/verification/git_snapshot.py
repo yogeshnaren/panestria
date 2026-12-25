@@ -26,7 +26,11 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 
 
 class SnapshotRejected(Exception):
-    pass
+    """The message is a fixed reason, never content or a path."""
+
+    @property
+    def code(self) -> str:
+        return str(self)
 
 
 @dataclass(frozen=True)
