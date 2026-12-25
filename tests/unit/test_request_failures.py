@@ -10,7 +10,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -262,10 +262,13 @@ def assert_stalled_body_is_answered(app: Any, path: str, host: str, *, drip: boo
         sender.start()
         try:
             answer = b""
-            while piece := connection.recv(65536):
-                answer += piece
+            with suppress(ConnectionResetError):  # A piece of the body crossed the end of the connection.
+                while piece := connection.recv(65536):
+                    answer += piece
         finally:
             stop.set()
             sender.join(5)
             app.state.health.shutdown()
     assert answer.startswith(b"HTTP/1.1 408 ") and b'"request_deadline_exceeded"' in answer
+    # Otherwise the rest of the body keeps the connection for 5 more seconds, until the next request is due.
+    assert b"\r\nconnection: close\r\n" in answer.lower()

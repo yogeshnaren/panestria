@@ -78,8 +78,9 @@ class BrowserSecurity:
                 message["headers"] += [(key.encode(), value.encode()) for key, value in ours.items()]
             await send(message)
 
-        async def deny(code: str, status: int) -> None:
-            answer = JSONResponse(status_code=status, content=error_body(code), headers=unseen(scope))
+        async def deny(code: str, status: int, more: dict[str, str] | None = None) -> None:
+            known = {**unseen(scope), **(more or {})}
+            answer = JSONResponse(status_code=status, content=error_body(code), headers=known)
             await answer(scope, receive, secured)
 
         headers = scope.get("headers", [])
@@ -144,7 +145,8 @@ class BrowserSecurity:
                     break
             body.decode("utf-8")
         except TimeoutError:
-            await deny("request_deadline_exceeded", 408)
+            # The rest of the body would keep the connection until the headers of the next request are overdue.
+            await deny("request_deadline_exceeded", 408, {"connection": "close"})
             return
         except UnicodeDecodeError:
             await deny("invalid_body", 422)
