@@ -20,6 +20,7 @@ from pydantic import BaseModel, ValidationError
 from panestria.api.limits import MAX_BODY_BYTES
 from panestria.api.views import ArtifactBody, CancelResult, EventPage, GoalStatus, GoalSubmission
 from panestria.config_local import read_private
+from panestria.explanations import explain
 
 goal_app = typer.Typer(no_args_is_help=True)
 artifact_app = typer.Typer(no_args_is_help=True)
@@ -234,6 +235,9 @@ def _finish(status: int, payload: bytes, model: type[BaseModel]) -> tuple[int, d
         }
         if "code" not in refusal:
             _fail("invalid_api_answer")
+        # The sentence for people follows on a terminal. Any other text is not repeated: it may contain the token.
+        if loaded.get("message", 0) == explain(loaded["code"]):
+            refusal["message"] = loaded["code"]
         typer.echo(json.dumps(refusal), err=True)
         raise typer.Exit(code=1)
     try:

@@ -127,7 +127,9 @@ class AskTerminal:
                         notice=result.code + "; view cleared. Correct setup and refresh.",
                     )
                 else:
-                    v.notice = result.code + "; no automatic retry. Refresh the receipt before new work."
+                    why = explain(result.code)
+                    # The line may be cut, so the reason comes first.
+                    v.notice = (why or result.code + ";") + " No automatic retry. Refresh the receipt before new work."
                     if kind == "status":
                         v.connected = False
                     if kind in {"activity", "timeline"}:
@@ -136,9 +138,8 @@ class AskTerminal:
                         v.notice = result.code + "; snapshot unconfirmed. Refresh explicitly; no work was started."
                     if kind == "ask" and not result.uncertain:
                         v.request_id, v.state = None, "Not submitted"
-                        why = explain(result.code)
                         v.notice = (
-                            f"No answer. {why}"  # The line may be cut, so the reason comes first.
+                            f"No answer. {why}"
                             if why
                             else result.code + "; question was not sent. Check the server, then submit explicitly."
                         )

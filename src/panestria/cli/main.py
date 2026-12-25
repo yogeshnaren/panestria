@@ -115,6 +115,9 @@ class _Output:
         raise SystemExit(1)
 
 
+_LONGEST_LINE = 65536  # Of an error. A longer one has no code that somebody could look up.
+
+
 class _Errors:
     """stderr of a command. If it is full or closed, the command still ends with its own code.
 
@@ -123,6 +126,7 @@ class _Errors:
 
     def __init__(self, stream: TextIO) -> None:
         self._stream = stream
+        self._line = ""  # What is written of a line that has not ended: `print` ends it with a second call.
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._stream, name)
@@ -130,7 +134,10 @@ class _Errors:
     def write(self, text: str) -> int:
         try:
             self._stream.write(text)
-            if text.startswith("{") and self._stream.isatty() and (sentence := self._sentence(text)):
+            line, self._line = self._line + text, ""
+            if not line.endswith("\n"):
+                self._line = line[:_LONGEST_LINE]
+            elif line.startswith("{") and self._stream.isatty() and (sentence := self._sentence(line)):
                 self._stream.write(sentence + "\n")
         except OSError:
             self._stream = open(os.devnull, "w")

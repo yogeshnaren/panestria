@@ -3,7 +3,7 @@
 Two commands answer most questions. Neither changes anything on your computer.
 
 - `panestria doctor` looks at everything that Panestria needs, names what is wrong, and says how to repair it.
-- `panestria explain CODE` says what a code means. Each refusal has one, for example `foreground_ram_pressure`. Without a
+- `panestria explain CODE` says what a code means, for example `foreground_ram_pressure`. Without a
   code, the command lists all of them.
 
 ## The server does not start
@@ -12,7 +12,8 @@ Two commands answer most questions. Neither changes anything on your computer.
 2. Start again with `panestria serve`.
 3. If Panestria runs as a service, look at `panestria service status` and `panestria service logs`.
 
-If the terminal says `primary_in_use`, Panestria is already running: in another terminal, or as a service.
+If the terminal says `local_bind_unavailable` or `primary_in_use`, Panestria is probably running already: in another
+terminal, or as a service.
 
 ## Ask does not answer
 
@@ -25,13 +26,13 @@ If the terminal says `primary_in_use`, Panestria is already running: in another 
 | The answer is wrong | The local model is small. It can be wrong and sound certain. Check what matters. |
 | It does not know something that you told it | Look at `panestria memory list`. Ask knows only what is stored there and accepted. |
 
-`local.json` is in the folder that `panestria doctor` names.
+`panestria doctor` names a folder. `local.json` is in the folder `local` inside it.
 
 ## The browser
 
 | What you see | What to do |
 |---|---|
-| "This session has ended" | Run `panestria pair-code` and enter the new code. A code is valid for two minutes and works once. |
+| The session has ended, or the page asks for a code | Run `panestria pair-code --scope ask` and enter the new code. For the page about Builds it is `--scope build`. A code is valid for two minutes and works once. |
 | The page does not open | Is the server running? The address is the one that `panestria serve` prints, on this computer only. |
 | The old version of the page after an update | Reload the page. |
 
@@ -40,7 +41,7 @@ If the terminal says `primary_in_use`, Panestria is already running: in another 
 Start Panestria again. It ends what was open: a question that had no answer is marked as failed, and you can ask it
 again. For about a minute it can still be shown as running. Nothing that was saved is lost.
 
-If the database itself is damaged, bring back your last backup: [Backup and restore](BACKUP-AND-RESTORE.md).
+If the database itself is damaged, bring back your last backup.
 
 ## Report a problem
 

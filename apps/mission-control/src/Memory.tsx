@@ -16,17 +16,12 @@ const LIMIT = 4096;  // As in `panestria memory`.
 const PAGE = 10;  // So that ten of the longest texts stay below the size that this page accepts.
 const FOUND = 20;  // The most that one search shows.
 const EMPTY = 'Your memories are not shown yet.', SESSION = 'The session for Ask is needed to use memories.';
+// Where these say more than the server does.
 const sentences: Record<string,string> = {
   version_conflict:'This memory has changed since it was shown here, so this change was not saved. Show the memories again, then decide.',
   not_found:'This memory or page does not exist. Show the memories again.',
   memory_suppressed:'This memory is forgotten. Restore it first.',
-  memory_pin_budget_exceeded:'The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.',
-  memory_pin_limit_exceeded:'Too many memories are pinned. Unpin one first.',
-  memory_pin_needs_own_text:'This memory began as a note from a Build, so it cannot be pinned. Save what matters in your own words as a new memory, and pin that.',
-  memory_key_pinned:'Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.',
-  pinned_memory_limit:'Too many memories are pinned to search. Unpin some of them first.',
-  invalid_memory_query:'These words cannot be searched. Use fewer or other words.',
-  rate_limited:'Too many requests in one minute. Wait a minute, then try again.'};
+  invalid_memory_query:'These words cannot be searched. Use fewer or other words.'};
 const size = (text:string) => new TextEncoder().encode(text).length;
 const state = (memory:Shown) => memory.state==='SUPPRESSED' ? 'forgotten' : memory.validity==='ENDED' ? 'ended' : memory.validity==='LATER' ? 'later' :
   memory.label==='RESTRICTED' && !memory.pinned ? 'not used, because it is RESTRICTED and not pinned' : 'active';
@@ -60,7 +55,7 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
   function explain(error:unknown,otherwise:string,said='') {
     if(error instanceof Denied) {denyRef.current(error);setNotice(`${said}${SESSION}`);}
     else if(error instanceof Busy) setNotice(`${said}${error.message}`);
-    else setNotice(error instanceof Refused ? sentences[error.code] ?? `The server refused this (${error.code}). Nothing was saved.` : otherwise);
+    else setNotice(error instanceof Refused ? sentences[error.code] ?? `${said}${error.message}` : otherwise);
   }
   // Tells whether the memories are shown. `said` is what happened before, for example "Saved."
   async function show(wanted:View,said=''):Promise<boolean> {
