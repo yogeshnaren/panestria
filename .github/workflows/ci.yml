@@ -342,7 +342,7 @@ jobs:
           python3 tools/release_files.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/release"
           mkdir "$RUNNER_TEMP/home"
           for _ in 1 2; do HOME="$RUNNER_TEMP/home" sh "$RUNNER_TEMP/release/install.sh" --from "$RUNNER_TEMP/release"; done
-          "$RUNNER_TEMP/home/.local/bin/panestria" --help
+          "$RUNNER_TEMP/home/.local/bin/panestria" setup --help # The script names this command.
 
   # Whole-suite coverage across every lane; per-package floors only rise.
   coverage:

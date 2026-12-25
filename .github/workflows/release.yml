@@ -1,5 +1,7 @@
-# Builds what users install, from a tag such as v1.0.0 that the owner pushes. It ends with a DRAFT release:
-# nothing is public until the owner looks at it and publishes it. Started by hand, it only builds and tests.
+# Builds what users install, from a tag such as v1.0.0 that the owner pushes. It ends with a DRAFT release, which
+# the owner looks at and publishes. Two things are public before that: the signatures, in a public and permanent log
+# with the names and hashes of the files, and the files of the job `build`, for people with an account on GitHub.
+# Started by hand, it only builds and tests.
 name: release
 
 on:
@@ -54,22 +56,29 @@ jobs:
         run: |
           version=$(python3 -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           test "$GITHUB_REF_NAME" = "v$version"
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          test "$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --status success --json databaseId --jq length)" -gt 0
+          # What main itself pointed to, and the CI run of that push. The commits inside a merged pull request do
+          # not count: CI tested only their merge, and with fewer tests.
+          git rev-list --first-parent origin/main | grep -qx "$GITHUB_SHA"
+          test "$(gh run list --workflow ci.yml --branch main --event push --commit "$GITHUB_SHA" --status success \
+            --json databaseId --jq length)" -gt 0
       - name: Node for Mission Control
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "24.19.0"
-          package-manager-cache: false # For the same reason as above.
+          package-manager-cache: false # This version has no cache of its own. A newer one would.
       - name: Build the dashboard
         working-directory: apps/mission-control
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
+          mkdir "$RUNNER_TEMP/dist"
+          npm sbom --omit dev --sbom-format cyclonedx > "$RUNNER_TEMP/dist/sbom-dashboard.json"
       - name: Build the package, dashboard required
         env:
           WHEEL_REQUIRE_DASHBOARD: "1"
-        run: uv build --out-dir "$RUNNER_TEMP/dist"
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          uv export --frozen --no-dev --preview-features sbom-export --format cyclonedx1.5 > "$RUNNER_TEMP/dist/sbom-python.json"
       - name: Install and run the package
         env:
           PANESTRIA_DATABASE_URL: postgresql://panestria_synthetic:placeholder-not-a-secret@127.0.0.1:5432/panestria_synthetic
@@ -79,9 +88,7 @@ jobs:
           python3 tools/release_files.py "$RUNNER_TEMP/dist" "$RUNNER_TEMP/release"
           mkdir "$RUNNER_TEMP/home"
           HOME="$RUNNER_TEMP/home" sh "$RUNNER_TEMP/release/install.sh" --from "$RUNNER_TEMP/release"
-          "$RUNNER_TEMP/home/.local/bin/panestria" version
-      - name: List of all components (SBOM)
-        run: uv export --frozen --no-dev --preview-features sbom-export --format cyclonedx1.5 > "$RUNNER_TEMP/release/sbom-cyclonedx.json"
+          "$RUNNER_TEMP/home/.local/bin/panestria" setup --help
       - name: Keep the files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

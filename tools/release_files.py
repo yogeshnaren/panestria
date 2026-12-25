@@ -2,7 +2,8 @@
 
     uv build --out-dir dist && python3 tools/release_files.py dist OUTPUT_FOLDER
 
-``.github/workflows/release.yml`` and the ``wheel-install`` job of CI use it, so that CI tests what a user gets.
+Lists of components (``sbom-*.json``) in the first folder come along. ``.github/workflows/release.yml`` and the
+``wheel-install`` job of CI use this script, so that CI tests what a user gets.
 """
 
 from __future__ import annotations
@@ -14,21 +15,32 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PLACEHOLDER = "version='@VERSION@'"
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def collect(built: Path, output: Path) -> str:
     version = str(tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"])
     output.mkdir(parents=True, exist_ok=False)
-    wheel = built / f"panestria-{version}-py3-none-any.whl"
-    shutil.copyfile(wheel, output / wheel.name)
-    shutil.copyfile(ROOT / "constraints/runtime.txt", output / "runtime.txt")
+    wheel, runtime = output / f"panestria-{version}-py3-none-any.whl", output / "runtime.txt"
+    shutil.copyfile(built / wheel.name, wheel)
+    shutil.copyfile(ROOT / "constraints/runtime.txt", runtime)
+    for components in sorted(built.glob("sbom-*.json")):
+        shutil.copyfile(components, output / components.name)
     script = (ROOT / "tools/install.sh").read_text()
-    if script.count(PLACEHOLDER) != 1:
-        raise SystemExit("tools/install.sh has no place for the version")
-    (output / "install.sh").write_text(script.replace(PLACEHOLDER, f"version='{version}'"))
-    names = sorted(path.name for path in output.iterdir())
-    sums = [f"{hashlib.sha256((output / name).read_bytes()).hexdigest()}  {name}\n" for name in names]
+    for name, value in {
+        "version": version,
+        "wheel_sha256": sha256(wheel),
+        "runtime_sha256": sha256(runtime),
+    }.items():
+        placeholder = f"\n{name}='@{name.upper()}@'\n"
+        if script.count(placeholder) != 1:
+            raise SystemExit(f"tools/install.sh has no place for {name}")
+        script = script.replace(placeholder, f"\n{name}='{value}'\n")
+    (output / "install.sh").write_text(script)
+    sums = [f"{sha256(path)}  {path.name}\n" for path in sorted(output.iterdir())]
     (output / "SHA256SUMS").write_text("".join(sums))
     return version
 
