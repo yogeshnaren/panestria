@@ -402,11 +402,14 @@ try {
 
     // Nothing that is pressed by accident deletes. A question opens where the pointer rests, because the one above closes.
     await press(panel(soup).getByRole('button',{name:'Keep it',exact:true}));
-    await press(first(same));await expect(panel(same)).toBeVisible();
-    await first(soup).evaluate(button => button.scrollIntoView({block:'center'}));
-    const spot = await middle(first(soup));
-    await page.mouse.click(...spot);await page.waitForTimeout(700);await page.mouse.click(...spot);
-    await page.waitForTimeout(300);assert.equal(purges.length,0);
+    // These two questions are equally high, so the buttons of the second one come to where its first step was.
+    const [below,above] = rest;
+    await press(first(above));await expect(panel(above)).toBeVisible();
+    await first(below).evaluate(button => button.scrollIntoView({block:'center'}));
+    const spot = await middle(first(below));
+    await page.mouse.click(...spot);await expect(panel(below)).toBeVisible();await page.waitForTimeout(700);
+    assert.match(await page.evaluate(([x,y]) => document.elementFromPoint(x,y).textContent,spot),/^(Keep it|Delete for good)$/);
+    await page.mouse.click(...spot);await page.waitForTimeout(300);assert.equal(purges.length,0);
     // The same with the button itself under the pointer, wherever the page has put it.
     await press(all);await expect(notice).toHaveText('9 shown, the newest text first.');
     await press(first(same));await expect(panel(same)).toBeVisible();await press(first(soup));
