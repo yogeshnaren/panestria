@@ -328,6 +328,9 @@ def test_backup_destroy_restore_and_go_on(installed: WithBuild, tmp_path: Path) 
     assert after > before, "the client did not write during the backup"
     assert file.stat().st_mode & 0o777 == 0o600 and [p.name for p in tmp_path.glob(".panestria*")] == []
     assert summary["status"] == "BACKED_UP" and summary["schema_revision"] == current_head()
+    assert summary["notices"] == [backup._NO_KEY]  # Every file that the database names is there.
+    (told, _) = installed.backup(tmp_path / "without.zip")["notices"]
+    assert "files of Build are NOT in this backup" in told and "--build-config" in told
     assert json.loads(installed.run("backup", "verify", file).stdout)["status"] == "COMPLETE"
     assert PASSWORD.encode() not in file.read_bytes()
 

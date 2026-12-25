@@ -105,7 +105,7 @@ creates it. So you never have to delete your old data first:
 - **The program is killed or the power fails.** Restore again. Files that are already in their place are accepted.
   If the answer is now `restore_database_not_empty`, the first restore was already complete.
 
-The next restore of the same backup deletes what a killed one has left: a hidden folder whose name ends with
+The next restore into the same places deletes what a killed one has left: a hidden folder whose name ends with
 `.restoring`, and an unfinished database. An empty database with `_restore_` in its name may stay. You can delete it.
 
 ### What is different after a restore
@@ -162,6 +162,7 @@ then restore again, as after a power cut. `path` in the answer names the file or
 | `docker_unavailable` | Start Docker. Panestria uses the PostgreSQL programs of its database image |
 | `postgres_image_missing` | The image is not on this computer. Start the database of Panestria once; a backup never downloads anything |
 | `database_unavailable` | Start the database. If it runs, the address is wrong: the computer, the port, the user or the password |
+| `invalid_database_url` | There is no address of a database, or it is not complete. It needs a user, a password with at least 8 characters, a computer and the name of the database |
 | `database_version_not_supported` | The server is newer than PostgreSQL 16 |
 | `database_password_not_supported` | Choose a password without a line break |
 | `database_has_no_schema` | This is not a database of Panestria, or it is new. Look at the address |
@@ -193,6 +194,7 @@ For a check or a restore:
 | `backup_file_unavailable` | There is no such file, or you may not read it |
 | `backup_damaged`, `backup_dump_unreadable`, `restored_database_differs` | The file is not complete or was changed. Use another backup |
 | `backup_unsafe_name`, `backup_unsafe_entry`, `backup_too_large` | Panestria did not make this file. Do not use it |
+| `migration_failed`, `migration_statement_timeout` | The older backup could not be brought up to date. See [the codes of an upgrade](../testing/MIGRATION_SAFETY.md) |
 | `backup_schema_newer_than_package` | Install the version of Panestria that made the backup |
 | `backup_has_no_build`, `backup_has_no_research` | Leave these options out. The backup has no such files |
 | `restore_places_required` | Name the places of Build and research. The answer shows where they were |

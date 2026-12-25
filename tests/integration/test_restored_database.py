@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -240,6 +241,9 @@ def test_a_plan_that_waits_after_a_conflict_can_be_revised(native_plan: Any, mon
     assert before["task_state"] == "RECONCILING" and before["integration_conflict"]
 
     assert running_at_the_backup(owner) == 0
+    with owner.connect() as c:  # The rows of a real plan name the files that a backup looks for.
+        named = backup.named_files(c)[backup.BUILD_ROOT]
+    assert named and all((owner.settings.root / Path(n).relative_to(backup.BUILD_ROOT)).is_file() for n in named)
     assert settled_in(owner.dsn) == {"places_held": 1}
     assert owner.status(plan.goal_id) == before
     (attempt,) = places(owner)
