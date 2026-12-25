@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+import io
 import json
 import os
 import pty
@@ -9,14 +11,22 @@ import re
 import shlex
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+import click
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from panestria.api.auth import error_body
-from panestria.cli.main import app
+from panestria.api.views import GoalStatus
+from panestria.cli import goals, memory
+from panestria.cli.main import _Errors, app
 from panestria.explanations import EXPLANATIONS, explain
+from panestria.kernel.sessions import SessionService
+from panestria.resources.admission import HostCapacity, admit
 
 SOURCE = Path(__file__).resolve().parents[2] / "src/panestria"
 
@@ -36,15 +46,59 @@ def test_each_code_is_one_that_the_program_uses() -> None:
 @pytest.mark.parametrize("sentence", EXPLANATIONS.values(), ids=EXPLANATIONS.keys())
 def test_a_sentence_is_short_and_names_only_commands_that_exist(sentence: str) -> None:
     assert sentence[0].isupper() and sentence.endswith(".") and 25 <= len(sentence) <= 260
-    for command in re.findall(r"`panestria ([a-z -]+)`", sentence):
-        shown = CliRunner().invoke(app, [*shlex.split(command), "--help"])
-        assert shown.exit_code == 0 and "Usage" in shown.output, command
+    for written in re.findall(r"`panestria ([^`]+)`", sentence):
+        command: Any = typer.main.get_command(app)
+        rest, context, name = shlex.split(written), None, None
+        while isinstance(command, click.Group):
+            context = click.Context(command, parent=context, info_name=command.name)
+            name, command, rest = command.resolve_command(context, rest)
+        command.make_context(name, rest, parent=context)  # Raises without something that the command requires.
+
+
+def test_the_numbers_in_the_sentences_are_those_of_the_program() -> None:
+    enough: dict[str, Any] = {"ram_available_gib": 4.5, "disk_free_gib": 2.0, "logical_cores": 4, "on_ac_power": True}
+    assert admit(HostCapacity(**enough), gpu=False).decision == "PERMIT"
+    for name, less, code, words in (
+        ("ram_available_gib", 4.4, "foreground_ram_pressure", "about 4.5 GB"),
+        ("disk_free_gib", 1.9, "disk_pressure", "Less than 2 GB"),
+        ("logical_cores", 3, "cpu_headroom_unknown_or_insufficient", "at least 4 "),
+    ):
+        assert admit(HostCapacity(**{**enough, name: less}), gpu=False).reasons == (code,)
+        assert words in EXPLANATIONS[code]
+    lifetime = inspect.signature(SessionService.issue_pairing_code).parameters["ttl_seconds"].default
+    assert lifetime == 120 and "two minutes" in EXPLANATIONS["invalid_pairing_code"]
+    assert (memory.TEXT_LIMIT, memory._KEY_LIMIT, memory._WORDS_LIMIT) == (4096, 128, 1000)
+    for code, words in (
+        ("memory_text_too_long", "4096"),
+        ("memory_key_invalid", "128"),
+        ("memory_words_invalid", "1000"),
+    ):
+        assert words in EXPLANATIONS[code]
+
+
+@pytest.mark.parametrize("write", [print, typer.echo])
+def test_the_sentence_has_a_line_of_its_own(write: Callable[..., None]) -> None:
+    class Terminal(io.StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    screen = Terminal()
+    write('{"code": "model_busy"}', file=_Errors(screen))  # `print` ends the line with a second call.
+    assert screen.getvalue() == '{"code": "model_busy"}\n' + EXPLANATIONS["model_busy"] + "\n"
 
 
 def test_an_error_of_the_server_says_it_to_people_and_keeps_its_code_for_programs() -> None:
     body = error_body("model_busy")
     assert (body["code"], body["message"]) == ("model_busy", EXPLANATIONS["model_busy"])
     assert error_body("a_code_without_a_sentence")["message"] == "a_code_without_a_sentence"
+
+
+def test_the_goal_commands_print_the_same_line_as_without_sentences(capsys: pytest.CaptureFixture[str]) -> None:
+    for code in ("not_found", "a_code_without_a_sentence"):
+        body = error_body(code)
+        with pytest.raises(typer.Exit):
+            goals._finish(404, json.dumps(body).encode(), GoalStatus)
+        assert json.loads(capsys.readouterr().err) == {**body, "message": code}
 
 
 @pytest.mark.parametrize("text", ["", "MODEL_BUSY", "model busy", "model_busy\n", "a" * 81, "\x1b[31m"])

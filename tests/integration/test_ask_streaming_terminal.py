@@ -286,6 +286,15 @@ def test_the_terminal_app_says_that_a_refused_question_was_not_sent(
     app.submit()
     until(lambda: app.drain() or "ask" not in app.busy)
     assert (app.view.request_id, app.view.state) == (None, "Not submitted")
-    assert app.view.state == "Not submitted"
     assert app.view.notice.startswith("No answer. Too many requests came within one minute.")
+    app.close()
+
+
+def test_the_terminal_app_explains_why_a_question_has_no_answer(page: Page) -> None:  # noqa: F811
+    app = AskTerminal(LocalAskClient(page.owner.path))
+    app.view.connected, app.view.question = True, "Say READY"
+    page.model.crash()
+    app.submit()
+    until(lambda: app.drain() or "ask" not in app.busy)
+    assert app.view.notice.startswith("The model did not finish its answer in time, or it stopped. Ask again;")
     app.close()

@@ -76,8 +76,9 @@ panestria uninstall                # --yes; --delete-data also deletes the data
 
 `setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
 after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
-`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped; `--json` then gives a `code`, what was
-`found`, and an `advice`. The other two commands stop with 2 as well. None of the three runs as root.
+`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped. With `--json`, the result is then one line on
+stderr, the last one, with a `code`, what was `found`, and an `advice`; stdout stays empty. The other two commands stop with
+2 as well. None of the three runs as root.
 
 1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once. Too little free memory
    and a battery do not stop it: the server starts, and only refuses questions. Another program that uses the model does
@@ -116,7 +117,8 @@ database. It shows the command for a backup of the database that setup has made.
 
 **A folder that was moved or copied.** The name of the container comes from the folder. After a move, Panestria goes on with
 the old container, but `uninstall` does not find it under the new name. It then stops, names the container and the old
-folder, and removes nothing. In a copy, it says that the database belongs to the first installation, and leaves it.
+folder, and removes nothing, also if there is a link at the old place. In a copy, it says that the database belongs to
+the first installation, and leaves it.
 
 **Uninstall while something runs.** It stops if the service of this installation is installed, if its server runs, if a
 program of yours uses the port and gives no answer, if a program is connected with the database, or if the database runs
