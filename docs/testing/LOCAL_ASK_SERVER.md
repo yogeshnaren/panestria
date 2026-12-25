@@ -7,10 +7,11 @@ the review database without explicitly selecting that scope.
 
 Prerequisites: Linux/nonroot user, Docker with the existing pinned runtime image,
 installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
-adequate foreground headroom while not running on battery (see
+enough free disk space and processor cores (see
 [resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
-Missing or busy prerequisites return an error; there is no fallback.
+Missing or busy prerequisites return an error; there is no fallback. On battery, or
+with too little free memory, the server starts, and Ask waits.
 
 The supported local server currently selects CPU explicitly. A separately
 requested GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
@@ -180,16 +181,17 @@ uv run --frozen pytest tests/integration/test_ask_crash_recovery.py -m "not live
 
 The server checks the host once when it starts and again before every Ask; both
 `panestria local serve` and the [owner app](OWNER_APP.md) (`panestria serve`) use
-the same rules. A refused startup exits with the reason. An Ask that must wait is
-retried for up to five seconds, then fails with the same reason. Nothing falls
-back to a cloud model.
+the same rules. On battery, or with too little free memory, the server starts and
+prints `{"notice": "ask_waits", "code": …}` on stderr. Each question is refused with
+that reason until this is over. With any other reason the startup exits. An Ask that must wait is retried for up to five seconds, then
+fails with the same reason. Nothing falls back to a cloud model.
 
 | Check | Admitted when | Otherwise |
 |---|---|---|
 | Memory | at least 4.5 GiB available: the 2.5 GiB model ceiling plus a 2 GiB foreground reserve | wait, `foreground_ram_pressure` |
 | Disk | at least 2 GiB free on the filesystem of `runtime_directory` **and** on that of `model_cache` | wait, `disk_pressure` |
 | Memory and disk known | always required; a missing or unreadable runtime directory or model cache counts as unknown | unavailable, `capacity_unknown` |
-| Power | not observed running on battery | unavailable, `battery_or_power_unknown` |
+| Power | not observed running on battery, or `allow_battery` is set | unavailable, `battery_or_power_unknown` |
 | CPU | at least 4 logical cores | unavailable, `cpu_headroom_unknown_or_insufficient` |
 
 The model runs with half of the logical cores, but at least two and at most six.
@@ -214,18 +216,31 @@ private `local.json`, keeping every other field and its mode 600:
 ```
 
 Restart the server. Unknown power is then refused at startup and before each Ask
-with `power_unknown_ac_required`; observed battery is refused in either mode.
-Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
-or `UNKNOWN_ALLOWED` when the setting is false or omitted. Any value other than
-`true` or `false` is rejected as `invalid_local_configuration`.
+with `power_unknown_ac_required`.
 
-The setting and the volume measurement cover this server only. `panestria plan
-propose-local` and `panestria research synthesize` apply the same power rule
-(battery refused, unknown power allowed) but do not read the setting, and they
-still take free disk space from the hardware probe's own temporary directory.
-Build scheduling still waits with `foreground_capacity_wait` unless AC power is
-observed, so Build does not yet start on a desktop without a battery or in a
-virtual machine.
+A question uses up to six processor threads for some seconds, so by default Ask
+does not answer on battery. To let it, add this instead, and restart the server:
+
+```json
+"allow_battery": true
+```
+
+Authenticated `GET /v1/local/status` reports `power_admission` as `AC_REQUIRED`,
+`BATTERY_ALLOWED`, or `UNKNOWN_ALLOWED` when both settings are false or omitted.
+Both together, or any value other than `true` or `false`, are rejected as
+`invalid_local_configuration`.
+
+`allow_battery` is for questions only. `panestria plan propose-local` and
+`panestria research synthesize` are refused on battery in any case. While this server
+runs, they use its model, and with it `require_ac_power` and the measurement of the
+volumes. Otherwise they do not read the settings, allow unknown power, and take free
+disk space from the hardware probe's own temporary directory.
+A Build does not read the settings either: it waits with `foreground_capacity_wait` on
+battery, and starts if the power is unknown.
+
+A laptop that is charged only through USB-C may show no mains supply. Then its
+battery decides: while it is discharging, the computer runs on battery. In a virtual
+machine the power stays unknown, also on a laptop that runs on battery.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.

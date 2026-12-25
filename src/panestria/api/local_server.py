@@ -9,9 +9,10 @@ import json
 import os
 import resource
 import socket
+import sys
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -47,7 +48,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
-from panestria.resources.admission import admit, on_volumes
+from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 
 SCHEMA_HEAD = "0044_activity_page_indexes"
@@ -118,6 +119,7 @@ class AskRuntime:
             lossless_presentation=config.lossless_presentation,
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
+            allow_battery=config.allow_battery,
         )
         actor = Actor(str(config.owner_id), str(config.project_id))
         return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
@@ -237,15 +239,23 @@ class LocalAskRuntime:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
                 # Every Ask is admitted by the same rules again, on the state at that moment.
                 admission = admit(
-                    await asyncio.to_thread(self.observe_start), gpu=False, require_ac_power=config.require_ac_power
+                    await asyncio.to_thread(self.observe_start),
+                    gpu=False,
+                    require_ac_power=config.require_ac_power,
+                    allow_battery=config.allow_battery,
                 )
                 if admission.decision != "PERMIT":
-                    raise InferenceUnavailable(admission.reasons[0])
+                    if admission.reasons[0] not in PASSING_REASONS:
+                        raise InferenceUnavailable(admission.reasons[0])
+                    print(
+                        json.dumps({"notice": "ask_waits", "code": admission.reasons[0]}), file=sys.stderr, flush=True
+                    )
                 await asyncio.to_thread(model.start)
                 if config.pin_model_manifest:
                     descriptor = await asyncio.to_thread(model.describe_manifest)
                     provider.bind_manifest(descriptor, model.require_first_engine)
-                share = ModelShare(model, ask.governor, ask.require_capacity)
+                # Plans and research ask through here too, and they never run on battery.
+                share = ModelShare(model, ask.governor, replace(ask, allow_battery=False).require_capacity)
                 async with base_lifespan(application), share.open():
                     cleaning.append(asyncio.create_task(clean_up()))  # A lock or an error there stops no start.
                     ask.load_early()
@@ -303,7 +313,11 @@ class LocalAskRuntime:
                         else None,
                         "cloud_routes": "UNMOUNTED",
                         "resource_headroom": "rechecked_per_inference",
-                        "power_admission": "AC_REQUIRED" if config.require_ac_power else "UNKNOWN_ALLOWED",
+                        "power_admission": "AC_REQUIRED"
+                        if config.require_ac_power
+                        else "BATTERY_ALLOWED"
+                        if config.allow_battery
+                        else "UNKNOWN_ALLOWED",
                         "release_gate": "NOT_EVALUATED",
                     }
                 )
