@@ -104,14 +104,23 @@ def test_texts_saved_at_the_same_time_are_each_on_one_page(client: Any, r1_task:
 
 def test_the_list_refuses_a_memory_whose_label_does_not_fit_its_text(client: Any, r1_task: dict[str, str]) -> None:
     ref = save(r1_task, "I drink tea.")
-    with psycopg.connect(r1_task["dsn"]) as c:
-        # Only somebody who may switch the protection off can damage a record.
-        c.execute("SET LOCAL session_replication_role=replica")
-        c.execute(
-            "UPDATE panestria.memory_classification SET source_sha256=%s WHERE source_id=%s", ("0" * 64, ref.source_id)
-        )
-    response = client.get("/v2/memory", headers=CLI)
+
+    def record(sha256: str) -> None:
+        with psycopg.connect(r1_task["dsn"]) as c:
+            # Only somebody who may switch the protection off can damage a record.
+            c.execute("SET LOCAL session_replication_role=replica")
+            c.execute(
+                "UPDATE panestria.memory_classification SET source_sha256=%s WHERE source_id=%s",
+                (sha256, ref.source_id),
+            )
+
+    record("0" * 64)
+    try:
+        response = client.get("/v2/memory", headers=CLI)
+    finally:
+        record(ref.sha256)  # Other tests use the same database, and one of them restores a copy of all of it.
     assert (response.status_code, response.json()["code"]) == (422, "classification_corrupt")
+    assert bodies(listed(client)) == ["I drink tea."]
 
 
 def test_a_time_that_a_database_connection_cannot_read_back_is_refused(client: Any, r1_task: dict[str, str]) -> None:
