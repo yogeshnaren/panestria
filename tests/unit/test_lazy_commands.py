@@ -7,6 +7,7 @@ import subprocess
 import sys
 from typing import Any
 
+import click
 import pytest
 import typer
 from typer.testing import CliRunner
@@ -25,7 +26,7 @@ finally:
 """
 
 
-@pytest.mark.parametrize(("command", "module"), [(name, module) for name, module, _ in _COMMANDS])
+@pytest.mark.parametrize(("command", "module"), [(name, module) for name, module, *_ in _COMMANDS.values()])
 def test_a_command_loads_without_the_modules_of_the_others(command: str, module: str) -> None:
     result = subprocess.run(
         [sys.executable, "-c", LOADED, command, "--help"], capture_output=True, text=True, timeout=60, check=False
@@ -34,7 +35,7 @@ def test_a_command_loads_without_the_modules_of_the_others(command: str, module:
     loaded = set(result.stdout.strip().splitlines()[-1].split()[1:])
     assert f"panestria.cli.{module}" in loaded
     # Some modules use a part of another one. None may bring all of them back.
-    others = {f"panestria.cli.{name}" for _, name, _ in _COMMANDS} - {"panestria.cli.main"}
+    others = {f"panestria.cli.{module}" for _, module, *_ in _COMMANDS.values()} - {"panestria.cli.main"}
     assert len(loaded & others) <= 3, loaded
     assert "panestria.cli.failure" not in loaded  # Only after an error.
     # The web server takes longer to load than most commands take to run. Only `phone` still always loads it.
@@ -56,7 +57,25 @@ def test_a_command_that_runs_does_not_load_the_web_server(command: str) -> None:
     assert loaded and not loaded & SERVER
 
 
-# In the order of `panestria --help`. A command has the start of its help, a group its own commands.
+def test_the_first_page_names_every_command_and_loads_none() -> None:
+    for arguments in ([], ["--help"], ["versio"]):
+        result = subprocess.run(
+            [sys.executable, "-c", LOADED, *arguments], capture_output=True, text=True, timeout=60, check=False
+        )
+        assert result.stdout.strip().splitlines()[-1] == "LOADED panestria.cli.main", result.stdout
+        if arguments != ["versio"]:
+            lines = [line.strip("│ ") for line in click.unstyle(result.stdout).splitlines()]
+            for name, _, _, text in _COMMANDS.values():
+                (line,) = [line for line in lines if line.split(maxsplit=1)[:1] == [name]]
+                assert text.startswith(line.removeprefix(name).strip())
+
+
+def test_a_group_without_a_description_has_the_one_of_the_first_page() -> None:
+    page = CliRunner().invoke(app, ["goal", "--help"]).stdout
+    assert "Submit, follow and cancel one goal through the API." in " ".join(click.unstyle(page).split())
+
+
+# A command has the start of its help, a group its own commands.
 EXPECTED: dict[str, str | set[str]] = {
     "approve": "Approve one exact digest",
     "deny": "Deny one exact digest",
@@ -178,9 +197,9 @@ EXPECTED: dict[str, str | set[str]] = {
 }
 
 
-def test_every_name_runs_its_own_command_in_a_fixed_order() -> None:
+def test_every_name_runs_its_own_command() -> None:
     group: Any = typer.main.get_command(app)
-    assert list(group.commands) == list(EXPECTED)
+    assert set(group.commands) == set(EXPECTED)
     for name, command in group.commands.items():
         assert command.name == name
         expected = EXPECTED[name]
