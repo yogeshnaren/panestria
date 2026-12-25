@@ -60,6 +60,7 @@ _SENTENCES = {
     "memory_id_ambiguous": "More than one memory has an id that begins like this; write more characters of it. "
     "All of them are in: panestria memory list --json",
     "memory_unknown": "No memory has this id; look at the ids with: panestria memory list",
+    "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with: panestria memory list",
     "not_found": "This memory or page does not exist; look again with: panestria memory list",
     "version_conflict": "Somebody changed this memory at the same moment, so nothing was saved; look at it with "
     "panestria memory show, then try again.",

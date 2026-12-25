@@ -25,7 +25,7 @@ from test_local_provider import transport, valid_frames
 from test_owner_serve import Owner, owner_setup, running  # noqa: F401  (a fixture)
 from typer.testing import CliRunner
 
-from panestria.cli import memory_client
+from panestria.cli import memory, memory_client
 from panestria.cli.main import app
 from panestria.memory import service
 
@@ -183,6 +183,22 @@ def test_the_list_is_read_in_pages(panestria: Installed) -> None:
     command = first[3].removeprefix("There are more: panestria ").split()
     second = panestria.run(*command).stdout.splitlines()
     assert len(second) == 2 and second[1].endswith("Fact 0.")
+    assert panestria.refused("memory", "list", "--before", "second-page") == "invalid_memory_query"
+    assert panestria.refused("memory", "list", "--before", str(uuid4())) == "not_found"
+
+
+def test_in_a_terminal_a_memory_is_one_line(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("COLUMNS", "60")
+    memory._print_rows([("abcd1234-", "active", False, text) for text in ("I drink\ntea.", "x" * 32, "日本" * 20)])
+    assert [line[29:] for line in capsys.readouterr().out.splitlines()] == [
+        "TEXT",
+        "I drink tea.",
+        "x" * 30 + "…",
+        "日本" * 7 + "日…",  # These characters are twice as wide.
+    ]
 
 
 def test_search_shows_what_ask_would_find(panestria: Installed) -> None:
