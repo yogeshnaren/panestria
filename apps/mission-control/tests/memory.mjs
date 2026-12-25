@@ -186,7 +186,7 @@ try {
     await memory.getByLabel('Search memories').fill('fact');await page.keyboard.press('Enter');
     await expect(notice).toHaveText('The first 20 in use with one of these words. There may be more.');
     await memory.getByLabel('Search memories').fill('w'.repeat(200));await page.keyboard.press('Enter');
-    await expect(notice).toContainText('0 in use with one of these words');
+    await expect(notice).toHaveText(/^0 in use with one of these words/);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),375);
     await press(all);
 
