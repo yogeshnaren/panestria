@@ -12,7 +12,9 @@ import ssl
 import stat
 import subprocess
 import threading
+import time
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,10 +33,12 @@ from panestria.config_local import LocalApplicationSettings, create_local_token
 from panestria.contracts.hardware import HostCapacity
 from panestria.fsutil import exclusive_lock, make_private_folders, staged, write_private
 from panestria.inference import runtime
-from panestria.ops import database, doctor, model_files
+from panestria.inference.runtime import InferenceUnavailable
+from panestria.ops import database, doctor, model_files, service
 from panestria.ops import folder as folder_module
 from panestria.ops.doctor import Check
 from panestria.ops.folder import LOCK, RECORD, SetupStopped, open_folder
+from panestria.resources.primary import PrimaryLease
 from panestria.resources.storage import GIB, Capacity
 
 WEIGHTS = bytes(range(256)) * 4000  # 1 MB, so that it comes in more than one piece.
@@ -549,6 +553,86 @@ def test_setup_uses_the_checks_of_doctor(ready: Path, monkeypatch: pytest.Monkey
     assert with_checks() == "Next"
     (ready / "local").chmod(0o755)
     assert f"Other users can use {ready / 'local'}" in with_checks()
+
+
+def test_another_model_that_runs_does_not_stop_setup(
+    ready: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the start needs the model for itself. So setup goes on, and says it at the end."""
+    monkeypatch.setattr(doctor, "state_directory", lambda: tmp_path / "state")
+    monkeypatch.setattr(doctor, "BEFORE_SETUP", (("start", doctor._start),))
+    monkeypatch.setattr(setup, "_stored_database", lambda: (_ for _ in ()).throw(SetupStopped("next", "Next", "")))
+    other = PrimaryLease(tmp_path / "state")
+    other.acquire()
+    try:
+        assert doctor._start().status == "PROBLEM" and set_up()["code"] == "next"
+        assert "Another Panestria program of yours uses the model" in setup._not_yet()[0]
+    finally:
+        other.release()
+    # Docker does not answer, and then a container with a model that nobody knows.
+    monkeypatch.setattr(doctor, "_run", lambda *_, **__: (_ for _ in ()).throw(TimeoutError))
+    assert doctor._start().status == "PROBLEM" and set_up()["code"] == "next"
+    unknown = subprocess.CompletedProcess((), 0, json.dumps([{"Name": "/unknown"}]), "")
+    monkeypatch.setattr(doctor, "_run", lambda *_, **__: unknown)
+    monkeypatch.setattr(runtime.ModelRuntime, "require_orphan", lambda *_: (_ for _ in ()).throw(NOT_OURS))
+    assert "unknown" in doctor._start().found and set_up()["code"] == "next"
+
+
+NOT_OURS = InferenceUnavailable("synthetic")
+
+
+def stopped_uninstall() -> str:
+    result = CliRunner().invoke(app, ["uninstall", "--yes"])
+    assert result.exit_code == 2, result.output
+    return result.stderr
+
+
+def test_uninstall_does_not_take_the_database_from_the_service(
+    ready: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ready.mkdir()
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(database, "is_used", lambda _: (_ for _ in ()).throw(SetupStopped("next", "Next", "Next.")))
+    assert "Next" in stopped_uninstall()
+    unit = service.unit_file()
+    unit.parent.mkdir(parents=True)
+    unit.write_text(service.unit_text(Path("/bin/true"), ready, []))
+    assert "`panestria service uninstall`" in stopped_uninstall()
+    unit.write_text(unit.read_text() + "# Changed by the owner\n")
+    assert "`panestria service uninstall`" in stopped_uninstall()
+    unit.write_text(service.unit_text(Path("/bin/true"), tmp_path / "another", []))
+    assert "Next" in stopped_uninstall()
+
+
+@pytest.mark.parametrize("begins", [True, False])
+def test_an_answer_without_an_end_does_not_hold_uninstall(
+    ready: Path, monkeypatch: pytest.MonkeyPatch, begins: bool
+) -> None:
+    monkeypatch.setattr(database, "is_used", lambda _: (_ for _ in ()).throw(SetupStopped("next", "Next", "Next.")))
+    over = threading.Event()
+
+    class Endless(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            with suppress(OSError):
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n" + (b"\r\n" if begins else b"X: "))
+                while not over.wait(0.1):
+                    self.wfile.write(b"x")
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Endless)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    put_settings(ready, bind_port=server.server_port)
+    try:
+        started = time.monotonic()
+        # Something that answers is not Panestria, which would hold its lock.
+        assert ("Next" if begins else "does not answer") in stopped_uninstall()
+        assert time.monotonic() - started < 10
+    finally:
+        over.set()
+        server.shutdown()
+        server.server_close()
 
 
 def test_setup_does_not_take_a_used_port(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

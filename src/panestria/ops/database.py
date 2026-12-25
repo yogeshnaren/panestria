@@ -19,14 +19,17 @@ import secrets
 import socket
 import subprocess
 import time
+from collections.abc import Iterator
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
 import psycopg
+from psycopg.conninfo import conninfo_to_dict
 
 from panestria import installation
 from panestria.fsutil import write_private
-from panestria.ops.folder import AGAIN, Folder, SetupStopped
+from panestria.ops.folder import AGAIN, RECORD, Folder, SetupStopped
 
 # The same as in compose.yaml, which an installed package does not have.
 IMAGE = "postgres@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"
@@ -92,15 +95,63 @@ def volume(folder: Path) -> dict[str, Any] | None:
 
 def _own_address(address: str | None) -> tuple[str, int] | None:
     """Password and port, if this is an address as setup writes it."""
-    match = re.fullmatch(rf"postgresql://{USER}:({_PASSWORD.pattern})@127\.0\.0\.1:(\d+)/{DATABASE}", address or "")
+    host = r"(?:127\.0\.0\.1|localhost)"
+    match = re.fullmatch(rf"postgresql://{USER}:({_PASSWORD.pattern})@{host}:(\d+)/{DATABASE}", address or "")
     return None if match is None else (match[1], int(match[2]))
+
+
+def _published_port(found: dict[str, Any]) -> int:
+    return int(found["HostConfig"]["PortBindings"]["5432/tcp"][0]["HostPort"])
+
+
+def _leads_to(found: dict[str, Any], address: str) -> bool:
+    """Whether this is the address of this container, also if the owner has written it in another way."""
+    with suppress(psycopg.Error, OSError, ValueError):
+        parts = conninfo_to_dict(address)
+        host, port = parts.get("hostaddr") or parts.get("host"), int(parts.get("port") or 5432)
+        if host and port == _published_port(found):
+            places = socket.getaddrinfo(str(host), port, socket.AF_INET, socket.SOCK_STREAM)
+            return any(place[4][0] in ("127.0.0.1", "0.0.0.0") for place in places)
+    return False
 
 
 def belongs_to_setup(folder: Folder, address: str | None) -> bool:
     """False if the owner has stored the address of another database. Setup then uses that one, and makes none."""
-    return address is None or (
-        folder.has_written(address) and (container(folder.path) is not None or volume(folder.path) is not None)
-    )
+    if address is None:
+        return True
+    found = container(folder.path)
+    if found is not None and _leads_to(found, address):
+        return True
+    return folder.has_written(address) and (found is not None or volume(folder.path) is not None)
+
+
+def _of_every_folder(kind: str) -> Iterator[tuple[Path, dict[str, Any]]]:
+    """The containers or volumes that setup has made, each with the folder of its installation."""
+    every = ("--all",) if kind == "container" else ()
+    if names := _must(kind, "ls", *every, "--quiet", "--filter", f"label={LABEL}").split():
+        # One can be gone by now. Docker then still shows the others.
+        for found in json.loads(_docker(kind, "inspect", *names).stdout or "[]"):
+            yield Path((found["Config"] if kind == "container" else found)["Labels"][LABEL]), found
+
+
+def folder_at(address: str) -> Path | None:
+    """The folder for which setup has made the database at this address. None if it is not one of setup."""
+    return next((folder for folder, found in _of_every_folder("container") if _leads_to(found, address)), None)
+
+
+def is_installation(folder: Path) -> bool:
+    try:
+        (folder / RECORD).lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:  # Of another user, who can use the same Docker.
+        pass
+    return True
+
+
+def left_behind() -> list[Path]:
+    """Folders for which there still is a database of setup, but in which there is no installation any more."""
+    return sorted(folder for folder, _ in _of_every_folder("volume") if not is_installation(folder))
 
 
 def _free_port() -> int:
@@ -146,7 +197,7 @@ def _start(folder: Path, wanted: int | None) -> int:
         if found is None:
             _create(folder, port)
         else:
-            port = int(found["HostConfig"]["PortBindings"]["5432/tcp"][0]["HostPort"])
+            port = _published_port(found)
         started = _docker("container", "start", ours)
         if started.returncode == 0:
             break
@@ -188,11 +239,16 @@ def is_used(folder: Path) -> bool:
         "SELECT count(*) FROM pg_stat_activity WHERE backend_type = 'client backend'"
         " AND pid <> pg_backend_pid() AND application_name <> 'pg_isready'"
     )
-    if container(folder) is None:
+    found = container(folder)
+    if found is None or not found["State"]["Running"]:
         return False
     answer = _docker("exec", name(folder), *_PSQL, "--tuples-only", "--no-align", "--command", others)
-    # A database that does not run has no users.
-    return answer.returncode == 0 and int(answer.stdout) > 0
+    if answer.returncode != 0:
+        raise SetupStopped(
+            "database_use_unknown", "The database does not say whether a program is connected with it",
+            f"Run the command again in a minute. If that does not help, run `docker stop {name(folder)}` first.",
+        )  # fmt: skip
+    return int(answer.stdout) > 0
 
 
 def provide(folder: Folder) -> str:
@@ -207,7 +263,10 @@ def provide(folder: Folder) -> str:
         folder.database_unfinished = True
         _must("volume", "create", "--label", f"{LABEL}={path}", name(path))
     known = _own_address(stored)
-    port = _start(path, known[1] if known else None)
+    wanted = None if stored is None else int(conninfo_to_dict(stored).get("port") or 5432)
+    port = _start(path, wanted)
+    if stored is not None and known is None and port == wanted:
+        return stored  # The owner uses the database of setup in another way, for example with a role of their own.
     password = known[0] if known else secrets.token_urlsafe(32)
     address = f"postgresql://{USER}:{password}@127.0.0.1:{port}/{DATABASE}"
     if not _accepts(address):

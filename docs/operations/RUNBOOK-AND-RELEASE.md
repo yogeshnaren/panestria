@@ -78,7 +78,8 @@ after an interruption, also by a power loss, the next run goes on. It never inst
 `found`, and an `advice`. The other two commands stop with 2 as well. None of the three runs as root.
 
 1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once. Too little free memory
-   and a battery do not stop it: the server starts, and only refuses questions. Setup says so at the end (`notes` in JSON).
+   and a battery do not stop it: the server starts, and only refuses questions. Another program that uses the model does
+   not stop it either, although the server cannot start until that has ended. Setup says so at the end (`notes` in JSON).
 2. It shows what has to be downloaded, and asks. If nothing is missing, it neither asks nor downloads. The images come from
    Docker Hub (about 45 and 160 MB), and the model from `registry.ollama.ai` (986 MB). First it looks whether there is
    room for them, also on Docker's disk, and 2 GiB more.
@@ -102,16 +103,22 @@ file is lost, `setup` sets a new password and keeps the data. If another program
 container again with another port, on the same volume.
 
 To use a database of your own, write its address into `database.url` in the installation folder (mode 600). Setup then
-makes no container. It notes the SHA-256 of each address that it writes itself, so it never replaces one of yours, also
-not later.
+makes no container, and never replaces your address. It knows its own database by the port that its container has, however
+the address is written, and without the container by the SHA-256 of each address that it has written. If your database has
+the project of another installation, the new one uses that project too. For a new project, use an empty database.
 
 **What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
 or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
 `uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
 database. It shows the command for a backup of the database that setup has made.
 
-**Uninstall while something runs.** It stops if the server of this installation runs, if a program of yours uses the port
-and gives no answer, or if a program is connected with the database.
+**A folder that was moved or copied.** The name of the container comes from the folder. After a move, Panestria goes on with
+the old container, but `uninstall` does not find it under the new name. It then stops, names the container and the old
+folder, and removes nothing. In a copy, it says that the database belongs to the first installation, and leaves it.
+
+**Uninstall while something runs.** It stops if the service of this installation is installed, if its server runs, if a
+program of yours uses the port and gives no answer, if a program is connected with the database, or if the database runs
+but does not say so.
 
 ## Find a problem: `panestria doctor`
 

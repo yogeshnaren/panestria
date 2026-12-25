@@ -569,7 +569,7 @@ def _start() -> Check:
     if (process := lease_holder(state_directory())) is not None:
         found = f"Another Panestria program of yours uses the model, and only one can (process {process})"
         advice = f"`ps -fp {process}` shows it. If you do not need it, end it with Ctrl+C or with `kill {process}`."
-        return Check("start", "PROBLEM", found, advice)
+        return Check("start", "PROBLEM", found, advice, stops_setup=False)
     folder = _runtime_folder() / "model"
     model = runtime.ModelRuntime(models_folder(), folder, preserve_existing=True, threads=runtime.threads_for())
     try:
@@ -577,7 +577,7 @@ def _start() -> Check:
         containers = json.loads(_run("docker", "inspect", *left.stdout.split()).stdout) if left.stdout else []
         left.check_returncode()
     except (OSError, TimeoutError, ValueError, subprocess.CalledProcessError):
-        return Check("start", "PROBLEM", *DOCKER_FIRST)
+        return Check("start", "PROBLEM", *DOCKER_FIRST, stops_setup=False)
     for container in containers:
         try:
             model.require_orphan(container)
@@ -585,11 +585,11 @@ def _start() -> Check:
             name = str(container["Name"]).lstrip("/")
             found = f"The container {name} has a model that another program, user or computer may use"
             advice = f"If nobody uses it any more, remove it with `docker rm --force {name}`."
-            return Check("start", "PROBLEM", found, advice)
+            return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if os.path.lexists(model.socket_path) and not stat.S_ISSOCK(model.socket_path.lstat().st_mode):
         found = f"Something else is at the place of the model's socket {model.socket_path}"
         advice = f"Move it away with `mv '{model.socket_path}' '{model.socket_path}.old'`."
-        return Check("start", "PROBLEM", found, advice)
+        return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if containers:
         return Check("start", "OK", "The last server was killed. The next start removes its model's container")
     return Check("start", "OK", "Nothing keeps `panestria serve` from starting the model")

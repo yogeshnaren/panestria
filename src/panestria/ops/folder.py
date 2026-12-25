@@ -66,7 +66,10 @@ class Folder:
             raise SetupStopped("setup_record_invalid", found, f"Run `chmod 600 '{path / RECORD}'`.") from None
         except ValidationError:
             found = f"{path / RECORD}, in which setup notes what it has made, is damaged"
-            advice = f"Run `mv '{path / RECORD}' '{path / RECORD}.old'`. Then uninstall leaves what was made until now."
+            advice = (
+                f"Run `mv '{path / RECORD}' '{path / RECORD}.old'`. Then uninstall leaves the files that were made "
+                "until now, but it still finds the database that setup has made for this folder."
+            )
             raise SetupStopped("setup_record_invalid", found, advice) from None
 
     def _save(self) -> None:

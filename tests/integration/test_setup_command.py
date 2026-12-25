@@ -18,7 +18,7 @@ import psycopg
 import pytest
 import typer
 from test_ask_policy import apply, build_policy, current, offline
-from typer.testing import CliRunner
+from typer.testing import CliRunner, Result
 
 import setup_support
 from panestria import installation
@@ -189,8 +189,126 @@ def test_an_address_of_the_owner_is_not_replaced_after_a_setup(home: Path, monke
     removed = CliRunner().invoke(app, ["uninstall", "--delete-data"], input="home\n")
     assert removed.exit_code == 0 and (home / "database.url").read_text().strip() == theirs
     assert str(home / "database.url") not in removed.stderr.split("This is removed:")[1].split("The program stays")[0]
-    assert "is yours. It stays" in removed.stderr and "not what is in your own database" in removed.stdout
+    assert "is yours. It stays" in removed.stderr and "not what is in the other database" in removed.stdout
     assert theirs not in removed.output and not exists("volume", database.name(home))
+
+
+def uninstall(*options: str) -> Result:
+    """Somebody is there and agrees."""
+    os.environ.pop(installation.DATABASE_URL, None)  # A command takes it from the file, in this process.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(setup, "_somebody_is_here", lambda: True)
+        name = Path(os.environ["PANESTRIA_HOME"]).name
+        return CliRunner().invoke(app, ["uninstall", *options], input=f"{name}\n" if options else "y\n")
+
+
+def test_the_database_of_setup_is_known_without_the_record(home: Path) -> None:
+    """The owner has followed the advice for a damaged one."""
+    provide()
+    (home / ".setup.json").write_text("{")
+    stopped = uninstall("--delete-data")
+    assert stopped.exit_code == 2 and "still finds the database" in stopped.stderr
+    subprocess.run(["sh", "-c", stopped.stderr.split("`")[1]], check=True)
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and f"volume    {database.name(home)}" in removed.stderr
+    assert "It stays" not in removed.stderr and "other database" not in removed.stdout
+    assert not exists("container", database.name(home)) and not exists("volume", database.name(home))
+
+
+def test_another_way_to_write_the_address(home: Path) -> None:
+    address = provide()
+    query(address, "CREATE TABLE kept AS SELECT 1 AS one")
+    file = home / "database.url"
+    write_private(file, address.replace("127.0.0.1", "localhost").encode())
+    # The container is made anew, with the same data and the same password.
+    assert uninstall().exit_code == 0 and not exists("container", database.name(home))
+    assert provide() == address and query(address, "SELECT one FROM kept") == [(1,)]
+
+    query(address, "CREATE ROLE theirs LOGIN PASSWORD 'synthetic'")
+    known = database._own_address(address)
+    assert known is not None
+    theirs = address.replace(f"panestria:{known[0]}", "theirs:synthetic").replace("127.0.0.1", "localhost")
+    write_private(file, theirs.encode())
+    assert uninstall().exit_code == 0 and provide() == theirs and query(theirs, "SELECT 1") == [(1,)]
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and "It stays" not in removed.stderr and "other database" not in removed.stdout
+    assert not exists("volume", database.name(home)) and not home.exists()
+
+
+def test_an_installation_that_was_moved(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    provide()
+    name, new = database.name(home), tmp_path / "new"
+    home.rename(new)
+    monkeypatch.setenv("PANESTRIA_HOME", str(new))
+    for options in ([], ["--delete-data"]):
+        stopped = uninstall(*options)
+        assert stopped.exit_code == 2 and f"is {name}, made for the folder {home}" in stopped.stderr
+    docker("rm", "--force", name)
+    stopped = uninstall("--delete-data")
+    assert stopped.exit_code == 2 and "may be" in stopped.stderr and name in stopped.stderr
+    assert (new / "database.url").exists() and exists("volume", name)
+
+    # Both ways out.
+    subprocess.run(["sh", "-c", stopped.stderr.split("`")[1]], check=True)
+    assert uninstall("--delete-data").exit_code == 0 and exists("volume", name)
+    (new / "database.url.old").rename(new / "database.url")
+    new.rename(home)
+    monkeypatch.setenv("PANESTRIA_HOME", str(home))
+    assert uninstall("--delete-data").exit_code == 0 and not exists("volume", name)
+
+
+def test_the_copy_of_an_installation(home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    address = provide()
+    with open_folder() as folder:
+        folder.will_make(home / "models")
+    (home / "models").mkdir()
+    shutil.copytree(home, tmp_path / "copy")
+    monkeypatch.setenv("PANESTRIA_HOME", str(tmp_path / "copy"))
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and f"belongs to the installation in {home}. It stays" in removed.stderr
+    assert "not what is in the other database" in removed.stdout and query(address, "SELECT 1") == [(1,)]
+    assert not (tmp_path / "copy/models").exists() and (home / "models").exists()
+
+
+def test_a_database_that_was_removed_with_docker(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    provide()
+    docker("rm", "--force", database.name(home))
+    docker("volume", "rm", database.name(home))
+    monkeypatch.setattr(database, "left_behind", list)  # Other tests can have left something on this computer.
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and "no database of this installation any more" in removed.stderr
+    assert "It stays" not in removed.stderr and not home.exists()
+
+
+def test_the_backup_is_of_the_database_that_is_deleted(home: Path) -> None:
+    address, name, file = provide(), database.name(home), home / "database.url"
+    query(address, "CREATE TABLE kept AS SELECT 1 AS one")
+    write_private(file, b"postgresql://someone@127.0.0.1:1/theirs")
+
+    def advice() -> str:
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(typer, "prompt", lambda *_, **__: "no")
+            return uninstall("--delete-data").stderr.split("first make a backup ")[1]
+
+    assert advice().startswith(f"with `docker exec {name} pg_dump")
+    docker("stop", name)
+    assert advice().startswith(f"after `docker start {name}` with `docker exec {name} pg_dump")
+    docker("rm", name)
+    shown = advice()
+    assert shown.startswith(f"after `mv '{file}' '{file}.old'` and `panestria setup`")
+    subprocess.run(["sh", "-c", shown.split("`")[1]], check=True)
+    assert query(provide(), "SELECT one FROM kept") == [(1,)]  # As setup does it.
+
+
+def test_a_database_that_does_not_say_whether_it_is_used(home: Path) -> None:
+    provide()
+    name = database.name(home)
+    docker("pause", name)
+    refused = uninstall()
+    assert refused.exit_code == 2 and f"`docker stop {name}`" in refused.stderr and exists("container", name)
+    docker("unpause", name)
+    docker("stop", name)
+    assert uninstall().exit_code == 0 and not exists("container", name)
 
 
 def test_a_password_that_cannot_be_set_is_nowhere(home: Path) -> None:
@@ -332,14 +450,20 @@ def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[s
     before, old = load_local_settings(file)
 
     token.unlink()
-    assert "Each browser needs a new code" in set_up()["stderr"]
+    assert "Each browser needs a new code.\n" in set_up()["stderr"]
+    token.unlink()
+    server = PrimaryLease(home / "local/runtime")  # As the server holds it.
+    server.acquire()
+    assert "Restart Panestria" in set_up()["stderr"]
+    server.release()
     settings, new = load_local_settings(file)
     assert settings == before and new.get_secret_value() != old.get_secret_value()
 
     # As doctor says for damaged settings. The server has left its own files there.
     file.rename(file.with_name("local.json.old"))
     (home / "local/runtime").mkdir(mode=0o700, exist_ok=True)
-    assert str(before.project_id) in set_up(*port)["stderr"]
+    again = set_up(*port)["stderr"]
+    assert str(before.project_id) in again and "use it again" in again
     assert load_local_settings(file) == (before, new)
     assert query(address, "SELECT project_id FROM panestria.local_project_setup") == [(before.project_id,)]
 
@@ -352,7 +476,7 @@ def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[s
     assert stopped["code"] == "project_choice_required" and not file.exists()
     for project in (before.project_id, other.project_id):
         assert f"Project {project} is from " in stopped["found"]
-        assert f"`panestria setup --project {project}`" in stopped["advice"]
+        assert f"`panestria setup --project {project} {' '.join(port)}`" in stopped["advice"]
     assert set_up(*port, "--project", str(uuid4()), code=2)["code"] == "project_unknown" and not file.exists()
     set_up(*port, "--project", str(other.project_id))
     chosen, _ = load_local_settings(file)
@@ -427,6 +551,24 @@ def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.Monke
     program = stopped.value.advice.split("`")[1].removeprefix("docker ").split(" >")[0]
     assert docker(*program.replace("-Fc", "-Fp").split()).startswith("--")
     assert "panestria db upgrade" in stopped.value.advice
+
+    # The container of setup is still there, but this is the database of the owner.
+    theirs = "postgresql://someone@127.0.0.1:1/theirs"
+    with open_folder() as folder, pytest.raises(SetupStopped, match="database_schema_behind") as stopped:
+        setup._migrate(folder, theirs)
+    assert "with `pg_dump`" in stopped.value.advice and "docker" not in stopped.value.advice
+
+
+def test_a_first_setup_with_the_database_of_another_installation(
+    r1_database: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    other = LocalSetupIntent(owner_id=uuid4(), project_id=uuid4(), intent="OFFLINE_ASK")
+    with open_database(r1_database) as connection:
+        LocalSetupService().initialize(UnitOfWork(connection), other)
+    found = setup._owner_and_project(r1_database, other.project_id, None, own_database=False)
+    assert found == (other.owner_id, other.project_id)
+    said = capsys.readouterr().err
+    assert "This installation uses it too" in said and "again" not in said
 
 
 def test_a_later_policy_stays(r1_task: dict[str, str], home: Path) -> None:

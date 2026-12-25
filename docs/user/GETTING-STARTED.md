@@ -98,6 +98,14 @@ Enter it under **Ask session**.
 Ctrl+C in the first window ends Panestria, and so does closing the window. After a restart of the computer, run only
 `panestria serve` again.
 
+If Panestria should run without a window, and start by itself when you log in, end it with Ctrl+C and run this once:
+
+```sh
+panestria service install
+```
+
+[Run Panestria in the background](RUN-AS-A-SERVICE.md) says more about it.
+
 On battery, or while other programs need almost all of the memory, Panestria runs but refuses questions.
 `panestria doctor` says so, and how to allow questions on battery.
 
@@ -119,8 +127,9 @@ keeps your data. That holds also if the settings or the token were lost.
 panestria uninstall
 ```
 
-End `panestria serve` first. This removes the database's container and keeps all data, so that `panestria setup` can bring
-everything back. To delete the data too:
+End `panestria serve` first, or run `panestria service uninstall` if you have installed the service. `panestria uninstall`
+removes the database's container and keeps all data, so that `panestria setup` can bring everything back. To delete the
+data too:
 
 ```sh
 panestria uninstall --delete-data
