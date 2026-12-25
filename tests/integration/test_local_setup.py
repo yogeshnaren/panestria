@@ -16,6 +16,7 @@ from psycopg.conninfo import conninfo_to_dict, make_conninfo
 from test_memory_restore import _fixture_container
 from typer.testing import CliRunner
 
+from migration_harness import migrated_copy
 from panestria.cli.main import app
 from panestria.contracts.policy import PolicyRequest
 from panestria.kernel.ask import AskService
@@ -173,19 +174,25 @@ def test_cli_setup_requires_explicit_intent_and_redacts_failures(r1_database, mo
 
 
 def test_setup_dump_restore_and_populated_downgrade_guard(r1_database):
+    # In a database of its own: rows of other tests would stop the downgrade at a newer migration.
+    with migrated_copy(r1_database, "setup_dump") as source:
+        _check_dump_restore_and_downgrade(source.dsn)
+
+
+def _check_dump_restore_and_downgrade(database):
     request = intent()
-    with psycopg.connect(r1_database) as c:
+    with psycopg.connect(database) as c:
         receipt = LocalSetupService().initialize(UnitOfWork(c), request)
     container = _fixture_container()
+    params = conninfo_to_dict(database)
     dump = subprocess.run(
-        ["docker", "exec", container, "pg_dump", "-U", "panestria_synthetic", "-d", "panestria_synthetic", "-Fc"],
+        ["docker", "exec", container, "pg_dump", "-U", "panestria_synthetic", "-d", params["dbname"], "-Fc"],
         capture_output=True,
         check=True,
         timeout=60,
     )
-    params = conninfo_to_dict(r1_database)
     params["dbname"] = "panestria_setup_restore_" + uuid4().hex
-    with psycopg.connect(r1_database, autocommit=True) as admin:
+    with psycopg.connect(database, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(params["dbname"])))
         try:
             restored = subprocess.run(
@@ -202,16 +209,8 @@ def test_setup_dump_restore_and_populated_downgrade_guard(r1_database):
                     receipt.policy_ref,
                     True,
                 )
-                quota_history = c.execute("SELECT EXISTS(SELECT 1 FROM panestria.quota_observation)").fetchone()[0]
-                grant_history = c.execute("SELECT EXISTS(SELECT 1 FROM panestria.connection_grant)").fetchone()[0]
-                launch_history = c.execute(
-                    "SELECT EXISTS(SELECT 1 FROM panestria.worker_invocation_launch)"
-                ).fetchone()[0]
-                restricted_memory = c.execute(
-                    "SELECT EXISTS(SELECT 1 FROM panestria.memory_classification WHERE effective_label='RESTRICTED')"
-                ).fetchone()[0]
             # Use URI form for Alembic, never show credentials in assertion output.
-            restored_url = r1_database.rsplit("/", 1)[0] + "/" + params["dbname"]
+            restored_url = database.rsplit("/", 1)[0] + "/" + params["dbname"]
             guarded = subprocess.run(
                 ["uv", "run", "--frozen", "alembic", "-c", "migrations/alembic.ini", "downgrade", "0021_profile_ask"],
                 env={**os.environ, "PANESTRIA_DATABASE_URL": restored_url},
@@ -219,20 +218,7 @@ def test_setup_dump_restore_and_populated_downgrade_guard(r1_database):
                 text=True,
                 timeout=30,
             )
-            # The newest populated audit layer must stop downgrade first.
-            # Verify the exact expected guard and unchanged setup/head below.
-            expected_guard = (
-                "restricted memory exists"
-                if restricted_memory
-                else "quota observation audit exists"
-                if quota_history
-                else "sandbox launch audit exists"
-                if launch_history
-                else "connection grant audit exists"
-                if grant_history
-                else "local setup audit exists"
-            )
-            assert guarded.returncode != 0 and expected_guard in guarded.stderr
+            assert guarded.returncode != 0 and "local setup audit exists" in guarded.stderr
             with psycopg.connect(make_conninfo(**params)) as c:
                 from panestria.api.local_server import SCHEMA_HEAD
 

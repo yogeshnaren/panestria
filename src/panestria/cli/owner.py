@@ -14,11 +14,15 @@ import typer
 
 from panestria.api.db import DatabaseUnavailable
 from panestria.config import ProfileRejected
-from panestria.config_local import LocalApplicationRejected, load_local_settings
+from panestria.config_local import LocalApplicationRejected, chosen_settings, load_local_settings
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.kernel.errors import KernelDenied
 
-_CONFIG = typer.Option("--config", help="The local Ask configuration (local.json): owner, project, token and port.")
+_CONFIG = typer.Option(
+    "--config",
+    help="The local Ask configuration (local.json): owner, project, token and port. "
+    "Defaults to the one of this computer's installation.",
+)
 
 
 class Scope(str, Enum):
@@ -28,7 +32,7 @@ class Scope(str, Enum):
 
 
 def serve_command(
-    config: Annotated[Path, _CONFIG],
+    config: Annotated[Path | None, _CONFIG] = None,
     build_config: Annotated[
         Path | None,
         typer.Option("--build-config", help="Private Build configuration; adds Build review, plans and runs."),
@@ -42,7 +46,7 @@ def serve_command(
     from panestria.api.owner import serve_owner
 
     try:
-        serve_owner(config, build_run=build_config, assets=assets)
+        serve_owner(chosen_settings(config, with_database=True), build_run=build_config, assets=assets)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied, InferenceUnavailable) as exc:
         code = exc.code
     except (DatabaseUnavailable, psycopg.Error, OSError, ValueError):
@@ -54,12 +58,12 @@ def serve_command(
 
 
 def pair_code_command(
-    config: Annotated[Path, _CONFIG],
     scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: activity, ask or build.")],
+    config: Annotated[Path | None, _CONFIG] = None,
 ) -> None:
     """Print a one-use browser code for one session scope; never print the bearer token."""
     try:
-        settings, token = load_local_settings(config)
+        settings, token = load_local_settings(chosen_settings(config))
         with httpx.Client(trust_env=False, follow_redirects=False, timeout=5) as client:
             with client.stream(
                 "POST",

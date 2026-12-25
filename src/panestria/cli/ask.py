@@ -14,23 +14,34 @@ import httpx2 as httpx
 import typer
 from pydantic import ValidationError
 
+from panestria.config_local import LocalApplicationRejected, chosen_settings, load_local_settings
 from panestria.contracts.ask import AskSubmission
 
-_TOKEN_FILE = typer.Option(..., "--token-file", exists=True, dir_okay=False)
+_TOKEN_FILE = typer.Option(None, "--token-file", exists=True, dir_okay=False)
 _QUESTION_FILE = typer.Option(None, "--question-file", exists=True, dir_okay=False)
 
 
 def ask_command(
     question: str | None = typer.Argument(None),
-    project: str = typer.Option(..., "--project"),
-    base_url: str = typer.Option("http://127.0.0.1:8766", "--base-url"),
-    token_file: Path = _TOKEN_FILE,
+    project: str | None = typer.Option(None, "--project"),
+    base_url: str | None = typer.Option(None, "--base-url"),
+    token_file: Path | None = _TOKEN_FILE,
     question_file: Path | None = _QUESTION_FILE,
     privacy: str = typer.Option("PRIVATE", "--privacy"),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Ask offline; provide a question argument, a file or bounded standard input."""
+    """Ask offline; provide a question argument, a file or bounded standard input.
+
+    Without --project, --base-url and --token-file it asks the app of this computer's installation.
+    """
     try:
+        if project is None and base_url is None and token_file is None:
+            settings, _ = load_local_settings(chosen_settings(None))
+            project, base_url, token_file = str(settings.project_id), settings.origin, settings.token_file
+        elif project is None or token_file is None:
+            raise LocalApplicationRejected("project_and_token_file_required")
+        elif base_url is None:  # Not an empty one: that is a mistake, and the question must not go elsewhere.
+            base_url = "http://127.0.0.1:8766"
         parts = urlsplit(base_url)
         if (
             parts.scheme != "http"
@@ -96,6 +107,9 @@ def ask_command(
             typer.echo(f"Request: {body.get('request_id')} | {body.get('state')} | offline")
             for number, source in enumerate(body.get("sources", []), 1):  # The answer cites these numbers.
                 typer.echo(f"Context source {number}: {source['source_id']} (revision {source['revision_id']})")
+    except LocalApplicationRejected as exc:
+        typer.echo(exc.code, err=True)
+        raise typer.Exit(2) from None
     except (ValueError, ValidationError, OSError, httpx.HTTPError):
         typer.echo("ask_input_or_api_unavailable", err=True)
         raise typer.Exit(2) from None
