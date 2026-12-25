@@ -57,10 +57,12 @@ def reuse_connections(url: str) -> Iterator[None]:
 
 def open_database(url: str) -> psycopg.Connection[Any]:
     """A connection with nothing left from an earlier user. The caller closes it."""
+    pool = _POOLS.get(url)
     try:
-        pool = _POOLS.get(url)
         return psycopg.connect(url, **_OPTIONS) if pool is None else pool.open()
     except psycopg.Error as error:
+        if pool is None:  # A command. It says itself what failed, and its stderr is not the log of a server.
+            raise DatabaseUnavailable from None
         raise unavailable(error) from None
 
 

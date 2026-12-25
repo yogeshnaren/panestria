@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import MutableMapping
 from importlib import import_module
 from typing import Any
@@ -9,7 +10,7 @@ from typing import Any
 import typer
 from typer.core import TyperGroup
 
-from panestria import package_version
+from panestria import installation, package_version
 
 # Every other command: its name, its module in panestria.cli, and the function or group there.
 # The order is the one of `panestria --help`.
@@ -99,6 +100,9 @@ def main(
     ),
 ) -> None:
     """Panestria local process commands."""
+    if refused := installation.use_stored_database():
+        # Only a notice: `version` and `doctor` need no database, and the others then say that they have none.
+        typer.echo(json.dumps({"notice": refused}), err=True)
 
 
 def version_command() -> None:

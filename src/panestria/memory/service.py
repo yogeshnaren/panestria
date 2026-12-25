@@ -307,33 +307,51 @@ class MemoryService:
         *,
         context_pack_id: str | None = None,
     ) -> str:
-        row = uow.execute(
-            "SELECT 1 FROM panestria.memory_revision WHERE id=%s AND item_id=%s AND owner_id=%s AND project_id=%s",
-            (ref.revision_id, ref.item_id, actor.owner_id, actor.project_id),
+        return self.record_uses(uow, actor, [(ref, observation)], context_pack_id=context_pack_id)[0]
+
+    def record_uses(
+        self,
+        uow: UnitOfWork,
+        actor: Actor,
+        uses: list[tuple[MemoryRef, MemoryObservation]],
+        *,
+        context_pack_id: str | None = None,
+    ) -> list[str]:
+        """Records any number of uses with two statements. If one revision is unknown, nothing is recorded."""
+        if not uses:
+            return []
+        items, revisions = [ref.item_id for ref, _ in uses], [ref.revision_id for ref, _ in uses]
+        unknown = uow.execute(
+            "SELECT 1 FROM unnest(%s::uuid[],%s::uuid[]) AS u(item_id,revision_id) WHERE NOT EXISTS"
+            " (SELECT 1 FROM panestria.memory_revision r WHERE r.id=u.revision_id AND r.item_id=u.item_id"
+            " AND r.owner_id=%s AND r.project_id=%s) LIMIT 1",
+            (items, revisions, actor.owner_id, actor.project_id),
         ).fetchone()
-        if row is None:
+        if unknown is not None:
             raise KernelDenied("not_found")
-        event_id = str(uuid4())
+        event_ids = [str(uuid4()) for _ in uses]
         uow.execute(
             "INSERT INTO panestria.memory_use_event"
             " (id,owner_id,project_id,item_id,revision_id,context_pack_id,stage,observer_kind,"
             " observer_id,confidence,evidence_ref)"
-            " VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            " SELECT e.id,%s,%s,e.item_id,e.revision_id,%s,e.stage,e.kind,e.observer,e.confidence,e.evidence"
+            " FROM unnest(%s::uuid[],%s::uuid[],%s::uuid[],%s::text[],%s::text[],%s::text[],%s::float8[],%s::text[])"
+            " AS e(id,item_id,revision_id,stage,kind,observer,confidence,evidence)",
             (
-                event_id,
                 actor.owner_id,
                 actor.project_id,
-                ref.item_id,
-                ref.revision_id,
                 context_pack_id,
-                observation.stage,
-                observation.observer_kind,
-                observation.observer_id,
-                observation.confidence,
-                observation.evidence_ref,
+                event_ids,
+                items,
+                revisions,
+                [seen.stage for _, seen in uses],
+                [seen.observer_kind for _, seen in uses],
+                [seen.observer_id for _, seen in uses],
+                [seen.confidence for _, seen in uses],
+                [seen.evidence_ref for _, seen in uses],
             ),
         )
-        return event_id
+        return event_ids
 
     def history(self, uow: UnitOfWork, actor: Actor, item_id: str, *, after_revision: int = 0) -> dict[str, object]:
         if after_revision < 0:
