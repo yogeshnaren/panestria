@@ -115,7 +115,7 @@ registry timeout is transient. On 2026-12-11 one such timeout failed the
 worker-image step in three nightly lanes and all 506 database-backed tests in
 a fourth, while other lanes pulled the same images seconds apart. An attempt
 is stopped after 90 seconds, and both images share a three-minute budget, a
-fifth of the shortest lane's limit. A long outage therefore fails this step
+tenth of the 30 minutes that a test lane has. A long outage therefore fails this step
 with its own line instead of the job being cut off part-way through the tests.
 The tool reads the database image from `tests/integration/conftest.py` and
 `tests/fixtures/compose.r0-tests.yaml` and refuses to run if they name
