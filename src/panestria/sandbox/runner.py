@@ -31,6 +31,8 @@ from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRej
 OOM_SETTLE_DELAYS = (0.1, 0.2, 0.4, 0.6)
 # Entries a writable workspace may hold; also bounds the cost of one usage scan.
 MAX_WORKSPACE_ENTRIES = 500_000
+# Disks give space in blocks of this size. A file of one byte takes a whole one, and so does a folder.
+BLOCK_BYTES = 4096
 # No worker with a writable workspace goes on when the disk has less left than this, whoever took the space.
 # A Build needs 2 GiB to begin (resources/admission.py), so it does not begin just to be stopped.
 FREE_DISK_BYTES = 512 * 1024**2
@@ -45,13 +47,14 @@ LATE_OUTPUT_SECONDS = 5.0
 
 
 def workspace_usage(root: Path) -> int | None:
-    """Apparent bytes of regular files under ``root``, without following links.
+    """What the files and folders under ``root`` take in whole disk blocks, without following links.
 
-    Returns None when the tree cannot be fully measured (an unreadable
-    directory or more than ``MAX_WORKSPACE_ENTRIES`` entries). Callers treat
-    an unmeasured workspace as over quota.
+    A file counts as its size, rounded up to ``BLOCK_BYTES``, and a folder as
+    one block. Returns None when the tree cannot be fully measured (an
+    unreadable directory or more than ``MAX_WORKSPACE_ENTRIES`` entries).
+    Callers treat an unmeasured workspace as over quota.
     """
-    total = entries = 0
+    blocks = entries = 0
     pending = [root]
     while pending:
         try:
@@ -63,15 +66,16 @@ def workspace_usage(root: Path) -> int | None:
                     try:
                         if entry.is_dir(follow_symlinks=False):
                             pending.append(Path(entry.path))
+                            blocks += 1
                         elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
+                            blocks += (entry.stat(follow_symlinks=False).st_size + BLOCK_BYTES - 1) // BLOCK_BYTES
                     except FileNotFoundError:
                         continue  # Removed during the scan.
         except (FileNotFoundError, NotADirectoryError):
             continue
         except OSError:
             return None
-    return total
+    return blocks * BLOCK_BYTES
 
 
 class _WorkspaceWatch:
@@ -509,20 +513,22 @@ class DockerSandbox:
         workspace = workspace.resolve()
         if workspace == self.root or not workspace.is_relative_to(self.root) or "," in str(workspace):
             raise SandboxRejected("workspace_scope_denied")
-        usage = 0
+        blocks = 0  # Counted as in workspace_usage.
         for entry in workspace.rglob("*"):
             if entry.is_symlink():
                 if not entry.resolve().is_relative_to(workspace):
                     raise SandboxRejected("workspace_link_escape")
+            elif entry.is_dir():
+                blocks += 1
             elif entry.is_file():
                 status = entry.stat()
                 if status.st_nlink > 1:
                     raise SandboxRejected("workspace_hardlink_denied")
-                usage += status.st_size
+                blocks += (status.st_size + BLOCK_BYTES - 1) // BLOCK_BYTES
             name = folded_name(entry.name)
             if name in {".ssh", ".aws", ".credentials.json", "secrets"} or name.startswith(".env"):
                 raise SandboxRejected("private_workspace_path")
-        if usage > profile.workspace_bytes:
+        if blocks * BLOCK_BYTES > profile.workspace_bytes:
             raise SandboxRejected("workspace_quota_exceeded")
         if not argv or any("\x00" in arg for arg in argv) or sum(map(len, argv)) > 256_000:
             raise SandboxRejected("invalid_command")

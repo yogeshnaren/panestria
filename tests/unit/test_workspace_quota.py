@@ -26,15 +26,17 @@ def test_sec_m1_quota_bounds_fail_closed(value):
         SandboxProfile(workspace_bytes=value).validate()
 
 
-def test_sec_m1_usage_counts_regular_files_without_following_links(tmp_path):
-    (tmp_path / "nested").mkdir()
-    (tmp_path / "a").write_bytes(b"x" * 10)
-    (tmp_path / "nested" / "b").write_bytes(b"y" * 5)
+def test_sec_m1_usage_counts_whole_blocks_without_following_links(tmp_path):
+    (tmp_path / "nested").mkdir()  # 1 block
+    (tmp_path / "nested" / "one byte").write_bytes(b"x")  # 1
+    (tmp_path / "one block").write_bytes(b"x" * 4096)  # 1
+    (tmp_path / "one byte more").write_bytes(b"x" * 4097)  # 2
+    (tmp_path / "empty").write_bytes(b"")  # 0
     outside = tmp_path.parent / (tmp_path.name + "-outside")
     outside.mkdir()
     (outside / "large").write_bytes(b"z" * 1000)
     (tmp_path / "link").symlink_to(outside, target_is_directory=True)
-    assert workspace_usage(tmp_path) == 15
+    assert workspace_usage(tmp_path) == 5 * 4096
 
 
 def test_sec_m1_unmeasurable_workspace_counts_as_over(tmp_path, monkeypatch):
@@ -138,6 +140,22 @@ def test_sec_m1_over_quota_workspace_is_refused_before_any_container(tmp_path, m
         DockerSandbox(root).run(
             worker, ("/usr/local/bin/python", "-c", "pass"), SandboxProfile(workspace_bytes=1024**2)
         )
+
+
+def test_sec_m1_small_files_count_as_whole_blocks_before_any_container_too(tmp_path):
+    worker = tmp_path / "attempts" / "worker"
+    (worker / "folder").mkdir(parents=True)
+    for index in range(255):
+        (worker / "folder" / str(index)).write_bytes(b"x")
+
+    def admit():
+        profile = SandboxProfile(workspace_bytes=1024**2)
+        return DockerSandbox(worker.parent)._admit(worker, ("/usr/local/bin/python",), profile, None, None)
+
+    assert admit() == worker and workspace_usage(worker) == 1024**2
+    (worker / "one more").write_bytes(b"x")
+    with pytest.raises(SandboxRejected, match="workspace_quota_exceeded"):
+        admit()
 
 
 def test_sec_m1_ingress_refuses_oversized_and_special_sources(tmp_path):
