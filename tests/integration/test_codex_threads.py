@@ -518,10 +518,19 @@ def test_a_change_that_differs_from_what_the_owner_sees_is_withdrawn(play, again
     else:
         later = item("started", type="fileChange", changes=other)
     first = item("started", type="fileChange", changes=[PLAIN])
-    thread = play.turn(first, ask(70, "item/fileChange/requestApproval"), later, ["expect", None], ended())
-    events = until(thread, "TURN_ENDED")
-    assert [event.kind for event in events] == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED", "TURN_ENDED"]
-    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}}
+    said, method = item("completed", type="agentMessage", text="x"), "item/fileChange/requestApproval"
+    asked_again = [ask(71, method), ["expect", None]]
+    thread = play.turn(first, ask(70, method), later, ["expect", None], said, *asked_again, ended())
+    kinds = [event.kind for event in until(thread, "TURN_ENDED")]
+    # Withdrawn at once, not when the turn ends. The same item is not offered a second time.
+    assert [kind for kind in kinds if kind != "NOTICE"] == [
+        "TURN_STARTED",
+        "REQUEST",
+        "REQUEST_CLOSED",
+        "MESSAGE",
+        "TURN_ENDED",
+    ]
+    assert play.sent(6)[4:] == [{"id": number, "result": {"decision": "decline"}} for number in (70, 71)]
 
 
 def test_the_latest_change_before_the_request_is_the_one_shown(play):
