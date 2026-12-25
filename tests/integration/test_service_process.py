@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -192,10 +192,11 @@ def test_sigterm_stops_the_server_and_then_its_model(service: Service, busy: boo
 
 
 def read_until(screen: int, words: bytes, process: subprocess.Popen[str]) -> str:
-    said = b""
+    said, deadline = b"", time.monotonic() + 60
     while words not in said or not said.endswith(b"\n"):
         ready = select.select([screen], [], [], 1)[0]
         assert ready or process.poll() is None, (said, process.communicate()[1])
+        assert time.monotonic() < deadline, said
         said += os.read(screen, 1024) if ready else b""
     return said.decode()
 
@@ -206,8 +207,7 @@ def terminal() -> Iterator[tuple[int, int]]:
     os.set_blocking(screen, False)
     yield screen, terminal
     for end in (screen, terminal):
-        with suppress(OSError):  # A test may have closed it.
-            os.close(end)
+        os.close(end)
 
 
 def test_in_a_terminal_the_server_says_when_it_answers(service: Service, terminal: tuple[int, int]) -> None:
@@ -229,15 +229,18 @@ def test_a_stop_during_the_start_does_not_say_that_the_server_runs(service: Serv
     (service.home / "slow").touch()
     with service.started(output=terminal[1]) as process:
         read_until(terminal[0], b"starting", process)
+        deadline = time.monotonic() + 60
         while not service.model():
+            assert process.poll() is None and time.monotonic() < deadline
             time.sleep(0.05)
         process.send_signal(signal.SIGINT)
         time.sleep(0.5)
         (service.home / "slow").unlink()
-        process.communicate(timeout=service.stop_seconds)
+        _, errors = process.communicate(timeout=service.stop_seconds)
         with pytest.raises(BlockingIOError):
             os.read(terminal[0], 1024)
-    assert process.returncode == 130 and service.model() == ["started", "stopped"]
+    assert process.returncode == 130 and errors == ""
+    assert service.model() == ["started", "stopped"]
 
 
 def test_a_lost_terminal_does_not_end_a_server_that_was_told_to_stay(
@@ -248,14 +251,17 @@ def test_a_lost_terminal_does_not_end_a_server_that_was_told_to_stay(
     try:
         with service.started(output=terminal[1]) as process:
             read_until(terminal[0], b"starting", process)
-            for end in terminal:
-                os.close(end)
+            nothing = os.open(os.devnull, os.O_RDWR)
+            for end in terminal:  # The numbers stay taken, so that the fixture closes nothing else.
+                os.dup2(nothing, end)
+            os.close(nothing)
             (service.home / "slow").unlink()
             service.wait_until_ready(process)
             process.send_signal(signal.SIGTERM)
-            process.communicate(timeout=service.stop_seconds)
+            _, errors = process.communicate(timeout=service.stop_seconds)
     finally:
         signal.signal(signal.SIGHUP, before)
+    assert process.returncode in {0, -signal.SIGTERM} and errors == ""
     assert service.model() == ["started", "stopped"]
 
 

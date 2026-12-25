@@ -38,8 +38,7 @@ BACKOFF_SECONDS = (10.0, 20.0, 40.0)
 # One attempt. A pull on a hosted runner takes 5 to 15 seconds. One still running
 # after 90 is stuck, and its whole process group is stopped.
 ATTEMPT_TIMEOUT_SECONDS = 90.0
-# Both images share this budget, a fifth of the shortest lane's 15 minutes. The
-# slowest such lane ran for about 620 seconds in the nightly of 2026-12-14, so a
+# Both images share this budget, a tenth of the 30 minutes of a test lane. So a
 # spent budget still leaves the tests their time, and a long outage fails here
 # with its own line instead of the job being cut off part-way through the tests.
 BUDGET_SECONDS = 180.0
