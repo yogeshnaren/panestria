@@ -418,11 +418,21 @@ def test_only_what_a_restore_has_marked_is_deleted(home: Path) -> None:
     # If the owner says no, nothing is noted either: later, something else can have such a name.
     refused = uninstall("--delete-data", answer="no")
     assert refused.exit_code == 2 and (home / ".build.restoring/file").exists() and not (home / RECORD).exists()
+    (home / ".build.restoring").chmod(0)  # Then nobody can see the mark, and files of a backup would stay unnoticed.
+    refused = uninstall("--delete-data")
+    assert refused.exit_code == 2 and f"chmod u+rwx {home}/.build.restoring" in refused.stderr
+    for name in (".build.restoring", ".mine.restoring"):  # Now it can be seen whether they are of a restore.
+        (home / name).chmod(0o500)
+    with pytest.MonkeyPatch.context() as patch:  # As if they belonged to somebody else.
+        patch.setattr(os, "geteuid", lambda: 4321)
+        refused = uninstall("--delete-data")
+    assert f"sudo chown -R 4321 {home}/.build.restoring" in refused.stderr and ".mine" not in refused.stderr
     with restore._only_restore_in({home}):
         assert "Another restore" in uninstall("--delete-data").stderr and (home / ".build.restoring/file").exists()
     result = uninstall("--delete-data")
     assert f"{home}/.build.restoring, with everything in it" in result.stderr and ".mine" not in result.stderr
     assert result.exit_code == 0 and {path.name for path in home.iterdir()} == {".mine.restoring"}
+    (home / ".mine.restoring").chmod(0o700)  # So that pytest can delete it.
 
 
 def test_what_cannot_be_deleted_stops_the_uninstall_in_time(home: Path, command: list[str]) -> None:
