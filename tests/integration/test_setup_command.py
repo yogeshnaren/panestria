@@ -18,20 +18,23 @@ import psycopg
 import pytest
 import typer
 from test_ask_policy import apply, build_policy, current, offline
+from test_local_server import configuration
 from typer.testing import CliRunner, Result
 
 import setup_support
+from migration_harness import MigrationDatabase, current_head, previous_head, seed_representative_rows
 from panestria import installation
 from panestria.api.db import open_database
 from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings, create_local_token, load_local_settings
 from panestria.fsutil import write_private
+from panestria.inference import runtime
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
 from panestria.ops.folder import Folder, SetupStopped, open_folder
-from panestria.resources.primary import PrimaryLease
+from panestria.resources.primary import PrimaryLease, state_directory
 
 SUPPORT = Path(setup_support.__file__)
 
@@ -193,13 +196,13 @@ def test_an_address_of_the_owner_is_not_replaced_after_a_setup(home: Path, monke
     assert theirs not in removed.output and not exists("volume", database.name(home))
 
 
-def uninstall(*options: str) -> Result:
+def uninstall(*options: str, answer: str | None = None) -> Result:
     """Somebody is there and agrees."""
     os.environ.pop(installation.DATABASE_URL, None)  # A command takes it from the file, in this process.
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(setup, "_somebody_is_here", lambda: True)
         name = Path(os.environ["PANESTRIA_HOME"]).name
-        return CliRunner().invoke(app, ["uninstall", *options], input=f"{name}\n" if options else "y\n")
+        return CliRunner().invoke(app, ["uninstall", *options], input=f"{answer or (name if options else 'y')}\n")
 
 
 def test_the_database_of_setup_is_known_without_the_record(home: Path) -> None:
@@ -323,10 +326,12 @@ def test_a_database_that_was_removed_with_docker(home: Path, monkeypatch: pytest
     assert "It stays" not in removed.stderr and "No database was." in removed.stdout and not home.exists()
 
 
-def test_the_backup_is_of_the_database_that_is_deleted(home: Path) -> None:
+def test_the_backup_is_of_the_database_that_is_deleted(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     address, name, file = provide(), database.name(home), home / "database.url"
     query(address, "CREATE TABLE kept AS SELECT 1 AS one")
     write_private(file, b"postgresql://someone@127.0.0.1:1/theirs")
+    # `panestria backup` would save the other database, also with settings.
+    monkeypatch.setattr(setup, "_can_back_up", lambda: True)
 
     def advice() -> str:
         with pytest.MonkeyPatch.context() as patch:
@@ -458,9 +463,31 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     wrong = CliRunner().invoke(app, ["uninstall", "--delete-data", "--yes"], input="something\n")
     assert wrong.exit_code == 2 and exists("container", name) and {path for path in home.rglob("*")} == kept
     assert f"file      {home / 'database.url'}" in wrong.stderr
-    # The command for a backup, which it shows before it asks, works.
+    # Every file and folder has a line, and the model has one for all of its files.
+    shown = wrong.stderr.split("This is removed:")[1].split("The program stays")[0]
+    with open_folder() as folder:
+        made = folder.made()
+    models = [path for path in made if path.is_relative_to(home / "models")]
+    size = sum(path.stat().st_size for path in models if path.is_file())
+    assert len(models) > 8 and shown.count("models") == 1 and size > 0
+    assert f"model     {home}/models: what setup has put there of {setup.MODEL}, {round(size / 1e6)} MB" in shown
+    for path in set(made) - set(models):
+        assert f" {path}\n" in shown or f" {path}, with everything in it\n" in shown, path
+    assert len(shown.strip().splitlines()) == len(made) - len(models) + 4  # Container, volume, model and notes.
+    # The command for a backup, which it shows before it asks, works while the server is stopped.
+    assert "first make a backup with `panestria backup`" in wrong.stderr
+    saved = subprocess.run([*command, "-", "backup"], capture_output=True, text=True, timeout=100)
+    assert saved.returncode == 0, saved.stderr
+    # Without the token it does not, so there is another one.
+    token = home / "local/local.token"
+    token.rename(token.with_name("away"))
+    refused = subprocess.run([*command, "-", "backup"], capture_output=True, text=True, timeout=100)
+    assert refused.returncode == 2
+    wrong = CliRunner().invoke(app, ["uninstall", "--delete-data"], input="something\n")
     program = wrong.stderr.split("first make a backup with `docker ")[1].split(" >")[0]
     assert docker(*program.replace("-Fc", "-Fp").split()).startswith("--")
+    token.with_name("away").rename(token)
+    assert f"The backups in {home}/backups stay" in wrong.stderr
 
     def interrupted(_: Path) -> None:
         raise RuntimeError
@@ -476,7 +503,8 @@ def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPat
     assert CliRunner().invoke(app, ["uninstall", "--delete-data"], input="home\n").exit_code == 0
     assert not exists("container", name) and not exists("volume", name)
     left = {str(path.relative_to(home)) for path in home.rglob("*") if path.name[0] != "."}
-    assert left == {"venv", "local", "local/note.txt"}
+    kept = "backups/" + Path(json.loads(saved.stdout)["file"]).name
+    assert left == {"venv", "local", "local/note.txt", "backups", kept}
 
 
 def test_lost_settings_and_a_lost_token_cost_nothing(home: Path, command: list[str]) -> None:
@@ -584,6 +612,59 @@ def test_uninstall_waits_for_the_end_of_panestria(home: Path, command: list[str]
     assert CliRunner().invoke(app, ["uninstall", "--yes"]).exit_code == 0 and not exists("container", name)
 
 
+def left_container(bridge: Path, process: str, ticks: str) -> str:
+    """The container of a model, as a server with this process has made it. It is never started."""
+    identity = uuid4().hex
+    labels = {
+        "purpose": "local-model",
+        "runtime": identity,
+        "owner_uid": str(os.getuid()),
+        "controller_pid": process,
+        "controller_ticks": ticks,
+        "controller_boot": runtime._boot_id(),
+        "controller_pid_namespace": runtime._pid_namespace(),
+    }
+    bridge.mkdir(parents=True, exist_ok=True, mode=0o700)
+    options = [part for key, value in labels.items() for part in ("--label", f"panestria.{key}={value}")]
+    options += ["--user", f"{os.getuid()}:{os.getgid()}", "--mount", f"type=bind,src={bridge},dst=/bridge"]
+    docker("create", "--name", f"panestria-model-{identity}", "--pull", "never", *options, database.IMAGE)
+    return f"panestria-model-{identity}"
+
+
+def test_uninstall_removes_the_model_of_a_killed_server(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path / "user"))  # For the lock of the model.
+    provide()
+    bridge, ticks = home / "local/runtime/model", runtime._start_ticks("self")
+    assert ticks is not None
+    killed = subprocess.Popen(["sleep", "60"])
+    dead = str(killed.pid), str(runtime._start_ticks(str(killed.pid)))
+    killed.kill()
+    killed.wait()
+    names = []
+    try:
+        names.append(left := left_container(bridge, *dead))
+        names.append(of_a_running_one := left_container(bridge, str(os.getpid()), ticks))
+        names.append(of_another_folder := left_container(tmp_path / "other/local/runtime/model", *dead))
+
+        lock = PrimaryLease(state_directory())
+        lock.acquire()  # Another server starts now. It would remove the container itself.
+        result = uninstall()
+        assert result.exit_code == 2 and "(primary_in_use)" in result.stderr, result.stderr
+        assert exists("container", left) and exists("container", database.name(home))
+        lock.release()
+
+        result = uninstall()
+        assert result.exit_code == 0 and f"container {left}: the model" in result.stderr, result.stderr
+        assert not exists("container", left) and not exists("container", database.name(home))
+        for other in (of_a_running_one, of_another_folder):
+            assert exists("container", other) and other not in result.stderr
+    finally:
+        for name in names:
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+
+
 def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Setup never changes tables that hold data. `panestria db upgrade` does, after a backup."""
     address = provide()
@@ -600,6 +681,45 @@ def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.Monke
     with open_folder() as folder, pytest.raises(SetupStopped, match="database_schema_behind") as stopped:
         setup._migrate(folder, theirs)
     assert "with `pg_dump`" in stopped.value.advice and "docker" not in stopped.value.advice
+
+
+def test_a_backup_and_an_upgrade_of_an_older_database(home: Path, command: list[str]) -> None:
+    """The way that the advice shows, with the real tables of the version before this one."""
+    old = MigrationDatabase(provide())
+    old.migrate("upgrade", previous_head())
+    created = seed_representative_rows(old, workflow=False)
+    (home / "local").mkdir(mode=0o700)
+    settings, body = configuration(home / "local")
+    settings.write_text(json.dumps({**body, "owner_id": created["owner"], "project_id": created["project"]}))
+    with open_folder() as folder, pytest.raises(SetupStopped, match="database_schema_behind") as stopped:
+        setup._migrate(folder, old.dsn)
+    commands = stopped.value.advice.split("`")[1::2]
+    assert commands == ["panestria backup", "panestria db upgrade"]
+    for shown in commands:
+        done = subprocess.run([*command, "-", *shown.split()[1:]], capture_output=True, text=True, timeout=100)
+        assert done.returncode == 0, done.stderr
+        if shown == "panestria backup":
+            assert json.loads(done.stdout)["schema_revision"] == previous_head()
+    with open_folder() as folder:
+        setup._migrate(folder, old.dsn)
+    assert old.revision() == current_head()
+
+
+def test_another_role_in_the_stopped_database_of_setup(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    address, name = provide(), database.name(home)
+    known = database._own_address(address)
+    assert known is not None
+    query(address, "CREATE ROLE theirs LOGIN SUPERUSER PASSWORD 'synthetic'")
+    theirs = address.replace(f"panestria:{known[0]}", "theirs:synthetic")
+    write_private(home / "database.url", theirs.encode())
+    docker("stop", name)
+    monkeypatch.setenv(installation.DATABASE_URL, theirs)
+    with open_folder() as folder, pytest.raises(SetupStopped, match="database_unavailable") as stopped:
+        setup._migrate(folder, database.provide(folder))
+    command = stopped.value.advice.split("`")[1]
+    assert command == f"docker start {name}"
+    docker(*command.split()[1:])
+    assert database._start(home, None) == known[1] and query(theirs, "SELECT 1") == [(1,)]
 
 
 def test_a_first_setup_with_the_database_of_another_installation(

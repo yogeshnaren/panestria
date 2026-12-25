@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -210,6 +211,28 @@ class ModelRuntime:
                 # The ``docker rm`` of a killed server goes on without it, and Docker refuses a second one meanwhile.
                 time.sleep(0.2)
         raise InferenceUnavailable("model_runtime_operation_failed")
+
+    def dead_containers(self) -> list[dict[str, Any]]:
+        """The model containers that serve this socket directory, and whose controller is provably dead. Only looks."""
+        listing = ["ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model"]
+        dead = []
+        for identity in self._docker(listing).split():
+            with suppress(InferenceUnavailable):  # It is gone by now, or nothing proves whose it is.
+                container = json.loads(self._docker(["inspect", identity]))[0]
+                bridge = next((m["Source"] for m in container["Mounts"] if m["Destination"] == "/bridge"), None)
+                if bridge == str(self.socket_directory):
+                    self.require_orphan(container)
+                    dead.append(container)
+        return dead
+
+    def remove_dead_containers(self) -> None:
+        """Without a start. The lock keeps one from doing the same, or from making a new container, meanwhile."""
+        self.primary.acquire()
+        try:
+            for container in self.dead_containers():
+                self._remove_orphan(container)
+        finally:
+            self.primary.release()
 
     def require_orphan(self, container: dict[str, Any]) -> None:
         """Refuse a container unless its labels, and the lock that we hold, prove that its controller has died."""

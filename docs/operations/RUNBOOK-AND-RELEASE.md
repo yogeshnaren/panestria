@@ -158,6 +158,7 @@ what the commands do.
 
 ```bash
 panestria setup                    # --yes agrees to the downloads, --port N, --project ID, --json
+panestria setup --restore FILE     # begins with the data of a backup; not with --project
 panestria model pull               # only the local model; --yes, --json
 panestria uninstall                # --yes; --delete-data also deletes the data
 ```
@@ -186,6 +187,15 @@ missing, setup makes a new one, and each browser then needs a new code. If `loca
 that is in the database, and says so. If there are several, it stops and names each with its date and its number of
 questions; `panestria setup --project ID` chooses one. Your own changes to `local.json` do not come back.
 
+**Begin with a backup.** `setup --restore FILE` checks the whole file first. It goes on only if this installation has no
+settings and its database no data; if setup's own database does not answer, it may have some. Then it does the steps above.
+Between 3 and 4, [the restore](#what-a-restore-ends) brings the database and the settings, and updates a backup of an older
+version. The port is the one of the backup, unless `--port` names another. `model_cache` stays only if it was outside of the
+old installation and the complete model is there; otherwise setup brings the model into its own folder. Until setup is
+ready, `.setup.json` has the name and the checksum of the file under `restoring`. As long as the data is not there, a
+`setup` without `--restore`, or with another file after the settings have their place, stops with `restore_not_finished`.
+With `--json`, the result has `restored`: `created_at` and `notices`.
+
 **The database** is a container `panestria-db-…` with a volume of the same name. The name comes from the installation
 folder, so two installations do not disturb each other. PostgreSQL runs in it as a normal user, without capabilities, with
 a read-only file system and at most 512 MB of memory. It is reachable only at `127.0.0.1`, on a port that setup chooses
@@ -201,7 +211,21 @@ the project of another installation, the new one uses that project too. For a ne
 **What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
 or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
 `uninstall --delete-data` leaves files that you have put into the installation folder, everything behind a link, and your own
-database. It shows the command for a backup of the database that setup has made.
+database. It names everything that it is going to delete. The files of the model have one line, with their size.
+
+The command for a backup that it shows, and `setup` before an upgrade, is `panestria backup`. That needs the settings, the
+token and the address of this database, but not the server, and it can read the tables of an older version. If one of them is
+missing, the command is `pg_dump`; `setup --restore` cannot read its file.
+
+After an interrupted restore, `uninstall --delete-data` also deletes the hidden files and folders that it has left, and an
+unfinished database on your own server. It never deletes `build`, `build.json`, `research` and `research.json`, also after an
+interrupted restore: you can have gone on with them in another way. It names them.
+
+A restore writes a comment to the database in the same step in which the database gets its name: `panestria: restored from
+the backup with the SHA-256 …`. Only by this comment does `setup --restore` know that the backup is back.
+
+`uninstall` also removes the model's container that a killed server of this installation has left. It has to be certain that
+this server has ended; otherwise the container stays.
 
 **A folder that was moved or copied.** The name of the container comes from the folder. After a move, Panestria goes on with
 the old container, but `uninstall` does not find it under the new name. It then stops, names the container and the old

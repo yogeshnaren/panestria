@@ -41,6 +41,7 @@ from panestria.config_local import (
 )
 from panestria.contracts.hardware import HostCapacity
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.fsutil import move_away
 from panestria.inference import runtime
 from panestria.inference.file_hashes import FileHashes
 from panestria.kernel.errors import KernelDenied
@@ -139,14 +140,14 @@ def models_folder() -> Path:
     return installation.folder() / "models" if settings is None else settings.model_cache
 
 
-def _runtime_folder() -> Path:
+def runtime_folder() -> Path:
     settings = own_settings()
     return installation.folder() / "local/runtime" if settings is None else settings.runtime_directory
 
 
 def is_running() -> bool:
     """Whether the server of this installation runs. Its lock is in the installation's own folder."""
-    return lease_holder(_runtime_folder()) is not None
+    return lease_holder(runtime_folder()) is not None
 
 
 def _system() -> Check:
@@ -346,7 +347,7 @@ def disk_problem(needs: Iterable[tuple[Path, int]]) -> tuple[str, str] | None:
 
 def _disk() -> Check:
     folder, models = installation.folder(), models_folder()
-    needs = [(folder, 0), (_runtime_folder(), 0), (models, 0)]
+    needs = [(folder, 0), (runtime_folder(), 0), (models, 0)]
     # What `panestria setup` still has to bring.
     try:
         runtime.model_files(models)
@@ -414,7 +415,7 @@ def _not_private() -> Check | None:
             return Check("files", "PROBLEM", f"{path} belongs to another user", advice)
         if stat.S_ISDIR(info.st_mode) != (path in folders):
             found = f"Something else is at the place of the {'folder' if path in folders else 'file'} {path}"
-            return Check("files", "PROBLEM", found, f"Move it away with `mv '{path}' '{path}.old'`.")
+            return Check("files", "PROBLEM", found, f"Move it away with `{move_away(path)}`.")
         needed = 0o700 if path in folders else 0o600
         if info.st_mode & needed != needed:
             return Check("files", "PROBLEM", f"You may not use {path}", f"Run `chmod u+rwX '{path}'`.")
@@ -424,23 +425,34 @@ def _not_private() -> Check | None:
     return None
 
 
-def _files() -> Check:
-    folder, file = installation.folder(), installation.settings_file()
+def files_before_restore() -> Check:
+    """Settings that are there already come from an interrupted restore, which goes on with them. Or it refuses them."""
+    return _not_usable() or Check("files", "OK", "Private")
+
+
+def _not_usable() -> Check | None:
     if (problem := _not_private()) is not None:
         return problem
     try:
-        stored = installation.stored_database()
+        installation.stored_database()
     except ValueError:
         address = installation.database_file()
-        advice = f"Move it away with `mv '{address}' '{address}.old'`, then run `panestria setup`."
+        advice = f"Move it away with `{move_away(address)}`, then run `panestria setup`."
         return Check("files", "PROBLEM", f"There is no address of a database in {address}", advice)
+    return None
+
+
+def _files() -> Check:
+    folder, file = installation.folder(), installation.settings_file()
+    if (problem := _not_usable()) is not None:
+        return problem
     if not file.exists():
-        found = f"There is no {file}" if stored else "Panestria is not set up yet"
+        found = f"There is no {file}" if installation.stored_database() else "Panestria is not set up yet"
         return Check("files", "PROBLEM", found, SETUP, stops_setup=False)
     settings = own_settings()
     if settings is None:
         advice = (
-            f"Run `mv '{file}' '{file}.old'`, then `panestria setup`. It writes new ones for the same project; your own"
+            f"Run `{move_away(file)}`, then `panestria setup`. It writes new ones for the same project; your own"
             " changes stay in the old file."
         )
         found = f"The settings in {file} are damaged, or a newer version of Panestria has written them"
@@ -460,16 +472,23 @@ def _files() -> Check:
 def _refused_settings(settings: LocalApplicationSettings, code: str) -> tuple[str, str]:
     """What is wrong if the settings are valid, but not what they name. Nothing here costs the owner any data."""
     file, token, models = installation.settings_file(), settings.token_file, settings.model_cache
-    if models.is_symlink():
+    try:
+        is_link = stat.S_ISLNK(models.lstat().st_mode)
+    except PermissionError:  # For example in the home folder of another user.
+        advice = f"Change `model_cache` in `{file}` to a folder of yours, then run `panestria model pull`."
+        return f"You may not look into {models.parent}, where the model should be", advice
+    except OSError:
+        is_link = False
+    if is_link:
         advice = f"Remove the link with `rm '{models}'`, then run `panestria model pull`. What it points to stays."
         return f"{models} is a link, but Ask needs a folder of its own there", advice
     if code == "local_path_invalid":
         return f"A path in {file} does not begin with /", "Correct it there."
     if code == "local_path_overlap":
         return f"Two folders in {file} are inside each other", "Correct `model_cache` or `runtime_directory` there."
-    if not token.exists():
+    if not os.path.exists(token):
         return f"There is no token in {token}", f"{SETUP} It makes a new one, and each browser then needs a new code."
-    advice = f"Run `mv '{token}' '{token}.old'`, then `panestria setup`. Each browser then needs a new code."
+    advice = f"Run `{move_away(token)}`, then `panestria setup`. Each browser then needs a new code."
     return f"The token in {token} is damaged ({code})", advice
 
 
@@ -492,6 +511,21 @@ def _look_into_database(url: str, actor: Actor | None) -> str:
     return ""
 
 
+def refused_address(address: str) -> tuple[str, str] | None:
+    """What is wrong with a stored address that the server would refuse, and what to do."""
+    try:
+        Settings(database_url=address).validate_profile()
+    except (ProfileRejected, ValueError):
+        file = installation.database_file()
+        return (
+            f"The server does not accept the address in {file}",
+            "Correct it there. It has the form `postgresql://user:password@127.0.0.1:5432/name`, with a password of 8"
+            " characters or more and nothing after the name. If `panestria setup` had made the database, run"
+            f" `{move_away(file)}`, then `panestria setup`; the data stays.",
+        )
+    return None
+
+
 def _database() -> Check:
     address, settings = os.environ.get(installation.DATABASE_URL), own_settings()
     if address == "":
@@ -511,8 +545,9 @@ def _database() -> Check:
         url = Settings(database_url=address).validate_profile().database_url.get_secret_value()
         problem = _within(ANSWER_SECONDS, lambda: _look_into_database(url, actor))
     except (ProfileRejected, ValueError):
-        found, advice = "Its address is not valid", "Correct or unset `PANESTRIA_DATABASE_URL`."
-        return Check("database", "PROBLEM", found, SETUP if own else advice)
+        if own and (refused := refused_address(address)) is not None:
+            return Check("database", "PROBLEM", *refused)
+        return Check("database", "PROBLEM", "Its address is not valid", "Correct or unset `PANESTRIA_DATABASE_URL`.")
     except (psycopg.Error, TimeoutError):
         advice = "Start the database that `PANESTRIA_DATABASE_URL` names, or run `unset PANESTRIA_DATABASE_URL`."
         return Check("database", "PROBLEM", "The database does not answer", SETUP if own else advice)
@@ -566,7 +601,7 @@ def _start() -> Check:
         found = f"Another Panestria program of yours uses the model, and only one can (process {process})"
         advice = f"`ps -fp {process}` shows it. If you do not need it, end it with Ctrl+C or with `kill {process}`."
         return Check("start", "PROBLEM", found, advice, stops_setup=False)
-    folder = _runtime_folder() / "model"
+    folder = runtime_folder() / "model"
     model = runtime.ModelRuntime(models_folder(), folder, preserve_existing=True, threads=runtime.threads_for())
     try:
         left = _run("docker", "ps", "-a", "-q", "--filter", "label=panestria.purpose=local-model")
@@ -584,7 +619,7 @@ def _start() -> Check:
             return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if os.path.lexists(model.socket_path) and not stat.S_ISSOCK(model.socket_path.lstat().st_mode):
         found = f"Something else is at the place of the model's socket {model.socket_path}"
-        advice = f"Move it away with `mv '{model.socket_path}' '{model.socket_path}.old'`."
+        advice = f"Move it away with `{move_away(model.socket_path)}`."
         return Check("start", "PROBLEM", found, advice, stops_setup=False)
     if containers:
         return Check("start", "OK", "The last server was killed. The next start removes its model's container")
