@@ -19,7 +19,7 @@ const sentences: Record<string,string> = {
   memory_suppressed:'This memory is forgotten. Restore it first.',
   memory_pin_budget_exceeded:'The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.',
   memory_pin_limit_exceeded:'Too many memories are pinned. Unpin one first.',
-  memory_key_pinned:'A pinned memory cannot share its key with another one. Correct or unpin the pinned one.',
+  memory_key_pinned:'Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.',
   pinned_memory_limit:'Too many memories are pinned to search. Unpin some of them first.',
   invalid_memory_query:'These words cannot be searched. Use fewer or other words.',
   rate_limited:'Too many requests in one minute. Wait a minute, then try again.'};
@@ -102,8 +102,10 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
     if(!memory) throw new Refused('not_found');
     if(memory.row_version!==shown.row_version) throw new Refused('version_conflict');
     const {body,label,kind,pinned,conflict_key,source_uri,valid_until,retain_until}={...memory,...changes};
-    return {expected_version:memory.row_version,document:{schema_version:2,body,label,kind,pinned,conflict_key,source_uri,valid_until,retain_until,
-      valid_from:memory.validity==='CURRENT' ? null : memory.valid_from}};  // Without a time it counts from now.
+    // Without a time it counts from now, and so it is the newest fact of its key. Only a new text makes a fact newer.
+    const valid_from=changes.body!==undefined && memory.validity==='CURRENT' ? null : memory.valid_from;
+    return {expected_version:memory.row_version,
+      document:{schema_version:2,body,label,kind,pinned,conflict_key,source_uri,valid_from,valid_until,retain_until}};
   }
   // A changed text is the newest, so in the list it is on the first page.
   const newest=():View=>view.name==='all' ? {name:'all'} : view;
@@ -139,7 +141,7 @@ export function Memory({owner,project,csrf,used,deny}:{owner:string,project:stri
     <form onSubmit={event=>void add(event)}><label htmlFor="memory-text">New memory</label>
       <textarea id="memory-text" ref={field} rows={3} value={text} onChange={e=>setText(e.target.value)} maxLength={LIMIT} autoComplete="off"
         aria-describedby="memory-size" placeholder="I drink tea, not coffee."/>
-      <p className="muted" id="memory-size">{bytes} / {LIMIT} UTF-8 bytes. A question has room for about 1000.</p>
+      <p className="muted" id="memory-size">{bytes} / {LIMIT} UTF-8 bytes. A question has room for about 1000, less with pinned memories.</p>
       <label><input type="checkbox" checked={pin} onChange={e=>setPin(e.target.checked)}/>Pin: part of every question</label>
       <div className="actions"><button disabled={!csrf || !bytes || bytes>LIMIT}>Save memory</button></div></form>
     <form role="search" onSubmit={event=>{event.preventDefault();if(words.trim()) void show({name:'search',words:words.trim()});}}>

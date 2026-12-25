@@ -144,6 +144,22 @@ try {
     await another();await question('Which planet is the largest?');
     await expect(ask.getByRole('button',{name:'Open memory 1',exact:true})).toBeVisible();
 
+    // A pin does not make a fact newer, so it cannot win over a newer one with its key. A newer one cannot win over a pin.
+    const key = ['--key','car'];
+    cli('memory','add','My car is red.',...key,'--from','2020-01-01');cli('memory','add','My car is blue.',...key);
+    await press(all);
+    await press(row('My car is red.').getByRole('button',{name:/^Pin memory/}));
+    await expect(notice).toHaveText('Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.');
+    for (const [name,said] of [['Pin','Pinned.'],['Unpin','Unpinned.'],['Forget','Forgotten.']]) {
+      await press(row('My car is blue.').getByRole('button',{name:new RegExp(`^${name} memory`)}));
+      await expect(notice).toContainText(said);
+    }
+    await press(row('My car is red.').getByRole('button',{name:/^Pin memory/}));
+    await expect(notice).toContainText('Pinned.');
+    const {memories} = JSON.parse(cli('memory','list','--json'));
+    assert.match(memories.find(memory => memory.body==='My car is red.').valid_from,/^(2020-01-01|2019-12-31)T/);
+    for (const text of ['My car is red.','My car is blue.']) cli('memory','forget',memories.find(memory => memory.body===text).item_id);
+
     // Search finds other forms of a word, and shows the pins that would go along.
     await memory.getByLabel('Search memories').fill('facts');
     await page.keyboard.press('Enter');
