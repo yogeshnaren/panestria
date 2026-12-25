@@ -52,12 +52,53 @@ uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --com
 `--compile-bytecode` compiles the Python files that the command installs. Without it, the first
 start of each command and of the server does that and takes about twice as long.
 
-Then, with `PANESTRIA_DATABASE_URL` exported for a dedicated database, run
-`panestria db upgrade` and the owner setup in [local Ask setup](../testing/LOCAL_ASK_SETUP.md).
+Then run `panestria setup`; see [below](#set-up-and-remove-panestria-setup). To do each step yourself instead, export
+`PANESTRIA_DATABASE_URL` for a dedicated database and run `panestria db upgrade` and the owner setup in
+[local Ask setup](../testing/LOCAL_ASK_SETUP.md).
 `constraints/runtime.txt` is `uv export` of `uv.lock` (see [its README](../../constraints/README.md)).
 `python3 tools/wheel_smoke.py <wheel> --umask 0002 --require-dashboard`, with a
 disposable `PANESTRIA_DATABASE_URL`, repeats CI's install check locally. Release
-signing, provenance and `setup`/`service` commands are later plan items (4.4, 3.2, 3.4).
+signing, provenance and `service` commands are later plan items (4.4, 3.4).
+
+## Set up and remove: `panestria setup`
+
+For people who install Panestria for themselves there is [Getting started](../user/GETTING-STARTED.md). This section says
+what the commands do.
+
+```bash
+panestria setup                    # --yes agrees to the downloads, --port N, --json
+panestria model pull               # only the local model; --yes, --json
+panestria uninstall                # --yes; --delete-data also deletes the data
+```
+
+`setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
+after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
+`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped; `--json` then gives a `code`, what was
+`found`, and an `advice`.
+
+1. It runs the checks of `panestria doctor` that it cannot repair, and shows all problems at once.
+2. It shows what has to be downloaded, and asks. If nothing is missing, it neither asks nor downloads. The images come from
+   Docker Hub (about 45 and 160 MB), and the model from `registry.ollama.ai` (986 MB).
+3. It makes the database, and its tables. Tables that an older version has made are not changed: setup shows the commands
+   for a backup and for `panestria db upgrade`, and stops.
+4. It prepares the worker image, like `panestria sandbox prepare-image`.
+5. It brings the model. If Ollama on this computer has the same files, they are copied; Ollama's own folder is only read.
+   Every file gets its name only after its size and its SHA-256 were right. An interrupted download goes on in the middle.
+6. It makes the settings, like `panestria local init`.
+
+**The database** is a container `panestria-db-…` with a volume of the same name. The name comes from the installation
+folder, so two installations do not disturb each other. PostgreSQL runs in it as a normal user, without capabilities, with
+a read-only file system and at most 512 MB of memory. It is reachable only at `127.0.0.1`, on a port that setup chooses
+once, between 20000 and 32000. Docker starts it again with the computer. The password is only in `database.url`; if that
+file is lost, `setup` sets a new password and keeps the data. If another program takes the port, `setup` makes the
+container again with another port, on the same volume.
+
+To use a database of your own, write its address into `database.url` in the installation folder (mode 600) before the
+first `setup`. It then makes no container.
+
+**What setup may delete.** It notes in `.setup.json` what it is going to make, before it makes it. Only that, and a container
+or volume with its own label, is ever replaced or removed. If something else is in the way, `setup` stops and names it.
+`uninstall --delete-data` leaves files that you have put into the installation folder.
 
 ## Find a problem: `panestria doctor`
 

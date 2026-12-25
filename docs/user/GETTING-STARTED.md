@@ -1,0 +1,127 @@
+# Getting started
+
+Panestria answers your questions with a language model that runs on your own computer. Your questions and the answers
+stay there. This page takes you from a computer without Panestria to your first answer. Most of the time goes into
+downloads.
+
+## What you need
+
+- A computer with an Intel or AMD processor (4 threads or more), 8 GB of memory and 5 GB of free disk space. No graphics
+  card is needed.
+- Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a user who may use `sudo` for the preparation.
+- The two files of Panestria: `panestria-….whl` and `runtime.txt`. There is no download page yet. The
+  [runbook](../operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how to build the first one; the second one is
+  [`constraints/runtime.txt`](../../constraints/runtime.txt).
+
+## 1. Prepare the computer
+
+Open a terminal. These are the official installers of three programs that Panestria uses. You can skip those that you
+have.
+
+```sh
+sudo apt install curl
+curl -fsSL https://get.docker.com | sudo sh                                   # Docker keeps the parts apart
+curl -fsSL https://ollama.com/install.sh | OLLAMA_VERSION=0.7.1 sh            # Ollama runs the language model
+curl -LsSf https://astral.sh/uv/install.sh | sh                               # uv installs Panestria
+```
+
+Then allow yourself to use Docker:
+
+```sh
+sudo usermod -aG docker "$USER"
+```
+
+Whoever can use Docker is as powerful as the administrator of this computer. So do this only for your own user, and only
+on your own computer.
+
+**Now log out and in again.** Before that, the last command has no effect.
+
+## 2. Install Panestria
+
+Go to the folder with the two files, for example with `cd ~/Downloads`. Then:
+
+```sh
+uv venv ~/.local/share/panestria/venv --python 3.12
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode --require-hashes -r runtime.txt
+uv pip install --python ~/.local/share/panestria/venv/bin/python --no-deps --compile-bytecode panestria-*.whl
+mkdir -p ~/.local/bin
+ln -s ~/.local/share/panestria/venv/bin/panestria ~/.local/bin/panestria
+```
+
+Open a new terminal, and look whether `panestria version` answers.
+
+## 3. Set it up
+
+```sh
+panestria setup
+```
+
+Setup first checks your computer. If something is missing, it says what to do. Then it shows what it has to download
+(about 1.2 GB) and waits for your yes. You can interrupt it at any time, and start it again; it goes on where it stopped.
+
+## 4. Ask your first question
+
+Start Panestria, and leave this window open:
+
+```sh
+panestria serve
+```
+
+After some seconds, ask in a second window:
+
+```sh
+panestria ask "What is a database?"
+```
+
+The model is small, so that it runs on every computer. Its answers can be wrong; check what matters to you.
+
+## 5. Open the dashboard
+
+Open <http://127.0.0.1:8768> in the browser of the same computer. The page asks for a code. This command prints one, which
+is valid for two minutes:
+
+```sh
+panestria pair-code --scope ask
+```
+
+Enter it under **Ask session**.
+
+Ctrl+C in the first window ends Panestria. After a restart of the computer, run only `panestria serve` again.
+
+## If something does not work
+
+```sh
+panestria doctor
+```
+
+It checks everything that Panestria needs, and says for each problem what to do. It changes nothing. When you ask
+somebody for help, show them its output. It contains no password, but it does contain your user name.
+
+If it finds no problem, or you do not know what is missing, run `panestria setup` again. It repairs what it has made, and
+keeps your data.
+
+## Remove it
+
+```sh
+panestria uninstall
+```
+
+This removes the database's container and keeps all data, so that `panestria setup` can bring everything back. To delete
+the data too, with all your questions and answers:
+
+```sh
+panestria uninstall --delete-data
+```
+
+It lists everything that it is going to delete, and asks you to type a name before it does that. After it, these commands
+remove the program and what is left:
+
+```sh
+rm ~/.local/bin/panestria
+rm -r ~/.local/share/panestria/venv
+rmdir ~/.local/share/panestria
+chmod -R u+w ~/.local/state/panestria
+rm -r ~/.local/state/panestria
+```
+
+Docker, Ollama and uv stay, because other programs may use them.
