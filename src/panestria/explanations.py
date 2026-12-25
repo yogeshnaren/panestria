@@ -9,8 +9,10 @@ from __future__ import annotations
 import re
 
 _CHECK = "Run `panestria doctor`; it names what is wrong and how to repair it."
-_RESTART = "Stop the server with Ctrl+C and run `panestria serve` again."
-_LOG = "Start the server again; if it happens a second time, please report the code."
+_RESTART = (
+    "Restart the server: press Ctrl+C and run `panestria serve` again, or run `systemctl --user restart panestria` if "
+    "it is a service."
+)
 
 EXPLANATIONS: dict[str, str] = {
     # Before a question is answered.
