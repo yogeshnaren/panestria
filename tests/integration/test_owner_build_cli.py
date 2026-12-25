@@ -115,7 +115,14 @@ def owner_cli(tmp_path, r1_database, monkeypatch, request):
     bare.parent.mkdir(parents=True, mode=0o700)
     git(source, "clone", "--bare", "--no-hardlinks", ".", str(bare))
     transport = SimpleNamespace(
-        before=None, launches=0, contexts=[], started=threading.Event(), block=False, unavailable=False
+        before=None,
+        launches=0,
+        contexts=[],
+        started=threading.Event(),
+        block=False,
+        unavailable=False,
+        tool_fails=False,
+        ends="CANDIDATE",
     )
 
     def fake_native(_self, *args, **kwargs):
@@ -308,6 +315,24 @@ def test_owner_cli_cancellation_interrupts_running_submit_without_operation_lock
     assert not worker.is_alive() and results[0]["task_state"] == "CANCELLED"
     assert git(f.bare, "rev-parse", "HEAD") == f.base
     assert "approval" not in service.status(document["goal_id"])
+
+
+def test_owner_cli_says_in_plain_words_that_the_disk_is_nearly_full(owner_cli, monkeypatch):
+    f = owner_cli
+    document = contract(f, prepare(f))
+    f.transport.tool_fails = True
+    monkeypatch.setattr("panestria.sandbox.runner.FREE_DISK_BYTES", 1 << 60)
+    path = f.config.parent / "contract.json"
+    path.write_text(json.dumps(document))
+    path.chmod(0o600)
+    options = ("--contract", str(path), "--select", "calculator.py", "--expected-base", f.base)
+    result = CliRunner().invoke(
+        app,
+        ["build", "submit", "--config", str(f.config), *options, "--idempotency-key", "x", "--public-subscription-run"],
+    )
+    # The JSON of the result stays alone on the standard output.
+    assert result.exit_code == 1 and json.loads(result.stdout)["reason"] == "scoped_gateway_disk_space_low"
+    assert "disk is nearly full: less than 512 MiB were free" in result.stderr
 
 
 def test_failed_independent_check_is_inspectable_and_cannot_create_merge_approval(owner_cli):
