@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import types
@@ -122,6 +123,45 @@ def test_the_decision_equals_the_one_of_the_pinned_probe(
             decision = admit(direct, gpu=gpu, require_ac_power=require_ac_power)
             assert decision == admit(pinned, gpu=gpu, require_ac_power=require_ac_power)
     assert admit(direct, gpu=False).reasons[0].startswith(reason)
+
+
+@pytest.mark.parametrize(
+    "supplies,on_ac_power",
+    [
+        ({"BAT0": {"type": "Battery\n", "status": "Discharging\n"}}, False),
+        ({"BAT0": {"type": "Battery\n", "status": "Charging\n"}}, None),
+        ({"BAT0": BATTERY, "BAT1": {"type": "Battery\n", "status": "Discharging\n"}}, False),
+        ({"BAT0": {"type": "Battery\n", "status": "Discharging\n"}, "BAT1": BATTERY}, False),
+        ({"mouse": {"type": "Battery\n", "status": "Discharging\n", "scope": "Device\n"}}, None),
+        ({"AC": MAINS_ON, "BAT0": {"type": "Battery\n", "status": "Discharging\n"}}, True),
+    ],
+    ids=[
+        "USB-C laptop on battery",
+        "USB-C laptop that charges",
+        "second battery in use",
+        "first battery in use",
+        "desktop with a wireless mouse",
+        "mains decide",
+    ],
+)
+def test_a_laptop_without_a_mains_supply_shows_its_battery(
+    tmp_path: Path, supplies: dict[str, dict[str, str]], on_ac_power: bool | None
+) -> None:
+    root = machine(tmp_path / "machine", 8 * GIB_IN_KIB, supplies)
+    assert read_host_capacity(root).on_ac_power is on_ac_power
+
+
+@pytest.mark.parametrize("answer,on_ac_power", [(None, False), (True, True), (False, False)])
+def test_only_a_missing_answer_of_the_pinned_probe_is_filled_in(
+    monkeypatch: pytest.MonkeyPatch, answer: bool | None, on_ac_power: bool
+) -> None:
+    loads, probe = json.loads, HardwareProbe(skills_archive())
+    monkeypatch.setattr(
+        hardware.json, "loads", lambda text: {"hardware": loads(text)["hardware"] | {"on_ac_power": answer}}
+    )
+    monkeypatch.setattr(hardware, "_runs_on_battery", lambda: True)
+    assert probe.collect_cpu().on_ac_power is on_ac_power
+    assert probe.collect(preset="omen-8gb").on_ac_power is answer  # A simulated computer has no battery.
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="Nothing is closed to root")
