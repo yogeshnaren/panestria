@@ -16,7 +16,7 @@ import httpx2 as httpx
 import psycopg
 import pytest
 from test_mission_build_run import intent, pair, wait_return
-from test_mission_control_browser import ASSETS, configure
+from test_mission_control_browser import configure
 from test_native_plan_execution import prepared_plan as prepared_plan  # noqa: F401
 from test_owner_build_cli import contract, invoke, prepare, submit
 from test_owner_build_cli import owner_cli as owner_cli  # noqa: F401
@@ -548,7 +548,10 @@ def server(f, owner, phase):
     folder = f.root.parent / uuid4().hex
     folder.mkdir()
     path, config, token = configure({"owner": owner.actor.owner_id, "project": owner.actor.project_id}, folder)
-    child, _ = start(f, phase, "server", activity=str(path), assets=str(ASSETS))
+    (assets := folder / "assets").mkdir()
+    for name, text in (("index.html", '<div id="root"></div>'), ("mission.js", ";"), ("mission.css", "*{}")):
+        (assets / name).write_text(text)
+    child, _ = start(f, phase, "server", activity=str(path), assets=str(assets))
     with httpx.Client(base_url=config.origin, timeout=10) as client:
         until = time.monotonic() + 30
         while True:
