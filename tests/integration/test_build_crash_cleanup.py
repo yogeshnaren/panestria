@@ -24,6 +24,7 @@ from test_owner_build_cli import contract, invoke, prepare, submit
 from test_owner_build_cli import owner_cli as owner_cli  # noqa: F401
 from typer.testing import CliRunner
 
+from panestria.brokers.harness import claude_check
 from panestria.cli.main import app
 from panestria.config_build import load_build_settings
 from panestria.contracts.goal import contract_sha256, load_contract
@@ -901,6 +902,86 @@ def test_a_container_that_cannot_be_removed_does_not_block_the_others_for_ever(p
     assert held(f, plan) == 1 and [*containers(f)] == stuck[:1]
     end_interrupted(f)
     assert held(f, plan) == 0
+
+
+def both_work(f, plan):
+    child, _ = start(f, "tool", "plan", plan_id=plan.plan_id)
+    until = time.monotonic() + 30
+    while len(containers(f)) < 2:
+        assert time.monotonic() < until
+        time.sleep(0.1)
+    time.sleep(1)
+    kill(child)
+
+
+def test_one_that_can_be_removed_again_does_not_wait_for_one_that_cannot(planned, monkeypatch):
+    """Docker was away for two starts. Then it works, but does not remove the first container."""
+    f, owner, plan = planned
+    both_work(f, plan)
+    run, away, stuck = DockerSandbox._docker, True, []
+
+    def docker_(self, args, **options):
+        if away:
+            raise SandboxRejected("container_operation_failed")
+        if args[0] == "rm" and (not stuck or args[-1] in stuck):
+            stuck.append(args[-1])
+            raise SandboxRejected("container_operation_failed")
+        return run(self, args, **options)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(DockerSandbox, "_docker", docker_)
+        end_interrupted(f)
+        end_interrupted(f)
+        notes = [json.loads(note.read_bytes()) for note in f.root.glob(f"workspaces/*/{interrupted_builds.NOTE}")]
+        assert held(f, plan) == 2 and notes == ["container_unconfirmed"] * 2
+        away = False
+        end_interrupted(f)
+        end_interrupted(f)
+        assert held(f, plan) == 1 and [*containers(f)] == stuck[:1]
+    end_interrupted(f)
+    assert held(f, plan) == 0 and containers(f) == {}
+
+
+def test_a_worker_of_a_plan_that_failed_by_itself_gives_its_place_back(planned):
+    """Killed after the end of the worker was recorded, and before the end of its tool was."""
+    f, owner, plan = planned
+    both_work(f, plan)
+    attempts = "attempt_id IN (SELECT a.id FROM panestria.task_attempt a JOIN panestria.task t ON t.id=a.task_id "
+    attempts += "WHERE t.goal_id=%s)"
+    with psycopg.connect(f.dsn) as c:
+        c.execute(
+            "UPDATE panestria.worker_invocation SET state='UNKNOWN',finished_at=clock_timestamp() "
+            "WHERE binding->>'kind'='native-proposal' AND " + attempts,
+            (plan.goal_id,),
+        )
+        c.execute(
+            "UPDATE panestria.task_attempt SET status='FAILED',finished_at=clock_timestamp(),"
+            "error_code='non_retryable' WHERE " + attempts.replace("attempt_id", "id", 1),
+            (plan.goal_id,),
+        )
+        c.execute(
+            "UPDATE panestria.task SET state='FAILED',lease_epoch=lease_epoch+1,row_version=row_version+1 "
+            "WHERE id IN (SELECT task_id FROM panestria.task_attempt WHERE error_code='non_retryable') AND goal_id=%s",
+            (plan.goal_id,),
+        )
+    assert held(f, plan) == 2
+    end_interrupted(f)
+    assert held(f, plan) == 0 and containers(f) == {}
+    ended = [row for row in rows(f, plan.goal_id) if row[2] is not None]
+    assert [(row[0], row[3], row[4]) for row in ended] == [("FAILED", "FAILED", "non_retryable")] * 2
+
+
+def test_the_native_process_locks_the_file_that_is_really_held(tmp_path):
+    path = tmp_path / "files.lock"
+    with waiting_lock(path, shared=True) as lock:
+        path.unlink()
+        path.touch()
+        own = claude_check._lock_of_its_own(lock)
+        held = os.fstat(lock.fileno())
+    try:
+        assert os.path.samestat(os.fstat(own), held) and not os.path.samestat(os.fstat(own), path.stat())
+    finally:
+        os.close(own)
 
 
 def test_two_containers_that_cannot_be_removed_do_not_take_turns(build, monkeypatch):

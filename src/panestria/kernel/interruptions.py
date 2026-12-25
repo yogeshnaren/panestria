@@ -75,7 +75,7 @@ def end_attempt(uow: UnitOfWork, actor: Actor, attempt_id: str, containers: list
         "WHERE attempt_id=%s AND state='CLAIMED' RETURNING id::text",
         (attempt_id,),
     ).fetchall()
-    if finished and state in {"FAILED", "CANCELLED"}:
+    if finished and plan is None and state in {"FAILED", "CANCELLED"}:
         return  # Its own process has recorded how it ended. Only a container was left.
     # The lease epoch stays, so that evidence that was already published can still be read.
     ended = {"RUNNING": "FAILED", "VERIFYING": "FAILED", "CANCELLING": "CANCELLED"}.get(state, state)

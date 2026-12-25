@@ -90,6 +90,17 @@ def _hostile_fixture(root: Path) -> tuple[Path, Path, Path]:
     return hook, mcp, pretool
 
 
+def _lock_of_its_own(held: IO[str]) -> int:
+    """Shared, and on the very file that is open here, whatever its path shows by now."""
+    own = os.open(f"/proc/self/fd/{held.fileno()}", os.O_RDONLY)
+    try:
+        fcntl.flock(own, fcntl.LOCK_SH)
+    except BaseException:
+        os.close(own)
+        raise
+    return own
+
+
 class ClaudeRegisteredCheckAdapter:
     def __init__(self, native: ClaudeProposalAdapter, *, files_lock: IO[str] | None = None) -> None:
         """The native process holds ``files_lock`` too, shared. It can live longer than a controller that is killed."""
@@ -152,9 +163,7 @@ class ClaudeRegisteredCheckAdapter:
         binary_fd = config_fd = lock_fd = -1
         try:
             if self.files_lock is not None:
-                # A lock of its own on the very file that is open here, whatever its path shows by now.
-                lock_fd = os.open(f"/proc/self/fd/{self.files_lock.fileno()}", os.O_RDONLY)
-                fcntl.flock(lock_fd, fcntl.LOCK_SH)
+                lock_fd = _lock_of_its_own(self.files_lock)
             binary_fd = os.open(self.native.pin.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             _unchanged(self.native.pin, binary_fd, deadline)
             with tempfile.TemporaryDirectory(prefix="pns-native-check-", dir="/tmp") as folder:

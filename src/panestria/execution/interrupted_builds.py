@@ -155,19 +155,23 @@ def end_interrupted_builds(settings: BuildSettings, connect: Connect, *, patienc
             returned = [name for name in attempts if (folder / name / RETURNED).exists()]
             with connect() as c:
                 interrupted = interrupted_attempts(UnitOfWork(c), actor, attempts, recorded, returned)
-            # One whose container could not be removed comes last, so that it does not hold up the others for ever.
-            interrupted.sort(key=lambda attempt: _read_note(folder / attempt / NOTE) == "container_unconfirmed")
+            # One whose container could not be removed comes last, and among those the one that was asked last. So none
+            # holds up another for ever.
+            interrupted.sort(key=lambda attempt: _last_asked(folder / attempt / NOTE))
             left, silent = [], False
             doubt: str | None
             for attempt in interrupted:
                 if silent:
                     # If Docker hangs, each question takes half a minute, and a new Build waits for this lock.
-                    # An older note stays, so that two that cannot be removed do not take turns at the front.
-                    doubt = _read_note(folder / attempt / NOTE) or "another_container_unconfirmed"
+                    # An older note stays as it is, with its time: this one was not asked now.
+                    doubt = _read_note(folder / attempt / NOTE)
+                    if doubt is None:
+                        doubt = "another_container_unconfirmed"
+                        _write_note(folder / attempt / NOTE, doubt)
                 else:
                     doubt = _end(root, connect, actor, attempt, lock)
                     silent = doubt == "container_unconfirmed"
-                _write_note(folder / attempt / NOTE, doubt)
+                    _write_note(folder / attempt / NOTE, doubt)
                 if doubt is not None:
                     left.append(attempt)
             for plan_id in runs:
@@ -197,6 +201,14 @@ def _read_note(note: Path) -> str | None:
         return str(json.loads(note.read_bytes()))
     except (OSError, ValueError):
         return None
+
+
+def _last_asked(note: Path) -> int:
+    """When Docker did not confirm its container, or 0 if that was not the last answer."""
+    with suppress(OSError):
+        if _read_note(note) == "container_unconfirmed":
+            return note.stat().st_mtime_ns
+    return 0
 
 
 def _run_note(root: Path, plan_id: str) -> Path:
