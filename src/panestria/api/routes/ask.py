@@ -296,6 +296,7 @@ async def _execute_ask(
         )
         await ask.require_capacity(min(5.0, submission.deadline_seconds), still_connected)
         inference = await asyncio.to_thread(_transaction, request, api, lambda u: service.claim(u, actor, prepared))
+        inference = ask.provider.within_deadline(inference)
         model_task = asyncio.create_task(
             ask.provider.agenerate(inference, live.add) if live else ask.provider.agenerate(inference)
         )

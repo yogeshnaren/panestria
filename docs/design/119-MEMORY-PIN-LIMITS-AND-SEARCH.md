@@ -21,15 +21,15 @@ counted now. Unpinning, suppressing and unpinned writes are never refused by
 these checks.
 
 The budget is the default Ask that the TUI and Mission Control send:
-2048 context tokens, minus 128 output tokens, minus the 128-token framing in
-`kernel/ask.py`. Ask bounds tokens by UTF-8 bytes, giving 1792 bytes. The pins,
+4096 context tokens, minus 512 output tokens, minus the 128-token framing in
+`kernel/ask.py`. Ask bounds tokens by UTF-8 bytes, giving 3456 bytes. The pins,
 the standing rules and the assistant charter, rendered with an empty question,
-must fit in 1792 - 256 = 1536 bytes, leaving 256 bytes for the question. The charter is
+must fit in 3456 - 256 = 3200 bytes, leaving 256 bytes for the question. The charter is
 always counted, so turning it on later cannot strand an accepted pin.
 
 In practice each pin costs its body plus about 212 bytes of source metadata.
-With the charter counted, the pins' bodies and metadata share about 650 bytes:
-one pin of up to about 440 bytes, or two short ones. A memory item that does
+With the charter counted, the pins' bodies and metadata share about 2,250 bytes:
+one pin of up to about 2,000 bytes, or several short ones. A memory item that does
 not fit can stay unpinned; search can still retrieve it when it matches.
 
 A project holds at most 10 pins, the default memory search page, so default
