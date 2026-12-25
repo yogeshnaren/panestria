@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, ValidationError
 
@@ -32,13 +32,25 @@ class SourceClassification(BaseModel):
 
 class MemoryClassificationService:
     def get(self, uow: UnitOfWork, actor: Actor, source_id: str) -> SourceClassification:
-        row = uow.execute(
+        return self.check(next(iter(self.rows(uow, actor, [source_id]).values()), None))
+
+    @staticmethod
+    def rows(uow: UnitOfWork, actor: Actor, source_ids: list[str]) -> dict[str, tuple[Any, ...]]:
+        """The stored rows by source, unchecked. A source without one is missing."""
+        if not source_ids:
+            return {}
+        rows = uow.execute(
             "SELECT source_id::text,source_sha256,original_label,effective_label,interpretation,resolver_version,"
             " origin,consented_by::text,policy_ref,review_id::text,review_effect_digest,"
             " review_decided_by::text,created_at"
-            " FROM panestria.memory_classification WHERE source_id=%s AND owner_id=%s AND project_id=%s",
-            (source_id, actor.owner_id, actor.project_id),
-        ).fetchone()
+            " FROM panestria.memory_classification"
+            " WHERE source_id=ANY(%s::uuid[]) AND owner_id=%s AND project_id=%s",
+            (source_ids, actor.owner_id, actor.project_id),
+        )
+        return {row[0]: row for row in rows}
+
+    @staticmethod
+    def check(row: tuple[Any, ...] | None) -> SourceClassification:
         if row is None:
             raise KernelDenied("not_found")
         fields = list(SourceClassification.model_fields)
