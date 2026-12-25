@@ -132,8 +132,10 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
       try {
         const value = await receiptOf(requestId);
         if(over()) return;
-        setFound(value);
-        if(terminal(value.state)) {conclude(value);return;}
+        // Another record that was looked up meanwhile stays until this question has ended.
+        const ended = terminal(value.state);
+        setFound(shown=>shown && shown.request_id!==requestId && !ended ? shown : value);
+        if(ended) {conclude(value);return;}
         setPhase('ACTIVE');setNotice('This question is not finished, but its answer cannot reach this page any more. You can stop it.');
       } catch(error) {
         if(over()) return;
@@ -181,7 +183,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
       if(!terminal(value.state) && !active.current) {active.current=true;setId(requestId);setPartial('');void follow(requestId);}
     } catch(error) {
       if(generation!==epoch.current) return;
-      setFound(null);setLookupNotice(error instanceof Refused || error instanceof Busy ? error.message : 'The record cannot be read now.');
+      setLookupNotice(error instanceof Refused || error instanceof Busy ? error.message : 'The record cannot be read now.');
       if(error instanceof Denied) denyRef.current(error);
     }
   }
@@ -205,11 +207,11 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     return ()=>controller.abort();
   },[receipt,allTexts]);
   const record = found ?? (receipt?.request_id===id ? receipt : null), usage = record?.usage;
-  // A key that is still held presses nothing again, and does nothing where the focus has gone meanwhile.
+  // Enter that is still held only writes more lines. It presses and sends nothing again, also where the focus has gone.
   function heldKey(event: KeyboardEvent) {
     if(event.key!=='Enter') return;
     if(!event.repeat) enter.current=event.target;
-    else if(event.target!==enter.current || event.target instanceof HTMLButtonElement) event.preventDefault();
+    else if(event.target!==enter.current || !(event.target instanceof HTMLTextAreaElement)) event.preventDefault();
   }
   return <section aria-label="Ask" onKeyDown={heldKey}><h2>Ask</h2>
     <p>The answer comes from a model on this computer, and your question does not leave the computer. Panestria keeps a
@@ -230,7 +232,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     <p role="status" data-testid="ask-notice">{notice}</p>
     {partial && <><h3>{phase==='POSTING' ? 'Answer, still being written' : 'Incomplete answer: the rest did not come'}</h3>
       <pre data-testid="ask-partial" dir="auto">{partial}</pre></>}
-    {asked && <><h3>Your question</h3><pre className="asked" data-testid="ask-asked" dir="auto">{asked}</pre></>}
+    {asked && <><h3>{receipt?.request_id===id ? 'Your question' : 'Earlier question'}</h3><pre className="asked" data-testid="ask-asked" dir="auto">{asked}</pre></>}
     {/* Screen readers read what is added here: the finished answer, once. */}
     <div aria-live="polite">{answer!==null && <><h3>Answer</h3><pre data-testid="ask-answer" dir="auto">{answer}</pre>
       {receipt?.usage?.finish_reason==='length' && <p data-testid="ask-cut">The answer was cut because it reached its maximum length.</p>}</>}</div>
