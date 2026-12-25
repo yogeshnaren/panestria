@@ -602,6 +602,23 @@ def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.Monke
     assert "with `pg_dump`" in stopped.value.advice and "docker" not in stopped.value.advice
 
 
+def test_another_role_in_the_stopped_database_of_setup(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    address, name = provide(), database.name(home)
+    known = database._own_address(address)
+    assert known is not None
+    query(address, "CREATE ROLE theirs LOGIN SUPERUSER PASSWORD 'synthetic'")
+    theirs = address.replace(f"panestria:{known[0]}", "theirs:synthetic")
+    write_private(home / "database.url", theirs.encode())
+    docker("stop", name)
+    monkeypatch.setenv(installation.DATABASE_URL, theirs)
+    with open_folder() as folder, pytest.raises(SetupStopped, match="database_unavailable") as stopped:
+        setup._migrate(folder, database.provide(folder))
+    command = stopped.value.advice.split("`")[1]
+    assert command == f"docker start {name}"
+    docker(*command.split()[1:])
+    assert database._start(home, None) == known[1] and query(theirs, "SELECT 1") == [(1,)]
+
+
 def test_a_first_setup_with_the_database_of_another_installation(
     r1_database: str, capsys: pytest.CaptureFixture[str]
 ) -> None:

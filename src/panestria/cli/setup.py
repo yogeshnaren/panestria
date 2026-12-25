@@ -203,7 +203,11 @@ def _migrate(folder: Folder, url: str) -> None:
             found, advice = "A newer version of Panestria has changed the database", "Install that version again."
         elif code == "database_unavailable":
             found = f"The database that {file} names does not answer"
-            advice = f"Start it. If it is gone, run `mv '{file}' '{file}.old'`, then `panestria setup` again."
+            start = "Start it"
+            if database.may_be_here(folder.path, url) and database.container(folder.path) is not None:
+                # It has the port of this address. But the owner can have a database of their own there.
+                start = f"Start it; the one of setup starts with `docker start {database.name(folder.path)}`"
+            advice = f"{start}. If it is gone, run `mv '{file}' '{file}.old'`, then `panestria setup` again."
         raise SetupStopped(code, found, advice) from None
 
 
