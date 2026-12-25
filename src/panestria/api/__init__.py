@@ -8,9 +8,11 @@ if TYPE_CHECKING:
 __all__ = ["create_app"]
 
 
-def __getattr__(name: str) -> Any:
-    if name == "create_app":
-        from panestria.api.main import create_app
+if not TYPE_CHECKING:  # A type checker would accept every name otherwise.
 
-        return create_app
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    def __getattr__(name: str) -> Any:
+        if name == "create_app":
+            from panestria.api.main import create_app
+
+            return create_app
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

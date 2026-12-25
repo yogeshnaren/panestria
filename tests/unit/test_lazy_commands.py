@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from typing import Any
@@ -12,6 +13,7 @@ from typer.testing import CliRunner
 
 from panestria.cli.main import _COMMANDS, _Commands, app
 
+SERVER = {"fastapi", "uvicorn"}
 LOADED = """
 import sys
 sys.argv = ["panestria", *sys.argv[1:]]
@@ -21,8 +23,6 @@ try:
 finally:
     print("LOADED", *sorted(name for name in sys.modules if name.startswith(("panestria.cli.", "fastapi", "uvicorn"))))
 """
-# These start a server, or are used beside the settings of one.
-SERVERS = {"phone"}
 
 
 @pytest.mark.parametrize(("command", "module"), [(name, module) for name, module, _ in _COMMANDS])
@@ -36,8 +36,23 @@ def test_a_command_loads_without_the_modules_of_the_others(command: str, module:
     # Some modules use a part of another one. None may bring all of them back.
     others = {f"panestria.cli.{name}" for _, name, _ in _COMMANDS} - {"panestria.cli.main"}
     assert len(loaded & others) <= 3, loaded
-    # The web server takes longer to load than most commands take to run.
-    assert command in SERVERS or not loaded & {"fastapi", "uvicorn"}
+    # The web server takes longer to load than most commands take to run. Only `phone` still always loads it.
+    assert command == "phone" or not loaded & SERVER
+
+
+@pytest.mark.parametrize("command", ["health", "db status", "goal status 1 --base-url http://127.0.0.1:1 --token t"])
+def test_a_command_that_runs_does_not_load_the_web_server(command: str) -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", LOADED, *command.split()],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+        env={**os.environ, "PANESTRIA_DATABASE_URL": "postgresql://user:placeholder@127.0.0.1:1/none"},
+    )
+    assert result.returncode in {1, 2} and "Traceback" not in result.stderr, result.stderr
+    loaded = set(result.stdout.strip().splitlines()[-1].split()[1:])
+    assert loaded and not loaded & SERVER
 
 
 # In the order of `panestria --help`. A command has the start of its help, a group its own commands.
