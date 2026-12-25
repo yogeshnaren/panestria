@@ -2,6 +2,10 @@
 
 Status: accepted owner decision (2026-10-28). Implementation pending; no code changes in this record.
 
+Update 2026-12-25: the gateway checks the server name (`sandbox/client_hello.py`). It cannot see a
+host that the request inside the encryption names, nor a second ClientHello after the server asked
+for one. The container and the egress-observation table are still to come.
+
 ## Context
 
 The native Claude CLI runs on the host as the owner uid

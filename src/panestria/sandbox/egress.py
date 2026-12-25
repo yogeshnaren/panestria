@@ -1,4 +1,4 @@
-"""Allowlisted CONNECT over a private Unix socket; validate DNS once and pin its IP."""
+"""Allowlisted CONNECT over a private Unix socket; validate DNS once, pin its IP and check the TLS server name."""
 
 from __future__ import annotations
 
@@ -11,6 +11,8 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
+
+from panestria.sandbox.client_hello import HelloDenied, read_client_hello
 
 _DOCUMENTATION_V6 = ipaddress.IPv6Network("3fff::/20")  # RFC 9637; absent from older Python 3.12 registries.
 # Deprecated 6to4 relay anycast (RFC 7526); IANA lists it as not globally reachable.
@@ -125,6 +127,7 @@ class _Connect(socketserver.BaseRequestHandler):
             return
         with gateway.connection_lock:
             gateway.connections.add(self.request)
+        established = False
         try:
             self.request.settimeout(5)
             header = bytearray()
@@ -146,14 +149,18 @@ class _Connect(socketserver.BaseRequestHandler):
                     gateway.connections.add(upstream)
                 peer = upstream.getpeername()
                 _verify_peer(peer, ip, port)
-                gateway.audit.append((authority, "ALLOWED"))
+                established = True
                 self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                hello = read_client_hello(self.request, authority.rpartition(":")[0])
+                gateway.audit.append((authority, "ALLOWED"))
                 self.request.settimeout(5)
+                upstream.sendall(hello)
                 tunnel(self.request, upstream)
-        except (OSError, ValueError, UnicodeError, EgressDenied):
+        except (OSError, ValueError, UnicodeError, EgressDenied, HelloDenied):
             gateway.audit.append(("redacted", "DENIED"))
             try:
-                self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                if not established:  # After that, the bytes belong to the TLS connection.
+                    self.request.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
             except OSError:
                 pass
         finally:
