@@ -19,6 +19,9 @@ integer `schema_version: 2`. `label` must be PUBLIC, INTERNAL, CONFIDENTIAL or
 RESTRICTED. PRIVATE and UNKNOWN are rejected. The response gives the new item,
 source, revision and row-version references, with schema version 2.
 
+[`panestria memory`](../user/MEMORY.md) offers these routes to an owner as
+commands. It needs the running app and its token, and no database address.
+
 GET `/v2/memory` lists the caller's memories, the newest text first, suppressed
 and ended ones too. `limit` is 1 to 20. `item_id` may be the beginning of an item
 id, or of the source id that an answer names. `next_cursor` goes into `before` for
@@ -69,7 +72,8 @@ Run affected checks from this candidate checkout with Docker available:
 uv run --frozen pytest tests/integration/test_canonical_memory_v2.py \
   tests/integration/test_classification_ledger.py \
   tests/integration/test_memory_api.py tests/integration/test_memory_restore.py \
-  tests/integration/test_memory_list.py
+  tests/integration/test_memory_list.py tests/integration/test_memory_cli.py \
+  tests/integration/test_memory_guide.py
 ```
 
 These use disposable databases and synthetic data. Required live provider,

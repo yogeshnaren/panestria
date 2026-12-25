@@ -55,10 +55,10 @@ Write-time refusals return HTTP 422 with `{"code": ...}` and write nothing.
 | `pinned_context_budget_exceeded` | Ask (unchanged) | This Ask's budget is smaller than the default and cannot hold the pins. | Raise `context_tokens`, lower `max_output_tokens`, or unpin. |
 | `pinned_memory_limit` | search, Ask (unchanged) | The requested search page is smaller than the pin count. | Request a larger `limit`. |
 
-No CLI or TUI command adds or pins memory. `panestria build remember-reference`
-writes unpinned recall notes, and the Ask TUI only reads. The HTTP API is
-therefore the only surface for these refusals. The TUI still shows the Ask-time
-codes after `; question was not sent`.
+[`panestria memory`](../user/MEMORY.md) adds, corrects, restores and pins memory
+through the HTTP API, and says each refusal in a sentence. `panestria build
+remember-reference` writes unpinned recall notes, and the Ask TUI only reads.
+The TUI still shows the Ask-time codes after `; question was not sent`.
 
 ## A key and a pin
 
