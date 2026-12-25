@@ -26,6 +26,7 @@ from panestria.sandbox.runner import DockerSandbox, SandboxReceipt
 
 CID = "ab" * 32
 RUNNING = {"Running": True, "Status": "running", "ExitCode": 0, "OOMKilled": False}
+CREATED = {"Running": False, "Status": "created", "ExitCode": 0, "OOMKilled": False}
 STOPPED = {"Running": False, "Status": "exited", "ExitCode": 0, "OOMKilled": False}
 KILLED = {**STOPPED, "ExitCode": 137}
 
@@ -140,6 +141,14 @@ def test_a_kill_that_fails_counts_only_if_the_worker_goes_on(tmp_path: Path, att
         execute(Scripted(tmp_path, RUNNING, kill_fails=True), wall_seconds=0.1)
     ended_by_itself = Scripted(tmp_path, RUNNING, RUNNING, KILLED, kill_fails=True)
     assert execute(ended_by_itself, wall_seconds=0.1).reason == "deadline_exceeded"
+
+
+def test_a_worker_that_docker_was_just_starting_is_stopped_with_its_own_reason(tmp_path: Path, attach: Any) -> None:
+    attach(LINGERS)
+    sandbox = Scripted(tmp_path, RUNNING, CREATED, RUNNING, RUNNING, KILLED)
+    receipt = execute(sandbox, wall_seconds=0.1)
+    assert receipt.reason == "deadline_exceeded" and receipt.exit_code == 137
+    assert sandbox.steps.count("kill") == 1
 
 
 @pytest.mark.parametrize(
