@@ -8,6 +8,7 @@ import json
 import re
 import select
 import socket
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -24,6 +25,7 @@ from test_owner_serve import Owner, _pair, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 
 import slow_model_support
+from panestria.api import failure_log
 from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
 from panestria.api.routes import ask as ask_routes
 from slow_model_support import SlowModel, until
@@ -272,6 +274,61 @@ def test_a_question_that_fails_in_the_middle_says_so(page: Page, ends: str) -> N
     assert (end, body["code"]) == ("error", "model_timeout_or_response_unknown")
     receipt = page.receipt(asked)
     assert (receipt["state"], receipt["code"]) == ("UNAVAILABLE", "model_timeout_or_response_unknown")
+
+
+def test_a_fault_in_the_middle_says_so_and_leaves_its_line_in_the_log(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lines: list[str] = []
+
+    def broken(*_: object, **__: object) -> None:
+        raise RuntimeError("the text of the question")
+
+    monkeypatch.setattr(failure_log, "_to_stderr", lines.append)
+    asked = begin(page)
+    monkeypatch.setattr(ask_routes.AskService, "finish", broken)
+    page.model.finish()
+    _, end, body = asked.rest()
+    assert (end, body["code"]) == ("error", "internal_error")
+    until(lambda: bool(lines))
+    line = json.loads(lines[0])
+    assert (line["correlation_id"], line["route"]) == (body["correlation_id"], "/v1/ask")
+    assert line["error"] == "builtins.RuntimeError" and "the text of the question" not in lines[0]
+    receipt = page.receipt(asked)
+    assert (receipt["state"], receipt["code"]) == ("UNAVAILABLE", "internal_error")
+    assert len(lines) == 1
+
+
+@pytest.mark.parametrize("first", ["the fault", "the client"])
+def test_a_fault_leaves_its_line_in_the_log_also_if_the_client_has_gone(
+    page: Page, monkeypatch: pytest.MonkeyPatch, first: str
+) -> None:
+    lines: list[str] = []
+    monkeypatch.setattr(failure_log, "_to_stderr", lines.append)
+    stop, closing, gone = ask_routes.AskService.stop, threading.Event(), threading.Event()
+
+    def slow(*args: Any, **values: Any) -> Any:
+        closing.set()
+        assert gone.wait(10)
+        time.sleep(0.3)  # Time for the server to notice it.
+        return stop(*args, **values)
+
+    def broken(*_: object, **__: object) -> None:
+        raise TypeError("the text of the question")
+
+    asked = begin(page)
+    monkeypatch.setattr(ask_routes.AskService, "stop", slow if first == "the fault" else broken)
+    if first == "the fault":
+        page.model._frames.put(RuntimeError("the text of the question"))
+        assert closing.wait(10)
+    asked.response.close()
+    asked.connection.close()
+    gone.set()
+    until(lambda: bool(lines))
+    assert json.loads(lines[0])["error"] == ("builtins.RuntimeError" if first == "the fault" else "builtins.TypeError")
+    assert len(lines) == 1 and "the text of the question" not in lines[0]
+    if first == "the fault":
+        assert page.receipt(asked)["code"] == "internal_error"
 
 
 @pytest.mark.parametrize("model", ["finishes", "crashes"])

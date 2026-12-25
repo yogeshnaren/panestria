@@ -22,6 +22,7 @@ const sentences: Record<string,string> = {
   memory_suppressed:'This memory is forgotten. Restore it first.',
   memory_pin_budget_exceeded:'The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.',
   memory_pin_limit_exceeded:'Too many memories are pinned. Unpin one first.',
+  memory_pin_needs_own_text:'This memory began as a note from a Build, so it cannot be pinned. Save what matters in your own words as a new memory, and pin that.',
   memory_key_pinned:'Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.',
   pinned_memory_limit:'Too many memories are pinned to search. Unpin some of them first.',
   invalid_memory_query:'These words cannot be searched. Use fewer or other words.',
