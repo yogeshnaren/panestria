@@ -290,11 +290,13 @@ def test_an_answer_is_handed_over_once(fleet: Threads, allow: bool) -> None:
 
 def test_no_answer_in_time_is_a_no(fleet: Threads) -> None:
     run = fleet.started()
-    assert fleet.asked(run, "1", answer_seconds=1) is not None
+    early = fleet.asked(run, "1", answer_seconds=1)
     late = fleet.asked(run, "2", answer_seconds=1)
     fleet.decide(late.id, sha256=late.sha256, allow=True)
     fleet.sql("SELECT pg_sleep(1.1)")
     assert fleet.waiting_requests() == []
+    with denied("request_not_waiting"):
+        fleet.decide(early.id, sha256=early.sha256, allow=True)
     assert [(a.request_id, a.allow) for a in fleet.take_answers(run)] == [("1", False), ("2", False)]
     with denied("request_not_waiting"):
         fleet.decide(late.id, sha256=late.sha256, allow=True)
