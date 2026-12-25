@@ -7,7 +7,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.contracts.build_review import BuildReview, BuildReviewDecision, BuildReviewReceipt, MissionCapabilities
 from panestria.execution.build_review import BuildReviewService
@@ -130,4 +130,4 @@ def _review(request: Request, goal: str, document: BuildReviewDecision | None) -
     except (*UNAVAILABLE, OSError) as exc:
         # Never echo a diff, path, credential, input document or Git stderr.
         unavailable(exc, "build_review_unavailable")
-        return JSONResponse(status_code=503, content=error_body("build_review_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("build_review_unavailable", retryable=may_pass(exc)))

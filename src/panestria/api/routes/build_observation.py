@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, authorized, error_body
-from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.contracts.build_observation import BuildObservation
 from panestria.kernel.build import BuildEvidenceService
@@ -91,4 +91,4 @@ def _observe(
         return JSONResponse(status_code=status, content=error_body("build_progress_unconfirmed"))
     except (*UNAVAILABLE, OSError) as exc:
         unavailable(exc, "build_progress_unavailable")
-        return JSONResponse(status_code=503, content=error_body("build_progress_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("build_progress_unavailable", retryable=may_pass(exc)))

@@ -23,7 +23,7 @@ from panestria.api.auth import (
     read_capped_body,
     reauthorize_mutation,
 )
-from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, open_database, unavailable
+from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
@@ -348,7 +348,9 @@ async def _execute_ask(request: Request, service: AskService, submission_type: t
                 )
             except DatabaseUnavailable:
                 pass  # Retain the durable admission for deadline reconciliation.
-        return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable"))
+        # Once the question is accepted, the same request only gets its receipt.
+        again = prepared is None and may_pass(exc)
+        return JSONResponse(status_code=503, content=error_body("database_or_resource_unavailable", retryable=again))
     except Exception as exc:
         if prepared is None:
             raise

@@ -135,30 +135,20 @@ def authorized_snapshot(request: Request, api: GoalApi) -> Iterator[tuple[psycop
         authorize(request, api, connection)
 
 
-# The database could not do its work just now. Nothing is wrong with the request, which may succeed later.
-_RETRYABLE = frozenset(
-    {
-        "activity_unavailable",
-        "build_intake_unavailable",
-        "build_progress_unavailable",
-        "build_review_unavailable",
-        "database_or_resource_unavailable",
-        "database_unavailable",
-        "research_intake_unavailable",
-        "review_inbox_unavailable",
-        "run_unavailable",
-        "server_busy",
-    }
-)
+# Each of these codes has one cause, and it passes. Of any other code the caller says it.
+_PASSING = frozenset({"database_unavailable", "rate_limited", "server_busy"})
 
 
-def error_body(code: str) -> dict[str, object]:
-    """Stable denial shape. The correlation id is generated here and is not taken from the request."""
+def error_body(code: str, *, retryable: bool = False) -> dict[str, object]:
+    """Stable denial shape. The correlation id is generated here and is not taken from the request.
+
+    ``retryable`` says that the same request may succeed later although nobody changes anything (``db.may_pass``).
+    """
     return {
         "code": code,
         "correlation_id": str(uuid4()),
         "message": code,
-        "retryable": code in _RETRYABLE,
+        "retryable": retryable or code in _PASSING,
     }
 
 

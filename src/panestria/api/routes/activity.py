@@ -41,7 +41,7 @@ def _reviews(request: Request, after: str | None, limit: int) -> JSONResponse:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except UNAVAILABLE as exc:
         unavailable(exc)
-        return JSONResponse(status_code=503, content=error_body("review_inbox_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("review_inbox_unavailable", retryable=True))
 
 
 @router.get("/v1/activity", responses={200: {"model": ProjectActivity}})
@@ -64,7 +64,7 @@ def _page(request: Request, before: str | None, limit: int) -> JSONResponse:
         return JSONResponse(status_code=404 if exc.code == "not_found" else 422, content=error_body(exc.code))
     except UNAVAILABLE as exc:
         unavailable(exc)
-        return JSONResponse(status_code=503, content=error_body("activity_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("activity_unavailable", retryable=True))
 
 
 @router.get("/v1/activity/storage", responses={200: {"model": StorageStatus}})
@@ -120,7 +120,7 @@ async def timeline(
         return JSONResponse(status_code=422, content=error_body("invalid_timeline_request"))
     except UNAVAILABLE as exc:
         unavailable(exc)
-        return JSONResponse(status_code=503, content=error_body("activity_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("activity_unavailable", retryable=True))
 
 
 def _timeline(request: Request, api: GoalApi, goal_id: str, after: str) -> JSONResponse:

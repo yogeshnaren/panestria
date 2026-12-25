@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import ValidationError
 
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body, read_capped_body, reauthorize_mutation
-from panestria.api.db import UNAVAILABLE, open_database, unavailable
+from panestria.api.db import UNAVAILABLE, may_pass, open_database, unavailable
 from panestria.contracts.acceptance import ContractRejected
 from panestria.contracts.build_intake import BuildPlanAcceptance, BuildPlanStagingView, BuildPlanSubmission
 from panestria.execution.build_intake import BuildIntakeService
@@ -150,4 +150,4 @@ def _operation(
         return _failure("invalid_public_plan", 422, known_not_committed)
     except (*UNAVAILABLE, OSError) as exc:
         unavailable(exc, "build_intake_unavailable")
-        return JSONResponse(status_code=503, content=error_body("build_intake_unavailable"))
+        return JSONResponse(status_code=503, content=error_body("build_intake_unavailable", retryable=may_pass(exc)))
