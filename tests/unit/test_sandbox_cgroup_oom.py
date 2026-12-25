@@ -219,25 +219,66 @@ def test_a_watch_that_cannot_start_leaves_nothing_running(tmp_path, monkeypatch,
     assert not left & {"panestria-workspace-watch", "panestria-oom-watch"}
 
 
-def test_kill_ends_the_processes_of_this_cgroup_and_no_others(monkeypatch, cgroup):
+@pytest.fixture
+def children():
+    started = [subprocess.Popen([sys.executable, "-c", SLEEP]) for _ in range(3)]
+    yield started
+    for child in started:
+        child.kill()
+        child.wait(timeout=5)
+
+
+def watch_of(path, processes: str) -> runner._CgroupOomWatch:
+    """A watch that has found the cgroup, in which these processes are."""
+    watch = runner._CgroupOomWatch(CID)
+    watch.kill()  # There is no list of processes yet.
+    path.with_name("cgroup.procs").write_text(processes)
+    deadline = time.monotonic() + 5
+    while watch._folder is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+    watch.stop()
+    return watch
+
+
+def test_kill_ends_the_processes_of_this_cgroup_and_no_others(cgroup, children):
+    inside, outside, ended = children
+    ended.kill()
+    ended.wait(timeout=5)
+    watch_of(cgroup(0), f"0\n{ended.pid}\n{inside.pid}\n").kill()
+    assert inside.wait(timeout=5) == -9 and outside.poll() is None
+
+
+def test_kill_looks_again_whether_the_number_still_belongs_to_this_cgroup(monkeypatch, cgroup, children):
     path = cgroup(0)
-    inside, outside, ended = (subprocess.Popen([sys.executable, "-c", SLEEP]) for _ in range(3))
-    try:
-        ended.kill()
-        ended.wait(timeout=5)
-        watch = runner._CgroupOomWatch(CID)
-        watch.kill()  # There is no list of processes yet.
-        path.with_name("cgroup.procs").write_text(f"0\n{ended.pid}\n{inside.pid}\n")
-        deadline = time.monotonic() + 5
-        while watch._folder is None and time.monotonic() < deadline:
-            time.sleep(0.01)
-        watch.kill()
-        watch.stop()
-        assert inside.wait(timeout=5) == -9 and outside.poll() is None
-    finally:
-        for child in (inside, outside, ended):
-            child.kill()
-            child.wait(timeout=5)
+    other, inside, _ = children
+    watch = watch_of(path, f"{other.pid}\n{inside.pid}\n")
+    real = runner._system_call
+
+    def call_later(*arguments):
+        path.with_name("cgroup.procs").write_text(f"{inside.pid}\n")
+        return real(*arguments)
+
+    monkeypatch.setattr(runner, "_system_call", call_later)
+    before = len(os.listdir("/proc/self/fd"))
+    watch.kill()
+    assert inside.wait(timeout=5) == -9 and other.poll() is None
+    assert len(os.listdir("/proc/self/fd")) == before
+
+
+def test_kill_goes_on_after_a_process_that_it_may_not_stop(monkeypatch, cgroup, children):
+    foreign, inside, _ = children
+    watch = watch_of(cgroup(0), f"{foreign.pid}\n{inside.pid}\n")
+    real, refused = runner._system_call, []
+
+    def call(number, *arguments):
+        if number == runner.PIDFD_SEND_SIGNAL and not refused:
+            refused.append(arguments)
+            raise PermissionError
+        return real(number, *arguments)
+
+    monkeypatch.setattr(runner, "_system_call", call)
+    watch.kill()
+    assert inside.wait(timeout=5) == -9 and foreign.poll() is None
 
 
 @pytest.mark.parametrize("seen", ["completed", "input_incomplete", "attachment_failed", "output_limit", "cancelled"])

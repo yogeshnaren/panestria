@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import json
 import os
@@ -44,6 +45,16 @@ CGROUP_ROOT = Path("/sys/fs/cgroup")
 # reports exited within its budget; under host load the attach EOF trailed the
 # exit by up to 2.4 s. Output still open after this ends as deadline_exceeded.
 LATE_OUTPUT_SECONDS = 5.0
+# Linux system calls for a process that is held open, so that its number cannot come to mean another one.
+# Some builds of Python, Anaconda's for example, do not have os.pidfd_open and signal.pidfd_send_signal.
+PIDFD_SEND_SIGNAL, PIDFD_OPEN = 424, 434
+
+
+def _system_call(number: int, *arguments: int) -> int:
+    result = int(ctypes.CDLL(None, use_errno=True).syscall(*map(ctypes.c_long, (number, *arguments))))
+    if result < 0:
+        raise OSError(ctypes.get_errno(), "system call failed")
+    return result
 
 
 def workspace_usage(root: Path) -> int | None:
@@ -283,11 +294,19 @@ class _CgroupOomWatch:
         """
         if self._folder is None:
             return
+        processes = Path(self._folder, "cgroup.procs")
         with suppress(OSError):  # The cgroup is gone, so the worker is too.
-            for line in Path(self._folder, "cgroup.procs").read_text().splitlines():
-                if int(line) > 1:  # 0 stands for a process that this one cannot see.
-                    with suppress(ProcessLookupError, PermissionError):
-                        os.kill(int(line), signal.SIGKILL)
+            for line in processes.read_text().splitlines():
+                if int(line) <= 1:
+                    continue  # 0 stands for a process that this one cannot see.
+                with suppress(ProcessLookupError, PermissionError):
+                    process = _system_call(PIDFD_OPEN, int(line), 0)
+                    try:
+                        # The worker's process may have ended before this, and its number gone to another one.
+                        if line in processes.read_text().splitlines():
+                            _system_call(PIDFD_SEND_SIGNAL, process, signal.SIGKILL, 0, 0)
+                    finally:
+                        os.close(process)
 
     def stop(self) -> None:
         self._stop.set()
