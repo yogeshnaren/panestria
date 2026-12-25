@@ -44,6 +44,26 @@ def _items(c: psycopg.Connection[Any], actor: Actor) -> int:
     return int(row[0])
 
 
+def test_a_note_from_a_build_cannot_become_part_of_every_question(r1_task: dict[str, str]) -> None:
+    actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
+    source = "panestria:offline-build-recall:v1:" + "0" * 64
+    with psycopg.connect(r1_task["dsn"]) as c:
+        uow = UnitOfWork(c)
+        with pytest.raises(KernelDenied, match="^memory_pin_needs_own_text$"), c.transaction():
+            service.add(uow, actor, _pin("The parser is done.", source_uri=source))
+        assert _items(c, actor) == 0
+        note = service.add(
+            uow, actor, MemorySubmission(body="The parser is done.", label="CONFIDENTIAL", source_uri=source)
+        )
+        # Also not by calling it the owner's own text in the same step.
+        for pin in (_pin("The parser is done.", source_uri=source), _pin("The parser is done.")):
+            with pytest.raises(KernelDenied, match="^memory_pin_needs_own_text$"), c.transaction():
+                service.correct(uow, actor, note.item_id, 0, pin)
+        # A question finds it as before, and the owner's own words can be pinned.
+        assert [hit.ref.item_id for hit in service.search(uow, actor, "parser")] == [note.item_id]
+        service.add(uow, actor, _pin("The parser is done, says the owner."))
+
+
 def test_oversize_pin_is_refused_before_it_can_block_ask(r1_task: dict[str, str]) -> None:
     actor, service = Actor(r1_task["owner"], r1_task["project"]), MemoryService()
     with psycopg.connect(r1_task["dsn"]) as c:

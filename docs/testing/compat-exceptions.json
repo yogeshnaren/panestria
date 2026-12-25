@@ -322,6 +322,11 @@
       "match": "added denial_codes[TerminalUnavailable:server_not_running]",
       "reason": "The memory commands tell an app that does not run from one that does not answer in time. After the first nothing can have been saved.",
       "finding": "PRODUCTION-READINESS-PLAN 1.23 (memory commands)"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:memory_pin_needs_own_text]",
+      "reason": "A note that Panestria took from a Build can no longer be pinned. A pin is part of every question, and the owner did not write this text. The commands and Mission Control never pinned one by themselves.",
+      "finding": "PRODUCTION-READINESS-PLAN 1.24"
     }
   ]
 }
