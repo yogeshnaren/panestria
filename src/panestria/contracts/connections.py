@@ -106,7 +106,10 @@ class ConnectionManifest(ConnectionContract):
     @field_validator("expires_at")
     @classmethod
     def utc_expiry(cls, value: AwareDatetime) -> AwareDatetime:
-        return value.astimezone(UTC)
+        try:
+            return value.astimezone(UTC)
+        except OverflowError:  # In UTC it is after the year 9999.
+            raise ValueError("connection_expiry_out_of_range") from None
 
     @model_validator(mode="after")
     def bounded_scope(self) -> Self:
