@@ -15,6 +15,7 @@ from test_agent_threads import ME, Threads, denied, fleet  # noqa: F401
 from test_codex_threads import FAKE, ID, TURN, TURN_STARTS, Play, command, ended, item
 
 from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread
+from panestria.contracts.threads import ThreadEvent, ThreadRequest
 from panestria.execution import fleet as fleet_module
 from panestria.execution.fleet import Fleet
 from panestria.kernel import threads
@@ -205,6 +206,52 @@ def test_a_stop_before_a_message_was_taken_stops_it(case: Case) -> None:
     case.fleet.wake(thread_id)
     soon(lambda: [row[1:] for row in case.orders()] == [("REFUSED", "stopped"), ("REFUSED", "no_turn_running")])
     assert len(case.stage.sent()) == 3  # The program got its opening, and nothing about this message.
+
+
+def test_a_refused_stop_still_answers_the_open_request(case: Case) -> None:
+    refused = [["expect", "turn/interrupt"], ["refuse", "no"]]
+    thread_id = case.running(*TURN_STARTS, command(), *refused, ["expect", None], ended())
+    case.say(thread_id)
+    soon(case.stored.waiting)
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: "TURN_ENDED" in case.kinds(thread_id))
+    stop, answer = case.stage.sent()[4:]
+    assert stop["method"] == "turn/interrupt" and answer == {"id": 70, "result": {"decision": "decline"}}
+    soon(lambda: case.orders()[1][1] == "REFUSED")
+    assert case.stored.waiting() == [] and case.state(thread_id) == "IDLE"
+
+
+def test_one_transaction_stores_a_limited_amount(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = ThreadRequest(
+        request_id="1",
+        thread_id=ID,
+        turn_id=TURN,
+        item_id="a",
+        kind="COMMAND",
+        command="ls",
+        folder="/x",
+        can_leave_agent_sandbox=True,
+    )
+    said = ThreadEvent(seq=1, kind="MESSAGE", text="four")
+    asked = ThreadEvent(seq=1, kind="REQUEST", request=request)
+
+    def sizes(*events: ThreadEvent) -> list[int]:
+        left, found = list(events), []
+
+        class Program:
+            def next_event(self, timeout: float) -> ThreadEvent | None:
+                return left.pop(0) if left else None
+
+        while left:
+            into: list[ThreadEvent] = []
+            fleet_module._read(Program(), into)  # type: ignore[arg-type]
+            found.append(len(into))
+        return found
+
+    assert sizes(*[said] * 450) == [200, 200, 50]
+    assert sizes(said, asked, said) == [2, 1]
+    monkeypatch.setattr(fleet_module, "BATCH_CHARS", 8)
+    assert sizes(*[said] * 5) == [2, 2, 1]
 
 
 def _message_and_stop(uow: Any, actor: Any, thread_id: str) -> None:
