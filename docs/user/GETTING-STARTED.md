@@ -17,7 +17,7 @@ downloads.
 ## 1. Prepare the computer
 
 Open a terminal. These are the official installers of three programs that Panestria uses. You can skip those that you
-have.
+have, but to build Panestria yourself you need uv in exactly this version. The command replaces another one.
 
 ```sh
 sudo apt install curl

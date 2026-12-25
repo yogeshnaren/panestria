@@ -10,12 +10,12 @@ This will be the first release. It has:
 
 - **Ask**, offline, with a model on your own computer and the memories that you saved. You see the answer while
   it is written.
-- **Memory** that you save, correct and forget, on the command line and in the dashboard. Deleting for good is on
-  the command line only.
+- **Memory** that you save, correct, forget and delete for good, on the command line and in the dashboard.
 - **Build** (experimental, for public code only): the commands of Claude Code run in a closed container, checks run
   in a second one, and you approve the exact difference.
 - **Mission Control**, a dashboard on `127.0.0.1`, a terminal application, and commands.
 - **Setup and care:** `panestria setup`, `doctor`, `explain`, `service`, `backup`, `restore` and `uninstall`.
+  `panestria setup --restore` begins with the data of a backup on a new computer.
 
 If you used Panestria from a checkout of the repository before:
 

@@ -292,7 +292,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | 1.18 | `task/build-crash-cleanup` | Merged (#360): the next start ends Builds whose process was killed, with their containers. Not tested with the real Claude Code, a restart of the computer or a second computer |
 | 1.19 | `task/migration-safety` | Merged (#251); later migration PRs reuse `tests/migration_harness.py` |
 | 1.20 | `task/ask-crash-recovery` | Merged (#343): a server that was killed just starts again |
-| 1.22 | `task/memory-purge` | Merged (#370, migration `0045`): `panestria memory purge` deletes a memory for good, in portions |
+| 1.22 | `task/memory-purge`, `task/memory-view-purge` | Merged (#370, migration `0045`, and #381): `panestria memory purge` and the dashboard delete a memory for good, in portions. Copies in older backups stay |
 | 1.23 | `task/memory-limits-query` | Merged (#250) |
 | 1.24 | `task/ask-prompt-v3`, `task/pin-own-text` | In part: a note from a Build cannot be pinned (#362), and the shorter prompt was tried on a private set of hostile memories |
 | 1.25 | `task/admission-desktop-vm` | Merged (#276): Ask also runs when the power state is unknown, and checks the free space of its runtime directory and model cache. PostgreSQL's own disk is not measured, and local planning and research still measure the temporary directory. Tested with simulated hardware, not yet on a real desktop or VM. Build scheduling still needs observed mains power (`kernel/scheduler.py`) |
