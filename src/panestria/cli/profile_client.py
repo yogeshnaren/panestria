@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -70,7 +71,10 @@ class ProfileClient(LocalAskClient):
     def request_seconds(self, route: str) -> float:
         return 5.0
 
-    async def _bounded(self, method: str, route: str, body: dict[str, Any] | None) -> dict[str, Any]:
+    async def _bounded(
+        self, method: str, route: str, body: dict[str, Any] | None, on_text: Callable[[str], None] | None = None
+    ) -> dict[str, Any]:
+        del on_text  # A profile's answers come complete, after a last check of the profile.
         seconds = self.request_seconds(route)
         async with asyncio.timeout(seconds):
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=seconds) as client:
