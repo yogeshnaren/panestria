@@ -9,6 +9,8 @@ import pytest
 from panestria.verification.registry import CommandRegistry
 from panestria.verification.sandboxed import SandboxedCheckRunner
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 @pytest.mark.docker_boundary
 @pytest.mark.live

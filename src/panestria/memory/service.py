@@ -9,7 +9,7 @@ from datetime import datetime
 from uuid import UUID, uuid4
 
 from panestria.contracts.classification import classification_rank
-from panestria.contracts.memory import MemoryObservation, MemoryPage, MemoryRecord, MemorySubmission
+from panestria.contracts.memory import DERIVED_SOURCE, MemoryObservation, MemoryPage, MemoryRecord, MemorySubmission
 from panestria.contracts.policy import DataLabel
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -197,6 +197,13 @@ class MemoryService:
         ).fetchone():
             raise KernelDenied("memory_key_pinned")
 
+    @staticmethod
+    def _guard_source(pinned: bool, *sources: str) -> None:
+        """A pin is part of every question. A note that Panestria took from the result of a Build has text that the
+        owner did not write, so it is only used where a question finds it."""
+        if pinned and any(source.startswith(DERIVED_SOURCE) for source in sources):
+            raise KernelDenied("memory_pin_needs_own_text")
+
     def _guard_document(self, uow: UnitOfWork, actor: Actor, item_id: str, document: MemorySubmission) -> None:
         # Without a start it begins now. The document itself compares only two given times.
         if document.valid_from is None and document.valid_until is not None:
@@ -244,6 +251,7 @@ class MemoryService:
     def add(self, uow: UnitOfWork, actor: Actor, document: MemorySubmission) -> MemoryRef:
         self._project(uow, actor)
         item_id = str(uuid4())
+        self._guard_source(document.pinned, document.source_uri)
         self._guard_document(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)
@@ -287,12 +295,14 @@ class MemoryService:
             guard_review_policy(uow, actor, review_id)
         self._lock_item(uow, actor, item_id)
         row = uow.execute(
-            "SELECT i.current_revision,i.row_version,s.privacy_label,i.kind,r.sha256,i.status"
+            "SELECT i.current_revision,i.row_version,s.privacy_label,i.kind,r.sha256,i.status,"
+            " EXISTS (SELECT 1 FROM panestria.memory_revision h JOIN panestria.memory_source o ON o.id=h.source_id"
+            " WHERE h.item_id=i.id AND starts_with(o.source_uri,%s))"
             " FROM panestria.memory_item i"
             " JOIN panestria.memory_revision r ON r.item_id=i.id AND r.version=i.current_revision"
             " JOIN panestria.memory_source s ON s.id=r.source_id"
             " WHERE i.id=%s AND i.owner_id=%s AND i.project_id=%s",
-            (item_id, actor.owner_id, actor.project_id),
+            (DERIVED_SOURCE, item_id, actor.owner_id, actor.project_id),
         ).fetchone()
         if row is None:
             raise KernelDenied("not_found")
@@ -309,6 +319,7 @@ class MemoryService:
             raise KernelDenied("privacy_review_not_required")
         if document.kind != row[3]:
             raise KernelDenied("memory_kind_conflict")
+        self._guard_source(document.pinned, document.source_uri, DERIVED_SOURCE if row[6] else "")
         self._guard_document(uow, actor, item_id, document)
         if document.pinned:
             self._guard_pins(uow, actor, item_id, document.body, document.conflict_key)

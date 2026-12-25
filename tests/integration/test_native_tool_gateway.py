@@ -28,6 +28,8 @@ from panestria.sandbox.native_tool_input import MAGIC, decode_frame
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile
 from panestria.sandbox.runner import DockerSandbox, SandboxReceipt
 
+pytestmark = pytest.mark.usefixtures("docker_way")
+
 
 class SyntheticAuthority:
     """Exercise the controller seam only. No claim of durable replay fencing."""

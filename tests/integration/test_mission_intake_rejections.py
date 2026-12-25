@@ -22,6 +22,7 @@ from test_public_plan_submission import submission as submission  # noqa: F401
 from browser_support import browser_node
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.routes import build_intake
+from panestria.kernel.errors import KernelDenied
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -57,6 +58,14 @@ def test_precommit_denials_have_marker_but_lost_commit_acknowledgment_never_does
         unknown = client.post(route, json=request, headers=headers)
         assert unknown.status_code == 503 and "X-Panestria-Mutation" not in unknown.headers
         monkeypatch.setattr(build_intake, "open_database", actual)
+
+        def refuse(*_: object) -> None:
+            raise KernelDenied("not_found")
+
+        with monkeypatch.context() as patched:  # The plan is saved, and only then something is refused.
+            patched.setattr(build_intake.BuildIntakeService, "inspect", refuse)
+            later = client.post(route, json=request, headers=headers)
+        assert later.status_code == 404 and "X-Panestria-Mutation" not in later.headers
         view = client.get(route + "/" + request["proposal"]["plan_id"], headers=headers)
         assert view.status_code == 200 and view.json()["plan"]["state"] == "PROPOSED"
         assert counts(submission) == tuple(n + delta for n, delta in zip(before, (1, 1, 0, 0, 0), strict=True))
