@@ -45,7 +45,7 @@ try {
   async function loseConnection() {
     await context.setOffline(true);
     await ask.getByRole('button',{name:'Stop',exact:true}).click();
-    await expect(notice).toContainText('it is not known what became of this question',{timeout:10000});
+    await expect(notice).toContainText('It is not known yet what became of this question',{timeout:10000});
     await expect(ask.getByRole('button',{name:'Ask',exact:true})).toBeDisabled();
     await context.setOffline(false);
   }
@@ -73,7 +73,9 @@ try {
   await state(cancelled,'RUNNING');
   await ask.getByRole('button',{name:'Stop',exact:true}).click();
   await expect(notice).toHaveText('Stopped. This question has no answer.');
-  await expect(ask.getByTestId('ask-answer')).toHaveCount(0);
+  // The last answer stays, with its own question, until another one begins.
+  await expect(ask.getByTestId('ask-answer')).toContainText('<img src=x');
+  await expect(ask.getByTestId('ask-asked')).toHaveText('SYNTHETIC_MISSION_ASK: show literal markup.');
   await state(cancelled,'CANCELLED');outcomes[cancelled]='CANCELLED';
   const disconnected = await submit('SYNTHETIC WAIT_FOR_CANCEL disconnect');
   await state(disconnected,'RUNNING');
@@ -90,7 +92,7 @@ try {
   await expect(ask.getByRole('button',{name:'Ask',exact:true})).toBeEnabled();
   await record(unavailable,'UNAVAILABLE');
   await expect(ask).toContainText('not measured, because there was no complete answer.');
-  await expect(ask.getByTestId('ask-answer')).toHaveCount(0);outcomes[unavailable]='UNAVAILABLE';
+  await expect(ask.getByTestId('ask-answer')).toContainText('<img src=x');outcomes[unavailable]='UNAVAILABLE';
 
   // The model writes the first part of an answer and then waits: the page shows that part, as text and not as confirmed.
   const partial = ask.getByTestId('ask-partial'), answer = ask.getByTestId('ask-answer');

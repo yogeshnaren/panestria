@@ -86,7 +86,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
   function conclude(value: Receipt) {
     if(value.state!=='COMPLETED') setPartial('');  // It never became an answer.
     settle(value.state==='CANCELLED' ? STOPPED : value.state==='UNAVAILABLE' ?
-      'No answer. The question ended early. Ask it again. The technical details below name the reason.' :
+      'No answer. The question ended early. Ask it again. The reason is under Technical details.' :
       'The question was answered, but the answer did not reach this page, and Panestria does not keep it. Ask it again.');
   }
   async function submit(event: FormEvent) {
@@ -176,7 +176,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     try {
       const value = await receiptOf(requestId);
       if(generation!==epoch.current) return;
-      setFound(value);setLookupNotice('This is the record of the request. The text of the question and of the answer is not kept.');
+      setFound(value);setLookupNotice('The text of the question and of the answer is not kept.');
       // Still running, for example since this page was reloaded. Now it can be stopped here.
       if(!terminal(value.state) && !active.current) {active.current=true;setId(requestId);setPartial('');void follow(requestId);}
     } catch(error) {
@@ -204,7 +204,7 @@ export function OfflineAsk({owner, project, csrf, deny, openMemory}: {owner:stri
     })();
     return ()=>controller.abort();
   },[receipt,allTexts]);
-  const record = found ?? receipt, usage = record?.usage;
+  const record = found ?? (receipt?.request_id===id ? receipt : null), usage = record?.usage;
   // A key that is still held presses nothing again, and does nothing where the focus has gone meanwhile.
   function heldKey(event: KeyboardEvent) {
     if(event.key!=='Enter') return;

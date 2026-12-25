@@ -196,6 +196,7 @@ try {
   await expect(partial).toHaveCount(0);await expect(ask.getByRole('progressbar')).toHaveCount(0);
   await expect(stop).toHaveCount(0);await expect(field).toBeFocused();
   await expect(answer).toHaveCount(0);  // Since the first words of this one.
+  await expect(ask.getByTestId('ask-state')).toHaveCount(0);  // Never the record of another question.
   await expect(field).toHaveValue('Write this SLOWLY');
 
   // It ends in the moment in which it is stopped. Invented: only the reply to the button. The answer is still shown.
