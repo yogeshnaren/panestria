@@ -366,7 +366,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -576,7 +577,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -783,7 +785,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1258,7 +1261,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1416,7 +1420,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1593,7 +1598,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1751,7 +1757,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -1910,7 +1917,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2066,7 +2074,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2222,7 +2231,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2371,7 +2381,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2600,7 +2611,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
@@ -2801,7 +2813,8 @@
         "POST /v1/session/pair (foreign origin)": {
           "code": "origin_denied",
           "headers": {
-            "content-type": "application/json"
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
           },
           "security_headers": "standard",
           "status": 403
