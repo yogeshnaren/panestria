@@ -14,10 +14,21 @@ _RESTART = (
     "it is a service."
 )
 
+_ALREADY = (
+    "Panestria already runs on this computer, in another terminal or as a service. Use that one, or stop it first."
+)
+_OTHER_TABLES = (
+    "The database does not fit this version of Panestria. If Panestria is newer, make a backup, then run `panestria db "
+    "upgrade`. If the database is newer, install the newer Panestria again."
+)
+_OTHER_ADDRESS = (
+    "The page was opened at another address than the one of the server. Open the address that `panestria serve` prints."
+)
+
 EXPLANATIONS: dict[str, str] = {
     # Before a question is answered.
-    "battery_or_power_unknown": "The computer runs on battery, and Ask waits for mains power. Connect the charger, "
-    'or set "allow_battery": true in local.json and restart the server.',
+    "battery_or_power_unknown": "The computer runs on battery, and Ask waits for mains power. Connect the charger. "
+    'Or set "allow_battery": true, without "require_ac_power", in local.json and restart the server.',
     "power_unknown_ac_required": "Your settings allow Ask only on mains power, and no mains supply can be seen. "
     'Remove "require_ac_power" from local.json and restart the server.',
     "foreground_ram_pressure": "Too little memory is free: Ask needs about 4.5 GB, so that your other programs stay "
@@ -39,25 +50,38 @@ EXPLANATIONS: dict[str, str] = {
     "shorter question or fewer other programs help.",
     "model_output_incomplete": "The model stopped before its answer was complete. Ask again.",
     "model_unavailable": "The local model does not answer. " + _RESTART,
-    "ask_cancelled": "You cancelled this question.",
+    "model_not_ready": "The local model does not run. " + _RESTART,
+    "model_catalog_unavailable": "The local model does not answer as it should. " + _RESTART,
+    "model_request_rejected": "The local model refused this question. Ask again; if that does not help, restart the "
+    "server.",
+    "model_stream_invalid": "The local model sent something that is no answer. Ask again.",
+    "model_profile_not_enforced": "Docker did not keep the limits for the local model, so it was not used. " + _CHECK,
+    "ask_not_admissible": "There was not enough time left to begin with this question. Ask again.",
+    "memory_stale": "A memory changed while the question was prepared. Ask again.",
+    "ask_unavailable": "The server refused this question and gave no reason that can be read. Ask again.",
+    "ask_cancelled": "You stopped this question.",
+    "owner_cancelled": "You stopped this question.",
+    "connection_unconfirmed_check_receipt": "The connection broke, so it is not known what became of the last "
+    "request. Look at its receipt before you repeat it.",
     "request_cancelled": "The question was cancelled, or its window was closed before the answer was complete.",
     "server_stopped_before_answer": "The server stopped before this question had an answer. Ask again.",
-    "request_unavailable": "This question is not known here, or its answer is no longer there. Ask again.",
+    "request_unavailable": "The server gave no answer that can be read, so nobody knows here what became of this "
+    "question. Ask it again.",
     # The start of the server.
     "setup_required": "Panestria is not set up on this computer. Run `panestria setup`.",
-    "primary_in_use": "Panestria already runs on this computer, in another terminal or as a service. Use that one, "
-    "or stop it first.",
-    "primary_controller_still_running": "Panestria already runs on this computer, in another terminal or as a "
-    "service. Use that one, or stop it first.",
-    "local_bind_unavailable": "Another program uses the port of Panestria. Stop it, or choose another `bind_port` "
-    "in local.json.",
+    "primary_in_use": _ALREADY,
+    "primary_controller_still_running": _ALREADY,
+    "local_bind_unavailable": "The port of Panestria is in use. Perhaps Panestria already runs, in another terminal "
+    "or as a service. If not, stop the other program, or choose another `bind_port` in local.json.",
     "database_unavailable": "The database of Panestria does not answer. " + _CHECK,
     "database_or_resource_unavailable": "The database of Panestria does not answer, or the computer's state cannot "
     "be read. " + _CHECK,
-    "database_schema_not_current": "The database is older or newer than this version of Panestria. Run `panestria "
-    "db upgrade`.",
-    "local_schema_migration_required": "The database is older or newer than this version of Panestria. Run "
-    "`panestria db upgrade`.",
+    "database_schema_not_current": _OTHER_TABLES,
+    "local_schema_migration_required": _OTHER_TABLES,
+    "database_schema_newer_than_package": "A newer version of Panestria has made this database. Install that version "
+    "again.",
+    "database_lock_timeout": "Another program held the database for too long. Try again in a moment.",
+    "database_statement_timeout": "The database took too long. Try again in a moment, with fewer other programs.",
     "policy_unconfigured": "The setup is not complete. Run `panestria setup` again; it continues where it stopped.",
     "model_missing_or_digest_mismatch": "The local model is not complete. Run `panestria model pull`.",
     "model_blob_invalid": "A file of the local model is damaged. Run `panestria model pull`; it loads only what is "
@@ -79,25 +103,52 @@ EXPLANATIONS: dict[str, str] = {
     "local_runtime_unavailable": "The server could not read or write one of its files. " + _CHECK,
     # Settings.
     "invalid_local_configuration": "The file local.json has a setting that is unknown or wrong, or that contradicts "
-    "another one.",
-    "invalid_local_token": "The token file of this installation is damaged.",
-    "local_file_must_be_private": "Other users can read a private file of Panestria. Use `chmod 600` on it.",
-    "local_directory_must_be_private": "Other users can open a private folder of Panestria. Use `chmod 700` on it.",
-    "local_runtime_directory_not_private": "Other users can open the working folder of Panestria. Use `chmod 700` "
-    "on it.",
+    "another one. " + _CHECK,
+    "invalid_local_token": "The token file of this installation is damaged. " + _CHECK,
+    "local_file_must_be_private": "Other users can read or change a private file of Panestria, or it is not yours. "
+    + _CHECK,
+    "local_directory_must_be_private": "Other users can open a private folder of Panestria, or it is not yours. "
+    + _CHECK,
+    "local_runtime_directory_not_private": "Other users can open the working folder of Panestria, or it is not yours. "
+    + _CHECK,
+    "primary_lock_directory_not_private": "Other users can open the folder in which Panestria notes that it runs, or "
+    "it is not yours. " + _CHECK,
+    "primary_lock_not_private": "Other users can read the file in which Panestria notes that it runs, or it is not "
+    "yours. " + _CHECK,
     "local_file_unavailable": "A file of this installation is missing or cannot be read. " + _CHECK,
+    "local_file_size_limit": "A file of this installation is empty or too large. " + _CHECK,
     "local_path_invalid": "The file local.json must name each file and folder with its whole path, and none may be a "
     "link.",
-    "dedicated_model_cache_required": "The folder of the local model is incomplete, or has other files in it.",
+    "local_path_overlap": "In local.json, the folder of the model and the working folder must not be inside each "
+    "other.",
+    "stored_database_address_not_private_or_invalid": "The file with the address of the database is damaged, or "
+    "other users can read it. " + _CHECK,
+    "database_address_required_for_these_settings": "This local.json belongs to another installation, so the stored "
+    "database is not used for it. Set PANESTRIA_DATABASE_URL to the database that belongs to it.",
+    "mission_build_required": "The dashboard is not in this installation. Install Panestria again; in a copy of the "
+    "source, run `npm ci` and `npm run build` in apps/mission-control.",
+    "dedicated_model_cache_required": "The folder of the local model is incomplete, or has other files in it. "
+    + _CHECK,
     "local_runtime_path_too_long": "The name of this folder is too long for the connection to the model. Choose a "
     "folder nearer to your home folder.",
     # Sessions.
-    "unauthorized": "This session has ended. Pair again with a new code from `panestria pair-code`.",
-    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code`.",
-    "invalid_pairing_code": "This code is wrong or was used before. Get a new one with `panestria pair-code`; it is "
-    "valid for two minutes.",
-    "local_pairing_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
+    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code from `panestria "
+    "pair-code --scope ask`. In a terminal, look whether the server of another installation is running.",
+    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code --scope ask`.",
+    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with `panestria pair-code --scope "
+    "ask`; it is valid for two minutes.",
+    "session_scope_denied": "This page is paired, but not for this. Enter a code for it as well, for example from "
+    "`panestria pair-code --scope ask`.",
+    "invalid_host": _OTHER_ADDRESS,
+    "origin_denied": _OTHER_ADDRESS,
+    "local_pairing_unavailable": "The server does not answer, or it belongs to another installation. Start this one "
+    "in another terminal with `panestria serve`.",
+    "server_scope_mismatch": "The running Panestria belongs to another installation. Stop it, and start this one with "
+    "`panestria serve`.",
+    "authentication_lost": "The running Panestria does not accept the token of this installation. Stop it, and start "
+    "this one with `panestria serve`.",
     "rate_limited": "Too many requests came within one minute. Wait a minute, then try again.",
+    "server_busy": "The server has too many open connections. Close some of its pages, then try again.",
     "not_found": "This does not exist, or it belongs to another project.",
     # Memories.
     "panestria_home_must_be_absolute": "PANESTRIA_HOME is not an absolute path; write it from the beginning, like "
@@ -126,7 +177,7 @@ EXPLANATIONS: dict[str, str] = {
     "memory_unknown": "No memory has this id; look at the ids with `panestria memory list`.",
     "invalid_memory_query": "Panestria cannot use this id or these words; look at the ids with "
     "`panestria memory list`.",
-    "memory_suppressed": "This memory is forgotten; restore it first with `panestria memory restore`.",
+    "memory_suppressed": "This memory is forgotten; restore it first with `panestria memory restore ID`.",
     "memory_pin_budget_exceeded": "The pinned memories would not fit beside a question any more; shorten this one, or "
     "unpin another one.",
     "memory_pin_limit_exceeded": "Too many memories are pinned; unpin one first.",
@@ -140,11 +191,15 @@ EXPLANATIONS: dict[str, str] = {
     "version_conflict": "Somebody changed this at the same moment, so your change was not saved. Look at it again, "
     "then repeat your change.",
     "server_not_running": "Panestria is not running. Start it in another terminal with `panestria serve`.",
-    "api_unavailable": "The server does not answer. Start it in another terminal with `panestria serve`.",
-    "ask_input_or_api_unavailable": "The server does not answer, or the question cannot be read. Check that "
-    "`panestria serve` runs.",
+    "api_unavailable": "No server answers at this address. Look at the address, and whether its server runs.",
+    "ask_input_or_api_unavailable": "The question is empty or longer than 4,096 bytes, or the server does not "
+    "answer. Check that `panestria serve` runs.",
     "interactive_terminal_required": "This command asks you something, so it needs a terminal and not a pipe or a "
     "file.",
+    "terminal_unavailable_check_setup": "This terminal cannot show the window. Make it larger, or use `panestria "
+    "ask` or the browser.",
+    "project_and_token_file_required": "Give --project and --token-file together, or neither: then Panestria uses "
+    "this installation.",
     "invalid_database_url": "PANESTRIA_DATABASE_URL is missing or is no address of a PostgreSQL database. "
     "`panestria setup` makes a database and remembers its address.",
     "database_disk_full": "The disk of the database is full. Free some space, then try again.",

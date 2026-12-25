@@ -436,10 +436,12 @@ def _other_database(folder: Folder, address: str | None) -> str | None:
     if address is None or database.belongs_to_setup(folder, address):
         return None
     file, place = installation.database_file(), database.folder_at(address)
-    if place is not None and database.is_installation(place):
+    # The old place can also be a link to this folder.
+    is_link = place is not None and os.path.realpath(place) == str(folder.path)
+    if place is not None and not is_link and database.is_installation(place):
         return f"The database that {file} names belongs to the installation in {place}. It stays."
     if place is None and not folder.has_written(address):
-        if database.container(folder.path) is None and database.volume(folder.path) is not None:
+        if database.may_be_here(folder.path, address):
             return f"The database that {file} names stays, unless it is the one in {database.name(folder.path)}."
         return f"The database that {file} names is yours. It stays, with Panestria's data in it."
     places = database.left_behind() if place is None else [place]
@@ -449,8 +451,9 @@ def _other_database(folder: Folder, address: str | None) -> str | None:
     # The names in Docker come from the folder, so the database is found only from the old one.
     names = " or ".join(f"{database.name(old)}, made for the folder {old}" for old in places)
     found = f"The database of this installation {'may be' if place is None else 'is'} {names}"
+    back = "move it back in place of the link" if is_link else "move it back"
     advice = (
-        f"If you have moved the installation to {folder.path}, move it back and run the command there. "
+        f"If you have moved the installation to {folder.path}, {back} and run the command there. "
         f"Otherwise run `mv '{file}' '{file}.old'` and then the command again; it leaves that database alone."
     )
     raise SetupStopped("installation_was_moved", found, advice)
@@ -510,4 +513,6 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     done = "The container was removed. The data is still here."
     if delete_data:
         done = "Panestria's data was deleted" + (", but not what is in the other database." if other_database else ".")
+        if not volume:
+            done = "The files of this installation were deleted. No database was."
     typer.echo(done)

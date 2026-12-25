@@ -59,11 +59,11 @@ try {
       sent++;await route.fetch();await route.abort();
     };
     await memory.getByLabel('New memory').fill('My train leaves at eight.');
+    await page.route('**/v2/memory',lose);
     // A busy server took nothing.
     await page.route('**/v2/memory',r => r.fulfill({status:429,headers:{'Retry-After':'1'},json:{code:'rate_limited'}}),{times:1});
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
     await expect(notice).toHaveText('Nothing was saved. The server is busy. Try again in 1 seconds.');
-    await page.route('**/v2/memory',lose);
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
     await expect(notice).toHaveText(/^UNCONFIRMED\./);
     await expect(memory.getByLabel('New memory')).toHaveValue('My train leaves at eight.');
@@ -239,13 +239,13 @@ try {
     for (const text of [field,memory.getByLabel('Search memories')]) await expect(text).toHaveAttribute('spellcheck','false');
 
     // The memory is saved, but the list cannot be read. "Try again" alone would save it twice.
-    const busy = answer(route => route.fulfill({status:429,contentType:'application/json',body:'{"code":"rate_limited"}'}));
+    const busy = answer(route => route.fulfill({status:429,contentType:'application/json',body:JSON.stringify({code:'rate_limited',message:'Too many requests. Wait a minute.'})}));
     await page.route(list,busy);
     await field.fill('Saved without a list.');await press(save);
     await expect(notice).toHaveText('Saved. The memories cannot be read now. Show them again in a minute.');
     await expect(field).toHaveValue('');
     await press(all);
-    await expect(notice).toHaveText('Too many requests in one minute. Wait a minute, then try again.');
+    await expect(notice).toHaveText('Too many requests. Wait a minute.');
     await page.unroute(list,busy);
     await press(all);await expect(row('Saved without a list.')).toHaveCount(1);
     // The button that has the focus goes away with the list.
@@ -379,7 +379,7 @@ try {
     cli('memory','add','My car is red.',...key,'--from','2020-01-01');cli('memory','add','My car is blue.',...key);
     await press(all);
     await press(row('My car is red.').getByRole('button',{name:/^Pin memory/}));
-    await expect(notice).toHaveText('Ask uses the newest memory with a key, so an older one cannot be pinned. Correct or unpin the pinned one, or forget the newer one.');
+    await expect(notice).toHaveText('Nothing was saved. Ask uses the newest memory with a key, so an older one cannot be pinned; correct or unpin the pinned one, or forget the newer one.');
     for (const [name,said] of [['Pin','Pinned.'],['Unpin','Unpinned.'],['Forget','Forgotten.']]) {
       await press(row('My car is blue.').getByRole('button',{name:new RegExp(`^${name} memory`)}));
       await expect(notice).toContainText(said);
@@ -407,7 +407,7 @@ try {
     await memory.getByLabel('New memory').fill(long);
     await memory.getByLabel(/^Pin:/).check();
     await press(memory.getByRole('button',{name:'Save memory',exact:true}));
-    await expect(notice).toHaveText('The pinned memories would not fit beside a question any more. Shorten this one, or unpin another one.');
+    await expect(notice).toHaveText('Nothing was saved. The pinned memories would not fit beside a question any more; shorten this one, or unpin another one.');
     await expect(memory.getByLabel('New memory')).toHaveValue(long);
     await memory.getByLabel('New memory').fill('é'.repeat(2049));
     await expect(memory.getByRole('button',{name:'Save memory',exact:true})).toBeDisabled();
