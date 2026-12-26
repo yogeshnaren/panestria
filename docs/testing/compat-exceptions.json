@@ -144,6 +144,11 @@
       "finding": "R3-REMEDIATION-PLAN 1.10 / AI-P2c"
     },
     {
+      "match": "added cli/commands/agents/",
+      "reason": "New `panestria agents add` checks the installed program of an agent such as Codex and keeps a copy for its container. Nothing starts that agent yet. Existing commands and options are unchanged.",
+      "finding": "ADR 0010 / ADR 0017"
+    },
+    {
       "match": "added cli/commands/sandbox/",
       "reason": "New `panestria sandbox prepare-image` replaces the demo helper CI called to pull the pinned worker image (workers keep pull=never). It reports docker_unavailable, worker_image_timeout or worker_image_pull_failed.",
       "finding": "PRODUCTION-READINESS-PLAN 1.8 / R3-REMEDIATION-PLAN 2.3"
@@ -691,6 +696,11 @@
     {
       "match": "added denial_codes[KernelDenied:agent_program_missing]",
       "reason": "There is no copy of the agent's program with the pinned hash. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_program_not_installed]",
+      "reason": "The program that was to be copied, or a part of it, is not on this computer. New with the command that gets agents ready.",
       "finding": "ADR 0010"
     },
     {

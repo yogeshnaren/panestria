@@ -88,8 +88,12 @@ EXPLANATIONS: dict[str, str] = {
     "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
     # The program of an agent and its container.
     "agent_not_supported": "Panestria cannot run this agent yet.",
-    "agent_program_missing": "Panestria has no copy of the program of this agent, or the copy was changed.",
-    "agent_program_not_tested": "This version of the program was not tested with Panestria, so it was not taken over.",
+    "agent_program_missing": "Panestria has no copy of the program of this agent, or the copy was changed. Run "
+    "`panestria agents add` with the name of the agent.",
+    "agent_program_not_installed": "The program of this agent, or a part of it, was not found on this computer. "
+    "Install it as its vendor says. If it is installed, name its folder with `--from`.",
+    "agent_program_not_tested": "Panestria is tested with one version of this agent, and the installed one is another. "
+    "So it was not taken over.",
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
     "prepare-image`.",

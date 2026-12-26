@@ -51,6 +51,7 @@ COMMANDS = {
     "activity init": f"--directory {{contract}} --owner-id {ID} --project-id {ID}",
     "activity serve": "--config {file}",
     "activity tui": "--config {file}",
+    "agents add": "codex --from {new}",
     "approvals": SERVER,
     "approve": DECISION,
     "artifact show": f"{ID} {SERVER}",

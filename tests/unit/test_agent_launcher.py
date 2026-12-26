@@ -21,8 +21,9 @@ import pytest
 import panestria
 from agent_container_support import FIXTURES, sha256, stand_in
 from panestria.brokers.harness.codex_threads import CODEX_VERSION
-from panestria.execution import agent_launcher
+from panestria.execution import agent_launcher, agent_programs
 from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
+from panestria.execution.agent_programs import AgentPrograms
 from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
@@ -46,7 +47,8 @@ class Case:
         monkeypatch.setattr(agent_container, "remove", lambda _name: True)
         monkeypatch.setattr(agent_container, "create", self.create)
         self.launcher = self.with_pin(stand_in())
-        self.launcher.keep_programs("codex", FIXTURES)
+        self.programs = AgentPrograms(self.root / "programs")
+        self.programs.keep(stand_in().files, FIXTURES)
 
     def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
         self.launcher = ContainerLauncher(self.root, "p", lambda _run: self.given, agents={"codex": pin}, **kwargs)
@@ -82,7 +84,10 @@ def test_what_is_pinned_for_codex() -> None:
     assert set(AGENTS) == {"codex"}
     pin = AGENTS["codex"]
     assert pin.version == CODEX_VERSION and pin.hosts == HOSTS["codex"] and pin.sign_in == "auth.json"
-    assert pin.files == {"codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215"}
+    assert pin.files == {
+        "codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215",
+        "codex-code-mode-host": "8724d73ec190536233ab4628d24a071bfbcf27e5124f08fe35129f26fe48b916",
+    }
 
 
 def test_what_an_agent_gets_at_most(case: Case) -> None:
@@ -223,8 +228,8 @@ def test_a_docker_that_does_not_answer(case: Case, monkeypatch: pytest.MonkeyPat
 
 
 def test_the_program_is_read_once_and_again_after_a_change(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    read, real = [], agent_launcher._sha256
-    monkeypatch.setattr(agent_launcher, "_sha256", lambda path: read.append(path) or real(path))
+    read, real = [], agent_programs._sha256
+    monkeypatch.setattr(agent_programs, "_sha256", lambda path: read.append(path) or real(path))
     for _ in range(3):
         case.launcher.version("codex")
     assert read == [case.program]
@@ -250,15 +255,6 @@ def test_a_program_that_is_not_there(case: Case, by: str) -> None:
     elif by == "a folder":
         case.program.mkdir()
     assert case.launch() == "agent_program_missing"
-
-
-def test_only_the_tested_program_is_copied(case: Case, tmp_path: Path) -> None:
-    (tmp_path / "fake_codex.py").write_text("another")
-    before = case.program.read_bytes()
-    with denied("agent_program_not_tested"):
-        case.launcher.keep_programs("codex", tmp_path)
-    assert case.program.read_bytes() == before and list(case.program.parent.iterdir()) == [case.program]
-    assert case.program.stat().st_mode & 0o777 == 0o500
 
 
 # What lasts of the state of the vendor's program.
@@ -365,7 +361,8 @@ def test_a_folder_that_is_none_is_not_used(case: Case, by: str) -> None:
 
 def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCaptureFixture) -> None:
     case.root = private_dir(case.folder / ("x" * 90))
-    case.with_pin(stand_in()).keep_programs("codex", FIXTURES)
+    case.with_pin(stand_in())
+    AgentPrograms(case.root / "programs").keep(stand_in().files, FIXTURES)
     assert case.launch() == "agent_gate_unavailable"  # And the folder of the gate is gone.
     assert "too long" in caplog.text
 

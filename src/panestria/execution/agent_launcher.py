@@ -9,10 +9,8 @@ import hashlib
 import logging
 import os
 import pwd
-import shutil
 import stat
 import sys
-import tempfile
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -23,6 +21,7 @@ import panestria
 from panestria import installation
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
+from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
@@ -36,6 +35,8 @@ _LOG = logging.getLogger("panestria.agents")
 # Where the owner's own programs of the vendors keep their sign-ins, and the settings that move them.
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
+ROOT_FOLDER = "agents"  # In the folder of an installation. The launcher gets it as `root`.
+PROGRAMS_FOLDER = "programs"  # Below it.
 _SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
 
 
@@ -58,7 +59,10 @@ class AgentPin:
 AGENTS: Mapping[AgentKind, AgentPin] = {
     "codex": AgentPin(
         version=CODEX_VERSION,
-        files={"codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215"},  # Linux on x86-64.
+        files={  # Linux on x86-64.
+            "codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215",
+            "codex-code-mode-host": "8724d73ec190536233ab4628d24a071bfbcf27e5124f08fe35129f26fe48b916",
+        },
         adapter=CodexThread,
         # Without that setting, it loads plugins from its vendor by itself, before anybody opens a thread.
         argv=(f"{PROGRAMS}/codex", "-c", "features.plugins=false", "app-server"),
@@ -90,14 +94,14 @@ class ContainerLauncher:
     ) -> None:
         self._root, self._project_id, self._folder_of = root, project_id, folder_of
         self._agents, self._limits = agents, limits
+        self._programs = AgentPrograms(root / PROGRAMS_FOLDER)
         self._private = (root, *private)
         self._lock = threading.Lock()
         self._gates: dict[str, EgressGateway] = {}
-        self._known: dict[str, tuple[int, ...]] = {}  # The programs whose hash was right, and what they looked like.
 
     def version(self, agent: AgentKind) -> str:
         pin = self._pin(agent)
-        self._programs(pin)
+        self._programs.paths(pin.files)
         try:
             present = agent_container.image_is_here()
         except SandboxRejected:
@@ -125,7 +129,7 @@ class ContainerLauncher:
                 name=name,
                 argv=pin.argv,
                 env=pin.env,
-                programs=self._programs(pin),
+                programs=self._programs.paths(pin.files),
                 kept=kept,
                 project=project,
                 gate=gate.path.parent,
@@ -160,38 +164,11 @@ class ContainerLauncher:
                 return False
         return True
 
-    def keep_programs(self, agent: AgentKind, installed: Path) -> None:
-        """Copy what the owner has installed in this folder. Only the copy is ever used, so the copy is checked."""
-        folder = private_dir(self._root / "programs")
-        for name, sha256 in self._pin(agent).files.items():
-            with tempfile.TemporaryDirectory(dir=folder) as new:
-                copy = Path(new, name)
-                shutil.copyfile(installed / name, copy)
-                copy.chmod(0o500)
-                if _sha256(copy) != sha256:
-                    raise KernelDenied("agent_program_not_tested")
-                copy.rename(folder / sha256)
-
     def _pin(self, agent: AgentKind) -> AgentPin:
         pin = self._agents.get(agent)
         if pin is None:
             raise KernelDenied("agent_not_supported")
         return pin
-
-    def _programs(self, pin: AgentPin) -> dict[str, Path]:
-        """The copies with the pinned hashes. Each is read once, and again when anything about the file has changed."""
-        paths = {name: self._root / "programs" / sha256 for name, sha256 in pin.files.items()}
-        for path in paths.values():
-            try:
-                info = path.lstat()
-                looks = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-                if self._known.get(path.name) != looks:
-                    if not stat.S_ISREG(info.st_mode) or _sha256(path) != path.name:
-                        raise KernelDenied("agent_program_missing")
-                    self._known[path.name] = looks
-            except OSError:
-                raise KernelDenied("agent_program_missing") from None
-        return paths
 
     def _open_gate(self, name: RunName, pin: AgentPin) -> EgressGateway:
         try:
@@ -257,8 +234,3 @@ def _first_below(home: Path, folder: Path) -> str:
 def _short(name: RunName) -> str:
     """The path of a socket has room for 107 bytes."""
     return hashlib.sha256(name.run.encode()).hexdigest()[:16]
-
-
-def _sha256(path: Path) -> str:
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()

@@ -142,7 +142,7 @@ downloaded when a thread starts.
 
 | Mount | Can be written |
 |---|---|
-| A copy of the vendor's program with the pinned SHA-256. The hash is taken from the copy | no |
+| Copies of the vendor's programs, each with its pinned SHA-256. The hash is taken from the copy | no |
 | The start program and the relay | no |
 | The folder with the socket of the gate | no |
 | In the state folder of the vendor's program: the conversation of this thread, and no other one | yes |
@@ -165,6 +165,14 @@ A folder for each thread that lasts as a whole would not be enough. That was tri
 Codex and nine kinds of changes: some of them took effect in the next run, although Panestria sends
 its own settings at every start. With the state folder as it is now, none did. One of the nine was a
 change of the conversation itself, which lasts. Codex still asked for every command.
+
+**The vendor's programs.** The owner installs them as the vendor says. `panestria agents add codex`
+finds that installation, or takes the folder that `--from` names. It copies the two files that Codex
+needs, compares each copy with the hash that was tested, and keeps it only if it is the same. Another
+version is refused, and the command says which one is tested. Copies of older versions are removed.
+The owner's installation is not changed and not started, and its settings and sign-in are not read.
+An update of the vendor therefore changes nothing here until a newer Panestria is tested with it.
+The copies need about 350 MB (`execution/agent_programs.py`).
 
 **Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
 compares these parts of the answer with what it asked for:
@@ -263,9 +271,10 @@ said above about the settings and the sign-in.
 
 - Codex finds no `bwrap` in the image, so its own sandbox is off. An allowed command then ran
   once. The container is the only boundary.
-- The model that Codex 0.163.0 chooses by itself runs its tools through a second program,
-  `codex-code-mode-host`. Without it, every command of that model fails. The table of the agents
-  can hold several files, but the hash of this one is not known yet.
+- The model that Codex 0.163.0 chooses by itself writes small scripts, which run in a second
+  program, `codex-code-mode-host`. Every command and every change of files in a script asks the
+  owner by itself, and a refusal counts for that one step. A script can go on after its turn. What
+  it asks for then is refused, and the thread shows a notice in its next turn.
 - The image has Python and a shell, but no Git, no compiler and no Node.
 - Codex makes a new installation id in every run and sends it to its vendor. Whether the vendor
   minds is not known.
@@ -275,12 +284,11 @@ said above about the settings and the sign-in.
 1. Which copy of which project a thread works on. The launcher takes it as a function. It has to be
    a full copy: a hard link is the same file as outside, and the repository of a Git worktree is
    not in the container.
-2. A command that copies the vendor's programs, `codex-code-mode-host` included, with their hashes.
-3. A sign-in that is made inside the container, with the owner's consent. It will show whether the
+2. A sign-in that is made inside the container, with the owner's consent. It will show whether the
    list of servers is complete.
-4. An image with the tools that a project needs.
-5. The launcher in the start of the server, with the folders of its own settings as private.
-6. The new page, because the page of today shows nothing when the server offers agents.
+3. An image with the tools that a project needs.
+4. The launcher in the start of the server, with the folders of its own settings as private.
+5. The new page, because the page of today shows nothing when the server offers agents.
 
 ## The API and the home screen
 

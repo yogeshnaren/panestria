@@ -27,6 +27,7 @@ from cryptography.x509.oid import NameOID
 
 from panestria.brokers.harness.codex_threads import CodexThread
 from panestria.execution.agent_launcher import AgentPin, ContainerLauncher
+from panestria.execution.agent_programs import AgentPrograms
 from panestria.fsutil import private_dir
 from panestria.kernel.threads import ThreadRun
 from panestria.sandbox import egress
@@ -73,7 +74,7 @@ class Stand:
         self.runs: list[ThreadRun] = []
         self.pin, self.limits, self.pids, self.groups = pin, limits, set[int](), set[Path]()
         self.launcher = self.another()
-        self.launcher.keep_programs("codex", installed)
+        AgentPrograms(self.root / "programs").keep(pin.files, installed)
         self.sign_in = private_dir(self.root / "sign-in" / "codex") / "auth.json"
 
     def another(self) -> ContainerLauncher:
