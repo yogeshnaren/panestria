@@ -620,7 +620,7 @@
     },
     {
       "match": "added denial_codes[HelloDenied:server_name_unclear]",
-      "reason": "A TLS greeting names several servers, or hides the name. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "reason": "A TLS greeting has a field twice, hides the name, or has a name of another kind. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
       "finding": "ADR 0010"
     }
   ]

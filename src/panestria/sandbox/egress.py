@@ -12,7 +12,7 @@ import time
 from collections import deque
 from pathlib import Path
 
-from panestria.sandbox.client_hello import HelloDenied, read_client_hello
+from panestria.sandbox.client_hello import HelloDenied, pass_answer, read_client_hello
 
 _DOCUMENTATION_V6 = ipaddress.IPv6Network("3fff::/20")  # RFC 9637; absent from older Python 3.12 registries.
 # Deprecated 6to4 relay anycast (RFC 7526); IANA lists it as not globally reachable.
@@ -151,9 +151,15 @@ class _Connect(socketserver.BaseRequestHandler):
                 _verify_peer(peer, ip, port)
                 established = True
                 self.request.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-                hello = read_client_hello(self.request, authority.rpartition(":")[0])
+                host = authority.rpartition(":")[0]
+                hello = read_client_hello(self.request, host)
                 gateway.audit.append((authority, "ALLOWED"))
                 self.request.settimeout(5)
+                upstream.sendall(hello)
+                again = pass_answer(upstream, self.request)
+                hello = read_client_hello(self.request, host, again=True) if again else b""
+                self.request.settimeout(5)
+                upstream.settimeout(5)
                 upstream.sendall(hello)
                 tunnel(self.request, upstream)
         except (OSError, ValueError, UnicodeError, EgressDenied, HelloDenied):

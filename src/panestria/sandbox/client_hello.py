@@ -1,20 +1,26 @@
-"""The first message of a TLS connection, read before anything is passed on: which server does the client name?
+"""The greeting of a TLS connection, read before it is passed on: which server does the client name?
 
-The network gate allows connections to a few servers. One address can serve many names, so the name in the TLS message
-must be the one that was allowed. Everything here comes from an untrusted program: what is unusual is refused.
+The network gate allows connections to a few servers. One address can serve many names, so the name in the greeting must
+be the one that was allowed. Everything here comes from an untrusted program: what is unusual is refused.
 
-What this cannot see: the request inside the encryption, which can name another host again, and a second first message
-after the server asked for one. A server that serves only its own names refuses both.
+A server can ask for a second greeting (HelloRetryRequest), and a client can bring it to do so. A server may go by the
+name in the second one, so that is checked in the same way. What nobody can see here is a request inside the encryption
+that names another host once more.
 """
 
 from __future__ import annotations
 
+import hashlib
 import socket
 import time
 
 MESSAGE_BYTES = 32 * 1024
 SECONDS = 5.0
-_HANDSHAKE, _CLIENT_HELLO, _SERVER_NAME = 22, 1, 0
+ANSWER_SECONDS = 15.0
+_CHANGE_CIPHER, _ALERT, _HANDSHAKE = 20, 21, 22
+_CLIENT_HELLO, _SERVER_HELLO, _SERVER_NAME = 1, 2, 0
+_RETRY = hashlib.sha256(b"HelloRetryRequest").digest()  # RFC 8446, 4.1.3: a ServerHello with this in place of a random.
+_FILLER = b"\x14\x03\x03\x00\x01\x01"  # A client may send this record before its second greeting.
 _HIDDEN_NAMES = frozenset({0xFE0D, 0xFFCE})  # Encrypted ClientHello, also a pretended one, and its predecessor.
 
 
@@ -80,26 +86,27 @@ def server_name(message: bytes) -> str:
         raise HelloDenied("server_name_unclear") from None
 
 
-def read_client_hello(client: socket.socket, expected: str) -> bytes:
+def read_client_hello(client: socket.socket, expected: str, *, again: bool = False) -> bytes:
     """Read the whole ClientHello, and nothing after it. Return it as it came if it names the ``expected`` server."""
     deadline = time.monotonic() + SECONDS
 
     def exactly(count: int) -> bytes:
-        found = bytearray()
-        while len(found) < count:
-            left = deadline - time.monotonic()
-            if left <= 0:
-                raise HelloDenied("client_hello_too_slow")
-            client.settimeout(left)
-            part = client.recv(count - len(found))
-            if not part:
-                raise HelloDenied("client_hello_required")
-            found += part
-        return bytes(found)
+        try:
+            found = _read(client, count, deadline)
+        except TimeoutError:
+            raise HelloDenied("client_hello_too_slow") from None
+        if len(found) < count:
+            raise HelloDenied("client_hello_required")
+        return found
 
     raw, message, wanted = bytearray(), bytearray(), 4
     while len(message) < wanted:  # The message can be spread over several records.
         header = exactly(5)
+        if again and not raw and header == _FILLER[:5]:
+            raw += header + exactly(1)
+            if raw != _FILLER:
+                raise HelloDenied("client_hello_required")
+            continue
         size = int.from_bytes(header[3:])
         if header[0] != _HANDSHAKE or header[1] != 3 or not 1 <= size <= 16 * 1024:
             raise HelloDenied("client_hello_required")
@@ -113,3 +120,37 @@ def read_client_hello(client: socket.socket, expected: str) -> bytes:
     if server_name(bytes(message)) != expected:
         raise HelloDenied("server_name_denied")
     return bytes(raw)
+
+
+def pass_answer(server: socket.socket, client: socket.socket) -> bool:
+    """Pass on the beginning of the server's answer. Return whether the server asks for a second ClientHello."""
+    deadline, message, wanted = time.monotonic() + ANSWER_SECONDS, bytearray(), 38
+    while len(message) < wanted:  # The kind, the length, the version and the random. It can come in small records.
+        header = _read(server, 5, deadline)
+        client.sendall(header)
+        if len(header) < 5 or header[0] not in (_CHANGE_CIPHER, _ALERT, _HANDSHAKE):
+            return False
+        body = _read(server, int.from_bytes(header[3:]), deadline)
+        client.sendall(body)
+        if header[0] == _HANDSHAKE:
+            message += body
+        if message and message[0] != _SERVER_HELLO:
+            return False
+        if message[6:38] == _RETRY:  # The client answers only when it has the whole question.
+            wanted = min(4 + int.from_bytes(message[1:4]), MESSAGE_BYTES)
+    return message[6:38] == _RETRY
+
+
+def _read(source: socket.socket, count: int, deadline: float) -> bytes:
+    """Fewer bytes than ``count`` only when the other side has ended."""
+    found = bytearray()
+    while len(found) < count:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError
+        source.settimeout(left)
+        part = source.recv(count - len(found))
+        if not part:
+            break
+        found += part
+    return bytes(found)

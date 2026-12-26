@@ -2,9 +2,11 @@
 
 Status: accepted owner decision (2026-10-28). Implementation pending; no code changes in this record.
 
-Update 2026-12-25: the gateway checks the server name (`sandbox/client_hello.py`). It cannot see a
-host that the request inside the encryption names, nor a second ClientHello after the server asked
-for one. The container and the egress-observation table are still to come.
+Update 2026-12-25: the gateway checks the server name (`sandbox/client_hello.py`), also in the second
+ClientHello after a HelloRetryRequest. It cannot see a host that the request inside the encryption
+names. Still to come: the container, the allow-list of each vendor from the configuration and its
+digest in the manifest, the egress-observation table, and the parser fuzzing and mutation goal of
+R3-REMEDIATION-PLAN item 4.1.
 
 ## Context
 
