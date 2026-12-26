@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
 import shutil
+import signal
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +26,7 @@ from panestria.sandbox.docker_socket import docker_socket
 from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxRejected
 from panestria.sandbox.runner import ask_docker
 
+_LOG = logging.getLogger("panestria.agents")
 INSIDE = "/panestria"  # Everything that is not the project.
 PROGRAMS, STATE, HOME = f"{INSIDE}/bin", f"{INSIDE}/state", f"{INSIDE}/home"
 _RELAY, _START, _PYTHON = f"{INSIDE}/relay.py", f"{INSIDE}/start.py", "/usr/local/bin/python"
@@ -46,6 +49,11 @@ _HIDDEN = {"/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"}
 _FIXED = {"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
 _DOCKER_SECONDS = 10  # For one question.
 _CREATE_SECONDS = 30  # A container that comes after that is never started, but nobody removes it.
+_AS_TOLD = (0, 128 + signal.SIGTERM)  # How a program ends that was told to.
+_WHY = {
+    agent_start.MOUNT_CHANGED: " (a mount was replaced after the check)",
+    agent_start.RELAY_UNAVAILABLE: " (the relay did not start)",
+}
 # What the `docker` program needs to find the same Docker as Panestria does.
 _DOCKER_SETTINGS = """PATH HOME XDG_RUNTIME_DIR DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY
 DOCKER_CERT_PATH""".split()
@@ -156,9 +164,12 @@ def remove(name: RunName) -> bool:
     try:
         for identity in _found(name):
             actual = _inspect(identity)
-            labels = actual["Config"]["Labels"]
+            labels, state = actual["Config"]["Labels"], actual["State"]
             if actual["Name"] != "/" + name.container or any(labels.get(k) != v for k, v in name.labels.items()):
                 return False
+            code = state["ExitCode"]  # Nobody can ask for it later. During a removal, it is Docker's own.
+            if code not in _AS_TOLD and state["Status"] != "removing":
+                _LOG.warning("The container of %s ended with the exit code %s%s", name.run, code, _WHY.get(code, ""))
             _docker("rm", "--force", "--volumes", identity)
         return not _found(name)
     except SandboxRejected:

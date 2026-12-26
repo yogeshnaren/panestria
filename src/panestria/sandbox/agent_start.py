@@ -11,13 +11,15 @@ import os
 import subprocess
 import sys
 
+MOUNT_CHANGED, RELAY_UNAVAILABLE = 90, 91  # Exit codes. All that is heard of it, if it does not start the agent.
+
 
 def main() -> None:
     plan = json.loads(sys.argv[1])
     for path, device, inode in plan["mounted"]:
         found = os.lstat(path)
         if (found.st_dev, found.st_ino) != (device, inode):  # Since the check outside, a link came.
-            raise SystemExit("agent_mount_changed")
+            raise SystemExit(MOUNT_CHANGED)
     starter = os.fork()
     if starter == 0:  # It ends at once, so that the relay belongs to the init process and not to the agent.
         relay = subprocess.Popen(
@@ -31,7 +33,7 @@ def main() -> None:
         assert relay.stdout is not None
         os._exit(relay.stdout.readline() != b"NATIVE_PROXY_READY\n")
     if os.waitpid(starter, 0)[1] != 0:
-        raise SystemExit("agent_relay_unavailable")
+        raise SystemExit(RELAY_UNAVAILABLE)
     os.chdir(plan["folder"])
     os.execve(plan["argv"][0], plan["argv"], plan["env"])
 

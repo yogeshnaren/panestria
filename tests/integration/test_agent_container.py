@@ -35,7 +35,7 @@ from panestria.execution.fleet import Fleet
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 from panestria.ops.postgres_client import POSTGRES_IMAGE
-from panestria.sandbox import agent_container
+from panestria.sandbox import agent_container, native_proxy_relay
 from panestria.sandbox.agent_container import ENVIRONMENT, STATE
 from panestria.sandbox.egress import THREAD
 
@@ -226,34 +226,38 @@ def test_a_thread_can_open_more_connections_than_a_task(stand: Stand) -> None:
 # Every way to an end. After each, nothing is left: no container, no socket of a gate, no process.
 
 DEAF = ["deaf", 600]  # It hears neither the signal nor the end of its input.
-ENDS = {
-    "it ends": ["exit", 0],
-    "it fails": ["exit", 9],
-    "it crashes": ["run", "kill -SEGV $PPID"],
-    "a child stays": ["child", 600],
-    "what it started stays": ["run", "setsid sleep 600 & setsid sleep 600 & kill -9 $PPID"],
+ENDS = {  # The last step, and the exit code in the log.
+    "it ends": (["exit", 0], ""),
+    "it fails": (["exit", 9], "9"),
+    "it crashes": (["run", "kill -SEGV $PPID"], "139"),
+    "a child stays": (["child", 600], ""),
+    "what it started stays": (["run", "setsid sleep 600 & setsid sleep 600 & kill -9 $PPID"], "137"),
 }
 
 
 @pytest.mark.parametrize("end", ENDS)
-def test_nothing_is_left_when_the_program_ends(stand: Stand, end: str) -> None:
-    run, thread = stand.start(*opening(stand), ["sleep", 1], ENDS[end])
+def test_nothing_is_left_when_the_program_ends(stand: Stand, caplog: pytest.LogCaptureFixture, end: str) -> None:
+    last, code = ENDS[end]
+    run, thread = stand.start(*opening(stand), ["sleep", 1], last)
     assert thread.open() == ID
     assert stand.processes(run) and all(group.is_dir() for group in stand.groups)
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
     assert thread.stop_reason == "process_ended"
     assert stand.launcher.gone(run)
+    assert [said.rpartition(" ")[2] for said in caplog.messages] == [code] * bool(code)
 
 
 @pytest.mark.parametrize("last", [["sleep", 600], DEAF, ["run", "sleep 600"]], ids=["waits", "deaf", "command"])
-def test_nothing_is_left_after_a_close(stand: Stand, docker_way: str, last: list[Any]) -> None:
+def test_nothing_is_left_after_a_close(
+    stand: Stand, docker_way: str, caplog: pytest.LogCaptureFixture, last: list[Any]
+) -> None:
     run, thread = stand.start(*opening(stand), last)
     thread.open()
     assert len(stand.processes(run)) >= 3
     thread.close()
     assert stand.nothing_is_left()
-    assert stand.launcher.gone(run)
+    assert stand.launcher.gone(run) and not caplog.messages
 
 
 def test_nothing_is_left_when_the_docker_program_is_killed(stand: Stand) -> None:
@@ -461,7 +465,7 @@ def test_another_image_and_a_writable_program_never_start(stand: Stand, monkeypa
 
 @pytest.mark.parametrize("by", ["a link", "another folder"])
 def test_a_project_that_is_replaced_after_the_check_is_not_shown(
-    stand: Stand, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, by: str
+    stand: Stand, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, by: str
 ) -> None:
     private, real = tmp_path / "private", agent_container.client
     private.mkdir()
@@ -482,6 +486,18 @@ def test_a_project_that_is_replaced_after_the_check_is_not_shown(
     soon(stand.nothing_is_left)
     for folder in (stand.project, tmp_path / "before"):
         assert [path.name for path in folder.iterdir()] == ["steps.json"]
+    assert caplog.text.count("90 (a mount was replaced after the check)") == 1
+
+
+def test_without_the_relay_the_program_does_not_start(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(native_proxy_relay, "THREAD", "unknown")  # So the relay ends at once.
+    _, thread = stand.start(["run", "touch was-here"])
+    soon(lambda: thread.stop_reason)
+    soon(stand.nothing_is_left)
+    assert [path.name for path in stand.project.iterdir()] == ["steps.json"]
+    assert thread.stop_reason == "process_ended" and caplog.text.count("91 (the relay did not start)") == 1
 
 
 def test_two_runs_at_once_have_a_gate_and_a_container_each(stand: Stand) -> None:

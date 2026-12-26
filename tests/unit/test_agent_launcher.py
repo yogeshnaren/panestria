@@ -349,9 +349,10 @@ def test_what_is_mounted_is_never_reached_through_a_link(tmp_path: Path) -> None
 def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.MonkeyPatch) -> None:
     name, asked = agent_container.RunName("p", str(uuid4()), 1), list[str]()
     listed = ["1234", "1234", "1234", ""]
-    actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}}
+    state = {"Status": "running", "ExitCode": 0}
+    actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
 
-    def docker(what: str, *_args: str) -> str:
+    def docker(what: str, *_args: str, **_options: Any) -> str:
         asked.append(what)
         return listed.pop(0) if what == "ps" else json.dumps([actual])
 
@@ -359,6 +360,31 @@ def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.Mon
     assert not agent_container.remove(name)
     assert agent_container.remove(name)
     assert asked == ["ps", "inspect", "rm", "ps"] * 2
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "said"),
+    [
+        ("running", 0, ""),
+        ("exited", 0, ""),
+        ("exited", 143, ""),  # Panestria told it to end.
+        ("removing", 137, ""),  # Docker did that for whoever removes it.
+        ("exited", 137, "137"),
+        ("created", 127, "127"),  # Docker could not start it.
+        ("exited", 90, "90 (a mount was replaced after the check)"),
+        ("exited", 91, "91 (the relay did not start)"),
+    ],
+)
+def test_the_log_says_how_a_container_ended(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, status: str, code: int, said: str
+) -> None:
+    name, listed = agent_container.RunName("p", str(uuid4()), 1), [["1234"], []]
+    state = {"Status": status, "ExitCode": code}
+    actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
+    monkeypatch.setattr(agent_container, "_docker", lambda *_args, **_options: json.dumps([actual]))
+    monkeypatch.setattr(agent_container, "_found", lambda _name: listed.pop(0))
+    assert agent_container.remove(name)
+    assert caplog.messages == ([f"The container of {name.run} ended with the exit code {said}"] if said else [])
 
 
 def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
