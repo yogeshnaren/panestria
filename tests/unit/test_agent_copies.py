@@ -245,21 +245,34 @@ def test_a_project_that_cannot_be_copied_is_refused(tmp_path: Path, project: Pat
     assert ProjectCopies(tmp_path / "copies", project).folder_of(run).is_dir()  # It can be tried again.
 
 
+@pytest.mark.parametrize("what", ["damaged", "lost"])
 def test_a_copy_that_fails_leaves_nothing_and_says_why(
-    copies: ProjectCopies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    copies: ProjectCopies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, what: str
 ) -> None:
-    git(project, "repack", "-adq")
-    (pack,) = (project / ".git/objects/pack").glob("*.pack")
-    pack.chmod(0o600)
-    whole = pack.read_bytes()
-    pack.write_bytes(whole[:40] + b"\x00" * 40 + whole[80:])
+    head = git(project, "rev-parse", "HEAD")
+    file = project / ".git/objects" / head[:2] / head[2:]
+    if what == "damaged":
+        git(project, "repack", "-adq")
+        (file,) = (project / ".git/objects/pack").glob("*.pack")
+    whole = file.read_bytes()
+    file.chmod(0o600)
+    if what == "lost":
+        file.unlink()
+    else:
+        file.write_bytes(whole[:40] + b"\x00" * 40 + whole[80:])
     run = new_run()
     with denied("agent_copy_failed"):
         copies.folder_of(run)
     assert list((tmp_path / "copies").iterdir()) == []
-    assert cause(caplog, run) == "git fetch ended with 128, a part of the repository is missing or damaged"
-    pack.write_bytes(whole)
+    assert cause(caplog, run) == "git fetch ended with 128, Git could not read all of the repository"
+    file.write_bytes(whole)
     assert copies.folder_of(run).is_dir()
+
+
+@pytest.mark.parametrize("name", ["core.hooksPath", "core.excludesFile", "core.attributesFile", "include.path"])
+def test_a_setting_may_name_the_home_of_the_owner(copies: ProjectCopies, project: Path, name: str) -> None:
+    git(project, "config", name, "~/somewhere")
+    assert git(copies.folder_of(new_run()), "status", "--porcelain") == ""
 
 
 class Programs:
@@ -268,7 +281,7 @@ class Programs:
     def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         self.folder, self.real, self.started = folder, subprocess.Popen, list[tuple[str, ...]]()
         self.before: dict[str, Any] = {}  # What to do before a step of Git.
-        self.script = ""  # Instead of Git.
+        self.script, self.at = "", "git"  # Instead of Git, or only of this step.
         self.last: Any = None
         monkeypatch.setattr(agent_copies.subprocess, "Popen", self.start)
 
@@ -276,7 +289,7 @@ class Programs:
         self.started.append(argv)
         for step in [step for step in self.before if step in argv]:
             self.before.pop(step)()
-        if self.script and argv[0] == "git":
+        if self.script and self.at in argv:
             (self.folder / "git").write_text(f"#!/bin/sh\n{self.script}\n")
             (self.folder / "git").chmod(0o700)
             argv = (str(self.folder / "git"), *argv[1:])
@@ -299,7 +312,7 @@ def test_a_copy_that_takes_too_long_is_given_up_with_everything_it_started(
     with denied("agent_copy_failed"):
         ProjectCopies(tmp_path / "copies", project, seconds=0.5).folder_of(run)
     assert time.monotonic() - began < 10  # Not as long as the child.
-    assert cause(caplog, run) == "git ls-remote took too long"
+    assert cause(caplog, run) == "git config took too long"
     with pytest.raises(ProcessLookupError):
         for _ in range(500):  # The system still has to take note of the end of the child.
             os.killpg(programs.last.pid, 0)
@@ -313,15 +326,23 @@ def test_the_time_is_for_all_steps_together(project: Path, tmp_path: Path, progr
     assert len(programs.started) < 4 and list((tmp_path / "copies").iterdir()) == []
 
 
+NOT_READ = "Git could not read all of the repository"
+
+
 @pytest.mark.parametrize(
-    ("says", "code", "why"),
+    ("step", "says", "why"),
     [
-        (
-            "detected dubious ownership in repository at",
-            "agent_project_not_usable",
-            ", the folder belongs to another user",
-        ),
-        ("cannot open", "agent_project_not_usable", ""),
+        ("ls-remote", "detected dubious ownership in repository at", "the folder belongs to another user"),
+        ("ls-remote", "unsafe repository", "the folder belongs to another user"),
+        ("ls-remote", "does not appear to be a git repository", "it is not the top folder of a repository, or it"),
+        ("ls-remote", "something new", ""),
+        ("config", "bad config line 3 in file", ""),
+        ("fetch", "write error: No space left on device", "the disk is full"),
+        ("fetch", "Permission denied", "a file cannot be read or written"),
+        ("fetch", "aborting due to possible repository corruption on the remote side", NOT_READ),
+        ("fetch", "packed object is corrupt", NOT_READ),
+        ("fetch", "upload-pack: not our ref", NOT_READ),
+        ("checkout", "unable to write file", "a file cannot be written, perhaps because the disk is full"),
     ],
 )
 def test_the_log_names_the_cause_and_no_file(
@@ -330,16 +351,25 @@ def test_the_log_names_the_cause_and_no_file(
     programs: Programs,
     caplog: pytest.LogCaptureFixture,
     capfd: pytest.CaptureFixture[str],
+    step: str,
     says: str,
-    code: str,
     why: str,
 ) -> None:
-    programs.script = f"echo \"fatal: {says} '{project}'\" >&2\nexit 128"
+    programs.at, programs.script = step, f"echo \"fatal: {says} '{project}'\" >&2\nexit 128"
     run = new_run()
-    with denied(code):
+    with denied("agent_project_not_usable" if step in ("config", "ls-remote") else "agent_copy_failed"):
         ProjectCopies(tmp_path / "copies", project).folder_of(run)
-    assert cause(caplog, run) == f"git ls-remote ended with 128{why}"
+    start, _, told = cause(caplog, run).partition(", ")
+    assert start == f"git {step} ended with 128" and told.startswith(why) and bool(told) == bool(why)
     assert str(project) not in caplog.text and capfd.readouterr() == ("", "")
+
+
+def test_git_begins_no_work_of_its_own(project: Path, tmp_path: Path, programs: Programs) -> None:
+    """A newer Git does that in the background, where no time limit ends it."""
+    programs.script = f'GIT_TRACE={tmp_path}/trace exec /usr/bin/git "$@"'
+    ProjectCopies(tmp_path / "copies", project).folder_of(new_run())
+    trace = (tmp_path / "trace").read_text()
+    assert "upload-pack" in trace and "git maintenance" not in trace and "git gc" not in trace
 
 
 def test_without_git_the_log_says_so(
@@ -352,7 +382,14 @@ def test_without_git_the_log_says_so(
     run = new_run()
     with denied("agent_copy_failed"):
         ProjectCopies(tmp_path / "copies", project).folder_of(run)
-    assert cause(caplog, run) == "git ls-remote cannot start, because git is not in /usr/bin or /bin"
+    assert cause(caplog, run) == "git config cannot start, because git is not in /usr/bin or /bin"
+
+
+def test_without_the_project_the_log_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    run = new_run()
+    with denied("agent_project_not_usable"):
+        ProjectCopies(tmp_path / "copies", tmp_path / "moved away").folder_of(run)
+    assert cause(caplog, run) == "the folder is not there"
 
 
 def test_a_full_disk_leaves_nothing(
@@ -375,7 +412,20 @@ def test_a_commit_during_the_copy(copies: ProjectCopies, project: Path, programs
     folder = copies.folder_of(new_run())
     assert (folder / "new.txt").exists()
     assert (folder.parent / "commit").read_text().strip() == git(folder, "rev-parse", "HEAD") != old
-    assert ("sync", "--file-system") in [argv[:2] for argv in programs.started]  # A power loss does not damage it.
+
+
+def test_a_copy_is_on_the_disk_before_it_counts_as_there(
+    copies: ProjectCopies, tmp_path: Path, programs: Programs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, there = new_run(), list[bool]()
+
+    def look(_folder: Path = tmp_path) -> None:
+        there.append((tmp_path / "copies" / run.thread_id).exists())
+
+    programs.before["sync"] = look
+    monkeypatch.setattr(agent_copies, "sync_folder", look)
+    copies.folder_of(run)
+    assert there == [False, True]
 
 
 def test_what_a_killed_server_left_is_removed(copies: ProjectCopies, tmp_path: Path) -> None:
@@ -393,3 +443,13 @@ def test_a_folder_that_others_can_open_is_refused(project: Path, tmp_path: Path)
     (tmp_path / "copies").chmod(0o755)
     with denied("agent_state_not_private"):
         ProjectCopies(tmp_path / "copies", project).folder_of(new_run())
+
+
+def test_a_copy_that_cannot_be_looked_at_is_not_called_gone(copies: ProjectCopies, tmp_path: Path) -> None:
+    run = new_run()
+    copies.folder_of(run)
+    (tmp_path / "copies" / run.thread_id).chmod(0)
+    with denied("agent_state_not_private"):
+        copies.folder_of(run)
+    (tmp_path / "copies" / run.thread_id).chmod(0o700)
+    assert copies.folder_of(run).is_dir()

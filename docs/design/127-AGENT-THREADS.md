@@ -106,16 +106,18 @@ about those files.
   attributes does not run.
 - **What the agent began with** is a file next to the copy. The agent gets only the copy, so it
   cannot change that file.
-- **If it fails,** no half copy is ever used. The owner gets a fixed reason, and the log of the
-  server has the step and the cause, without names of files.
+- **If it fails,** no half copy is ever used. The owner gets a fixed reason. The log of the server
+  says which step failed and, when Git gives a reason that Panestria knows, that reason. It never
+  has names of files.
 
 An agent can change the settings and hooks in its copy. Git would start the programs named
 there. So outside of the container, nobody may run Git in a copy that an agent had. This
 includes the owner, and the later step that brings work back.
 
 This repository, with 63 MB, took 1.5 to 3 seconds. After ten minutes the copy is given up.
-If the server is killed in between, Git finishes what it does, and a hidden folder stays until
-the same thread starts again.
+On a disk that is busy with other data it can take longer, because the copy is written out before
+it counts. If the server is killed in between, Git finishes what it does, and a hidden folder
+stays. The next start of the same thread removes it, if Git is done by then.
 
 If the first run made the copy, but the program of the agent never opened, the next run works
 in that same copy, also when the owner has made commits since.

@@ -30,9 +30,12 @@ _CAUSES = (
     ("dubious ownership", "the folder belongs to another user"),
     ("unsafe repository", "the folder belongs to another user"),
     ("Permission denied", "a file cannot be read or written"),
-    ("not appear to be a git repository", "it is not the top folder of a repository"),
-    ("repository corruption", "a part of the repository is missing or damaged"),
-    ("is corrupt", "a part of the repository is missing or damaged"),
+    ("unable to write", "a file cannot be written, perhaps because the disk is full"),
+    ("not appear to be a git repository", "it is not the top folder of a repository, or it cannot be read"),
+    # Whatever the reason was. It does not have to be damaged.
+    ("repository corruption", "Git could not read all of the repository"),
+    ("is corrupt", "Git could not read all of the repository"),
+    ("not our ref", "Git could not read all of the repository"),
 )
 
 
@@ -77,16 +80,16 @@ class ProjectCopies:
 
     def _copy(self, thread: Path, until: float) -> None:
         """It is there as a whole or not at all."""
+        # First, because an older Git loads what is missing: from the network, or with a program that is named there.
+        settings = self._git(until, "config", "--list", "--name-only", at=self._source, wrong=_NotUsable).splitlines()
+        if any(name.endswith((".partialclone", ".promisor")) for name in settings):
+            raise _NotUsable("it is a partial clone")
         # Without the dot, Git would also take a neighbour with the name `<source>.git`.
         source, branch = f"{self._source}/.", f"panestria/{thread.name[:8]}"
         heads = self._git(until, "ls-remote", source, "HEAD", wrong=_NotUsable)
         head = next((line.removesuffix("\tHEAD") for line in heads.splitlines() if line.endswith("\tHEAD")), "")
         if not head:
             raise _NotUsable("it has no commit")
-        # An older Git would load what is missing: from the network, or with a program that the repository names.
-        settings = self._git(until, "config", "--list", "--name-only", at=self._source).splitlines()
-        if any(name.endswith((".partialclone", ".promisor")) for name in settings):
-            raise _NotUsable("it is a partial clone")
         with tempfile.TemporaryDirectory(prefix=f".{thread.name}-", dir=self._root) as new:
             folder = Path(new, "thread", "project")
             folder.parent.mkdir(mode=0o700)
@@ -94,7 +97,7 @@ class ProjectCopies:
             # Without a template, the copy has no hooks.
             self._git(until, "init", "-q", "--template=", "-b", "new", f"--object-format={hashes}", str(folder))
             # Not a clone, which keeps the source as its remote. The source can have a part of its history only.
-            how = ("-q", "--no-tags", "--no-write-fetch-head", "--update-shallow")
+            how = ("-q", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--update-shallow")
             self._git(until, "fetch", *how, source, f"HEAD:refs/heads/{branch}", at=folder)
             self._git(until, "checkout", "-q", branch, at=folder)
             commit = self._git(until, "rev-parse", "HEAD", at=folder)
@@ -120,7 +123,8 @@ class ProjectCopies:
             process = subprocess.Popen(
                 argv,
                 cwd=folder,
-                env={  # Without HOME there are also no attributes of the owner.
+                env={
+                    "HOME": str(self._root),  # Git gives up at a setting such as `~/hooks` if there is none.
                     "PATH": "/usr/bin:/bin",
                     "LANG": "C.UTF-8",
                     "GIT_CONFIG_GLOBAL": "/dev/null",
@@ -136,7 +140,9 @@ class ProjectCopies:
                 errors="replace",
                 start_new_session=True,
             )
-        except FileNotFoundError:
+        except FileNotFoundError as error:
+            if error.filename != argv[0]:
+                raise wrong("the folder is not there") from None
             raise _StepFailed(f"{step} cannot start, because {argv[0]} is not in /usr/bin or /bin") from None
         try:
             said, wrongly = process.communicate(timeout=max(0.0, until - time.monotonic()))
