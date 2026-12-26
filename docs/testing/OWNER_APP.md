@@ -165,20 +165,11 @@ a submitted goal; Build approval goes through the `build` scope and
 `panestria build approve`. They return when the worker of plan item 2.3 can
 execute goals.
 
-## The home screen of the agents
+## Agent threads
 
-`panestria serve` does not show it yet. It appears when the server has a launcher for
-agents, and that comes with the isolated container
-([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names
-`agents`, the page leads with it, and everything else is folded away. Pair it with
-`panestria pair-code --scope agents`.
-
-- **Waiting for you** has every request of every agent, complete. "Allow this once" is for
-  exactly the text that is shown. When the list moves, its buttons do nothing for a second,
-  so that a click cannot hit another request.
-- **Threads** has all of them: those that need an answer first, then the newest.
-- **The open thread** has its history, and a field for messages. If its program has ended,
-  a message starts it again.
-
-An agents session lasts eight hours. It can start and stop agents and answer them, so only
-the page that you paired and the token of this server have it. No agent does.
+`panestria serve` has no page for agent threads yet. `/v1/agents` exists only when the server
+has a launcher for agents, and that comes with the isolated container
+([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names `agents`,
+and `panestria pair-code --scope agents` pairs it. Such a session lasts eight hours. It can start
+and stop agents and answer them, so only the page that you paired and the token of this server
+have it. No agent does.

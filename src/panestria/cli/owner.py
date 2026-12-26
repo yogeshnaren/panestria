@@ -95,6 +95,8 @@ def pair_code_command(
             typer.echo("It works once, and for two minutes.")
             if scope is Scope.build:
                 typer.echo("The page has that part only if Panestria was started with `--build-config`.")
+            if scope is Scope.agents:
+                typer.echo("The page does not have that part yet: Panestria cannot start agents.")
         else:
             result = {"code": body["code"], "scope": scope.value, "expires_in_seconds": 120, "origin": settings.origin}
             typer.echo(json.dumps(result))
