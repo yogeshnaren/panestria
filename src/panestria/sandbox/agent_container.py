@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import logging
 import os
 import shutil
 import signal
@@ -22,12 +21,12 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from panestria import failure_log
 from panestria.sandbox import agent_start, native_proxy_relay
 from panestria.sandbox.docker_socket import docker_socket
 from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxRejected
 from panestria.sandbox.runner import ask_docker
 
-_LOG = logging.getLogger("panestria.agents")
 INSIDE = "/panestria"  # Everything that is not the project.
 PROGRAMS, STATE, HOME = f"{INSIDE}/bin", f"{INSIDE}/state", f"{INSIDE}/home"
 _RELAY, _START, _PYTHON = f"{INSIDE}/relay.py", f"{INSIDE}/start.py", "/usr/local/bin/python"
@@ -175,7 +174,7 @@ def remove(name: RunName) -> bool:
                 return False
             _docker("rm", "--force", "--volumes", identity)
             if fault := _fault(actual["State"]):  # Said once: a removal that failed is tried again and again.
-                _LOG.warning("The container of %s %s", name.run, fault)
+                failure_log.say("agent_container_ended", run=name.run, cause=fault)
         return not _found(name)
     except SandboxRejected:
         return False
@@ -185,10 +184,10 @@ def _fault(state: dict[str, Any]) -> str:
     """What went wrong with a container that is removed now. Nobody can ask for it later."""
     code = state["ExitCode"]
     if state["Status"] == "created":
-        return "was never started"
+        return "it was never started"
     if code in _AS_TOLD or state["Status"] == "removing":  # Then the code comes from the removal.
         return ""
-    return f"ended with the exit code {code}{_WHY.get(code, '')}"
+    return f"exit code {code}{_WHY.get(code, '')}"
 
 
 def _docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:

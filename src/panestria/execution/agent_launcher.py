@@ -6,7 +6,6 @@ The table `AGENTS` has what differs between the vendors. What a container is sta
 from __future__ import annotations
 
 import hashlib
-import logging
 import os
 import pwd
 import shutil
@@ -20,7 +19,7 @@ from pathlib import Path
 from uuid import UUID
 
 import panestria
-from panestria import installation
+from panestria import failure_log, installation
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
 from panestria.execution.fleet import AgentProgram
@@ -32,7 +31,6 @@ from panestria.sandbox.agent_container import LIMITS, PROGRAMS, STATE, AgentBox,
 from panestria.sandbox.egress import HOSTS, THREAD, EgressGateway
 from panestria.sandbox.profiles import SandboxRejected
 
-_LOG = logging.getLogger("panestria.agents")
 # Where the owner's own programs of the vendors keep their sign-ins, and the settings that move them.
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
@@ -137,7 +135,8 @@ class ContainerLauncher:
         except BaseException as error:
             self.gone(run)
             if isinstance(error, SandboxRejected):
-                _LOG.warning("No container for %s: %s", name.run, error)  # It names settings of Docker, never values.
+                # The cause names settings of Docker, never their values.
+                failure_log.report("agent_container_refused", error, run=name.run, cause=str(error))
                 if str(error) == "container_runtime_unavailable":  # Its program is missing, or it does not answer.
                     raise KernelDenied("agent_docker_unavailable") from None
                 raise KernelDenied("agent_container_refused") from None
@@ -197,7 +196,8 @@ class ContainerLauncher:
         try:
             gate = EgressGateway(self._root / "gates" / _short(name), pin.hosts, THREAD).__enter__()
         except OSError as error:  # The path has no room for a socket, or the disk is full.
-            _LOG.warning("No gate for %s: %s", name.run, error.strerror or error)
+            cause = error.strerror or "the path of its socket is too long"
+            failure_log.report("agent_gate_failed", error, run=name.run, cause=cause)
             raise KernelDenied("agent_gate_unavailable") from None
         with self._lock:
             self._gates[name.run] = gate

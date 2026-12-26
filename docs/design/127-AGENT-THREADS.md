@@ -254,7 +254,8 @@ removes it only when its name and all its labels are those of this run, and says
 Docker finds nothing any more and the gate is closed. If Docker does not answer within three seconds,
 the answer is no, and the server asks again later.
 
-If the program ended with an error, the log of the server has the exit code. Two codes come from the
+If the program ended with an error, the log of the server has the exit code
+(`agent_container_ended`). Two codes come from the
 first program in the container: 90 if a mount was replaced after the check, and 91 if the relay did
 not start.
 
