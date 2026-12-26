@@ -123,6 +123,7 @@ def test_a_thread_starts_read_only_and_each_turn_carries_its_limits(play):
     config = {
         "projects": {str(path): {"trust_level": "untrusted"} for path in above},
         "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False},
+        "agents": {"enabled": False},
         "web_search": "disabled",
     }
     assert start["params"] == asks | {"sandbox": "read-only", "config": config}
@@ -285,6 +286,7 @@ def test_the_end_of_the_turn_closes_what_was_waiting(play):
         ("unauthorized", "SIGN_IN_NEEDED"),
         ("usageLimitExceeded", "LIMIT_REACHED"),
         ("rateLimitExceeded", "LIMIT_REACHED"),
+        ({"httpConnectionFailed": {"httpStatusCode": 401}}, "SIGN_IN_NEEDED"),
         ("other", "FAILED"),
         ({"httpConnectionFailed": {"httpStatusCode": 500}}, "FAILED"),
         (None, "FAILED"),
