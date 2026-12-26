@@ -83,8 +83,8 @@ EXPLANATIONS: dict[str, str] = {
     "invalid_thread_order": "Only a message has a text, and a message needs one.",
     "agent_unavailable": "This agent cannot be used on this computer.",
     "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
-    "process_ended": "The program of this agent has ended by itself, or it could not start. If that was an error, the "
-    "log of the server has a line about it.",
+    "process_ended": "The program of this agent has ended by itself, or it could not start. The log of the server may "
+    "say why.",
     "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
     # The program of an agent and its container.
     "agent_not_supported": "Panestria cannot run this agent yet.",

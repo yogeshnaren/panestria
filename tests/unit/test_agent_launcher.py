@@ -435,6 +435,55 @@ def test_the_log_says_how_a_container_ended(
     assert caplog.messages == ([f"The container of {name.run} {said}"] if said else [])
 
 
+def test_the_log_says_it_once_although_the_removal_takes_two_tries(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    name, works = agent_container.RunName("p", str(uuid4()), 1), [False, True]
+    state = {"Status": "exited", "ExitCode": 90}
+    actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
+
+    def docker(what: str, *_args: str, **_options: Any) -> str:
+        if what == "ps":
+            return "1234" if works else ""
+        if what == "rm" and not works.pop(0):
+            raise SandboxRejected("docker_failed")
+        return json.dumps([actual])
+
+    monkeypatch.setattr(agent_container, "_docker", docker)
+    assert not agent_container.remove(name) and agent_container.remove(name)
+    assert len(caplog.messages) == 1
+
+
+@pytest.mark.parametrize(("found", "least", "most"), [(object(), 1.0, 1.0), (None, 0.1, 0.75)])
+def test_a_slow_docker_that_answers_has_the_whole_time(
+    monkeypatch: pytest.MonkeyPatch, found: object, least: float, most: float
+) -> None:
+    seen = list[float]()
+
+    def slowly(_seconds: float) -> object:
+        time.sleep(0.3)
+        return found
+
+    def ask(_docker: object, _args: list[str], *, timeout: float) -> Any:
+        seen.append(timeout)
+        return SimpleNamespace(stdout="")
+
+    monkeypatch.setattr(agent_container, "docker_socket", slowly)
+    monkeypatch.setattr(agent_container, "ask_docker", ask)
+    agent_container._docker("ps", timeout=1.0)
+    assert least <= seen[0] <= most
+
+
+def test_a_run_whose_gate_cannot_be_removed_is_not_gone(case: Case) -> None:
+    run = ThreadRun(str(uuid4()), 1, None)
+    private_dir(case.root / "gates")
+    folder = case.launcher._open_gate(case.launcher._name(run), stand_in()).path.parent
+    (folder / "more").touch()
+    assert not case.launcher.gone(run)
+    (folder / "more").unlink()
+    assert case.launcher.gone(run) and not folder.exists()
+
+
 def test_two_that_ask_at_once_hear_yes_when_the_gate_is_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     run = ThreadRun(str(uuid4()), 1, None)
     private_dir(case.root / "gates")

@@ -173,9 +173,9 @@ def remove(name: RunName) -> bool:
             labels = actual["Config"]["Labels"]
             if actual["Name"] != "/" + name.container or any(labels.get(k) != v for k, v in name.labels.items()):
                 return False
-            if fault := _fault(actual["State"]):
-                _LOG.warning("The container of %s %s", name.run, fault)
             _docker("rm", "--force", "--volumes", identity)
+            if fault := _fault(actual["State"]):  # Said once: a removal that failed is tried again and again.
+                _LOG.warning("The container of %s %s", name.run, fault)
         return not _found(name)
     except SandboxRejected:
         return False
@@ -194,10 +194,11 @@ def _fault(state: dict[str, Any]) -> str:
 def _docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:
     until = time.monotonic() + timeout
     docker = docker_socket(_QUICK_SECONDS)
-    left = until - time.monotonic()
-    if left <= 0:  # Docker was silent. Its program would ask it once more.
-        raise SandboxRejected("container_runtime_unavailable")
-    return ask_docker(docker, list(args), timeout=left).stdout
+    if docker is None:
+        timeout = until - time.monotonic()
+        if timeout <= 0:  # Docker was silent. Its program would ask it once more.
+            raise SandboxRejected("container_runtime_unavailable")
+    return ask_docker(docker, list(args), timeout=timeout).stdout  # A slow Docker that answers has all of it.
 
 
 def _listed(wanted: str) -> list[str]:
