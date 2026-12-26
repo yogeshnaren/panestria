@@ -29,6 +29,7 @@ from panestria.kernel.threads import ThreadRun
 COPY_SECONDS = 600.0
 CHECK_SECONDS = 10.0  # Of Git, while the owner waits.
 NAMED = 20
+_PARTIAL = (".partialclone", ".partialclonefilter", ".promisor")  # With any of them, Git loads what is missing.
 # What Git says, and what the log says instead. Git also names files of the owner.
 _CAUSES = (
     ("No space left on device", "the disk is full"),
@@ -129,7 +130,7 @@ class ProjectCopies:
             raise _NotUsable("it is the inside of a repository")
         # First, because an older Git loads what is missing: from the network, or with a program that is named there.
         settings = self._git(until, "config", "--list", "--name-only", at=Path(project), wrong=_NotUsable).splitlines()
-        if any(name.endswith((".partialclone", ".promisor")) for name in settings):
+        if any(name.endswith(_PARTIAL) for name in settings):
             raise _NotUsable("it is a partial clone")
         heads = self._git(until, "ls-remote", _exactly(project), "HEAD", wrong=_NotUsable)
         head = next((line.removesuffix("\tHEAD") for line in heads.splitlines() if line.endswith("\tHEAD")), "")
@@ -142,7 +143,7 @@ class ProjectCopies:
         names = self._run(until, "git config", ("git", "config", "--list", "--name-only", "-z"), project, own=True)
         settings = ["core.fsmonitor="]
         for name in set(names.split("\0")):
-            if name.endswith((".partialclone", ".promisor")):  # Seen only now if the owner's home leads to it.
+            if name.endswith(_PARTIAL):  # Seen only now if the owner's home leads to it.
                 raise _StepFailed("it is a partial clone")
             if name.startswith("filter.") and name.endswith((".clean", ".process", ".required")):
                 if "=" in name or "\ufffd" in name:  # The second stands for what is not UTF-8.
@@ -203,7 +204,7 @@ class ProjectCopies:
                     "PATH": "/usr/bin:/bin",
                     "LANG": "C.UTF-8",
                     "GIT_CEILING_DIRECTORIES": str(self._root.parent),  # The owner's home can be a repository too.
-                    "GIT_ALLOW_PROTOCOL": "file",
+                    "GIT_ALLOW_PROTOCOL": "none" if own else "file",  # The question needs none.
                     **(self._own() if own else self._none()),
                 },
                 stdin=subprocess.DEVNULL,

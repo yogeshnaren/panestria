@@ -210,6 +210,16 @@ def test_a_repository_that_would_load_missing_parts_is_not_copied(
     assert not started.exists() and everything(source) == before
 
 
+@pytest.mark.parametrize("setting", ["extensions.partialClone", "remote.x.promisor", "remote.x.partialCloneFilter"])
+def test_every_sign_of_a_partial_clone_counts(
+    copies: Copies, project: Path, caplog: pytest.LogCaptureFixture, setting: str
+) -> None:
+    git(project, "config", setting, "x")
+    with denied("agent_project_not_usable"):
+        copies.project(str(project))
+    assert json.loads(caplog.messages[0])["cause"] == "it is a partial clone"
+
+
 def test_the_settings_of_the_owner_and_the_server_do_not_count(
     copies: Copies, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -364,15 +374,16 @@ def test_looking_for_changes_starts_nothing_and_writes_nothing(
     assert (tmp_path / "ran").exists()  # Git alone would have started it.
 
 
+@pytest.mark.parametrize("sign", ["promisor = true", "partialclonefilter = blob:none"])
 @pytest.mark.parametrize("where", ["the repository", "the settings of the owner"])
 def test_looking_for_changes_loads_no_missing_part(
-    copies: Copies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, where: str
+    copies: Copies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, where: str, sign: str
 ) -> None:
     """Only with the owner's home does Git see that parts can be missing, and which program would bring them."""
     program = tmp_path / "home/program"
     program.write_text(f"#!/bin/sh\necho ran >> '{tmp_path}/ran'\nexit 1\n")
     program.chmod(0o700)
-    remote = f'[remote "x"]\n\tpromisor = true\n\turl = .\n\tuploadpack = "{program}"\n'
+    remote = f'[remote "x"]\n\t{sign}\n\turl = .\n\tuploadpack = "{program}"\n'
     if where == "the repository":
         (tmp_path / "home/more").write_text(remote)
         git(project, "config", "include.path", "~/more")

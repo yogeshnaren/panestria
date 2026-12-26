@@ -110,8 +110,8 @@ about those files.
   copy do not name that folder. So the copy works when only its own folder is in the
   container. A link or a text that the owner committed stays as it is.
 - **Nothing is started.** Git runs without the settings of the owner and the computer (one
-  question is different, see below), without hooks and without a network. A program that the repository names in its settings or
-  attributes does not run.
+  question is different, see below), without hooks and without a network. A program that the
+  repository names in its settings or attributes does not run.
 - **What the agent began with** is a file next to the copy. The agent gets only the copy, so it
   cannot change that file.
 - **If it fails,** no half copy is ever used. The owner gets a fixed reason. The log of the server
