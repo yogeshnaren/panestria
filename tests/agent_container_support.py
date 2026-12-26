@@ -38,6 +38,27 @@ HOST = "chatgpt.com"
 SMALL = AgentLimits(memory_bytes=512 * 1024**2, pids=100, tmp_bytes=8 * 1024**2)
 
 
+# The steps of a stand-in that offers a sign-in, and what follows when the owner has done it.
+PAGE, CODE = "https://auth.openai.com/codex/device", "ABCD-EFGH"
+OFFER = {"type": "chatgptDeviceCode", "loginId": "login-1", "verificationUrl": PAGE, "userCode": CODE}
+OFFERED: list[list[Any]] = [
+    ["expect", "initialize"],
+    ["answer", {"userAgent": "panestria/0.163.0 (Linux) x"}],
+    ["expect", "initialized"],
+    ["expect", "account/login/start"],
+    ["answer", OFFER],
+]
+
+
+def done(login: str = "login-1", **changed: Any) -> list[Any]:
+    params = {"loginId": login, "success": True, "error": None} | changed
+    return ["say", {"method": "account/login/completed", "params": params}]
+
+
+ACCOUNT = {"type": "chatgpt", "email": "made-up@example.com", "planType": "plus"}
+SIGNED_IN = [done(), ["expect", "account/read"], ["answer", {"account": ACCOUNT, "requiresOpenaiAuth": True}]]
+
+
 def docker(*args: str) -> str:
     return subprocess.run(["docker", *args], capture_output=True, text=True, timeout=30, check=True).stdout.strip()
 

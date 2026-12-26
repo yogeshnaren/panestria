@@ -52,6 +52,7 @@ COMMANDS = {
     "activity serve": "--config {file}",
     "activity tui": "--config {file}",
     "agents add": "codex --from {new}",
+    "agents sign-in": "codex",
     "approvals": SERVER,
     "approve": DECISION,
     "artifact show": f"{ID} {SERVER}",

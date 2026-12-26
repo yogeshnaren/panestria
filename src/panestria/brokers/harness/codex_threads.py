@@ -87,6 +87,23 @@ _NOT_WANTED = [
 ]
 
 
+def say_hello(program: AgentThread) -> None:
+    """The first words to `codex app-server`. Another version than the tested one is not used."""
+    hello = program._ask(
+        "initialize",
+        {
+            "clientInfo": {"name": "panestria", "title": "Panestria", "version": "0"},
+            # Without this, Codex does not report the limits that a turn really has.
+            "capabilities": {"experimentalApi": True, "optOutNotificationMethods": _NOT_WANTED},
+        },
+    )
+    with program._guard():
+        agent = _object(hello.get("result")).get("userAgent")
+        if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
+            raise ThreadProtocolError("version_not_tested")
+    program._write({"method": "initialized"})
+
+
 class CodexThread(AgentThread):
     def __init__(self, launch: AgentLaunch, *, answer_seconds: float = 30.0) -> None:
         self._sent_turn: str | None = None  # Set by the answer to our message, which can come before its notice.
@@ -170,19 +187,7 @@ class CodexThread(AgentThread):
         with self._changed:
             if self._thread_id is not None or self._next_id:
                 raise ThreadProtocolError("thread_already_open")
-        hello = self._ask(
-            "initialize",
-            {
-                "clientInfo": {"name": "panestria", "title": "Panestria", "version": "0"},
-                # Without this, Codex does not report the limits that a turn really has.
-                "capabilities": {"experimentalApi": True, "optOutNotificationMethods": _NOT_WANTED},
-            },
-        )
-        with self._guard():
-            agent = _object(hello.get("result")).get("userAgent")
-            if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
-                raise ThreadProtocolError("version_not_tested")
-        self._write({"method": "initialized"})
+        say_hello(self)
         config = {"projects": _untrusted(self._folder), "features": _FEATURES, "agents": _NO_HELPERS}
         config["web_search"] = _NO_WEB_SEARCH
         params = {"cwd": self._folder, "sandbox": "read-only", "config": config} | _APPROVALS | extra

@@ -311,18 +311,18 @@ def test_only_a_plain_file_is_a_sign_in(case: Case, monkeypatch: pytest.MonkeyPa
         with monkeypatch.context() as other:
             other.setattr(Path, "lstat", lambda _path: os.stat_result(values))
             if taken:
-                agent_launcher._check_sign_in(file)
+                agent_launcher.check_sign_in(file)
             else:
                 with denied("agent_sign_in_damaged"):
-                    agent_launcher._check_sign_in(file)
+                    agent_launcher.check_sign_in(file)
 
 
 def test_the_sign_in_of_another_user_is_not_used(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     file = signed_in(case)
-    agent_launcher._check_sign_in(file)
+    agent_launcher.check_sign_in(file)
     monkeypatch.setattr(agent_launcher.os, "getuid", lambda: file.stat().st_uid + 1)
     with denied("agent_sign_in_damaged"):
-        agent_launcher._check_sign_in(file)
+        agent_launcher.check_sign_in(file)
 
 
 def test_the_sign_in_is_never_read(case: Case) -> None:

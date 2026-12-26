@@ -205,7 +205,7 @@ EXPECTED: dict[str, str | set[str]] = {
         "synthesize",
     },
     "sandbox": {"prepare-image"},
-    "agents": {"add"},
+    "agents": {"add", "sign-in"},
     "local": {"init", "model-manifest", "pair-code", "serve", "setup", "token-create"},
     "activity": {"init", "serve", "tui"},
     "mission-control": {"pair-code", "serve"},

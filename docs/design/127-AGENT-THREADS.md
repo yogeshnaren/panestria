@@ -297,6 +297,33 @@ the other ends with `SIGN_IN_NEEDED`. Its next message works, because Codex read
 and nobody has to sign in again. So it was with the stand-in. Whether the real server then also ends
 the new sign-in is not known.
 
+**Signing in.** `panestria agents sign-in codex` shows a page of the vendor and a short code. The
+owner signs in there, in their own browser, and types the code (`execution/agent_sign_in.py`).
+Panestria never sees the password, and it reads neither the sign-in nor the account.
+
+- Codex does the work, in a container like the one of a thread: the same limits, the same gate, the
+  same servers. Instead of a project it has an empty folder. No thread is opened, and no message
+  goes to a model.
+- Panestria shows the page only if it is one of `https://auth.openai.com/`, and the code only if it
+  is short and made of capital letters, digits and hyphens.
+- Codex writes into a new file. It takes the place of the old one only when Codex has confirmed the
+  sign-in, the container is gone and the file passes the check that every start makes. Until then
+  nothing has changed, however the sign-in ends.
+- A thread that runs meanwhile keeps the sign-in that it has started with.
+- One sign-in for each vendor at a time. What a killed one has left is removed by the next one. Its
+  container ends by itself, because Codex ends when nobody talks to it any more.
+- The code is of use for 15 minutes, says the program of the vendor. Panestria waits for 16.
+- If the vendor gives no code, the reason says that this may be switched off for the account. The
+  vendor has a setting for that ([its page about signing in](https://learn.chatgpt.com/docs/auth)).
+
+There is no command to sign out yet. The owner can remove the file `agents/sign-in/codex/auth.json`
+in the folder of Panestria. Whether the vendor then still takes that sign-in is not known, so this is
+no way to withdraw one that somebody else has read.
+
+All of this was tried with the real Codex and a stand-in for the vendor's servers, which showed what
+Codex asks for: a code, whether it was typed, the sign-in, and to which server the account belongs.
+A real account has not been used.
+
 **What an allowed command can still do.** The container cannot prevent this:
 
 - Read and change the sign-in that all threads of this vendor share. It can use it, damage it, or
@@ -330,8 +357,8 @@ said above about the settings and the sign-in.
 1. Which copy of which project a thread works on. The launcher takes it as a function. It has to be
    a full copy: a hard link is the same file as outside, and the repository of a Git worktree is
    not in the container.
-2. A sign-in that is made inside the container, with the owner's consent. It will show whether the
-   list of servers is complete.
+2. The first real sign-in, with the owner's consent. It will show whether the list of servers is
+   complete.
 3. An image with the tools that a project needs.
 4. The launcher in the start of the server, with the folders of its own settings as private.
 5. The new page, because the page of today shows nothing when the server offers agents.

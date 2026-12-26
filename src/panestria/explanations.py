@@ -113,6 +113,12 @@ EXPLANATIONS: dict[str, str] = {
     "does not count.",
     "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "
     "or not a plain file, so nothing was started. Remove the file and sign in again.",
+    "agent_sign_in_refused": "The service of this agent gave no code to sign in with. It may not be reachable now, or "
+    "signing in with a device code may be off in the security settings of your ChatGPT account.",
+    "agent_sign_in_failed": "The sign-in was not completed, for example because the code was too old. Nothing has "
+    "changed; start again to get a new code.",
+    "agent_sign_in_under_way": "Somebody is signing in to this agent already. Finish that sign-in or stop it, and then "
+    "try again.",
     "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, without a comma in "
     "its path and given without any link, that does not contain your home folder, sign-ins or Panestria itself.",
     "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "

@@ -145,7 +145,7 @@
     },
     {
       "match": "added cli/commands/agents/",
-      "reason": "New `panestria agents add` checks the installed program of an agent such as Codex and keeps a copy for its container. Nothing starts that agent yet. Existing commands and options are unchanged.",
+      "reason": "New `panestria agents add` checks the installed program of an agent such as Codex and keeps a copy for its container. New `panestria agents sign-in` signs the owner in to it for Panestria. Nothing starts that agent yet. Existing commands and options are unchanged.",
       "finding": "ADR 0010 / ADR 0017"
     },
     {
@@ -716,6 +716,21 @@
     {
       "match": "added denial_codes[KernelDenied:agent_program_missing]",
       "reason": "There is no copy of the agent's program with the pinned hash. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_refused]",
+      "reason": "The vendor gave no code for the sign-in. New with the sign-in for agents.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_failed]",
+      "reason": "The sign-in was offered and not completed. New with the sign-in for agents.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_under_way]",
+      "reason": "Another process is signing in to the same agent. New with the sign-in for agents.",
       "finding": "ADR 0010"
     },
     {
