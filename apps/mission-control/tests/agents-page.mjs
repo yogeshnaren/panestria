@@ -238,9 +238,9 @@ const tests = {
     await sleep(300); assert.deepEqual(s.orders.map(({text})=>text),['Hello']); await expect(field).toHaveValue('again'); await expect(field).toBeFocused(); await close();
   },
   async 'a question does not take the page from words that are being written'() {
-    const one = thread({state:'WORKING'}), asked = wish(one,{command:'make'}), s = {threads:[one]}, {page,close,show,field,allow} = await open(s); await show('One'); await field.pressSequentially('Please');
+    const one = thread({state:'WORKING'}), asked = wish(one,{command:'make'}), s = {threads:[one]}, {page,close,show,field,allow,title} = await open(s); await show('One'); await field.pressSequentially('Please');
     Object.assign(one,{state:'NEEDS_YOU',waiting_requests:1}); s.waiting = [asked]; await expect(page.getByText('Codex waits for your permission.').first()).toBeVisible(); await expect(field).toBeFocused(); await field.pressSequentially(' go on'); await expect(field).toHaveValue('Please go on'); await expect(allow).toHaveCount(0);
-    await page.getByRole('button',{name:'Look at it'}).click(); await ready(allow); await allow.click(); await expect(field).toHaveValue('Please go on'); await close();
+    await page.getByRole('button',{name:'Look at it'}).click(); await expect(title).toHaveText('May Codex run this command?'); await expect(title).toBeFocused(); await ready(allow); await allow.click(); await expect(field).toHaveValue('Please go on'); await close();
   },
   // ---- 10: without eyes, without a mouse ----
   async 'a new question is announced once, and the keyboard keeps its place'() {
