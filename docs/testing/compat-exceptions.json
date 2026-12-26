@@ -594,6 +594,21 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:agent_copy_failed]",
+      "reason": "The project could not be copied for a thread. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_copy_missing]",
+      "reason": "The copy that a thread worked in is gone, so its conversation does not go on in a new one. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_project_not_usable]",
+      "reason": "A project is not the top folder of a complete Git repository with a commit, or it belongs to another user, so it cannot be copied. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:fleet_closed]",
       "reason": "The server is stopping and starts no agent any more. New with the service for agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
@@ -601,6 +616,11 @@
     {
       "match": "added denial_codes[KernelDenied:fleet_full]",
       "reason": "Six agent programs run already. New with the service for agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_unavailable]",
+      "reason": "Asking an agent for its version failed, for example because its program cannot be read. The start of a thread answered 500 before, or as for a failed database if the error came from there. The overview of the agents already had this reason, and no command starts an agent yet.",
       "finding": "ADR 0017"
     },
     {
@@ -710,7 +730,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_state_not_private]",
-      "reason": "The folder with the state of an agent cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the container for agent threads, which no command starts yet.",
+      "reason": "The folder with the state of an agent or with the copies of its project cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     },
     {

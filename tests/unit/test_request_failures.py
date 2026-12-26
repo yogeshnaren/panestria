@@ -20,7 +20,7 @@ import pytest
 from anyio.from_thread import start_blocking_portal
 from fastapi.testclient import TestClient
 
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.db import reuse_connections
 from panestria.api.routes.ask import AskApi
 from panestria.api.security import _SECURITY_HEADERS

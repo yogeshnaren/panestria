@@ -82,6 +82,13 @@ EXPLANATIONS: dict[str, str] = {
     "End the thread, and start it again.",
     "invalid_thread_order": "Only a message has a text, and a message needs one.",
     "agent_unavailable": "This agent cannot be used on this computer.",
+    "agent_project_not_usable": "An agent works in a copy of your project, and this folder cannot be copied. It must "
+    "be yours, and the top folder of a complete Git repository with at least one commit. The log of the server "
+    "says which step failed.",
+    "agent_copy_failed": "The project could not be copied for this agent, for example because the disk is full. The "
+    "log of the server says which step failed.",
+    "agent_copy_missing": "The files that this agent worked on are not there, so it cannot go on. If they are on a "
+    "disk that is not connected, connect it. Otherwise start a new thread.",
     "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
     "process_ended": "The program of this agent has ended by itself, or it could not start. The log of the server may "
     "say why.",
