@@ -364,9 +364,11 @@ def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCapt
     case.root = private_dir(case.folder / ("x" * 90))
     case.with_pin(stand_in())
     AgentPrograms(case.root / "programs").keep(stand_in().files, FIXTURES)
-    assert case.launch() == "agent_gate_unavailable"  # And the folder of the gate is gone.
+    run = ThreadRun(str(uuid4()), 2, None)
+    assert case.launch(run) == "agent_gate_unavailable"  # And the folder of the gate is gone.
     (line,) = map(json.loads, caplog.messages)
-    assert (line["event"], line["cause"]) == ("agent_gate_failed", "the path of its socket is too long")
+    assert (line["event"], line["run"]) == ("agent_gate_failed", f"{run.thread_id}.2")
+    assert line["cause"] == "the path of its socket is too long"
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:

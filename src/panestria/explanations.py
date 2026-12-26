@@ -109,10 +109,10 @@ EXPLANATIONS: dict[str, str] = {
     "be a plain folder that is reached without any link and that only you have access to, on a disk that is not full.",
     "agent_gate_unavailable": "Panestria could not open the gate through which this agent reaches its vendor. The path "
     "of the folder with Panestria's data may be too long, or its disk is full. The log of the server says which.",
-    "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet. A sign-in elsewhere on this computer "
-    "does not count.",
+    "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet, and a sign-in elsewhere on this "
+    "computer does not count. Run `panestria agents sign-in` with the name of the agent.",
     "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "
-    "or not a plain file, so nothing was started. Remove the file and sign in again.",
+    "or not a plain file, so nothing was started. Run `panestria agents sign-in` with the name of the agent.",
     "agent_sign_in_refused": "The service of this agent gave no code to sign in with. It may not be reachable now, or "
     "signing in with a device code may be off in the security settings of your ChatGPT account.",
     "agent_sign_in_failed": "The sign-in was not completed, for example because the code was too old. Nothing has "
