@@ -138,11 +138,11 @@ def record(
     _lock_run(uow, actor, run)
     if again:
         last = uow.execute(
-            "SELECT (body->>'seq')::bigint FROM panestria.agent_thread_event"
+            "SELECT body::text FROM panestria.agent_thread_event"  # `->>` fails if any text in it has a zero character.
             " WHERE thread_id=%s AND run=%s AND body IS NOT NULL ORDER BY seq DESC LIMIT 1",
             (run.thread_id, run.number),
         ).fetchone()
-        events = [event for event in events if last is None or event.seq > last[0]]
+        events = [event for event in events if last is None or event.seq > json.loads(last[0])["seq"]]
     entries: list[_Entry] = []
     for event in events:
         stored_id = None
