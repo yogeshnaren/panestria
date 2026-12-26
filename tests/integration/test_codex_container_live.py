@@ -158,7 +158,7 @@ class Case:
 
     def thread(self, *steps: Any, run: ThreadRun | None = None) -> Any:
         self.model.steps, Model.asked = steps, 0
-        self.run = run or ThreadRun(str(uuid4()), 1, None)
+        self.run = run or ThreadRun(str(uuid4()), 1, None, None)
         self.threads.append(self.stand.launcher.launch(self.run, "codex"))
         return self.threads[-1]
 
@@ -209,7 +209,9 @@ def test_an_allowed_command_writes_in_the_project_and_nowhere_else(case: Case) -
     case.stand.processes(case.run)
     thread.close()
     assert case.stand.nothing_is_left()
-    again = case.thread(run=ThreadRun(case.run.thread_id, 2, name))  # The conversation is in a folder of Panestria.
+    again = case.thread(
+        run=ThreadRun(case.run.thread_id, 2, name, None)
+    )  # The conversation is in a folder of Panestria.
     assert again.resume(name) == name
 
 
@@ -348,7 +350,7 @@ def test_an_allowed_command_does_not_change_the_rules(case: Case, change: str) -
     other.open()
     still_asks(other)
     assert "made-up instructions" not in json.dumps(case.told())
-    again = case.thread(touch, run=ThreadRun(run.thread_id, 2, name))
+    again = case.thread(touch, run=ThreadRun(run.thread_id, 2, name, None))
     assert again.resume(name) == name
     still_asks(again)
 

@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.threads import (
     CAN_ADD,
+    FOLDER_CHARS,
     MESSAGE_CHARS,
     AgentKind,
     OrderKind,
@@ -38,7 +39,7 @@ ANSWER_SECONDS = 30 * 60
 WAITING_ORDERS = 32  # Of one kind. Messages of both kinds count together, and never keep a stop out.
 _OPEN = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
 _ENDED = ("FAILED", "CLOSED", "UNKNOWN")
-_COLUMNS = """t.id::text,t.agent,t.title,t.state,t.runs>0,
+_COLUMNS = """t.id::text,t.agent,t.title,t.folder,t.state,t.runs>0,
     NOT EXISTS(SELECT 1 FROM panestria.agent_thread_run r WHERE r.thread_id=t.id AND r.gone_at IS NULL),
     (SELECT count(*) FROM panestria.agent_thread_request q WHERE q.thread_id=t.id AND q.run=t.runs
         AND q.state='WAITING' AND q.delivered_at IS NULL AND q.expires_at>clock_timestamp()),
@@ -56,6 +57,7 @@ class ThreadRun:
     thread_id: str
     number: int
     vendor_thread_id: str | None
+    folder: str | None  # The owner's project. The program works in a copy of it.
 
 
 @dataclass(frozen=True)
@@ -77,24 +79,30 @@ class Order:
     answers: tuple[Answer, ...] = ()
 
 
-def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str, thread_id: str | None = None) -> str:
-    """A new thread. The same ``thread_id`` again changes nothing."""
-    title = _storable(title.strip(), 200)
+def create(
+    uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str, folder: str, thread_id: str | None = None
+) -> str:
+    """A new thread. The same ``thread_id`` again changes nothing. ``folder`` is a whole path, and is not looked at."""
+    title, folder = _storable(title.strip(), 200), _storable(folder, FOLDER_CHARS)
+    if not folder.startswith("/"):
+        raise KernelDenied("agent_project_not_usable")
     lock_project(uow, actor)
-    values = (str(uuid4()) if thread_id is None else _uuid(thread_id), actor.owner_id, actor.project_id, agent, title)
+    thread_id = str(uuid4()) if thread_id is None else _uuid(thread_id)
+    values = (thread_id, actor.owner_id, actor.project_id, agent, title, folder)
     created = uow.execute(
-        "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title) VALUES (%s,%s,%s,%s,%s)"
+        "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title,folder) VALUES (%s,%s,%s,%s,%s,%s)"
         " ON CONFLICT (id) DO NOTHING",
         values,
     )
     if created.rowcount != 1:
         known = uow.execute(
-            "SELECT id::text,owner_id::text,project_id::text,agent,title FROM panestria.agent_thread WHERE id=%s",
+            "SELECT id::text,owner_id::text,project_id::text,agent,title,folder FROM panestria.agent_thread"
+            " WHERE id=%s",
             values[:1],
         ).fetchone()
         if known != values:
             raise KernelDenied("idempotency_conflict")
-    return values[0]
+    return thread_id
 
 
 def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: str) -> ThreadRun:
@@ -114,11 +122,13 @@ def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: s
         " VALUES (%s,%s,%s,%s,%s,%s)",
         (thread_id, runs + 1, actor.owner_id, actor.project_id, agent_version, policy_ref),
     )
-    uow.execute(
-        "UPDATE panestria.agent_thread SET state='IDLE',runs=runs+1,changed_at=clock_timestamp() WHERE id=%s",
+    changed = uow.execute(
+        "UPDATE panestria.agent_thread SET state='IDLE',runs=runs+1,changed_at=clock_timestamp() WHERE id=%s"
+        " RETURNING folder",
         (thread_id,),
-    )
-    return ThreadRun(thread_id, runs + 1, vendor_thread_id)
+    ).fetchone()
+    assert changed is not None
+    return ThreadRun(thread_id, runs + 1, vendor_thread_id, changed[0])
 
 
 def opened(uow: UnitOfWork, actor: Actor, run: ThreadRun, vendor_thread_id: str) -> None:
@@ -368,7 +378,7 @@ def lose_open_runs(uow: UnitOfWork, actor: Actor, thread_id: str | None = None) 
     """After a restart: nobody holds these programs, or that of one thread, so nobody knows what they did."""
     _hold_policy(uow, actor)
     rows = uow.execute(
-        "SELECT r.thread_id::text,r.run,t.vendor_thread_id FROM panestria.agent_thread_run r"
+        "SELECT r.thread_id::text,r.run,t.vendor_thread_id,t.folder FROM panestria.agent_thread_run r"
         " JOIN panestria.agent_thread t ON t.id=r.thread_id"
         " WHERE r.owner_id=%s AND r.project_id=%s AND r.ended_at IS NULL AND r.thread_id=COALESCE(%s,r.thread_id)"
         " ORDER BY r.started_at,r.thread_id",
@@ -400,7 +410,7 @@ def programs(uow: UnitOfWork, actor: Actor) -> tuple[int, int]:
 def runs_not_gone(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
     """Ended runs whose program, or a program that it started, may still run."""
     rows = uow.execute(
-        "SELECT r.thread_id::text,r.run,t.vendor_thread_id FROM panestria.agent_thread_run r"
+        "SELECT r.thread_id::text,r.run,t.vendor_thread_id,t.folder FROM panestria.agent_thread_run r"
         " JOIN panestria.agent_thread t ON t.id=r.thread_id"
         " WHERE r.owner_id=%s AND r.project_id=%s AND r.gone_at IS NULL AND r.ended_at IS NOT NULL"
         " ORDER BY r.started_at,r.thread_id",
@@ -609,6 +619,7 @@ def _summary(row: tuple[Any, ...]) -> ThreadSummary:
         "id",
         "agent",
         "title",
+        "folder",
         "state",
         "started",
         "can_start",

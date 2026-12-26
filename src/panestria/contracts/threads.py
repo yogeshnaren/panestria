@@ -27,6 +27,7 @@ AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
 MESSAGE_CHARS = 32 * 1024  # Of the owner. Every adapter takes this much.
+FOLDER_CHARS = 4096  # Linux takes no longer path.
 _ID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 FILES = 200
 
@@ -119,6 +120,7 @@ class ThreadSummary(ThreadContract):
     id: str
     agent: AgentKind
     title: str
+    folder: str | None  # The owner's project. None: this thread is from before threads had one, and cannot start.
     state: ThreadState
     started: StrictBool  # False: no program has run for it yet.
     can_start: StrictBool  # False while a program runs, or while an old one is not confirmed as gone.
@@ -213,11 +215,16 @@ class SignInPage(ThreadContract):
 
 
 class NewThread(ThreadContract):
-    """`thread_id` is chosen by the page, so that a repeated request makes one thread."""
+    """`thread_id` is chosen by the page, so that a repeated request makes one thread.
+
+    `folder` is the top folder of the owner's Git repository, as a whole path or from `~/` on. The thread keeps its real
+    path, without links.
+    """
 
     thread_id: str = Field(pattern=_ID)
     agent: AgentKind
     title: str = Field(min_length=1, max_length=200)
+    folder: str = Field(min_length=1, max_length=FOLDER_CHARS)
 
 
 class NewOrder(ThreadContract):
