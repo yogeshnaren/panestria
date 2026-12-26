@@ -1,5 +1,8 @@
 import {Busy, Denied, Faulted, Refused, json, noticeChange, poll} from './client';
 import type {components} from './schema';
+// The owner's phone only shows the work, and its server refuses everything else. So this page has no field and no button
+// there that would change something.
+export const phone = document.getElementById('root')?.dataset.phoneObserver==='true';
 export type View = components['schemas']['FleetView'];
 export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
@@ -61,8 +64,8 @@ export class Fleet {
     void poll(async () => {
       try {
         if(!this.view) {
-          const {session_scopes} = await json<{session_scopes?:string[]}>('/v1/mission/capabilities',this.end.signal);
-          this.mismatch = (session_scopes ?? []).join(' ')!==this.scopes;
+          const found = await json<{session_scopes?:string[], private_phone_enabled?:boolean, agents_watched?:boolean}>('/v1/mission/capabilities',this.end.signal);
+          this.mismatch = (found.session_scopes ?? []).join(' ')!==this.scopes || phone!==(found.private_phone_enabled===true && found.agents_watched===true);
           if(this.mismatch) {this.tell(); return;}
         }
         const began = performance.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);

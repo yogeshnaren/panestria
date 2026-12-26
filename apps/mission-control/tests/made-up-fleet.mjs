@@ -23,10 +23,11 @@ export const gate = () => {let open; const shut = new Promise(done=>{open = done
 export const sleep = ms => new Promise(done=>setTimeout(done,ms));
 
 // What the server knows is in `s`. `s.hook` can answer first, and returns true when it did.
-export async function open(browser, s, {width=1280, height=820, pair=true, scopes='agents activity ask', more=''}={}) {
+export async function open(browser, s, {width=1280, height=820, pair=true, scopes='agents activity ask', more='', phone=false}={}) {
   s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.waitingOrders ??= {}; s.said ??= {};
   s.agents ??= [{agent:'claude-code',reason:'agent_unavailable'},{agent:'codex',reason:''},{agent:'cursor',reason:'agent_unavailable'},{agent:'copilot',reason:'agent_unavailable'}];
-  const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></div>',`<div id="root" data-session-scopes="${scopes}"></div>`);
+  const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></div>',phone ? '<div id="root" data-phone-observer="true" data-agents-watched="true"></div>' : `<div id="root" data-session-scopes="${scopes}"></div>`);
+  if(phone) {s.agents = []; s.said = {}; s.sent = [];}  // No program runs in the server of the phone, so it does not know these.
   const context = await browser.newContext({viewport:{width,height},...(more || {})}), page = await context.newPage(), wrong = [];
   page.on('pageerror',error=>wrong.push(error.message));
   await page.route('**/*',async route => {
@@ -40,13 +41,14 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(action==='run') s.runs.push(id);
     if(action==='decision') s.decisions.push([id,body.allow,body.sha256]);
     if(path==='/v1/agents/threads') s.begun.push(body);
+    if(phone && post) {s.sent.push(path); if(!['/v1/session/pair','/v1/session/logout'].includes(path)) return refuse('phone_read_only','phone_read_only',403);}
     if(await s.hook?.({path,url,reply,refuse,route,body,post})) return;
     const about = {owner_id:owner,project_id:project};
-    if(path==='/v1/session/agents/pair') {s.session = true; return body.code==='00000000' ? refuse('unauthorized','unauthorized',401) : reply({csrf_token:'c',expires_at:new Date(Date.now()+(s.lasts ?? 8*36e5)).toISOString()});}
+    if(path===(phone ? '/v1/session/pair' : '/v1/session/agents/pair')) {s.session = true; return /^0+$/.test(body.code) ? refuse('unauthorized','unauthorized',401) : reply({csrf_token:'c',expires_at:new Date(Date.now()+(s.lasts ?? 8*36e5)).toISOString()});}
     if(path.endsWith('/logout')) {s.session = false; return reply({});}
     if(path.startsWith('/v1/activity')) return reply({...about,view_authority:'READ_ONLY_METADATA',acceptance_authority:'NONE',entries:[],reviews:[],observed_at:now(),next_before:null});
     if(!s.session) return refuse('unauthorized','unauthorized',401);
-    if(path==='/v1/mission/capabilities') return reply({build_review_enabled:false,offline_ask_enabled:true,research_intake_enabled:false,build_intake_enabled:false,plan_acceptance_enabled:false,build_run_enabled:false,dispatch_authority:'NONE',session_scopes:s.scopes ?? scopes.split(' ')});
+    if(path==='/v1/mission/capabilities') return reply({build_review_enabled:false,offline_ask_enabled:true,research_intake_enabled:false,build_intake_enabled:false,plan_acceptance_enabled:false,build_run_enabled:false,dispatch_authority:'NONE',...(phone ? s.phone ?? {private_phone_enabled:true,agents_watched:true} : {session_scopes:s.scopes ?? scopes.split(' ')})});
     if(post && request.headers()['x-panestria-csrf']!=='c') return refuse('csrf_denied','csrf_denied',403);
     if(path==='/v1/agents/threads') {
       const known = s.threads.find(one=>one.id===body.thread_id); if(known) return reply(known);
@@ -82,8 +84,8 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     return reply({...about,thread:found,entries,before:entries[0]?.seq>1 ? entries[0].seq : null,waiting_orders:s.waitingOrders[id] ?? []});
   });
   await page.goto(ORIGIN+'/'+(s.hash ?? ''));
-  const enter = async (code='ABCDEF12') => {await page.getByLabel('Enter the code that it prints:').pressSequentially(code);};
-  if(pair) {await enter(); await expect(page.getByLabel('Enter the code that it prints:')).toHaveCount(0);}
+  const enter = async (code=phone ? 'ABCDEF12'.repeat(4) : 'ABCDEF12') => {await page.getByLabel('Enter the code that it prints').pressSequentially(code);};
+  if(pair && !phone) {await enter(); await expect(page.getByLabel('Enter the code that it prints:')).toHaveCount(0);}
   const button = name => page.getByRole('button',{name,exact:true});
   const row = title => page.locator('.row').filter({hasText:title}), home = async () => {if(await page.locator('.side').count()) await page.keyboard.press('Escape'); await expect(page.locator('.start')).toBeVisible();};
   // Opens work from the start page, as the owner does. What is over is folded there.

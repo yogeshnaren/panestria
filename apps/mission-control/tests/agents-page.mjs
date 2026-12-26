@@ -8,6 +8,7 @@ const waitsFor = (title, more, request) => {const one = thread({title,state:'NEE
 const shut = button => expect(button).toHaveAttribute('aria-disabled','true');
 const words = locator => locator.evaluate(element=>element.innerText);
 const yes = s => s.decisions.filter(([,allow])=>allow).length, button = (page, name) => page.getByRole('button',{name,exact:true});
+const onPhone = {phone:true,width:390,height:844,more:{isMobile:true,hasTouch:true}}, phoneHome = page => page.locator('button.back').click();
 const two = [{agent:'claude-code',reason:''},{agent:'codex',reason:''}], working = more => thread({state:'WORKING',...more});
 
 const tests = {
@@ -87,7 +88,7 @@ const tests = {
     // So high that all but the last lines are above the bar. They would be in the window without it.
     const hidden = () => page.evaluate(()=>{const last = document.querySelector('.part pre').parentElement.parentElement.getBoundingClientRect(), bar = document.querySelector('[data-bar]').getBoundingClientRect(); return last.bottom-bar.top;});
     await page.setViewportSize({width:1280,height:700}); await show('One'); await expect(allow).toBeVisible(); await page.setViewportSize({width:1280,height:700+Math.round(await hidden()-34)}); assert.ok(Math.abs(await hidden()-34)<3);
-    await page.reload(); await page.getByLabel('Enter the code that it prints:').pressSequentially('ABCDEF12'); await show('One'); await expect(page.getByText('There is more below.')).toBeVisible(); await sleep(1300); await shut(allow); assert.ok(Math.abs(await hidden()-34)<3); await button(page,'Show more').click(); await ready(allow); await close();
+    await page.reload(); const code = page.getByLabel('Enter the code that it prints:'); await code.pressSequentially('ABCDEF12'); await expect(code).toHaveCount(0); await show('One'); await expect(page.getByText('There is more below.')).toBeVisible(); await sleep(1300); await shut(allow); assert.ok(Math.abs(await hidden()-34)<3); await button(page,'Show more').click(); await ready(allow); await close();
   },
   async 'what was in view counts only as long as the lines stay as they are'() {
     const [one,asked] = waitsFor('One',{},files(file({path:'a.py',diff:('+'+'ok '.repeat(50)+'\n').repeat(40)}))), s = {threads:[one],waiting:[asked]}, {page,close,show,allow} = await open(s,{width:420}); await show('One');
@@ -587,6 +588,65 @@ const tests = {
   },
   async 'a wrong code says so, and a right one opens the page by itself'() {
     const s = {session:false}, {page,close,enter,fresh} = await open(s,{pair:false}); await expect(page.getByText('panestria pair-code --scope agents')).toBeVisible(); await enter('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await enter('abcd-ef12'); await expect(fresh).toBeFocused(); await close();
+  },
+  // ---- The owner's phone: the same work, and nothing to press ----
+  async 'on a phone all of it can be seen and nothing changed'() {
+    const [one,asked] = waitsFor('Add payment reminders',{},{command:'npm run migrate',reason:'For the test copy.'}), work = working({title:'Faster list'}), done = thread({title:'Tax'}), closed = thread({title:'Old',state:'CLOSED',can_start:true});
+    const s = {threads:[one,work,done,closed],waiting:[asked],entries:{[work.id]:[told(1,'Make it fast.','DONE'),said(2,'I look for the cause.')],[done.id]:[told(1,'Repair it.','REFUSED','stopped'),said(2,'Done.')]}};
+    const {page,close,show,home,row} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'1 thing needs you'})).toBeVisible();
+    await expect(row('Add payment reminders')).toContainText('Codex wants to run a command'); await expect(row('Add payment reminders').locator('code')).toHaveText('npm run migrate');
+    const pressed = [], look = async () => {  // Every button and field of a page. The phone has none that changes something.
+      const shown = await page.evaluate(()=>[...document.querySelectorAll('button,input,textarea,select,[contenteditable]')].filter(one=>one.checkVisibility()).map(one=>one.matches('.row') ? 'row' : one.innerText || one.tagName));
+      pressed.push(...shown); await expect(page.getByText('This phone only shows the work.')).toBeVisible();
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    };
+    await look(); await show('Add payment reminders'); await expect(page.getByRole('heading',{name:'May Codex run this command?'})).toBeVisible();
+    await expect(page.locator('.part pre')).toHaveText('npm run migrate'); await expect(page.getByText('For the test copy.')).toBeVisible(); await expect(page.getByText(/You have \d+ min to answer/)).toBeVisible(); await look();
+    await page.keyboard.press('Control+Enter'); await sleep(1300); await page.keyboard.press('Control+Enter');
+    await phoneHome(page); await row('Faster list').click(); await expect(page.getByText('I look for the cause.')).toBeVisible(); await page.getByText('About this work').click(); await look();
+    await phoneHome(page); await row('Tax').click(); await expect(page.getByText('Done.',{exact:true})).toBeVisible(); await look();
+    await phoneHome(page); await button(page,'Show earlier work (1)').click(); await row('Old').click(); await expect(page.getByText('It is closed.',{exact:true})).toBeVisible(); await look();
+    assert.deepEqual([...new Set(pressed)].sort(),['Hide earlier work','Settings','Show earlier work (1)','row','‹ All work'].filter(name=>pressed.includes(name)).sort()); assert.deepEqual(s.sent,[]); await close();
+  },
+  async 'a phone opens with its long code, and can log out'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await expect(page.getByText('panestria phone pair-code --config phone.json')).toBeVisible();
+    await enter('0'.repeat(32)); await expect(page.getByRole('alert')).toContainText('That code did not work.'); s.session = false;
+    await enter('abcd ef12-3'); await expect(page.getByText('ABCD EF12 3 · 23 to go')).toBeVisible(); assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)); assert.equal(s.sent.length,1);
+    await enter('a'.repeat(23)); await expect(row('One')).toBeVisible(); await button(page,'Settings').click(); await expect(page.getByText(/It can look until \d/)).toBeVisible(); await expect(page.getByText('AIs on this computer')).toHaveCount(0);
+    await button(page,'Log out').click(); await expect(page.getByText('You are logged out.')).toBeVisible(); await expect(row('One')).toHaveCount(0); assert.deepEqual(s.sent,['/v1/session/pair','/v1/session/pair','/v1/session/logout']); await close();
+  },
+  async 'a pasted code with spaces opens a phone too'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await page.getByLabel('Enter the code that it prints').fill('abcd ef12 '.repeat(4)); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'after a reload a phone still looks, and says how to end that'() {
+    const s = {threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await expect(row('One')).toBeVisible(); await button(page,'Settings').click();
+    await expect(page.getByText('panestria phone revoke')).toBeVisible(); await expect(button(page,'Log out')).toHaveCount(0); await expect(page.getByRole('link',{name:'Open in a new tab'})).toHaveAttribute('href','/#more'); await close();
+  },
+  async 'a phone that is put away shows nothing, and comes back to the same place'() {
+    const work = working({title:'Private name'}), s = {threads:[work],entries:{[work.id]:[said(1,'Private words')]}}, {page,close,show} = await open(s,onPhone); await show('Private name'); await expect(page.getByText('Private words')).toBeVisible();
+    const put = async (hidden, online=true) => page.evaluate(([hidden,online])=>{
+      for(const [on,name,value] of [[document,'hidden',hidden],[document,'visibilityState',hidden ? 'hidden' : 'visible'],[navigator,'onLine',online]]) Object.defineProperty(on,name,{configurable:true,value});
+      document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online]);  // At once, before the next picture.
+    assert(!/Private/.test(await put(true))); await sleep(2500); assert(!/Private/.test(await page.content()));
+    s.entries[work.id].push(said(2,'Something new')); await put(false); await expect(page.getByText('Something new')).toBeVisible(); await expect(page.locator('.page h1')).toHaveText('Private name');
+    assert.match(await put(false,false),/no connection/); assert(!/Private/.test(await page.content())); await put(true,false); await put(false,false); await expect(page.getByText('no connection')).toBeVisible();
+    await put(false); await expect(page.getByText('Private words')).toBeVisible(); await close();
+  },
+  async 'a phone does not show what its computer no longer confirms'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible();
+    s.hook = ({path,route}) => path==='/v1/agents' && (route.abort(),true); await expect(page.getByRole('heading',{name:'Your computer does not answer'})).toBeVisible({timeout:30000}); assert(!/Private/.test(await page.content()));
+    s.hook = undefined; await expect(row('Private name')).toBeVisible({timeout:20000}); await close();
+  },
+  async 'a phone whose access was ended shows nothing'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible(); s.session = false;
+    await expect(page.getByRole('heading',{name:'Open Panestria'})).toBeVisible({timeout:15000}); assert(!/Private/.test(await page.content())); await close();
+  },
+  async 'a phone and its server have to agree'() {
+    for(const said of [{},{private_phone_enabled:true},{agents_watched:true},{private_phone_enabled:true,agents_watched:true,session_scopes:['agents']}]) {
+      const s = {phone:said}, {page,close} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'Load this page again'})).toBeVisible(); await close();}
+  },
+  async 'a phone without work says where it begins'() {
+    const s = {}, {page,close} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'No work yet'})).toBeVisible(); await expect(page.getByRole('textbox')).toHaveCount(0); await close();
   },
 };
 const chosen = Object.entries(tests).filter(([name])=>name.includes(process.argv[2] ?? '')), failures = [];
