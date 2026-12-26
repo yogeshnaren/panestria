@@ -81,6 +81,21 @@ EXPLANATIONS: dict[str, str] = {
     "policy_mismatch": "Your settings changed after this agent started, so nothing it asks for can be allowed. End "
     "the thread, and start it again.",
     "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
+    # The program of an agent and its container.
+    "agent_not_supported": "Panestria cannot run this agent yet.",
+    "agent_program_missing": "Panestria has no copy of the program of this agent, or the copy was changed.",
+    "agent_program_not_tested": "This version of the program was not tested with Panestria, so it was not taken over.",
+    "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
+    "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
+    "prepare-image`.",
+    "agent_state_not_private": "Other users could read the folder in which Panestria keeps what belongs to this agent. "
+    "Give only yourself access to it.",
+    "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet. A sign-in elsewhere on this computer "
+    "does not count.",
+    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, given without any "
+    "link, that does not contain your home folder, sign-ins or Panestria itself.",
+    "agent_container_refused": "Docker did not make the container of this agent as Panestria asked for, so nothing was "
+    "started. The log of the server says what was different.",
     # The start of the server.
     "setup_required": "Panestria is not set up on this computer. Run `panestria setup`.",
     "primary_in_use": _ALREADY,

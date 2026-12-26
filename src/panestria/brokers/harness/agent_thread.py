@@ -15,7 +15,7 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar
@@ -39,6 +39,7 @@ class AgentLaunch:
     argv: tuple[str, ...]
     folder: Path
     env: Mapping[str, str]
+    ended: Callable[[], object] = lambda: None  # Called when the program was ended, for what is around it.
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,7 @@ class AgentThread(ABC):
     def __init__(self, launch: AgentLaunch, *, answer_seconds: float = 30.0) -> None:
         if not launch.argv or not launch.folder.is_absolute() or not 0 < answer_seconds <= 120:
             raise ValueError("invalid_thread_launch")
-        self._folder = str(launch.folder)
+        self._folder, self._around_ended = str(launch.folder), launch.ended
         self._answer_seconds = answer_seconds
         self._changed = threading.Condition()
         self._writing = threading.Lock()
@@ -294,7 +295,10 @@ class AgentThread(ABC):
                 self._state = "UNKNOWN"
             self._waiting.clear()
             self._append(kind="STOPPED", turn_id=self._turn_id, text=reason)
-        _terminate(self._process)
+        try:
+            _terminate(self._process)
+        finally:
+            self._around_ended()
         assert self._process.stdin is not None
         with self._writing, contextlib.suppress(OSError):
             self._process.stdin.close()

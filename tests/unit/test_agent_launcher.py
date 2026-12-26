@@ -1,0 +1,285 @@
+"""What is checked before the container of an agent is made. No Docker, no Codex and no sign-in is used here."""
+
+from __future__ import annotations
+
+import os
+import pwd
+import sys
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+import panestria
+from agent_container_support import FIXTURES, sha256, stand_in
+from panestria.brokers.harness.codex_threads import CODEX_VERSION
+from panestria.execution import agent_launcher
+from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
+from panestria.kernel.errors import KernelDenied
+from panestria.kernel.threads import ThreadRun
+from panestria.sandbox import agent_container
+from panestria.sandbox.egress import HOSTS
+from panestria.sandbox.profiles import SandboxRejected
+
+
+class Case:
+    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.folder, self.home, self.root = folder, folder / "home", folder / "home" / "data" / "agents"
+        self.project = self.home / "work" / "project"
+        self.project.mkdir(parents=True)
+        self.given, self.created, self.image = self.project, list[Any](), True
+        for name in ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR", "PANESTRIA_HOME", "XDG_DATA_HOME"):
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("HOME", str(self.home))
+        monkeypatch.setattr(agent_launcher.pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_dir=str(self.home)))
+        monkeypatch.setattr(agent_container, "image_is_here", lambda: self.image)
+        monkeypatch.setattr(agent_container, "remove", lambda _name: True)
+        monkeypatch.setattr(agent_container, "create", self.create)
+        self.launcher = self.with_pin(stand_in())
+        self.launcher.keep_programs("codex", FIXTURES)
+
+    def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
+        self.launcher = ContainerLauncher(self.root, "p", lambda _run: self.given, agents={"codex": pin}, **kwargs)
+        return self.launcher
+
+    def create(self, box: Any) -> str:
+        self.created.append(box)
+        raise SandboxRejected("far enough")
+
+    def launch(self) -> str:
+        """The code of the refusal. "agent_container_refused" means that everything before the container was right."""
+        with pytest.raises(KernelDenied) as refused:
+            self.launcher.launch(ThreadRun(str(uuid4()), 1, None), "codex")
+        assert bool(self.created) == (refused.value.code == "agent_container_refused")
+        assert not (self.root / "gates").exists() or not list((self.root / "gates").iterdir())
+        return refused.value.code
+
+    @property
+    def program(self) -> Path:
+        return self.root / "programs" / sha256(FIXTURES / "fake_codex.py")
+
+
+@pytest.fixture
+def case(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Case:
+    return Case(tmp_path_factory.mktemp("c"), monkeypatch)
+
+
+def denied(code: str) -> Any:
+    return pytest.raises(KernelDenied, match=f"^{code}$")
+
+
+def test_what_is_pinned_for_codex() -> None:
+    assert set(AGENTS) == {"codex"}
+    pin = AGENTS["codex"]
+    assert pin.version == CODEX_VERSION and pin.hosts == HOSTS["codex"] and pin.sign_in == "auth.json"
+    assert pin.files == {"codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215"}
+
+
+# The folder that an agent works in.
+
+
+def test_an_ordinary_project_is_taken(case: Case) -> None:
+    assert case.launch() == "agent_container_refused"
+    (box,) = case.created
+    assert (box.project, box.state) == (case.project, case.root / "state" / "codex")
+    assert box.state.stat().st_mode & 0o777 == 0o700 and not list(box.state.iterdir())
+
+
+def test_no_folder_that_shows_more_than_a_project(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    moved, linked = case.folder / "moved", case.folder / "linked"
+    data, codex, keys = case.home / ".local/share/panestria", case.home / ".codex", case.home / ".ssh" / "keys"
+    for path in (moved, linked, data, codex, keys):
+        path.mkdir(parents=True)
+    (case.home / ".claude").symlink_to(linked)
+    monkeypatch.setenv("CODEX_HOME", str(moved))
+    case.launch()  # It makes the folder of the state.
+    case.created.clear()
+    below = [moved / "x", linked / "x", case.root / "state" / "codex" / "x", codex / "x"]
+    for path in below:
+        path.mkdir()
+    package, prefix = Path(panestria.__file__).parent, Path(sys.prefix)
+    above = [Path("/"), case.home, case.home.parent, case.root, case.root.parent, moved, linked, codex]
+    of_panestria = [data, package, package.parent.parent, prefix, prefix / "lib"]
+    for path in [*above, *below, keys.parent, keys, *of_panestria]:
+        assert path.is_dir()
+        case.given = path
+        assert case.launch() == "agent_folder_refused", path
+
+
+def test_no_folder_of_another_installation(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    other, private = case.folder / "other", case.folder / "private"
+    monkeypatch.setenv("PANESTRIA_HOME", str(other))
+    case.with_pin(stand_in(), private=[private])
+    for path in (other, private):
+        (path / "x").mkdir(parents=True)
+        for given in (path, path / "x"):
+            case.given = given
+            assert case.launch() == "agent_folder_refused"
+
+
+def test_the_home_of_the_account_counts_and_not_only_the_one_in_the_environment(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("HOME", str(case.folder / "elsewhere"))
+    case.given = case.home
+    assert case.launch() == "agent_folder_refused"
+    (case.folder / "elsewhere" / "x").mkdir(parents=True)
+    case.given = case.folder / "elsewhere"
+    assert case.launch() == "agent_folder_refused"
+
+
+def test_no_link_no_file_and_nothing_that_is_not_there(case: Case) -> None:
+    (case.home / "link").symlink_to(case.project)
+    (case.home / "links").symlink_to(case.project.parent)
+    (case.home / "file").touch()
+    for given in (
+        case.home / "link",
+        case.home / "links" / "project",
+        case.home / "file",
+        case.home / "missing",
+        case.home / "work" / ".." / "work" / "project",
+        Path(os.path.relpath(case.project)),
+        Path("work"),
+    ):
+        case.given = given
+        assert case.launch() == "agent_folder_refused", given
+
+
+def test_no_folder_of_another_user(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert Path("/opt").stat().st_uid == 0
+    case.given = Path("/opt")
+    assert case.launch() == "agent_folder_refused"
+
+
+@pytest.mark.parametrize("taken", ["/proc", "/sys", "/dev", "/run", "/usr", "/etc", "/gateway", "/panestria"])
+def test_no_folder_whose_place_the_container_needs(case: Case, monkeypatch: pytest.MonkeyPatch, taken: str) -> None:
+    """These belong to root on a usual computer. If not, the path alone is enough."""
+    assert Path(taken) in agent_container.TAKEN
+    case.given = Path(taken) / "x"
+    monkeypatch.setattr(Path, "lstat", lambda _path: case.home.stat())
+    with denied("agent_folder_refused"):
+        case.launcher._project(ThreadRun(str(uuid4()), 1, None))
+
+
+# The program.
+
+
+def test_the_version_is_known_when_everything_is_there(case: Case) -> None:
+    assert case.launcher.version("codex") == "0.163.0"
+    with denied("agent_not_supported"):
+        case.launcher.version("cursor")
+    case.image = False
+    with denied("agent_image_missing"):
+        case.launcher.version("codex")
+
+
+def test_a_docker_that_does_not_answer(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    def silent() -> bool:
+        raise SandboxRejected("container_runtime_unavailable")
+
+    monkeypatch.setattr(agent_container, "image_is_here", silent)
+    with denied("agent_docker_unavailable"):
+        case.launcher.version("codex")
+
+
+def test_the_program_is_read_once_and_again_after_a_change(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    read, real = [], agent_launcher._sha256
+    monkeypatch.setattr(agent_launcher, "_sha256", lambda path: read.append(path) or real(path))
+    for _ in range(3):
+        case.launcher.version("codex")
+    assert read == [case.program]
+    time.sleep(0.05)  # The clock of the file system is not finer than some milliseconds.
+    good, info = case.program.read_bytes(), case.program.stat()
+    case.program.chmod(0o700)
+    case.program.write_bytes(good[:-1] + b"#")  # As long as before, and with the old time.
+    os.utime(case.program, ns=(info.st_atime_ns, info.st_mtime_ns))
+    case.program.chmod(0o500)
+    for _ in range(2):
+        assert case.launch() == "agent_program_missing"
+    case.program.chmod(0o700)
+    case.program.write_bytes(good)
+    assert case.launcher.version("codex") == "0.163.0"
+
+
+@pytest.mark.parametrize("by", ["nothing", "a link", "a folder"])
+def test_a_program_that_is_not_there(case: Case, by: str) -> None:
+    other = case.folder / "other"
+    case.program.rename(other)
+    if by == "a link":
+        case.program.symlink_to(other)
+    elif by == "a folder":
+        case.program.mkdir()
+    assert case.launch() == "agent_program_missing"
+
+
+def test_only_the_tested_program_is_copied(case: Case, tmp_path: Path) -> None:
+    (tmp_path / "fake_codex.py").write_text("another")
+    before = case.program.read_bytes()
+    with denied("agent_program_not_tested"):
+        case.launcher.keep_programs("codex", tmp_path)
+    assert case.program.read_bytes() == before and list(case.program.parent.iterdir()) == [case.program]
+    assert case.program.stat().st_mode & 0o777 == 0o500
+
+
+# The state of the vendor's program.
+
+
+def test_without_a_sign_in_no_container_is_made(case: Case) -> None:
+    case.with_pin(stand_in(sign_in="auth.json"))
+    assert case.launch() == "agent_sign_in_missing"
+    (case.root / "state" / "codex" / "auth.json").touch()
+    assert case.launch() == "agent_container_refused"
+
+
+def test_a_state_that_others_can_read_is_not_used(case: Case) -> None:
+    state = case.root / "state" / "codex"
+    state.mkdir(parents=True, mode=0o755)
+    state.chmod(0o755)
+    assert case.launch() == "agent_state_not_private"
+
+
+def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:
+    case.launch()
+    assert "far enough" in caplog.text
+
+
+def test_the_program_does_not_run_as_root(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("getuid", "getgid"):
+        with monkeypatch.context() as as_root:
+            as_root.setattr(agent_container.os, name, lambda: 0)
+            with pytest.raises(SandboxRejected, match="^root_user_denied$"):
+                agent_container._user()
+
+
+def test_what_is_mounted_is_never_reached_through_a_link(tmp_path: Path) -> None:
+    """The launcher has looked at the project already. This is the last look, and it counts for every mount."""
+    (tmp_path / "real" / "x").mkdir(parents=True)
+    (tmp_path / "link").symlink_to(tmp_path / "real")
+    info = (tmp_path / "real" / "x").stat()
+    assert agent_container._identity(tmp_path / "real" / "x") == (info.st_dev, info.st_ino)
+    for path in (tmp_path / "link", tmp_path / "link" / "x"):
+        with pytest.raises(SandboxRejected, match="^agent_mount_"):
+            agent_container._identity(path)
+
+
+def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    program = tmp_path / "docker"
+    program.write_text("")
+    program.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("DOCKER_HOST", "unix:///x.sock")
+    monkeypatch.setenv("PANESTRIA_SECRET", "of the owner")
+    argv, env = agent_container.client("1234")
+    assert argv == (str(program), "start", "--attach", "--interactive", "1234")
+    assert env["DOCKER_HOST"] == "unix:///x.sock" and "PANESTRIA_SECRET" not in env
+    monkeypatch.setenv("PATH", ".")  # That would be a program of the project.
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(SandboxRejected, match="^container_runtime_unavailable$"):
+        agent_container.client("1234")
+
+
+def test_the_home_of_this_test_is_not_the_real_one(case: Case) -> None:
+    assert Path.home() == case.home and pwd.getpwuid(os.getuid()).pw_dir == str(case.home)
