@@ -189,7 +189,7 @@ def test_the_next_run_finds_the_conversation_and_nothing_else(stand: Stand) -> N
     write = "mkdir rules plugins && touch config.toml managed_config.toml hooks.json .env AGENTS.md rules/x plugins/x"
     first, said = shell(stand, f"{ALL} && {write} && echo mine > sessions/mine && {ALL} | wc -l")
     assert said.split() == ["./auth.json", "./sessions", "12"]
-    again = ThreadRun(first.thread_id, 2, None)
+    again = ThreadRun(first.thread_id, 2, None, None)
     assert shell(stand, f"{ALL}; cat sessions/mine", again)[1].split() == [
         "./auth.json",
         "./sessions",
@@ -285,7 +285,7 @@ def test_the_next_server_ends_what_a_killed_one_has_left(
     try:
         assert server.stdout is not None and server.stdout.readline() == "runs\n"
         soon(lambda: '"thread/start"' in stand.record())
-        run = ThreadRun(thread_id, 1, None)
+        run = ThreadRun(thread_id, 1, None, None)
         assert stand.processes(run) and len(stand.gates()) == 1
     finally:
         server.send_signal(signal.SIGKILL)
@@ -307,7 +307,7 @@ def test_a_container_of_somebody_else_stays(stand: Stand) -> None:
     run, thread = stand.start(*opening(stand), DEAF)
     thread.open()
     try:
-        for changed in (ThreadRun(run.thread_id, 2, None), ThreadRun(str(uuid4()), 1, None)):
+        for changed in (ThreadRun(run.thread_id, 2, None, None), ThreadRun(str(uuid4()), 1, None, None)):
             assert stand.launcher.gone(changed)  # There is none of this name.
         other = stand.another()
         other._project_id = str(uuid4())
@@ -345,7 +345,7 @@ def test_a_silent_docker_is_not_asked_twice(
         with pytest.raises(KernelDenied, match="^agent_docker_unavailable$"):
             stand.launcher.version("codex")
         between = time.monotonic()
-        assert not stand.launcher.gone(ThreadRun(str(uuid4()), 1, None))
+        assert not stand.launcher.gone(ThreadRun(str(uuid4()), 1, None, None))
         assert 0.9 < between - began < 1.9 and 0.9 < time.monotonic() - between < 1.9
 
 

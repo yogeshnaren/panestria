@@ -16,6 +16,7 @@ import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
@@ -78,9 +79,8 @@ class Stand:
 
     def another(self) -> ContainerLauncher:
         """As the next server has it: it knows nothing of what ran before."""
-        return ContainerLauncher(
-            self.root, self.project_id, self._folder, agents={"codex": self.pin}, limits=self.limits
-        )
+        copies: Any = SimpleNamespace(folder_of=self._folder)
+        return ContainerLauncher(self.root, self.project_id, copies, agents={"codex": self.pin}, limits=self.limits)
 
     def _folder(self, run: ThreadRun) -> Path:
         self.runs.append(run)
@@ -91,7 +91,7 @@ class Stand:
 
     def start(self, *steps: Any, run: ThreadRun | None = None) -> tuple[ThreadRun, Any]:
         self.steps(*steps)
-        run = run or ThreadRun(str(uuid4()), 1, None)
+        run = run or ThreadRun(str(uuid4()), 1, None, None)
         return run, self.launcher.launch(run, "codex")
 
     def kept(self, run: ThreadRun) -> Path:

@@ -15,6 +15,8 @@ import signal
 import subprocess
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
@@ -24,6 +26,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 
 COPY_SECONDS = 600.0
+CHECK_SECONDS = 10.0  # Of Git, while the owner waits.
 # What Git says, and what the log says instead. Git also names files of the owner.
 _CAUSES = (
     ("No space left on device", "the disk is full"),
@@ -48,10 +51,27 @@ class _NotUsable(Exception):
 
 
 class ProjectCopies:
-    """`root` is a folder for copies only. `source` is the top folder of the owner's repository."""
+    """`root` is a folder for copies only."""
 
-    def __init__(self, root: Path, source: Path, *, seconds: float = COPY_SECONDS) -> None:
-        self._root, self._source, self._seconds = root, source.absolute(), seconds
+    def __init__(self, root: Path, *, seconds: float = COPY_SECONDS) -> None:
+        self._root, self._seconds = root, seconds
+
+    def project(self, folder: str) -> str:
+        """The real path of the owner's folder, so that a project has one name. Refuses what cannot be copied."""
+        try:
+            private_dir(self._root)
+        except (LocalStateUnavailable, OSError):
+            raise KernelDenied("agent_state_not_private") from None
+        with self._explained():
+            try:
+                path = os.path.expanduser(folder)
+                if not os.path.isabs(path):
+                    raise _NotUsable("it is not a whole path")
+                path = os.path.realpath(path)
+            except ValueError:
+                raise _NotUsable("no file can have such a name") from None
+            self._head(path, time.monotonic() + CHECK_SECONDS)
+        return path
 
     def folder_of(self, run: ThreadRun) -> Path:
         """The folder that this run works in. The first run of a thread makes it, which can take minutes."""
@@ -59,37 +79,52 @@ class ProjectCopies:
             thread = private_dir(self._root) / str(UUID(run.thread_id))
             folder = thread / "project"
             if not thread.exists() and run.vendor_thread_id is None:
-                self._make(thread)
+                self._make(thread, run.folder)
             if not folder.is_dir():  # The conversation is about files that are gone. New ones would not fit to it.
                 raise KernelDenied("agent_copy_missing")
             return folder
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
 
-    def _make(self, thread: Path) -> None:
-        for left in self._root.glob(f".{thread.name}-*"):  # Of a server that was killed.
-            shutil.rmtree(left, ignore_errors=True)
+    @contextmanager
+    def _explained(self, **about: str) -> Iterator[None]:
+        """The owner gets a fixed reason, and the log says more."""
         try:
-            self._copy(thread, time.monotonic() + self._seconds)
+            yield
         except (_NotUsable, _StepFailed, OSError) as error:
             cause = {} if isinstance(error, OSError) else {"cause": str(error)}
-            report("agent_copy_failed", error, thread=thread.name, **cause)
+            report("agent_copy_failed", error, **about, **cause)
             if isinstance(error, _NotUsable):
                 raise KernelDenied("agent_project_not_usable") from None
             raise KernelDenied("agent_copy_failed") from None
 
-    def _copy(self, thread: Path, until: float) -> None:
-        """It is there as a whole or not at all."""
+    def _make(self, thread: Path, project: str | None) -> None:
+        for left in self._root.glob(f".{thread.name}-*"):  # Of a server that was killed.
+            shutil.rmtree(left, ignore_errors=True)
+        with self._explained(thread=thread.name):
+            if project is None:
+                raise _NotUsable("the thread has no project")
+            self._copy(thread, project, time.monotonic() + self._seconds)
+
+    def _head(self, project: str, until: float) -> str:
+        """The commit that is checked out there. It refuses everything that cannot be copied."""
+        if Path(os.path.realpath(project)).is_relative_to(os.path.realpath(self._root)):  # An agent had it.
+            raise _NotUsable("it belongs to the copies of the threads")
+        if project.endswith("/.git"):  # It could be copied, but then one project would have two names.
+            raise _NotUsable("it is the inside of a repository")
         # First, because an older Git loads what is missing: from the network, or with a program that is named there.
-        settings = self._git(until, "config", "--list", "--name-only", at=self._source, wrong=_NotUsable).splitlines()
+        settings = self._git(until, "config", "--list", "--name-only", at=Path(project), wrong=_NotUsable).splitlines()
         if any(name.endswith((".partialclone", ".promisor")) for name in settings):
             raise _NotUsable("it is a partial clone")
-        # Without the dot, Git would also take a neighbour with the name `<source>.git`.
-        source, branch = f"{self._source}/.", f"panestria/{thread.name[:8]}"
-        heads = self._git(until, "ls-remote", source, "HEAD", wrong=_NotUsable)
+        heads = self._git(until, "ls-remote", _exactly(project), "HEAD", wrong=_NotUsable)
         head = next((line.removesuffix("\tHEAD") for line in heads.splitlines() if line.endswith("\tHEAD")), "")
         if not head:
             raise _NotUsable("it has no commit")
+        return head
+
+    def _copy(self, thread: Path, project: str, until: float) -> None:
+        """It is there as a whole or not at all."""
+        head, branch = self._head(project, until), f"panestria/{thread.name[:8]}"
         with tempfile.TemporaryDirectory(prefix=f".{thread.name}-", dir=self._root) as new:
             folder = Path(new, "thread", "project")
             folder.parent.mkdir(mode=0o700)
@@ -98,7 +133,7 @@ class ProjectCopies:
             self._git(until, "init", "-q", "--template=", "-b", "new", f"--object-format={hashes}", str(folder))
             # Not a clone, which keeps the source as its remote. The source can have a part of its history only.
             how = ("-q", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--update-shallow")
-            self._git(until, "fetch", *how, source, f"HEAD:refs/heads/{branch}", at=folder)
+            self._git(until, "fetch", *how, _exactly(project), f"HEAD:refs/heads/{branch}", at=folder)
             self._git(until, "checkout", "-q", branch, at=folder)
             commit = self._git(until, "rev-parse", "HEAD", at=folder)
             self._run(until, "sync", ("sync", "--file-system", str(folder)), self._root)
@@ -140,9 +175,11 @@ class ProjectCopies:
                 errors="replace",
                 start_new_session=True,
             )
-        except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
-            if error.filename != argv[0]:
+        except OSError as error:
+            if str(error.filename) == str(folder):
                 raise wrong(f"{step} cannot start, because the folder is not there or is closed") from None
+            if not isinstance(error, (FileNotFoundError, NotADirectoryError, PermissionError)):
+                raise
             raise _StepFailed(f"{step} cannot start, because {argv[0]} is not in /usr/bin or /bin") from None
         try:
             said, wrongly = process.communicate(timeout=max(0.0, until - time.monotonic()))
@@ -156,3 +193,8 @@ class ProjectCopies:
             cause = next((cause for sign, cause in _CAUSES if sign in wrongly), "")
             raise wrong(f"{step} ended with {process.returncode}" + (f", {cause}" if cause else ""))
         return said
+
+
+def _exactly(project: str) -> str:
+    """Without the dot, Git would also take a neighbour with the name `<project>.git`."""
+    return f"{project}/."

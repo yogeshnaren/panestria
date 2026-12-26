@@ -9,6 +9,7 @@ column agent_thread agent text NO
 column agent_thread changed_at timestamptz NO
 column agent_thread created_at timestamptz NO
 column agent_thread events int8 NO
+column agent_thread folder text YES
 column agent_thread id uuid NO
 column agent_thread owner_id uuid NO
 column agent_thread project_id uuid NO
@@ -763,6 +764,7 @@ constraint panestria.acceptance_check f FOREIGN KEY (contract_id) REFERENCES pan
 constraint panestria.acceptance_check p PRIMARY KEY (id)
 constraint panestria.acceptance_check u UNIQUE (contract_id, check_key)
 constraint panestria.acceptance_check u UNIQUE (id, contract_id)
+constraint panestria.agent_thread c CHECK ((((char_length(folder) >= 1) AND (char_length(folder) <= 4096)) AND ("left"(folder, 1) = '/'::text)))
 constraint panestria.agent_thread c CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
 constraint panestria.agent_thread c CHECK (((char_length(vendor_thread_id) >= 1) AND (char_length(vendor_thread_id) <= 128)))
 constraint panestria.agent_thread c CHECK ((agent = ANY (ARRAY['claude-code'::text, 'codex'::text, 'cursor'::text, 'copilot'::text])))

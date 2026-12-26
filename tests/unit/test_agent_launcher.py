@@ -6,6 +6,7 @@ import json
 import os
 import pwd
 import stat
+import subprocess
 import sys
 import threading
 import time
@@ -22,6 +23,7 @@ import panestria
 from agent_container_support import FIXTURES, sha256, stand_in
 from panestria.brokers.harness.codex_threads import CODEX_VERSION
 from panestria.execution import agent_launcher
+from panestria.execution.agent_copies import ProjectCopies
 from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
 from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
@@ -49,7 +51,8 @@ class Case:
         self.launcher.keep_programs("codex", FIXTURES)
 
     def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
-        self.launcher = ContainerLauncher(self.root, "p", lambda _run: self.given, agents={"codex": pin}, **kwargs)
+        copies: Any = SimpleNamespace(folder_of=lambda _run: self.given)
+        self.launcher = ContainerLauncher(self.root, "p", copies, agents={"codex": pin}, **kwargs)
         return self.launcher
 
     def create(self, box: Any) -> str:
@@ -59,7 +62,7 @@ class Case:
     def launch(self, run: ThreadRun | None = None) -> str:
         """The code of the refusal. "agent_container_refused" means that everything before the container was right."""
         with pytest.raises(KernelDenied) as refused:
-            self.launcher.launch(run or ThreadRun(str(uuid4()), 1, None), "codex")
+            self.launcher.launch(run or ThreadRun(str(uuid4()), 1, None, None), "codex")
         assert bool(self.created) == (refused.value.code == "agent_container_refused")
         assert not (self.root / "gates").exists() or not list((self.root / "gates").iterdir())
         return refused.value.code
@@ -196,7 +199,24 @@ def test_no_folder_whose_place_the_container_needs(case: Case, monkeypatch: pyte
     case.given = Path(taken) / "x"
     monkeypatch.setattr(Path, "lstat", lambda _path: case.home.stat())
     with denied("agent_folder_refused"):
-        case.launcher._project(ThreadRun(str(uuid4()), 1, None))
+        case.launcher._project(ThreadRun(str(uuid4()), 1, None, None))
+
+
+def test_a_thread_works_in_a_copy_of_the_project_that_it_names(case: Case) -> None:
+    who = ("-c", "user.name=owner", "-c", "user.email=owner@example.invalid")
+    for args in (("init", "-q"), (*who, "commit", "-q", "--allow-empty", "-m", "One")):
+        subprocess.run(["git", *args], cwd=case.project, check=True)
+    copies = case.home / "copies"
+    launcher = ContainerLauncher(case.root, "p", ProjectCopies(copies), agents={"codex": stand_in()})
+    folder = launcher.project("~/work/project")
+    assert folder == str(case.project)
+    with denied("agent_project_not_usable"):
+        launcher.project("~/work")
+    run = ThreadRun(str(uuid4()), 1, None, folder)
+    with denied("agent_container_refused"):  # This is as far as these tests go.
+        launcher.launch(run, "codex")
+    (box,) = case.created
+    assert box.project == copies / run.thread_id / "project" and (box.project / ".git").is_dir()
 
 
 # The program.
@@ -275,7 +295,7 @@ def signed_in(case: Case) -> Path:
 def test_every_thread_has_its_own_conversation_and_all_have_the_same_sign_in(case: Case) -> None:
     sign_in = signed_in(case)
     one, two = str(uuid4()), str(uuid4())
-    for run in (ThreadRun(one, 1, None), ThreadRun(one.upper(), 2, None), ThreadRun(two, 1, None)):
+    for run in (ThreadRun(one, 1, None, None), ThreadRun(one.upper(), 2, None, None), ThreadRun(two, 1, None, None)):
         assert case.launch(run) == "agent_container_refused"
     first, again, other = (box.kept for box in case.created)
     assert first == again == {"sessions": case.root / "threads" / one, "auth.json": sign_in}
@@ -347,7 +367,7 @@ def test_the_sign_in_is_never_read(case: Case) -> None:
 @pytest.mark.parametrize("which", ["threads/ID", "sign-in/codex"])
 def test_a_folder_that_others_can_read_is_not_used(case: Case, which: str) -> None:
     signed_in(case)
-    run = ThreadRun(str(uuid4()), 1, None)
+    run = ThreadRun(str(uuid4()), 1, None, None)
     folder = private_dir(case.root / which.replace("ID", run.thread_id))
     folder.chmod(0o755)
     assert case.launch(run) == "agent_state_not_private"
@@ -366,7 +386,7 @@ def test_a_folder_that_is_none_is_not_used(case: Case, by: str) -> None:
 def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCaptureFixture) -> None:
     case.root = private_dir(case.folder / ("x" * 90))
     case.with_pin(stand_in()).keep_programs("codex", FIXTURES)
-    run = ThreadRun(str(uuid4()), 2, None)
+    run = ThreadRun(str(uuid4()), 2, None, None)
     assert case.launch(run) == "agent_gate_unavailable"  # And the folder of the gate is gone.
     (line,) = map(json.loads, caplog.messages)
     assert (line["event"], line["run"]) == ("agent_gate_failed", f"{run.thread_id}.2")
@@ -374,7 +394,7 @@ def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCapt
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:
-    run = ThreadRun(str(uuid4()), 3, None)
+    run = ThreadRun(str(uuid4()), 3, None, None)
     case.launch(run)
     (line,) = map(json.loads, caplog.messages)
     assert (line["event"], line["run"]) == ("agent_container_refused", f"{run.thread_id}.3")
@@ -482,7 +502,7 @@ def test_a_slow_docker_that_answers_has_the_whole_time(
 
 
 def test_a_run_whose_gate_cannot_be_removed_is_not_gone(case: Case) -> None:
-    run = ThreadRun(str(uuid4()), 1, None)
+    run = ThreadRun(str(uuid4()), 1, None, None)
     private_dir(case.root / "gates")
     folder = case.launcher._open_gate(case.launcher._name(run), stand_in()).path.parent
     (folder / "more").touch()
@@ -492,7 +512,7 @@ def test_a_run_whose_gate_cannot_be_removed_is_not_gone(case: Case) -> None:
 
 
 def test_two_that_ask_at_once_hear_yes_when_the_gate_is_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    run = ThreadRun(str(uuid4()), 1, None)
+    run = ThreadRun(str(uuid4()), 1, None, None)
     private_dir(case.root / "gates")
     gate = case.launcher._open_gate(case.launcher._name(run), stand_in())
     closing, real = threading.Event(), gate.server.shutdown
