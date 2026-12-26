@@ -4006,6 +4006,11 @@
             "title": "Folder",
             "type": "string"
           },
+          "folder_is_told": {
+            "default": true,
+            "title": "Folder Is Told",
+            "type": "boolean"
+          },
           "item_id": {
             "maxLength": 128,
             "minLength": 1,
@@ -4075,6 +4080,10 @@
             "title": "Agent",
             "type": "string"
           },
+          "can_add": {
+            "title": "Can Add",
+            "type": "boolean"
+          },
           "can_start": {
             "title": "Can Start",
             "type": "boolean"
@@ -4130,6 +4139,7 @@
           "state",
           "started",
           "can_start",
+          "can_add",
           "waiting_requests",
           "events",
           "created_at",

@@ -767,6 +767,14 @@ def test_the_database_itself_refuses_to_change_the_past(fleet: Threads, change: 
         fleet.sql(change)
 
 
+@pytest.mark.parametrize("change", ["place=DEFAULT", "text='other'", "kind='STEER'", "state='DONE'"])
+def test_an_order_that_waits_keeps_its_place_and_its_words(fleet: Threads, change: str) -> None:
+    run = fleet.started()
+    fleet.order(run.thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
+    with pytest.raises((psycopg.errors.RaiseException, psycopg.errors.CheckViolation)):
+        fleet.sql(f"UPDATE panestria.agent_thread_order SET {change}")
+
+
 @pytest.mark.parametrize(
     ("before", "change"),
     [

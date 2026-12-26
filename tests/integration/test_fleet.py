@@ -13,9 +13,11 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+import test_acp_threads as acp
 from test_agent_threads import ME, Threads, denied, fleet  # noqa: F401
 from test_codex_threads import FAKE, ID, TURN, TURN_STARTS, Play, command, ended, item
 
+from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
 from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread, ThreadProtocolError
 from panestria.contracts.threads import ThreadEvent, ThreadRequest
 from panestria.execution import fleet as fleet_module
@@ -30,28 +32,32 @@ class Stage:
 
     def __init__(self, folder: Any) -> None:
         self.folder, self.play, self.scripts = folder, Play(folder), []
-        self.programs: dict[tuple[str, int], CodexThread] = {}
+        self.programs: dict[tuple[str, int], CodexThread | AcpThread] = {}
         self.not_gone: set[int] = set()
         self.known: str | None = "0.163.0"
+        self.agents = {"codex"}
         self.broken = False
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
         self.scripts.append([*self.play.opening(method), *steps])
 
     def version(self, agent: str) -> str:
-        if self.known is None or agent != "codex":
+        if self.known is None or agent not in self.agents:
             raise KernelDenied("agent_unavailable")
         return self.known
 
-    def launch(self, run: ThreadRun, agent: str) -> CodexThread:
+    def launch(self, run: ThreadRun, agent: str) -> CodexThread | AcpThread:
         if self.broken:
             raise OSError("no program")
         number = len(self.programs)
         script = self.folder / f"steps-{number}.json"
         # Every conversation has a vendor id of its own, and keeps it.
-        script.write_text(json.dumps(self.scripts.pop(0)).replace(ID, run.vendor_thread_id or f"vendor-{number}"))
+        vendor_id, steps = run.vendor_thread_id or f"vendor-{number}", json.dumps(self.scripts.pop(0))
+        script.write_text(steps.replace(ID, vendor_id).replace(acp.ID, vendor_id))
         argv = (sys.executable, "-I", str(FAKE), str(script), str(self.folder / f"record-{number}"))
-        program = CodexThread(AgentLaunch(argv, self.folder, {}), answer_seconds=5)
+        launch = AgentLaunch(argv, self.folder, {})
+        cursor = agent == "cursor"
+        program = AcpThread(CURSOR, launch, answer_seconds=5) if cursor else CodexThread(launch, answer_seconds=5)
         self.programs[run.thread_id, run.number] = program
         return program
 
@@ -149,6 +155,24 @@ def test_the_owner_answers_a_request(case: Case, allow: bool) -> None:
     case.fleet.wake(thread_id)
     soon(lambda: case.state(thread_id) == "IDLE")
     assert case.stage.sent()[4] == {"id": 70, "result": {"decision": "accept" if allow else "decline"}}
+
+
+def test_an_agent_of_another_vendor(case: Case) -> None:
+    done = [["expect", None], acp.tool_ended(rawOutput={"exitCode": 0}), acp.ended()]
+    case.stage.agents.add("cursor")
+    case.stage.scripts.append([*acp.NEW, acp.GO, acp.tool(command="make"), acp.ask(title="`make`"), *done])
+    thread_id = str(case.stored.create(agent="cursor", title="Fix the login"))
+    case.fleet.run(thread_id)
+    case.say(thread_id)
+    (request,) = soon(case.stored.waiting)
+    assert not request.request.folder_is_told and not case.stored.thread(thread_id).can_add
+    case.say(thread_id, "STEER", "Also this")
+    soon(lambda: case.orders()[1:] == [("STEER", "REFUSED", "steer_not_supported")])
+    case.stored.decide(request.id, sha256=request.sha256, allow=True)
+    case.fleet.wake(thread_id)
+    soon(lambda: case.state(thread_id) == "IDLE")
+    assert case.stage.sent()[4] == acp.chose("allow-once")
+    assert case.stored.thread(thread_id).state == "IDLE"
 
 
 def test_no_answer_in_time_is_a_no(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:

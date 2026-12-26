@@ -42,8 +42,8 @@ bypassed permissions) are never used.
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04; its code asks with `session/request_permission`, not run yet. `--print` has write and shell tools and no way to ask was found, so it is not used |
-| Copilot | not examined yet | not installed; only the starter that VS Code brings |
+| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04, adapter with a stand-in; not run with an account. `--print` has write and shell tools and no way to ask was found, so it is not used |
+| Copilot | `copilot --acp`, the same protocol | not examined; only the starter that VS Code brings is installed. GitHub calls it a [public preview](https://docs.github.com/en/copilot/reference/acp-server) |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
 
@@ -218,3 +218,41 @@ and an early stop. The automatic trust with a writable start was seen by hand on
 and the withdrawn request are tested with the stand-in program only.
 
 Not tried: a real sign-in, a real model, the container, and Codex plugins.
+
+## The Agent Client Protocol
+
+`brokers/harness/acp_threads.py`, for every vendor that speaks
+[version 1](https://agentclientprotocol.com/protocol/overview). `agent_thread.py` has what
+it shares with the Codex adapter. Only Cursor has been looked at: its opening was run
+without network and account, and the rest was read in its program, version 2026.05.04.
+
+- **The protocol promises less than Codex does.** An agent may ask before it acts, but does
+  not have to. Cursor reads files without a question and allows what its settings allow. It
+  also approves an operation by itself when that has no id, and it runs a command without a
+  question, whatever its settings say, when the call itself carries `skipApproval`. So its
+  settings must come from Panestria, and only the container is a boundary.
+- **What the owner sees.** Cursor announces a command while the model still writes it. Only
+  the request has all of it, in its title, which is read back in the one possible way. A
+  request in any other form is declined, and so is one with a field that is not known, except
+  in its answers and in its reason. In the history,
+  a command that no request confirmed is marked as shortened.
+- **What the owner does not see.** A change is shown as Cursor reports it, and nobody has
+  compared it with the file. Text that the agent types into a program that already runs
+  needs no new permission, so allowing a program also allows what is typed into it later.
+  Cursor can also put a command into the background without saying so. Then it reports the
+  start as the end, and the thread is shown as idle while the command runs. Some failures
+  are reported as success.
+- **Helper agents** of Cursor do not announce what they do. Only their requests are seen, and
+  what the owner allowed. Work that needs no permission stays invisible.
+- **A refused command** is reported as completed too, only without a result. The adapter
+  remembers the refusal, so the history does not say that it ran. A command that was
+  announced or allowed and never ended counts as still running.
+- **The folder** of a command is not reported. The request says so (`folder_is_told`), and
+  every screen that shows it must say so too.
+- **Never sent:** "allow always". A question with several answers is declined, as are web
+  access and MCP tools.
+- **Not possible:** adding a message to a running turn, and reading the quota. The home
+  screen offers only a stop while such an agent works.
+- **The version** is not reported either. Whoever launches the program has to check it.
+- **Sign-in.** The adapter asks Cursor to use the sign-in that it has. Without one, Cursor
+  tries to open a browser. In the container there is none, so the thread fails.

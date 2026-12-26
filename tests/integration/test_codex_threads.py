@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from panestria.brokers.harness import codex_threads
+from panestria.brokers.harness import agent_thread, codex_threads
 from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread, ThreadProtocolError
 
 FAKE = Path(__file__).parents[1] / "fixtures" / "fake_codex.py"
@@ -171,6 +171,11 @@ def test_the_answer_and_the_notices_arrive_in_any_order(play, order):
     thread.send("Go")
     assert [event.kind for event in until(thread, "TURN_ENDED")] == ["TURN_STARTED", "TURN_ENDED"]
     assert thread.state == "IDLE"
+
+
+@pytest.mark.parametrize("field", ["command", "cwd", "reason"])
+def test_a_request_with_half_a_letter_is_never_shown_as_something_else(play, field):
+    stops(play.turn(command(**{field: "/a \ud800x"})), "message_invalid", "UNKNOWN")
 
 
 @pytest.mark.parametrize("allow,decision", [(True, "accept"), (False, "decline")])
@@ -431,12 +436,12 @@ def test_a_line_outside_the_protocol_stops_the_thread(play, line, reason):
 
 
 def test_an_endless_line_stops_the_thread(play, monkeypatch):
-    monkeypatch.setattr(codex_threads, "LINE_BYTES", 4096)
+    monkeypatch.setattr(agent_thread, "LINE_BYTES", 4096)
     stops(play.turn(["raw", "x" * 5000]), "line_incomplete", "UNKNOWN")
 
 
 def test_events_nobody_reads_stop_the_thread_and_none_is_lost(play, monkeypatch):
-    monkeypatch.setattr(codex_threads, "EVENTS", 5)
+    monkeypatch.setattr(agent_thread, "EVENTS", 5)
     thread = play.turn(*(item("completed", type="agentMessage", text=str(number)) for number in range(9)))
     deadline = time.monotonic() + 10
     while not thread.stop_reason and time.monotonic() < deadline:
@@ -714,7 +719,7 @@ def test_announced_changes_have_a_size_limit(play, monkeypatch):
 
 
 def test_unread_text_has_a_size_limit(play, monkeypatch):
-    monkeypatch.setattr(codex_threads, "EVENT_CHARS", 1000)
+    monkeypatch.setattr(agent_thread, "EVENT_CHARS", 1000)
     thread = play.turn(*(item("completed", type="agentMessage", text="x" * 600) for _ in range(9)))
     deadline = time.monotonic() + 10
     while not thread.stop_reason and time.monotonic() < deadline:
@@ -723,7 +728,7 @@ def test_unread_text_has_a_size_limit(play, monkeypatch):
 
 
 def test_text_that_was_read_does_not_count(play, monkeypatch):
-    monkeypatch.setattr(codex_threads, "EVENT_CHARS", 1000)
+    monkeypatch.setattr(agent_thread, "EVENT_CHARS", 1000)
     steps = []
     for _ in range(5):
         steps += [["sleep", 0.1], item("completed", type="agentMessage", text="x" * 600)]

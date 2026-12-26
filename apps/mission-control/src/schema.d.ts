@@ -2504,6 +2504,11 @@ export interface components {
              * @default
              */
             folder: string;
+            /**
+             * Folder Is Told
+             * @default true
+             */
+            folder_is_told: boolean;
             /** Item Id */
             item_id: string;
             /**
@@ -2538,6 +2543,8 @@ export interface components {
              * @enum {string}
              */
             agent: "claude-code" | "codex" | "cursor" | "copilot";
+            /** Can Add */
+            can_add: boolean;
             /** Can Start */
             can_start: boolean;
             /**

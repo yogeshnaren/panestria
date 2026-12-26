@@ -17,9 +17,10 @@ ThreadState = Literal["IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING", "FAILED",
 TurnResult = Literal["DONE", "INTERRUPTED", "FAILED", "SIGN_IN_NEEDED", "LIMIT_REACHED"]
 
 OrderKind = Literal["MESSAGE", "STEER", "INTERRUPT", "CLOSE"]
+CAN_ADD: frozenset[AgentKind] = frozenset({"codex"})  # Who takes a message during a turn. A test compares the adapters.
 # TAKEN: handed to the program, not yet confirmed. UNKNOWN: it may have arrived, and it is never sent again.
 OrderState = Literal["WAITING", "TAKEN", "DONE", "REFUSED", "UNKNOWN"]
-# WITHDRAWN: no answer counts any more: too late, the turn or the program ended, or the policy changed.
+# WITHDRAWN: no answer counts any more: a stop, too late, the turn or the program ended, or the policy changed.
 AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
@@ -65,6 +66,8 @@ class ThreadRequest(ThreadContract):
     kind: Literal["COMMAND", "FILES"]
     command: str = Field(default="", max_length=TEXT_CHARS)
     folder: str = Field(default="", max_length=4096)
+    # False: the vendor does not say where the command runs, and `folder` is only the project's. Show that too.
+    folder_is_told: StrictBool = True
     files: tuple[FileChange, ...] = Field(default=(), max_length=FILES)
     reason: str = Field(default="", max_length=4096)
     reason_shortened: StrictBool = False
@@ -117,6 +120,7 @@ class ThreadSummary(ThreadContract):
     state: ThreadState
     started: StrictBool  # False: no program has run for it yet.
     can_start: StrictBool  # False while a program runs, or while an old one is not confirmed as gone.
+    can_add: StrictBool  # Whether this agent takes a message during a turn.
     waiting_requests: StrictInt
     events: StrictInt
     created_at: datetime
