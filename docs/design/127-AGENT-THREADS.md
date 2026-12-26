@@ -230,6 +230,26 @@ What the page must keep. Two reviews of a first version showed that each of thes
   and nothing old is sent by the next session.
 - Buttons with different effects never take each other's place.
 
+## The phone only reads
+
+The owner's phone can show the same work: the list, one thread, and the exact question of an agent. It
+changes nothing before step 5 of ADR 0017, and four things see to that, each without the others:
+
+- The phone's own server ([design 111](111-PRIVATE-PHONE-INGRESS.md)) mounts `reads` and not `changes`.
+- Its boundary lets only `GET` of the three addresses through, also with a valid session.
+- It has no `Fleet`, so no program of an agent can be reached from it. That is also why the overview
+  has no `agents` and no last words there. It reads the database, and nothing else.
+- The session of a phone has the role `READ_ONLY_AGENTS` in the database, and it is not valid for the
+  laptop's server.
+
+The owner chooses it with `"agents": true` in `phone.json`. Without that line a phone sees what it saw
+before, which has no content of any work. The line changes the identity of the configuration, so
+every phone needs a new code. A phone that was paired for less never gets more. The database keeps for
+each device which role it had (migration 0048).
+
+What a phone can then see is content: titles, folders, messages, commands and the changed lines of
+files. It is under the same rules as before: TLS, named clients, one hour, and `no-store`.
+
 ## Order of work
 
 1. The contract and the Codex adapter, tested against a stand-in program.

@@ -82,6 +82,14 @@ worker or restricted-data cache. Reuse the pairing form with its distinct code
 length; display observer authority honestly. Full responsive attention/reconnect/
 stale/offline behavior is S5, and actual target-phone evidence is S6.
 
+### Added on 2026-12-26: the agents' work
+
+The owner decided that the phone shows the list of work, and only shows it. This is the one
+exception to "content-free" above, and it is off until the owner's configuration says
+`"agents": true`. Then `GET /v1/agents`, `/v1/agents/threads/{id}` and `/v1/agents/requests/{id}` are
+allowed too, for a device with the role `READ_ONLY_AGENTS`. Every change stays refused.
+[Design 127](127-AGENT-THREADS.md#the-phone-only-reads) says how.
+
 ## Required checks and rollout
 
 Use disposable PG and ephemeral TLS sockets with synthetic actors/data and a

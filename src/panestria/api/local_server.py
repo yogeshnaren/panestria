@@ -54,7 +54,7 @@ from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
-SCHEMA_HEAD = "0047_agent_thread_folder"
+SCHEMA_HEAD = "0048_phone_reads_agents"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
 
 

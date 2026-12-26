@@ -34,7 +34,11 @@ _ROOT_MARKER = b'<div id="root"></div>'
 
 
 def load_mission_assets(
-    directory: Path, *, phone_observer: bool = False, session_scopes: tuple[SessionScope, ...] = ()
+    directory: Path,
+    *,
+    phone_observer: bool = False,
+    agents_watched: bool = False,
+    session_scopes: tuple[SessionScope, ...] = (),
 ) -> dict[str, bytes]:
     """Read a deliberate, local production build; never run a dev server or fetch assets.
 
@@ -59,8 +63,9 @@ def load_mission_assets(
         if phone_observer:
             if assets["index.html"].count(_ROOT_MARKER) != 1:
                 raise LocalApplicationRejected("phone_observer_build_required")
+            shows = b' data-agents-watched="true"' if agents_watched else b""
             assets["index.html"] = assets["index.html"].replace(
-                _ROOT_MARKER, b'<div id="root" data-phone-observer="true"></div>'
+                _ROOT_MARKER, b'<div id="root" data-phone-observer="true"' + shows + b"></div>"
             )
         elif session_scopes:
             if assets["index.html"].count(_ROOT_MARKER) != 1:
@@ -313,7 +318,8 @@ class MissionControl:
                 or getattr(app.state, "profile_api", None) is not None
             ):
                 raise LocalApplicationRejected("mission_ask_scope_unavailable")
-        assets = load_mission_assets(self.directory, phone_observer=phone_access is not None)
+        watched = getattr(app.state, "agents_watched", False) is True
+        assets = load_mission_assets(self.directory, phone_observer=phone_access is not None, agents_watched=watched)
         if run_service is not None:
             build_review_root = run_service.settings.root
         if build_review_root is not None:
