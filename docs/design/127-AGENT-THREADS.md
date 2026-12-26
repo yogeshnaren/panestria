@@ -109,8 +109,9 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   are refused with the reason `stopped`, and every open request gets a no. The program is
   told that too, because it can refuse the stop. What the owner orders after the stop
   stays. Waiting messages never keep a stop out. An approval that the program does not have
-  yet when the owner stops becomes a no. While a program still owes the reply to a message,
-  a stop waits for that, 30 seconds at most.
+  yet when the owner stops becomes a no. While a program still owes the reply to an order,
+  a stop waits for that. A program has 30 seconds for each reply, and an addition to a
+  running turn can need two.
 - **Nothing disappears.** `waiting_orders` has what no program got yet. Everything else is
   in the history, also an order that was refused, with the reason.
 - **An answer** counts for one request, by its digest, until its end time (30 minutes, if

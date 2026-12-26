@@ -14,6 +14,7 @@ import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from typing import Any, Protocol, TypeVar
+from uuid import UUID
 
 import psycopg
 
@@ -104,8 +105,9 @@ class Fleet:
         """Start a program for this thread, or a new one that continues it."""
         if not self._ready.is_set():
             raise KernelDenied("fleet_not_ready")
+        thread = self._do(threads.thread, thread_id)
+        thread_id, agent = thread.id, thread.agent  # From here on in the spelling of the database.
         self._confirm_gone(thread_id)
-        agent = self._do(threads.thread, thread_id).agent
         version = self._launcher.version(agent)
         worker, old = _Worker(), {run.thread_id for run in self._do(threads.runs_not_gone)}
         with self._lock:
@@ -135,7 +137,7 @@ class Fleet:
     def wake(self, thread_id: str) -> None:
         """There is a new order or answer. Call it after the commit. Without it, only the wait is longer."""
         with self._lock:
-            worker = self._workers.get(thread_id)
+            worker = self._workers.get(str(UUID(thread_id)))
         if worker is not None:
             worker.wake.set()
 
@@ -297,8 +299,9 @@ class Fleet:
                 return  # The next start finds the run open and gives it up.
 
     def _database_answers(self, run: ThreadRun) -> bool:
+        """Also whether nobody else holds this thread in the database."""
         try:
-            self._do(threads.thread, run.thread_id)
+            self._do(threads.record, run, (), "WORKING")
             return True
         except Exception:
             return False
@@ -358,11 +361,15 @@ def _shut(program: AgentProgram) -> None:
         pass  # Whether it is gone is the launcher's word.
 
 
+def _size(event: ThreadEvent) -> int:
+    return len(event.text) + sum(map(len, event.files))
+
+
 def _fitting(events: Sequence[ThreadEvent]) -> int:
     """How many of them one transaction can store quickly. A request can be large, so it is the last one."""
     chars = 0
     for count, event in enumerate(events, 1):
-        chars += len(event.text)
+        chars += _size(event)
         if count >= BATCH or chars >= BATCH_CHARS or event.request is not None:
             return count
     return len(events)
@@ -373,6 +380,6 @@ def _read(program: AgentProgram, into: list[ThreadEvent]) -> None:
     event, chars = program.next_event(LOOK_SECONDS), 0
     while event is not None:
         into.append(event)
-        chars += len(event.text)
+        chars += _size(event)
         full = len(into) >= BATCH or chars >= BATCH_CHARS or event.request is not None
         event = None if full else program.next_event(0)

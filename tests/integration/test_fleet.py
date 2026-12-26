@@ -254,6 +254,8 @@ def test_one_transaction_stores_a_limited_amount(monkeypatch: pytest.MonkeyPatch
     assert sizes(said, asked, said) == [2, 1]
     monkeypatch.setattr(fleet_module, "BATCH_CHARS", 8)
     assert sizes(*[said] * 5) == [2, 2, 1]
+    changed = ThreadEvent(seq=1, kind="FILES", files=("four", "more"), text="")
+    assert sizes(*[changed] * 3) == [1, 1, 1] and fleet_module._fitting([changed] * 3) == 1
 
 
 def _message_and_stop(uow: Any, actor: Any, thread_id: str) -> None:
@@ -560,6 +562,65 @@ def test_the_last_events_are_stored_in_parts(case: Case, monkeypatch: pytest.Mon
     assert case.stored.sql("SELECT end_reason FROM panestria.agent_thread_run") == [("events_not_read",)]
     assert case.stored.sql("SELECT count(*) FROM panestria.agent_thread_event") == [(128,)]
     assert max(sizes) <= fleet_module.BATCH_CHARS
+
+
+def test_a_zero_character_loses_nothing(case: Case) -> None:
+    thread_id = case.running(*TURN_STARTS, ended(), item("completed", type="agentMessage", text="a\0b"))
+    case.say(thread_id)
+    soon(lambda: any(entry.event and entry.event.text == "a\0b" for entry in case.stored.history(thread_id)))
+    case.say(thread_id, "CLOSE", "")
+    soon(lambda: case.state(thread_id) == "CLOSED")
+    assert case.stored.sql("SELECT end_reason FROM panestria.agent_thread_run") == [("closed_by_owner",)]
+    assert case.kinds(thread_id)[-1] == "STOPPED"
+
+
+def test_a_thread_is_the_same_in_every_spelling(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 600)
+    case.stage.script()
+    thread_id, case.stage.not_gone = case.thread(), {1}
+    case.fleet.run(thread_id.upper())
+    soon(lambda: case.state(thread_id) == "IDLE")
+    time.sleep(3 * fleet_module.LOOK_SECONDS)  # The first look for orders is over.
+    case.stored.order(thread_id, order_id=str(uuid4()), kind="CLOSE")
+    case.fleet.wake(thread_id.upper())
+    soon(lambda: case.state(thread_id) == "CLOSED")
+    assert soon(lambda: case.fleet._workers[thread_id].ended)  # It keeps its place.
+
+
+def test_a_thread_that_somebody_else_holds_loses_no_events(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 0.05)
+    monkeypatch.setattr(fleet_module, "ATTEMPTS", 1)
+    works, tries = case.fleet._do, []
+
+    def do(work: Any, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return works(work, *args, **kwargs)
+        except psycopg.OperationalError:
+            tries.append(work)
+            raise
+
+    thread_id = case.running(*TURN_STARTS, ["wait", 60])
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    monkeypatch.setattr(case.fleet, "_do", do)
+    with psycopg.connect(case.stored.db.dsn) as other:
+        other.execute("SET lock_timeout=0")
+        with other.transaction():
+            other.execute("SELECT 1 FROM panestria.agent_thread WHERE id=%s FOR UPDATE", (thread_id,))
+            case.stage.programs[thread_id, 1].close()
+            soon(lambda: tries.count(threads.record) >= 1, 60)
+    soon(lambda: case.kinds(thread_id)[-1] == "STOPPED")
+    assert case.stored.sql("SELECT end_reason FROM panestria.agent_thread_run") != [("events_not_stored",)]
+
+
+def test_one_failed_start_does_not_touch_the_other_threads(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = case.running()
+    soon(lambda: case.state(other) == "IDLE")
+    _answer_is_lost(case, monkeypatch, threads.begin_run)
+    with pytest.raises(psycopg.OperationalError):
+        case.fleet.run(failed := case.thread())
+    soon(lambda: case.state(failed) == "UNKNOWN")
+    assert case.state(other) == "IDLE" and not case.stored.thread(other).can_start
 
 
 def _answer_is_lost(case: Case, monkeypatch: pytest.MonkeyPatch, work: Any, *, times: int = 1) -> None:
