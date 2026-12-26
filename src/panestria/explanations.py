@@ -78,9 +78,16 @@ EXPLANATIONS: dict[str, str] = {
     "too_many_thread_orders": "Too many messages wait for this agent. Stop it, or wait until it has taken them.",
     "request_not_waiting": "This request does not wait any more: it was answered, its time is over, or the agent took "
     "it back.",
-    "policy_mismatch": "Your settings changed after this agent started, so nothing it asks for can be allowed. End "
-    "the thread, and start it again.",
+    "thread_policy_changed": "Your settings changed after this agent started, so nothing it asks for can be allowed. "
+    "End the thread, and start it again.",
+    "invalid_thread_order": "Only a message has a text, and a message needs one.",
+    "agent_unavailable": "This agent cannot be used on this computer.",
+    "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
     "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
+    # Anything that is sent to the server.
+    "idempotency_conflict": "This id was used before, for something else. Nothing was changed.",
+    "effect_digest_mismatch": "What you answered is not what waits now. Look at it again, then answer.",
+    "body_too_large": "This is too long for one message. Send it in parts.",
     # The start of the server.
     "setup_required": "Panestria is not set up on this computer. Run `panestria setup`.",
     "primary_in_use": _ALREADY,

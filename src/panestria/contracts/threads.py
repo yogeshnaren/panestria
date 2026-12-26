@@ -25,6 +25,7 @@ AnswerState = Literal["WAITING", "ALLOWED", "REFUSED", "WITHDRAWN"]
 
 TEXT_CHARS = 64 * 1024
 MESSAGE_CHARS = 32 * 1024  # Of the owner. Every adapter takes this much.
+_ID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
 FILES = 200
 
 
@@ -111,7 +112,7 @@ class ThreadEvent(ThreadContract):
 
 
 class ThreadSummary(ThreadContract):
-    """One line of the home screen."""
+    """One thread in the overview."""
 
     id: str
     agent: AgentKind
@@ -133,6 +134,7 @@ class ThreadEntry(ThreadContract):
     run: StrictInt
     at: datetime
     event: ThreadEvent | None = None
+    order_id: str | None = None
     order: OrderKind | None = None
     order_state: OrderState | None = None
     order_reason: str | None = None
@@ -175,7 +177,7 @@ class AgentStatus(ThreadContract):
 
 
 class FleetView(ThreadContract):
-    """The home screen: all threads, and everything that waits for the owner."""
+    """The overview: all threads, and everything that waits for the owner."""
 
     owner_id: str
     project_id: str
@@ -202,14 +204,20 @@ class ThreadPage(ThreadContract):
 
 
 class NewThread(ThreadContract):
+    """`thread_id` is chosen by the page, so that a repeated request makes one thread."""
+
+    thread_id: str = Field(pattern=_ID)
     agent: AgentKind
     title: str = Field(min_length=1, max_length=200)
 
 
 class NewOrder(ThreadContract):
-    """`order_id` is chosen by the page, so that a repeated request is one order."""
+    """`order_id` is chosen by the page, so that a repeated request is one order.
 
-    order_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    The server takes 64 KB. In some languages that is less text than `MESSAGE_CHARS`: about 21,800 Chinese characters.
+    """
+
+    order_id: str = Field(pattern=_ID)
     kind: OrderKind
     text: str = Field(default="", max_length=MESSAGE_CHARS)
 

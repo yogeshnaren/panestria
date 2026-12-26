@@ -1,4 +1,4 @@
-"""The home screen: every agent thread, what waits for the owner, and the owner's orders and answers.
+"""Agent threads: the overview, what waits for the owner, and the owner's orders and answers.
 
 Only the owner's own session for the `agents` scope, or the command line's token, gets here. No agent has either.
 """
@@ -108,11 +108,11 @@ def _write(request: Request, work: Callable[[UnitOfWork, Actor], Any]) -> Any:
 
 
 @router.get("/v1/agents", responses={200: {"model": FleetView}})
-async def home(request: Request) -> JSONResponse:
-    return await _answer(_home, request)
+async def overview(request: Request) -> JSONResponse:
+    return await _answer(_overview, request)
 
 
-def _home(request: Request) -> FleetView:
+def _overview(request: Request) -> FleetView:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
         fleet, uow = _fleet(request), UnitOfWork(connection)
         found = threads.threads(uow, actor, limit=THREADS + 1)
@@ -186,7 +186,8 @@ def _create(request: Request, body: NewThread) -> ThreadSummary:
     _fleet(request)
 
     def work(uow: UnitOfWork, actor: Actor) -> ThreadSummary:
-        return threads.thread(uow, actor, threads.create(uow, actor, agent=body.agent, title=body.title))
+        thread_id = threads.create(uow, actor, agent=body.agent, title=body.title, thread_id=body.thread_id)
+        return threads.thread(uow, actor, thread_id)
 
     summary: ThreadSummary = _write(request, work)
     return summary
@@ -229,23 +230,20 @@ def _order(request: Request, body: NewOrder, thread_id: str) -> ThreadSummary:
 
 @router.post(
     "/v1/agents/requests/{request_id}/decision",
-    responses={200: {"model": StoredRequest}},
+    responses={200: {"model": ThreadSummary}},
     openapi_extra=_takes(RequestDecision),
 )
 async def decide(request_id: str, request: Request) -> JSONResponse:
     return await _change(_decide, request, RequestDecision, request_id)
 
 
-def _decide(request: Request, body: RequestDecision, request_id: str) -> StoredRequest:
+def _decide(request: Request, body: RequestDecision, request_id: str) -> ThreadSummary:
     fleet = _fleet(request)
-
-    def work(uow: UnitOfWork, actor: Actor) -> StoredRequest:
-        threads.decide(uow, actor, request_id, sha256=body.sha256, allow=body.allow)
-        return threads.request(uow, actor, request_id)
-
-    answered: StoredRequest = _write(request, work)
-    fleet.wake(answered.thread_id)
-    return answered
+    thread_id: str = _write(
+        request, lambda uow, actor: threads.decide(uow, actor, request_id, sha256=body.sha256, allow=body.allow)
+    )
+    fleet.wake(thread_id)
+    return _summary(request, thread_id)
 
 
 def _summary(request: Request, thread_id: str) -> ThreadSummary:

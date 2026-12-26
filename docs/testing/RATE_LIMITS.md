@@ -35,14 +35,16 @@ changes all the time. A hidden tab sends nothing.
 | Pending reviews | 1 every 2 seconds | 30 |
 | Run of a plan | 1 every 2 seconds | 30 |
 | Build progress and Build review | 1 each every 10 seconds | 12 |
-| All agent threads, and the open one (the page for them comes later) | 1 each every 2 seconds | 60 |
-| Together | | 312 |
+| Together | | 252 |
 
 When nothing changes, the same page sends about 50. Two such windows side by
-side need 624, which leaves 96 for a person. Each request of an agent is read once more. A click on another goal reads its
+side need 504, which leaves 216 for a person. A click on another goal reads its
 history in pages of 50 events. It sends 2 requests, and one more for every 50
 events: 4 for a Build with 100 events, so 24 such clicks fit into the same
 minute. A goal with 2,000 events needs 42.
+
+The page for agent threads comes later. All threads and the open one, each read
+every 2 seconds, will add 60: then two windows need 624, which leaves 96.
 
 If you add a view that polls, or make one poll faster, update this table.
 

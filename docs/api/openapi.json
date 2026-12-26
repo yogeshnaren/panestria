@@ -1634,7 +1634,7 @@
       },
       "FleetView": {
         "additionalProperties": false,
-        "description": "The home screen: all threads, and everything that waits for the owner.",
+        "description": "The overview: all threads, and everything that waits for the owner.",
         "properties": {
           "agents": {
             "items": {
@@ -3727,6 +3727,17 @@
             ],
             "title": "Order"
           },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
           "order_reason": {
             "anyOf": [
               {
@@ -4057,7 +4068,7 @@
       },
       "ThreadSummary": {
         "additionalProperties": false,
-        "description": "One line of the home screen.",
+        "description": "One thread in the overview.",
         "properties": {
           "agent": {
             "enum": [
@@ -4633,7 +4644,7 @@
     },
     "/v1/agents": {
       "get": {
-        "operationId": "home_v1_agents_get",
+        "operationId": "overview_v1_agents_get",
         "responses": {
           "200": {
             "content": {
@@ -4646,7 +4657,7 @@
             "description": "Successful Response"
           }
         },
-        "summary": "Home"
+        "summary": "Overview"
       }
     },
     "/v1/agents/requests/{request_id}": {
@@ -4735,7 +4746,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/StoredRequest"
+                  "$ref": "#/components/schemas/ThreadSummary"
                 }
               }
             },
@@ -4763,6 +4774,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
+                "description": "`thread_id` is chosen by the page, so that a repeated request makes one thread.",
                 "properties": {
                   "agent": {
                     "enum": [
@@ -4774,6 +4786,11 @@
                     "title": "Agent",
                     "type": "string"
                   },
+                  "thread_id": {
+                    "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                    "title": "Thread Id",
+                    "type": "string"
+                  },
                   "title": {
                     "maxLength": 200,
                     "minLength": 1,
@@ -4782,6 +4799,7 @@
                   }
                 },
                 "required": [
+                  "thread_id",
                   "agent",
                   "title"
                 ],
@@ -4883,7 +4901,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "`order_id` is chosen by the page, so that a repeated request is one order.",
+                "description": "`order_id` is chosen by the page, so that a repeated request is one order.\n\nThe server takes 64 KB. In some languages that is less text than `MESSAGE_CHARS`: about 21,800 Chinese characters.",
                 "properties": {
                   "kind": {
                     "enum": [

@@ -137,14 +137,16 @@ this server is needed for all of it. The page follows as a change of its own.
 
 - An answer carries the digest of the request that the page showed. The server refuses every
   other digest.
-- An order has an id that the page chooses. When its reply was lost, sending the same order again
-  repeats it, and the server takes it once. A repeat gets the order as it is now, so it can also
-  say that the order was refused.
+- A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
+  the same again, and the server takes it once. What became of an order stands under its id: among
+  the waiting orders, or in the history, which also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.
 
 What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
 
+- The page that `serve` has today shows nothing at all when the server offers the scope `agents`.
+  So the new page comes before a launcher in `serve`, or together with it.
 - It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
 - A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
   those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
