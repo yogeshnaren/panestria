@@ -171,7 +171,7 @@ ENDS = {
 def test_nothing_is_left_when_the_program_ends(stand: Stand, end: str) -> None:
     run, thread = stand.start(*opening(stand), ["sleep", 1], ENDS[end])
     assert thread.open() == ID
-    assert stand.processes(run)
+    assert stand.processes(run) and all(group.name.startswith("docker-") for group in stand.groups)
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
     assert thread.stop_reason == "process_ended"

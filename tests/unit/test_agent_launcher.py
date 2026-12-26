@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import pwd
 import sys
@@ -263,6 +264,21 @@ def test_what_is_mounted_is_never_reached_through_a_link(tmp_path: Path) -> None
     for path in (tmp_path / "link", tmp_path / "link" / "x"):
         with pytest.raises(SandboxRejected, match="^agent_mount_"):
             agent_container._identity(path)
+
+
+def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    name, asked = agent_container.RunName("p", str(uuid4()), 1), list[str]()
+    listed = ["1234", "1234", "1234", ""]
+    actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}}
+
+    def docker(what: str, *_args: str) -> str:
+        asked.append(what)
+        return listed.pop(0) if what == "ps" else json.dumps([actual])
+
+    monkeypatch.setattr(agent_container, "_docker", docker)
+    assert not agent_container.remove(name)
+    assert agent_container.remove(name)
+    assert asked == ["ps", "inspect", "rm", "ps"] * 2
 
 
 def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

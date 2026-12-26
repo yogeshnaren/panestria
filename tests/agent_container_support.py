@@ -69,7 +69,7 @@ class Stand:
         self.root, self.project, self.project_id = folder / "agents", folder / "project", str(uuid4())
         self.project.mkdir()
         self.runs: list[ThreadRun] = []
-        self.pin, self.pids = pin, set[int]()
+        self.pin, self.pids, self.groups = pin, set[int](), set[Path]()
         self.launcher = self.another()
         self.launcher.keep_programs("codex", installed)
         self.state = private_dir(self.root / "state" / "codex")
@@ -105,13 +105,17 @@ class Stand:
         """The numbers that this computer gives to what runs in the container."""
         found = docker("top", self.name(run).container, "-eo", "pid").split()[1:]
         self.pids |= set(map(int, found))
+        # Everything that ever runs in the container belongs to its control group, also what starts later.
+        group = Path(f"/proc/{found[0]}/cgroup").read_text().strip().rpartition("::")[2]
+        self.groups.add(Path("/sys/fs/cgroup" + group))
         return sorted(map(int, found))
 
     def gates(self) -> list[Path]:
         return list((self.root / "gates").iterdir())
 
     def nothing_is_left(self) -> bool:
-        return not (self.containers() or self.gates() or [pid for pid in self.pids if Path(f"/proc/{pid}").exists()])
+        processes = [path for path in (*self.groups, *(Path(f"/proc/{pid}") for pid in self.pids)) if path.exists()]
+        return not (self.containers() or self.gates() or processes)
 
     def clean(self) -> None:
         if left := self.containers():
