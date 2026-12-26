@@ -9,8 +9,8 @@ from typing import Any, TypeVar
 
 import psycopg
 
-from panestria.api.failure_log import report_repeated
 from panestria.connection_pool import ConnectionPool
+from panestria.failure_log import report_repeated
 
 T = TypeVar("T")
 

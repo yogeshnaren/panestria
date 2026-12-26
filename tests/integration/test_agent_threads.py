@@ -174,6 +174,23 @@ def test_what_the_owner_cannot_send(fleet: Threads) -> None:
             fleet.create(agent="codex", title=title)
 
 
+def test_the_same_thread_twice_is_one_thread(fleet: Threads) -> None:
+    identity, other = str(uuid4()), another_project(fleet)
+    for spelling, title in ((identity, "One"), (identity, "One"), (identity.upper(), " One ")):
+        assert fleet.create(agent="codex", title=title, thread_id=spelling) == identity
+    # Whoever asks for anything else with this id does not get a thread that is not theirs.
+    for change in ({"title": "Two"}, {"agent": "cursor"}, {"actor": other}):
+        with denied("idempotency_conflict"):
+            fleet.create(**{"agent": "codex", "title": "One", "thread_id": identity} | change)
+    assert fleet.sql("SELECT agent,title,project_id::text FROM panestria.agent_thread WHERE id=%s", identity) == [
+        ("codex", "One", ME.project_id)
+    ]
+    with denied("not_found"):
+        fleet.thread(identity, actor=other)
+    with denied("not_found"):
+        fleet.create(agent="codex", title="One", thread_id="no id")
+
+
 def test_the_same_order_twice_is_one_order(fleet: Threads) -> None:
     run, identity = fleet.started(), str(uuid4())
     for _ in range(2):

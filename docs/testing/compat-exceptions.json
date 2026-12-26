@@ -624,6 +624,11 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:agent_unavailable]",
+      "reason": "Asking an agent for its version failed, for example because its program cannot be read. The start of a thread answered 500 before, or as for a failed database if the error came from there. The overview of the agents already had this reason, and no command starts an agent yet.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:fleet_not_ready]",
       "reason": "A new server still checks what an earlier one left running. New with the service for agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
