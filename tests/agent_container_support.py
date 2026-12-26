@@ -58,7 +58,8 @@ def stand_in(**changed: Any) -> AgentPin:
         "version": "0.163.0",
         "files": {"fake_codex.py": sha256(FIXTURES / "fake_codex.py")},
         "adapter": CodexThread,
-        "argv": ("/usr/local/bin/python", "-I", f"{PROGRAMS}/fake_codex.py", f"{STATE}/steps.json", f"{STATE}/record"),
+        # The last two are in the project, where it starts.
+        "argv": ("/usr/local/bin/python", "-I", f"{PROGRAMS}/fake_codex.py", "steps.json", "record"),
         "hosts": egress.HOSTS["codex"],
         "env": {"CODEX_HOME": STATE},
     }
@@ -66,34 +67,40 @@ def stand_in(**changed: Any) -> AgentPin:
 
 
 class Stand:
-    def __init__(self, folder: Path, pin: AgentPin, installed: Path = FIXTURES) -> None:
+    def __init__(self, folder: Path, pin: AgentPin, installed: Path = FIXTURES, limits: AgentLimits = SMALL) -> None:
         self.root, self.project, self.project_id = folder / "agents", folder / "project", str(uuid4())
         self.project.mkdir()
         self.runs: list[ThreadRun] = []
-        self.pin, self.pids, self.groups = pin, set[int](), set[Path]()
+        self.pin, self.limits, self.pids, self.groups = pin, limits, set[int](), set[Path]()
         self.launcher = self.another()
         self.launcher.keep_programs("codex", installed)
-        self.state = private_dir(self.root / "state" / "codex")
+        self.sign_in = private_dir(self.root / "sign-in" / "codex") / "auth.json"
 
     def another(self) -> ContainerLauncher:
         """As the next server has it: it knows nothing of what ran before."""
-        return ContainerLauncher(self.root, self.project_id, self._folder, agents={"codex": self.pin}, limits=SMALL)
+        return ContainerLauncher(
+            self.root, self.project_id, self._folder, agents={"codex": self.pin}, limits=self.limits
+        )
 
     def _folder(self, run: ThreadRun) -> Path:
         self.runs.append(run)
         return self.project
 
     def steps(self, *steps: Any) -> None:
-        (self.state / "steps.json").write_text(json.dumps(steps))
+        (self.project / "steps.json").write_text(json.dumps(steps))
 
-    def start(self, *steps: Any) -> tuple[ThreadRun, Any]:
+    def start(self, *steps: Any, run: ThreadRun | None = None) -> tuple[ThreadRun, Any]:
         self.steps(*steps)
-        run = ThreadRun(str(uuid4()), 1, None)
+        run = run or ThreadRun(str(uuid4()), 1, None)
         return run, self.launcher.launch(run, "codex")
+
+    def kept(self, run: ThreadRun) -> Path:
+        """What lasts of the state of this thread."""
+        return self.root / "threads" / run.thread_id
 
     def record(self) -> str:
         """What the program has received so far."""
-        path = self.state / "record"
+        path = self.project / "record"
         return path.read_text() if path.exists() else ""
 
     def name(self, run: ThreadRun) -> RunName:
@@ -151,8 +158,8 @@ def lead_to(address: tuple[str, int], monkeypatch: pytest.MonkeyPatch) -> list[s
     return asked
 
 
-def certificates(folder: Path, host: str = HOST) -> tuple[ssl.SSLContext, bytes]:
-    """For a server with this name, and the certificate of the authority that vouches for it."""
+def certificates(folder: Path, *hosts: str) -> tuple[ssl.SSLContext, bytes]:
+    """For a server with these names, and the certificate of the authority that vouches for it."""
     now = datetime.now(UTC)
     keys = [ec.generate_private_key(ec.SECP256R1()) for _ in range(2)]
     names = [x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, text)]) for text in ("made up", "made up server")]
@@ -167,7 +174,7 @@ def certificates(folder: Path, host: str = HOST) -> tuple[ssl.SSLContext, bytes]
             .not_valid_before(now - timedelta(minutes=1))
             .not_valid_after(now + timedelta(hours=1))
             .add_extension(x509.BasicConstraints(ca=name is names[0], path_length=None), critical=True)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), critical=False)
+            .add_extension(x509.SubjectAlternativeName(list(map(x509.DNSName, hosts))), critical=False)
         )
         made.append(builder.sign(keys[0], hashes.SHA256()).public_bytes(serialization.Encoding.PEM))
     private = keys[1].private_bytes(
@@ -183,7 +190,7 @@ class Shouts:
     """A TLS server that gives everything back in capital letters."""
 
     def __init__(self, folder: Path) -> None:
-        self.socket, (self.context, _) = socket.create_server(("127.0.0.1", 0)), certificates(folder)
+        self.socket, (self.context, _) = socket.create_server(("127.0.0.1", 0)), certificates(folder, HOST)
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:

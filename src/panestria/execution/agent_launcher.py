@@ -17,6 +17,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from uuid import UUID
 
 import panestria
 from panestria import installation
@@ -35,6 +36,7 @@ _LOG = logging.getLogger("panestria.agents")
 # Where the owner's own programs of the vendors keep their sign-ins, and the settings that move them.
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
+_SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
 
 
 @dataclass(frozen=True)
@@ -47,7 +49,10 @@ class AgentPin:
     argv: tuple[str, ...]
     hosts: frozenset[str]
     env: Mapping[str, str] = field(default_factory=dict)
-    sign_in: str = ""  # The file in its state that a sign-in leaves. Panestria looks whether it exists, never into it.
+    # Two names in the folder of its state. Nothing else there outlives a run, so whatever an allowed command writes,
+    # the next run starts with the settings of this table and of the adapter.
+    conversation: str = "sessions"  # The folder that a thread is continued from. Each thread has its own.
+    sign_in: str = ""  # The file that all threads share, because a refresh ends the sign-in that was there before.
 
 
 AGENTS: Mapping[AgentKind, AgentPin] = {
@@ -67,7 +72,8 @@ AGENTS: Mapping[AgentKind, AgentPin] = {
 class ContainerLauncher:
     """The `Launcher` of the product.
 
-    `root` is a private folder of Panestria: the programs, the state of each vendor, and the sockets of the gates.
+    `root` is a private folder of Panestria: the programs, the sign-in of each vendor, the conversation of each thread,
+    and the sockets of the gates.
     `folder_of` says which copy of a project a run works on. `private` is what no agent may see besides the places that
     are known here: the folders of this installation's settings and data, if they are not at their usual place.
     """
@@ -104,13 +110,15 @@ class ContainerLauncher:
         self.version(agent)
         pin, name = self._pin(agent), self._name(run)
         try:
-            state = private_dir(self._root / "state" / agent)
+            kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
             gates = private_dir(self._root / "gates")
+            if pin.sign_in:
+                kept[pin.sign_in] = private_dir(self._root / "sign-in" / agent) / pin.sign_in
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
         project = self._project(run)
-        if pin.sign_in and not (state / pin.sign_in).is_file():
-            raise KernelDenied("agent_sign_in_missing")
+        if pin.sign_in:
+            _check_sign_in(kept[pin.sign_in])
         try:
             gate = EgressGateway(gates / _short(name), pin.hosts, THREAD).__enter__()
             with self._lock:
@@ -120,7 +128,7 @@ class ContainerLauncher:
                 argv=pin.argv,
                 env=pin.env,
                 programs=self._programs(pin),
-                state=state,
+                kept=kept,
                 project=project,
                 gate=gate.path.parent,
                 hosts=gate.server.allowed_hosts,
@@ -214,6 +222,24 @@ class ContainerLauncher:
         if not allowed:
             raise KernelDenied("agent_folder_refused")
         return folder
+
+
+def _check_sign_in(path: Path) -> None:
+    """Every thread can write in this file, but not put another one in its place. It is looked at, and never read."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise KernelDenied("agent_sign_in_missing") from None
+    except OSError:
+        raise KernelDenied("agent_sign_in_damaged") from None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or stat.S_IMODE(info.st_mode) != 0o600
+        or info.st_uid != os.getuid()
+        or info.st_nlink != 1  # A second name would be the sign-in of something else.
+        or not 0 < info.st_size <= _SIGN_IN_BYTES
+    ):
+        raise KernelDenied("agent_sign_in_damaged")
 
 
 def _first_below(home: Path, folder: Path) -> str:

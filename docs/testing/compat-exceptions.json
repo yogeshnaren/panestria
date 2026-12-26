@@ -694,6 +694,11 @@
       "finding": "ADR 0010"
     },
     {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_damaged]",
+      "reason": "The file with the sign-in is not a plain file of the owner alone, or has a size that no sign-in has. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
       "match": "added denial_codes[KernelDenied:agent_sign_in_missing]",
       "reason": "Nobody is signed in to this agent in Panestria. Seen before a container is made. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"

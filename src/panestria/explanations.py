@@ -95,6 +95,8 @@ EXPLANATIONS: dict[str, str] = {
     "Give only yourself access to it.",
     "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet. A sign-in elsewhere on this computer "
     "does not count.",
+    "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "
+    "or not a plain file, so nothing was started. Remove the file and sign in again.",
     "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, given without any "
     "link, that does not contain your home folder, sign-ins or Panestria itself.",
     "agent_container_refused": "Docker did not make the container of this agent as Panestria asked for, so nothing was "

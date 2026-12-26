@@ -56,7 +56,7 @@ class AgentLimits:
     memory_bytes: int = 4 * 1024**3  # The program takes some hundred megabytes, a compiler or a test suite far more.
     cpu_nanos: int = 2 * 10**9  # Two processor threads: a build goes on, and the owner can still work.
     pids: int = 512  # Threads count too, and a program or a build can have a hundred.
-    tmp_bytes: int = 256 * 1024**2  # For /tmp, and as much for the home folder. It counts as memory.
+    tmp_bytes: int = 256 * 1024**2  # For /tmp, and as much for the home folder and for `STATE`. It counts as memory.
     files: int = 4096
 
 
@@ -92,7 +92,7 @@ class AgentBox:
     argv: tuple[str, ...]
     env: Mapping[str, str]  # Besides `ENVIRONMENT`.
     programs: Mapping[str, Path]  # The files of the vendor, by the names that they have in `PROGRAMS`.
-    state: Path
+    kept: Mapping[str, Path]  # What lasts of `STATE`, by its name there. All the rest is new in every run.
     project: Path  # The same path inside, because the program names files by it.
     gate: Path  # The folder with the socket.
     hosts: frozenset[str]  # What the gate lets through. It only stands on the container, for whoever looks at it.
@@ -107,7 +107,7 @@ class AgentBox:
             (relay, _RELAY, False),
             (start, _START, False),
             (self.gate, _GATE, False),
-            (self.state, STATE, True),
+            *((path, f"{STATE}/{name}", True) for name, path in self.kept.items()),
             (self.project, str(self.project), True),
         )
 
@@ -218,7 +218,8 @@ def _user() -> str:
 def _folders(limits: AgentLimits) -> dict[str, str]:
     """Those that exist in memory only."""
     size, (uid, gid) = f"rw,nosuid,nodev,size={limits.tmp_bytes}", _user().split(":")
-    return {"/tmp": f"{size},mode=1777", HOME: f"{size},mode=0700,uid={uid},gid={gid}"}
+    private = f"{size},mode=0700,uid={uid},gid={gid}"
+    return {"/tmp": f"{size},mode=1777", HOME: private, STATE: private}
 
 
 def _arguments(box: AgentBox, command: list[str]) -> list[str]:

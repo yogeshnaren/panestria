@@ -145,13 +145,25 @@ downloaded when a thread starts.
 | A copy of the vendor's program with the pinned SHA-256. The hash is taken from the copy | no |
 | The start program and the relay | no |
 | The folder with the socket of the gate | no |
-| The state of the vendor's program: its settings, its conversations, its sign-in | yes |
+| In the state folder of the vendor's program: the conversation of this thread, and no other one | yes |
+| In the same folder: the file with the sign-in, which all threads of this vendor share | yes |
 | The thread's copy of the project, at the same path as outside | yes |
 
 It has no network, a root that cannot be written, no capabilities and no way to get new
 privileges. It runs as the owner's user, never as root. Memory, processor time, processes, open
-files and the two folders in memory (`/tmp` and the home folder) have limits. The environment is
-a fixed list.
+files and the three folders in memory (`/tmp`, the home folder and the state folder of the vendor's
+program) have limits. The environment is a fixed list.
+
+**What lasts.** The state folder is empty when a run starts, and gone when it ends. Only the
+conversation and the sign-in are mounted into it from outside. Codex continues a thread from its
+conversation alone; this was measured. So every run starts with the settings of Panestria. What an
+allowed command writes into the settings, rules, programs or instructions of Codex reaches neither
+another thread nor the next run of its own.
+
+A folder for each thread that lasts as a whole would not be enough. That was tried with the real
+Codex and nine kinds of changes: some of them took effect in the next run, although Panestria sends
+its own settings at every start. With the state folder as it is now, none did. The conversation
+itself was one of the nine. A command can change it, but not what needs a permission.
 
 **Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
 compares all of it with what it asked for. A setting that the check does not know must be empty.
@@ -192,14 +204,39 @@ folder and everything above it, every hidden folder in a home, the folders of Pa
 program, and the places where the vendors keep the owner's own sign-ins, also when these were
 moved. So the copies for threads must lie somewhere else.
 
-**The sign-in.** The state folder belongs to Panestria and is empty at first. Nothing is copied
-from the owner's own Codex. Without a sign-in no container is made, and the reason says so.
-Panestria looks whether the file exists, and never into it. If the vendor refuses the sign-in
+**The sign-in.** It lies in a folder of Panestria. Nothing is copied from the owner's own Codex.
+Before every start, Panestria looks at the file and never into it: it must be a plain file of the
+owner, open to nobody else, with one name, not empty and at most 64 KiB large. Without a sign-in, or
+with a damaged one, no container is made, and the reason says so. If the vendor refuses the sign-in
 later, the turn ends with `SIGN_IN_NEEDED`.
+
+It is shared because a refresh ends the sign-in that was there before, so copies would not work.
+Codex writes a new one into the same file, without a new file and without a lock. This was measured
+with a made-up sign-in and a stand-in for the vendor's server. So only the file is mounted, not its
+folder. A command can write in it, but cannot put another file in its place.
+
+Two threads can refresh at the same moment. Then one of them gets the new sign-in, and the turn of
+the other ends with `SIGN_IN_NEEDED`. Its next message works, because Codex reads the file again,
+and nobody has to sign in again. So it was with the stand-in. Whether the real server then also ends
+the new sign-in is not known.
+
+**What an allowed command can still do.** The container cannot prevent this:
+
+- Read and change the sign-in that all threads of this vendor share. It can use it, damage it, or
+  leave the one of another account there. Then other threads work with that account, and their
+  conversations go to it.
+- Change the conversation of its own thread. So what an agent remembers does not prove what the
+  owner said.
+- Send what it can read to the servers in the table above.
+- Write anything in its copy of the project, also files that the owner's own tools start later.
+- Fill the disk, because the project, the conversation and the sign-in have no limit of their own.
+- Use up the limits of its own container, or stop its relay.
+- Attack the kernel, which the container shares with the computer.
 
 **Seen with the real Codex** in this container, with a scripted model and no account: it opens,
 continues a thread in a new container, asks for a command and for a change of files, and writes
-only in the project. `tests/integration/test_codex_container_live.py` repeats that.
+only in the project. `tests/integration/test_codex_container_live.py` repeats that, and what is
+said above about the settings and the sign-in.
 
 - Codex finds no `bwrap` in the image, so its own sandbox is off. An allowed command then ran
   once. The container is the only boundary.
@@ -207,6 +244,8 @@ only in the project. `tests/integration/test_codex_container_live.py` repeats th
   `codex-code-mode-host`. Without it, every command of that model fails. The table of the agents
   can hold several files, but the hash of this one is not known yet.
 - The image has Python and a shell, but no Git, no compiler and no Node.
+- Codex makes a new installation id in every run and sends it to its vendor. Whether the vendor
+  minds is not known.
 
 **Missing before `panestria serve` can offer Codex:**
 

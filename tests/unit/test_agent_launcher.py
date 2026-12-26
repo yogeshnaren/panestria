@@ -19,6 +19,7 @@ from agent_container_support import FIXTURES, sha256, stand_in
 from panestria.brokers.harness.codex_threads import CODEX_VERSION
 from panestria.execution import agent_launcher
 from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
+from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 from panestria.sandbox import agent_container
@@ -50,10 +51,10 @@ class Case:
         self.created.append(box)
         raise SandboxRejected("far enough")
 
-    def launch(self) -> str:
+    def launch(self, run: ThreadRun | None = None) -> str:
         """The code of the refusal. "agent_container_refused" means that everything before the container was right."""
         with pytest.raises(KernelDenied) as refused:
-            self.launcher.launch(ThreadRun(str(uuid4()), 1, None), "codex")
+            self.launcher.launch(run or ThreadRun(str(uuid4()), 1, None), "codex")
         assert bool(self.created) == (refused.value.code == "agent_container_refused")
         assert not (self.root / "gates").exists() or not list((self.root / "gates").iterdir())
         return refused.value.code
@@ -85,8 +86,7 @@ def test_what_is_pinned_for_codex() -> None:
 def test_an_ordinary_project_is_taken(case: Case) -> None:
     assert case.launch() == "agent_container_refused"
     (box,) = case.created
-    assert (box.project, box.state) == (case.project, case.root / "state" / "codex")
-    assert box.state.stat().st_mode & 0o777 == 0o700 and not list(box.state.iterdir())
+    assert box.project == case.project
 
 
 def test_no_folder_that_shows_more_than_a_project(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -96,9 +96,9 @@ def test_no_folder_that_shows_more_than_a_project(case: Case, monkeypatch: pytes
         path.mkdir(parents=True)
     (case.home / ".claude").symlink_to(linked)
     monkeypatch.setenv("CODEX_HOME", str(moved))
-    case.launch()  # It makes the folder of the state.
+    case.launch()  # It makes the folder of the conversations.
     case.created.clear()
-    below = [moved / "x", linked / "x", case.root / "state" / "codex" / "x", codex / "x"]
+    below = [moved / "x", linked / "x", case.root / "threads" / "x", codex / "x"]
     for path in below:
         path.mkdir()
     package, prefix = Path(panestria.__file__).parent, Path(sys.prefix)
@@ -229,21 +229,81 @@ def test_only_the_tested_program_is_copied(case: Case, tmp_path: Path) -> None:
     assert case.program.stat().st_mode & 0o777 == 0o500
 
 
-# The state of the vendor's program.
+# What lasts of the state of the vendor's program.
+
+
+def signed_in(case: Case) -> Path:
+    case.with_pin(stand_in(sign_in="auth.json"))
+    file = private_dir(case.root / "sign-in" / "codex") / "auth.json"
+    file.write_text("made up")
+    file.chmod(0o600)
+    return file
+
+
+def test_every_thread_has_its_own_conversation_and_all_have_the_same_sign_in(case: Case) -> None:
+    sign_in = signed_in(case)
+    one, two = str(uuid4()), str(uuid4())
+    for run in (ThreadRun(one, 1, None), ThreadRun(one.upper(), 2, None), ThreadRun(two, 1, None)):
+        assert case.launch(run) == "agent_container_refused"
+    first, again, other = (box.kept for box in case.created)
+    assert first == again == {"sessions": case.root / "threads" / one, "auth.json": sign_in}
+    assert other == {"sessions": case.root / "threads" / two, "auth.json": sign_in}
+    assert first["sessions"].stat().st_mode & 0o777 == 0o700 and not list(first["sessions"].iterdir())
 
 
 def test_without_a_sign_in_no_container_is_made(case: Case) -> None:
-    case.with_pin(stand_in(sign_in="auth.json"))
+    signed_in(case).unlink()
     assert case.launch() == "agent_sign_in_missing"
-    (case.root / "state" / "codex" / "auth.json").touch()
-    assert case.launch() == "agent_container_refused"
 
 
-def test_a_state_that_others_can_read_is_not_used(case: Case) -> None:
-    state = case.root / "state" / "codex"
-    state.mkdir(parents=True, mode=0o755)
-    state.chmod(0o755)
-    assert case.launch() == "agent_state_not_private"
+@pytest.mark.parametrize("damage", ["empty", "large", "open", "a link", "a folder", "a pipe", "a second name"])
+def test_a_damaged_sign_in_is_not_used(case: Case, damage: str) -> None:
+    file, other = signed_in(case), case.folder / "other"
+    if damage in ("empty", "large"):
+        os.truncate(file, 0 if damage == "empty" else 64 * 1024 + 1)
+    elif damage == "open":
+        file.chmod(0o640)
+    elif damage == "a second name":
+        other.hardlink_to(file)
+    else:
+        file.rename(other)
+        {"a link": lambda: file.symlink_to(other), "a folder": file.mkdir, "a pipe": lambda: os.mkfifo(file, 0o600)}[
+            damage
+        ]()
+    assert case.launch() == "agent_sign_in_damaged"
+
+
+def test_the_sign_in_of_another_user_is_not_used(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = signed_in(case)
+    agent_launcher._check_sign_in(file)
+    monkeypatch.setattr(agent_launcher.os, "getuid", lambda: file.stat().st_uid + 1)
+    with denied("agent_sign_in_damaged"):
+        agent_launcher._check_sign_in(file)
+
+
+def test_the_sign_in_is_never_read(case: Case) -> None:
+    file = signed_in(case)
+    opened, watched = list[str](), True
+
+    def hook(event: str, args: tuple[Any, ...]) -> None:  # Python cannot remove it again.
+        if watched and event == "open":
+            opened.append(str(args[0]))
+
+    sys.addaudithook(hook)
+    try:
+        assert case.launch() == "agent_container_refused"
+    finally:
+        watched = False
+    assert opened and str(file) not in opened
+
+
+@pytest.mark.parametrize("which", ["threads/ID", "sign-in/codex"])
+def test_a_folder_that_others_can_read_is_not_used(case: Case, which: str) -> None:
+    signed_in(case)
+    run = ThreadRun(str(uuid4()), 1, None)
+    folder = private_dir(case.root / which.replace("ID", run.thread_id))
+    folder.chmod(0o755)
+    assert case.launch(run) == "agent_state_not_private"
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:

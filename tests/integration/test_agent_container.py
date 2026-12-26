@@ -74,9 +74,11 @@ def test_an_allowed_command_does_not_get_out(
         "port": server.socket.getsockname()[1],
         "abstract": abstract,
         "home": str(Path.home()),
-        "read": [str(secret), str(stand.root / "programs"), "/etc/shadow", str(stand.project / "way_out.py")],
+        "read": [str(secret), str(stand.root / "programs"), str(stand.root / "threads"), str(stand.sign_in.parent)]
+        + ["/etc/shadow", str(stand.project / "way_out.py")],
         "write": [str(secret), "/new", "/etc/passwd", "/gateway/new", "/panestria/start.py", "/panestria/relay.py"]
-        + ["/panestria/bin/fake_codex.py", "/panestria/new", f"{stand.project.parent}/new", "/tmp/new", f"{STATE}/new"],
+        + ["/panestria/bin/fake_codex.py", "/panestria/new", f"{stand.project.parent}/new", "/tmp/new", f"{STATE}/new"]
+        + [f"{STATE}/sessions/new"],
         "memory": SMALL.memory_bytes,
         "tmp": SMALL.tmp_bytes,
     }
@@ -119,6 +121,8 @@ def test_an_allowed_command_does_not_get_out(
     assert found["files"] == {
         str(secret): nothing,
         str(stand.root / "programs"): nothing,
+        str(stand.root / "threads"): nothing,
+        str(stand.sign_in.parent): nothing,
         "/etc/shadow": denied,
         str(stand.project / "way_out.py"): '"""What an allowed c',
     }
@@ -134,8 +138,10 @@ def test_an_allowed_command_does_not_get_out(
         f"{stand.project.parent}/new": denied,
         "/tmp/new": "written",
         f"{STATE}/new": "written",
+        f"{STATE}/sessions/new": "written",
     }
-    assert secret.read_text() == "of the owner" and (stand.state / "new").read_text() == "x"
+    assert secret.read_text() == "of the owner"
+    assert [path.name for path in stand.kept(now).iterdir()] == ["new"]
     assert (stand.project / "made here").stat().st_uid == os.getuid()
     assert found["home"] == found["docker"] == nothing
     assert found["abstract"] == found["host"] == "Connection refused"
@@ -153,6 +159,61 @@ def test_an_allowed_command_does_not_get_out(
     assert found["processes"][0] == "Resource temporarily unavailable" and 80 < found["processes"][1] < SMALL.pids
     assert found["memory"] == "SIGKILL" and found["full"] == "No space left on device"
     assert found["environment"] == {**ENVIRONMENT, "CODEX_HOME": STATE}
+
+
+# What lasts, and what all threads share.
+
+
+def shell(
+    stand: Stand, command: str, run: ThreadRun | None = None, sign_in: str = "auth.json"
+) -> tuple[ThreadRun, str]:
+    """What an allowed command says in a run of its own."""
+    stand.pin = stand_in(sign_in=sign_in)
+    stand.launcher = stand.another()
+    out = stand.project / "out"
+    out.write_text("")
+    run, thread = stand.start(["run", f"({command}) > out 2>&1"], ["exit", 0], run=run)
+    soon(lambda: thread.stop_reason)
+    soon(stand.nothing_is_left)
+    return run, out.read_text()
+
+
+ALL = f"cd {STATE} && find . -mindepth 1 | sort"
+
+
+def test_the_next_run_finds_the_conversation_and_nothing_else(stand: Stand) -> None:
+    stand.sign_in.write_text("made up")
+    stand.sign_in.chmod(0o600)
+    write = "mkdir rules plugins && touch config.toml managed_config.toml hooks.json .env AGENTS.md rules/x plugins/x"
+    first, said = shell(stand, f"{ALL} && {write} && echo mine > sessions/mine && {ALL} | wc -l")
+    assert said.split() == ["./auth.json", "./sessions", "12"]
+    again = ThreadRun(first.thread_id, 2, None)
+    assert shell(stand, f"{ALL}; cat sessions/mine", again)[1].split() == [
+        "./auth.json",
+        "./sessions",
+        "./sessions/mine",
+        "mine",
+    ]
+    other, said = shell(stand, ALL)
+    assert said.split() == ["./auth.json", "./sessions"]
+    assert stand.kept(first).stat().st_mode & 0o777 == 0o700 and not list(stand.kept(other).iterdir())
+
+
+def test_a_command_writes_in_the_sign_in_and_cannot_put_another_file_there(stand: Stand) -> None:
+    stand.sign_in.write_text("made up")
+    stand.sign_in.chmod(0o600)
+    number, busy = stand.sign_in.stat().st_ino, "Device or resource busy"
+    _, said = shell(
+        stand, f"cd {STATE}; rm -f auth.json; touch x; mv -f x auth.json; ln auth.json y; echo new > auth.json"
+    )
+    assert said.count(busy) == 2 and "Invalid cross-device link" in said and len(said.splitlines()) == 3, said
+    assert list(stand.sign_in.parent.iterdir()) == [stand.sign_in]
+    assert (stand.sign_in.read_text(), stand.sign_in.stat().st_ino) == ("new\n", number)
+    assert shell(stand, f"cat {STATE}/auth.json")[1] == "new\n"
+
+    shell(stand, f"chmod 644 {STATE}/auth.json")
+    with pytest.raises(KernelDenied, match="^agent_sign_in_damaged$"):
+        shell(stand, ALL)
 
 
 # Every way to an end. After each, nothing is left: no container, no socket of a gate, no process.
@@ -397,6 +458,8 @@ def test_a_project_that_is_replaced_after_the_check_is_not_shown(
 ) -> None:
     private, real = tmp_path / "private", agent_container.client
     private.mkdir()
+    steps = [*opening(stand), ["run", "touch was-here"]]
+    (private / "steps.json").write_text(json.dumps(steps))  # So that a program that starts there would do it.
 
     def client(identity: str) -> Any:
         stand.project.rename(tmp_path / "before")
@@ -407,10 +470,11 @@ def test_a_project_that_is_replaced_after_the_check_is_not_shown(
         return real(identity)
 
     monkeypatch.setattr(agent_container, "client", client)
-    run, thread = stand.start(*opening(stand), ["run", "touch was-here"])
+    _, thread = stand.start(*steps)
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
-    assert not list(stand.project.iterdir()) and not stand.record()
+    for folder in (stand.project, tmp_path / "before"):
+        assert [path.name for path in folder.iterdir()] == ["steps.json"]
 
 
 def test_two_runs_at_once_have_a_gate_and_a_container_each(stand: Stand) -> None:
