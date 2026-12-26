@@ -167,9 +167,17 @@ its own settings at every start. With the state folder as it is now, none did. O
 change of the conversation itself, which lasts. Codex still asked for every command.
 
 **Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
-compares all of it with what it asked for. A setting that the check does not know must be empty.
-If anything is different, the container is removed and nothing has run. A folder could still be
-replaced after that. So the first program in the container compares the number of every mounted
+compares these parts of the answer with what it asked for:
+
+- its name, its image, and that it has not run yet;
+- all of `HostConfig` and `Config`: the limits, the user, the command, the environment, the labels and
+  the rest. A setting there that the check does not know must be empty;
+- the mounts, and that it is in no network;
+- that Docker hides or protects at least the parts of `/proc` and `/sys` that it always does.
+
+The other parts of the answer are not compared, for example which AppArmor profile Docker chose by
+itself. If anything is different, the container is removed and nothing has run. A folder could still
+be replaced after that. So the first program in the container compares the number of every mounted
 file and folder with the one that was checked, and ends if one is different.
 
 **The network.** The one way out is a gate for each run (`sandbox/egress.py`). It opens only the
@@ -199,12 +207,24 @@ Only the limits of the gate count, because a program can go to its socket withou
 **The end.** The container ends when its program ends, when the adapter stops the thread, and when
 its server is gone and the next one looks. `gone` finds the container by the label with the run,
 removes it only when its name and all its labels are those of this run, and says yes only when
-Docker finds nothing any more. If Docker does not answer, the answer is no.
+Docker finds nothing any more and the gate is closed. If Docker does not answer within three seconds,
+the answer is no, and the server asks again later.
 
-**The folder.** It must be a folder of the owner, given without any link. Refused are a home
-folder and everything above it, every hidden folder in a home, the folders of Panestria and of its
-program, and the places where the vendors keep the owner's own sign-ins, also when these were
-moved. So the copies for threads must lie somewhere else.
+If the program ended with an error, the log of the server has the exit code. Two codes come from the
+first program in the container: 90 if a mount was replaced after the check, and 91 if the relay did
+not start.
+
+Docker has 30 seconds to make a container. After that, the start has failed and the run is cleaned up.
+Docker refuses to make the container later, because the folder of the gate is gone. Only if it had
+already looked at that folder can the container still appear. It is never started. But nobody looks
+for this run again, so it stays until the owner removes it. It has the label
+`panestria.purpose=agent`.
+
+**The folder.** It must be a folder of the owner, given without any link and without a comma in its
+path, because Docker would read an option after the comma. Refused are a home folder and everything
+above it, every hidden folder in a home, the folders of Panestria and of its program, and the places
+where the vendors keep the owner's own sign-ins, also when these were moved. So the copies for
+threads must lie somewhere else.
 
 **The sign-in.** It lies in a folder of Panestria. Nothing is copied from the owner's own Codex.
 Before every start, Panestria looks at the file and never into it: it must be a plain file of the
