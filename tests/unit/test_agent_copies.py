@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import subprocess
@@ -300,7 +301,10 @@ def test_the_log_does_not_blame_git_for_a_fault_of_the_system(
     assert json.loads(caplog.messages[0])["errno"] == "EMFILE" and "cause" not in caplog.text
 
 
-def test_what_is_not_committed_is_named(copies: Copies, project: Path, tmp_path: Path) -> None:
+@pytest.mark.parametrize("settings", [".gitconfig", "elsewhere/git/config"])
+def test_what_is_not_committed_is_named(
+    copies: Copies, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: str
+) -> None:
     for name in ("staged", "gone", "odd\nname ü.txt"):
         commit(project, name, "x")
     assert copies.project(str(project)) == Project(str(project), ())
@@ -313,7 +317,10 @@ def test_what_is_not_committed_is_named(copies: Copies, project: Path, tmp_path:
     (project / "new/deep/file").write_text("x")
     for ignored in (".env", ".idea"):
         (project / ignored).write_text("x")
-    (tmp_path / "home/.gitconfig").write_text("[core]\n\texcludesFile = ~/everywhere\n")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home/elsewhere"))
+    (tmp_path / "home/elsewhere/git").mkdir(parents=True)
+    own = "[core]\n\texcludesFile = ~/everywhere\n[status]\n\tshowUntrackedFiles = no\n"
+    (tmp_path / "home" / settings).write_text(own)
     (tmp_path / "home/everywhere").write_text(".idea\n")
     changes = copies.project(str(project)).open_changes
     assert changes is not None and set(changes) == {
@@ -357,7 +364,68 @@ def test_looking_for_changes_starts_nothing_and_writes_nothing(
     assert (tmp_path / "ran").exists()  # Git alone would have started it.
 
 
-@pytest.mark.parametrize("what", ["the name of a filter", "status fails", "status takes too long"])
+@pytest.mark.parametrize("where", ["the repository", "the settings of the owner"])
+def test_looking_for_changes_loads_no_missing_part(
+    copies: Copies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture, where: str
+) -> None:
+    """Only with the owner's home does Git see that parts can be missing, and which program would bring them."""
+    program = tmp_path / "home/program"
+    program.write_text(f"#!/bin/sh\necho ran >> '{tmp_path}/ran'\nexit 1\n")
+    program.chmod(0o700)
+    remote = f'[remote "x"]\n\tpromisor = true\n\turl = .\n\tuploadpack = "{program}"\n'
+    if where == "the repository":
+        (tmp_path / "home/more").write_text(remote)
+        git(project, "config", "include.path", "~/more")
+    else:
+        (tmp_path / "home/.gitconfig").write_text(remote)
+    tree = git(project, "rev-parse", "HEAD^{tree}")
+    (project / ".git/objects" / tree[:2] / tree[2:]).unlink()
+    before = everything(project)
+    assert copies.project(str(project)) == Project(str(project), None)
+    assert not (tmp_path / "ran").exists() and everything(project) == before
+    assert json.loads(caplog.messages[0])["cause"] == "it is a partial clone"
+    subprocess.run(["git", "status"], cwd=project, capture_output=True)
+    assert (tmp_path / "ran").exists()  # Git alone would have started it.
+
+
+def test_looking_for_changes_starts_nothing_in_a_submodule(copies: Copies, project: Path, tmp_path: Path) -> None:
+    program = tmp_path / "program"
+    program.write_text(f"#!/bin/sh\necho ran >> '{tmp_path}/ran'\ncat\n")
+    program.chmod(0o700)
+    git(tmp_path, "clone", "-q", str(project), "other")
+    commit(tmp_path / "other", ".gitattributes", "*.py filter=a\n")
+    git(project, "submodule", "--quiet", "add", str(tmp_path / "other"), "sub")
+    git(project, "commit", "-q", "-m", "A submodule")
+    git(project / "sub", "config", "filter.a.clean", str(program))
+    os.utime(project / "sub/src/app.py")
+    before = everything(project)
+    assert copies.project(str(project)) == Project(str(project), ())
+    assert not (tmp_path / "ran").exists() and everything(project) == before
+    subprocess.run(["git", "status"], cwd=project, capture_output=True)
+    assert (tmp_path / "ran").exists()  # Git alone would have started it.
+
+
+def test_a_fault_of_the_system_stops_no_thread(
+    copies: Copies, project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(*_: object) -> list[str]:
+        raise OSError(errno.EMFILE, "x")
+
+    monkeypatch.setattr(copies, "_changes", full)
+    assert copies.project(str(project)) == Project(str(project), None)
+    assert json.loads(caplog.messages[0])["errno"] == "EMFILE" and "cause" not in caplog.text
+
+
+def test_a_file_is_named_once(copies: Copies, project: Path) -> None:
+    git(project, "rm", "-q", "--cached", "src/app.py")  # Deleted for the next commit, and also a new file.
+    (project / "src/other.py").write_text("x")
+    git(project, "add", "src/other.py")
+    assert copies.project(str(project)).open_changes == ("src/app.py", "src/other.py")
+
+
+@pytest.mark.parametrize(
+    "what", ["the name of a filter", "a name in another encoding", "status fails", "status takes too long"]
+)
 def test_changes_that_cannot_be_found_out_stop_no_thread(
     copies: Copies,
     project: Path,
@@ -370,6 +438,9 @@ def test_changes_that_cannot_be_found_out_stop_no_thread(
     why = "a filter has a name that cannot be switched off"
     if what == "the name of a filter":
         git(project, "config", "filter.a=b.clean", "false")
+    elif what == "a name in another encoding":
+        with (project / ".git/config").open("ab") as settings:
+            settings.write(b'[filter "\xff"]\n\tclean = false\n')
     else:
         programs.at, programs.script, why = "status", "exit 3", "git status ended with 3"
     if what == "status takes too long":

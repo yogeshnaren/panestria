@@ -142,15 +142,19 @@ class ProjectCopies:
         names = self._run(until, "git config", ("git", "config", "--list", "--name-only", "-z"), project, own=True)
         settings = ["core.fsmonitor="]
         for name in set(names.split("\0")):
+            if name.endswith((".partialclone", ".promisor")):  # Seen only now if the owner's home leads to it.
+                raise _StepFailed("it is a partial clone")
             if name.startswith("filter.") and name.endswith((".clean", ".process", ".required")):
-                if "=" in name:
+                if "=" in name or "\ufffd" in name:  # The second stands for what is not UTF-8.
                     raise _StepFailed("a filter has a name that cannot be switched off")
                 settings.append(f"{name}=" + ("false" if name.endswith(".required") else ""))
         how = ("--porcelain", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=all")
         switched_off = (part for setting in settings for part in ("-c", setting))
-        # Without the locks it does not write to the owner's repository, which would also start a hook.
+        # Without the locks it does not write the index, which would also start a hook. In a submodule it would start
+        # what the settings there name.
         argv = ("git", "--no-optional-locks", *switched_off, "status", *how)
-        return [line[3:] for line in self._run(until, "git status", argv, project, own=True).split("\0") if line]
+        lines = self._run(until, "git status", argv, project, own=True).split("\0")
+        return list(dict.fromkeys(line[3:] for line in lines if line))  # Deleted and new can be the same file.
 
     def _copy(self, thread: Path, project: str, until: float) -> None:
         """It is there as a whole or not at all."""

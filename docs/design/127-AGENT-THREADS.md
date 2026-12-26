@@ -109,8 +109,8 @@ about those files.
 - **No link to the owner's folder.** No shared object and no hard link, and the settings of the
   copy do not name that folder. So the copy works when only its own folder is in the
   container. A link or a text that the owner committed stays as it is.
-- **Nothing is started.** Git runs without the settings of the owner and the computer, without
-  hooks and without a network. A program that the repository names in its settings or
+- **Nothing is started.** Git runs without the settings of the owner and the computer (one
+  question is different, see below), without hooks and without a network. A program that the repository names in its settings or
   attributes does not run.
 - **What the agent began with** is a file next to the copy. The agent gets only the copy, so it
   cannot change that file.
@@ -130,12 +130,14 @@ stays. The next start of the same thread removes it, if Git is done by then.
 **What the owner has not committed.** The answer to a new thread names up to 20 files with changes
 that are not in a commit, and says whether there are more. They are those of the owner's own `git
 status`: Git gets the owner's settings for this one question, because they say what it ignores. The
-programs that settings name for it are switched off: filters and the monitor of files. It does not
-write to the owner's repository, so no hook runs either. It has what is left of the ten seconds of
+programs that settings name for it are switched off: filters and the monitor of files. If these
+settings say that parts of the repository are missing, it does not ask, because Git would load them.
+It does not write the index of the owner's repository, so no hook runs either. In rare cases Git adds
+objects of its own there, for example with a sparse index. It has what is left of the ten seconds of
 the check. If it cannot be found out, the thread is made all the same, and the answer says that it
 is not known. The names are in that one answer only, not in the database and not in the log. Two
 limits: a file that a filter such as Git LFS changes can be named although nobody changed it, and
-changes inside of submodules are not named.
+changes of submodules are not named.
 
 If the first run made the copy, but the program of the agent never opened, the next run works
 in that same copy, also when the owner has made commits since.
