@@ -189,6 +189,7 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert response.status_code in (401, 403), (name, method, path, response.text)
             assert "make test" not in response.text
     assert _everything(home) == before
+    assert home.stage.asked == []  # Nobody else makes Panestria look at a folder.
     for method, path, _ in doors:
         if method == "GET":
             assert home.client.get(path, headers=mine).status_code == 200

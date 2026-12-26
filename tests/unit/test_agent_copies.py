@@ -275,6 +275,28 @@ def test_a_name_that_leads_to_no_project(
     assert (line["event"], line["cause"]) == ("agent_copy_failed", why) and "thread" not in line
 
 
+def test_the_inside_of_a_repository_is_no_project(
+    copies: Copies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with denied("agent_project_not_usable"):
+        copies.project(f"{project}/.git")
+    assert json.loads(caplog.messages[0])["cause"] == "it is the inside of a repository"
+    git(tmp_path, "clone", "-q", "--bare", str(project), str(tmp_path / "bare.git"))
+    assert copies.project(str(tmp_path / "bare.git")) == str(tmp_path / "bare.git")
+
+
+def test_the_log_does_not_blame_git_for_a_fault_of_the_system(
+    copies: Copies, project: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(24, "Too many open files")
+
+    monkeypatch.setattr(agent_copies.subprocess, "Popen", full)
+    with denied("agent_copy_failed"):
+        copies.project(str(project))
+    assert json.loads(caplog.messages[0])["errno"] == "EMFILE" and "cause" not in caplog.text
+
+
 def test_what_an_agent_had_is_no_project(copies: Copies, tmp_path: Path, programs: Programs) -> None:
     """Git would start what the agent wrote into its settings."""
     copy = copies.folder_of(new_run())

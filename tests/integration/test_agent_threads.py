@@ -902,6 +902,8 @@ def test_a_thread_from_before_projects_stays_and_a_downgrade_keeps_every_project
         db.migrate("downgrade", REVISION)  # Nothing is lost by that.
         assert db.schema_fingerprint() == schema
         db.migrate("upgrade", WITH_FOLDER)
+        with pytest.raises(psycopg.errors.RaiseException, match="immutable"):  # Its conversation had no project.
+            known.sql("UPDATE panestria.agent_thread SET folder='/home/me/ledger'")
         known.create(agent="codex", title="y")
         refused = db.alembic("downgrade", REVISION)
         assert refused.returncode != 0 and "panestria.agent_thread" in refused.stderr

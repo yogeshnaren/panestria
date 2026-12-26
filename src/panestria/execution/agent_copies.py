@@ -26,7 +26,7 @@ from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 
 COPY_SECONDS = 600.0
-CHECK_SECONDS = 10.0  # The owner waits for this one.
+CHECK_SECONDS = 10.0  # Of Git, while the owner waits.
 # What Git says, and what the log says instead. Git also names files of the owner.
 _CAUSES = (
     ("No space left on device", "the disk is full"),
@@ -110,6 +110,8 @@ class ProjectCopies:
         """The commit that is checked out there. It refuses everything that cannot be copied."""
         if Path(os.path.realpath(project)).is_relative_to(os.path.realpath(self._root)):  # An agent had it.
             raise _NotUsable("it belongs to the copies of the threads")
+        if project.endswith("/.git"):  # It could be copied, but then one project would have two names.
+            raise _NotUsable("it is the inside of a repository")
         # First, because an older Git loads what is missing: from the network, or with a program that is named there.
         settings = self._git(until, "config", "--list", "--name-only", at=Path(project), wrong=_NotUsable).splitlines()
         if any(name.endswith((".partialclone", ".promisor")) for name in settings):

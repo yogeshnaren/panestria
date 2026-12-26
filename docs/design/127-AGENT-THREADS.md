@@ -190,7 +190,8 @@ this server is needed for all of it. The page follows as a change of its own.
 - An answer carries the digest of the request that the page showed. The server refuses every
   other digest.
 - A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
-  the same again, and the server takes it once. What became of an order stands under its id: among
+  the same again, and the server takes it once. One exception: if the owner moved the project in
+  between, the server refuses the same new thread again, although it is there. The overview has it. What became of an order stands under its id: among
   the waiting orders, or in the history, which also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.

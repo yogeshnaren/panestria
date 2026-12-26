@@ -38,6 +38,7 @@ class Stage:
         self.agents = {"codex"}
         self.broken = False
         self.projects = {FOLDER: FOLDER, "~/ledger": FOLDER}
+        self.asked: list[str] = []
         self.runs: list[ThreadRun] = []
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
@@ -49,6 +50,7 @@ class Stage:
         return self.known
 
     def project(self, folder: str) -> str:
+        self.asked.append(folder)
         if folder not in self.projects:
             raise KernelDenied("agent_project_not_usable")
         return self.projects[folder]
