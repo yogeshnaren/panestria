@@ -218,6 +218,7 @@ only in the project. `tests/integration/test_codex_container_live.py` repeats th
    list of servers is complete.
 4. An image with the tools that a project needs.
 5. The launcher in the start of the server, with the folders of its own settings as private.
+6. The new page, because the page of today shows nothing when the server offers agents.
 
 ## The API and the home screen
 
