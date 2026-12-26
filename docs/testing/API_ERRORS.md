@@ -85,6 +85,7 @@ question, a stored value or an address.
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
 | `agent_copy_failed` | The project could not be copied for an agent, or the folder of a new thread cannot be. `thread` says for which thread, and a new one has none yet. `cause` is what is wrong, without names of files: which step ended how and, if Git said a known reason, that reason. An error of the operating system has its `errno` instead. | every time |
+| `agent_changes_unknown` | Which files of a project have changes without a commit could not be found out. This is no reason against the thread, and the answer says that it is not known. `cause` says which step ended how. An error of the operating system has its `errno` instead. | every time |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 
 A database that is older than the program gives a 500 with the `sqlstate`

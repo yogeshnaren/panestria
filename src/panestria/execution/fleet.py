@@ -21,6 +21,7 @@ import psycopg
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
 from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
+from panestria.execution.agent_copies import Project
 from panestria.failure_log import report_repeated
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
@@ -60,8 +61,8 @@ class Launcher(Protocol):
         """The pinned version. `KernelDenied` if this agent cannot be used here. It is asked often, so it is quick."""
         ...
 
-    def project(self, folder: str) -> str:
-        """The real path of this folder. `KernelDenied` if no thread can work on it."""
+    def project(self, folder: str) -> Project:
+        """What a thread would work on. `KernelDenied` if no thread can work on it."""
         ...
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram: ...
@@ -113,8 +114,8 @@ class Fleet:
     def agents(self) -> tuple[AgentStatus, ...]:
         return tuple(AgentStatus(agent=agent, reason=self._why_not(agent)) for agent in get_args(AgentKind))
 
-    def project(self, folder: str) -> str:
-        """The real path of this folder, if a thread can work on it. Ask before there is a thread, which would stay."""
+    def project(self, folder: str) -> Project:
+        """This folder, if a thread can work on it. Ask before there is a thread, which would stay."""
         return self._launcher.project(folder)
 
     def _why_not(self, agent: AgentKind) -> str:

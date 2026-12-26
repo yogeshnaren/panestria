@@ -131,6 +131,16 @@ class ThreadSummary(ThreadContract):
     changed_at: datetime
 
 
+class TakenThread(ThreadSummary):
+    """A thread that was just made, and what its agent will not see: the owner's changes without a commit.
+
+    They are of the moment when the server looked. The files that Git ignores are not in the copy either, and not here.
+    """
+
+    open_changes: tuple[str, ...] | None = Field(max_length=20)  # The first files, or folders. None: not known.
+    more_changes: StrictBool
+
+
 class ThreadEntry(ThreadContract):
     """One line of a thread's history: what the agent did, or an order of the owner."""
 
