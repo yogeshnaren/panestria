@@ -216,6 +216,13 @@ def test_a_command_writes_in_the_sign_in_and_cannot_put_another_file_there(stand
         shell(stand, ALL)
 
 
+def test_a_thread_can_open_more_connections_than_a_task(stand: Stand) -> None:
+    """The relay in the container has other limits for a task: 16 connections, and then it ends."""
+    ask = r"exec 3<>/dev/tcp/127.0.0.1/18080; printf 'CONNECT example.com:443 HTTP/1.1\r\n\r\n' >&3; head -n 1 <&3"
+    _, said = shell(stand, f"for i in $(seq 20); do {ask}; done", sign_in="")
+    assert said.splitlines() == ["HTTP/1.1 403 Forbidden"] * 20
+
+
 # Every way to an end. After each, nothing is left: no container, no socket of a gate, no process.
 
 DEAF = ["deaf", 600]  # It hears neither the signal nor the end of its input.
