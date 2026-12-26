@@ -604,6 +604,11 @@
       "finding": "ADR 0010"
     },
     {
+      "match": "added denial_codes[HelloDenied:client_left]",
+      "reason": "A client leaves while the network gate waits for the server. Its place in the gate becomes free at once. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
       "match": "added denial_codes[HelloDenied:invalid_client_hello]",
       "reason": "A TLS greeting has a form that the gate cannot read. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
       "finding": "ADR 0010"

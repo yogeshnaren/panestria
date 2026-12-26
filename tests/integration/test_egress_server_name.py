@@ -323,6 +323,83 @@ def test_a_server_that_ends_in_its_answer_ends_the_connection(gate: Gate, answer
         assert receive(client) == answer
 
 
+@pytest.mark.parametrize("begun", [b"", b"\x16\3\3\0\x50"])
+def test_a_client_that_leaves_does_not_keep_its_place(gate: Gate, begun: bytes) -> None:
+    gate.provider.reply = lambda _data: begun  # And then nothing.
+    began = time.monotonic()
+    with gate.client() as client:
+        client.sendall(hello())
+        assert take(client, len(begun)) == begun
+        until(lambda: gate.provider.received)
+    # `client` also waits until the provider's side is closed.
+    until(lambda: gate.gateway.server.admission._value == 8)
+    assert time.monotonic() - began < 4
+
+
+def test_a_client_that_sends_more_while_the_server_is_silent_stays(gate: Gate) -> None:
+    answer, late = records(answered(bytes(32))), threading.Event()
+    gate.provider.reply = lambda data: answer if late.wait(5) else data
+    with gate.client() as client:
+        client.sendall(records(message(NAMED)) + b"\x17\3\3\0\1x")
+        until(lambda: gate.provider.received)
+        time.sleep(0.2)
+        late.set()
+        assert take(client, len(answer)) == answer
+
+
+def test_a_silent_server_has_a_time_limit(gate: Gate, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(client_hello, "ANSWER_SECONDS", 0.5)
+    gate.provider.reply = lambda _data: b""
+    began = time.monotonic()
+    with gate.client() as client:
+        client.sendall(hello())
+        assert receive(client) == b""
+    assert 0.4 < time.monotonic() - began < 3 and gate.audit[-1] == ("redacted", "DENIED")
+
+
+def test_a_slow_answer_and_a_pause_after_it_are_no_fault(gate: Gate) -> None:
+    """The limit for the greeting ends with it, and the limit for the answer is longer than the one for a greeting."""
+    assert client_hello.ANSWER_SECONDS > client_hello.SECONDS + 5
+    answer = records(answered(bytes(32)))
+
+    def reply(data: bytes) -> bytes:
+        time.sleep(1)
+        return answer if data[:1] == b"\x16" else data
+
+    gate.provider.reply = reply
+    with gate.client() as client:
+        client.sendall(hello())
+        assert take(client, len(answer)) == answer
+        client.sendall(b"\x17\3\3\0\1x")
+        assert take(client, 6) == b"\x17\3\3\0\1x"
+
+
+def test_what_was_left_of_the_time_for_the_answer_does_not_count_later(
+    gate: Gate, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(client_hello, "ANSWER_SECONDS", 1.0)
+    greeting, answer, pauses = hello(), records(answered(bytes(32))), iter([0.8, 1.0])
+
+    def reply(data: bytes) -> bytes:
+        time.sleep(next(pauses, 0))
+        return answer if data[:1] == b"\x16" else b""
+
+    gate.provider.reply = reply
+    rest = bytes(8 * 1024 * 1024)  # More than fits on the way while the server does not read.
+    with gate.client() as client:
+        client.sendall(greeting)
+        assert take(client, len(answer)) == answer
+        client.sendall(rest)
+        until(lambda: len(gate.provider.received) == len(greeting) + len(rest))
+
+
+def until(done: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 5
+    while not done():
+        assert time.monotonic() < deadline
+        time.sleep(0.02)
+
+
 def server_context(folder: Path) -> ssl.SSLContext:
     key, now = ec.generate_private_key(ec.SECP256R1()), datetime.now(UTC)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "made up for a test")])
