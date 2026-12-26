@@ -25,7 +25,7 @@ from test_owner_serve import Owner, _pair, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 
 import slow_model_support
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.answer_stream import AnswerStream, LiveText, wants_events
 from panestria.api.routes import ask as ask_routes
 from slow_model_support import SlowModel, until

@@ -81,6 +81,50 @@ Each program is pinned by version and by hash. A newer one is refused until its 
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
 
+## The copy of the project
+
+`execution/agent_copies.py`. No command uses it yet.
+
+The first run of a thread copies the project, and the thread keeps that copy. The owner's
+folder is only read. If the copy is gone, the thread cannot go on, because its conversation is
+about those files.
+
+- **What is in it.** A Git repository of its own, with the commit that is checked out in the
+  owner's folder and the history of that commit. It is on a new branch, `panestria/` and the
+  beginning of the thread's id.
+- **What is not in it.** Changes without a commit, files that Git ignores (`.env`, for
+  example), other branches, tags, the remote with its address, and the owner's settings and
+  hooks. Submodules are empty folders, and a file in Git LFS is only its pointer.
+- **What cannot be copied.** A folder that is not the top of a Git repository, that belongs to
+  another user or that has no commit, and a partial clone, which loads missing files only
+  when it needs them. A shallow clone works, and the copy is as shallow.
+- **No link to the owner's folder.** No shared object and no hard link, and the settings of the
+  copy do not name that folder. So the copy works when only its own folder is in the
+  container. A link or a text that the owner committed stays as it is.
+- **Nothing is started.** Git runs without the settings of the owner and the computer, without
+  hooks and without a network. A program that the repository names in its settings or
+  attributes does not run.
+- **What the agent began with** is a file next to the copy. The agent gets only the copy, so it
+  cannot change that file.
+- **If it fails,** no half copy is ever used. The owner gets a fixed reason. The log of the server
+  says which step failed and, when Git gives a reason that Panestria knows, that reason. It never
+  has names of files.
+
+An agent can change the settings and hooks in its copy. Git would start the programs named
+there. So outside of the container, nobody may run Git in a copy that an agent had. This
+includes the owner, and the later step that brings work back.
+
+This repository, with 63 MB, took 1.5 to 3 seconds. After ten minutes the copy is given up.
+On a disk that is busy with other data it can take longer, because the copy is written out before
+it counts. If the server is killed in between, Git finishes what it does, and a hidden folder
+stays. The next start of the same thread removes it, if Git is done by then.
+
+If the first run made the copy, but the program of the agent never opened, the next run works
+in that same copy, also when the owner has made commits since.
+
+Still missing: telling the owner about changes without a commit and about such an older copy,
+the place for the copies, and a way to delete them and what a killed server left.
+
 ## What is stored
 
 Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
@@ -218,7 +262,8 @@ removes it only when its name and all its labels are those of this run, and says
 Docker finds nothing any more and the gate is closed. If Docker does not answer within three seconds,
 the answer is no, and the server asks again later.
 
-If the program ended with an error, the log of the server has the exit code. Two codes come from the
+If the program ended with an error, the log of the server has the exit code
+(`agent_container_ended`). Two codes come from the
 first program in the container: 90 if a mount was replaced after the check, and 91 if the relay did
 not start.
 

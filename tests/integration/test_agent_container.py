@@ -247,7 +247,8 @@ def test_nothing_is_left_when_the_program_ends(stand: Stand, caplog: pytest.LogC
     soon(stand.nothing_is_left)
     assert thread.stop_reason == "process_ended"
     assert stand.launcher.gone(run)
-    assert [said.rpartition(" ")[2] for said in caplog.messages] == [code] * bool(code)
+    said = [json.loads(message)["cause"] for message in caplog.messages]
+    assert said == [f"exit code {code}"] * bool(code)
 
 
 @pytest.mark.parametrize("last", [["sleep", 600], DEAF, ["run", "sleep 600"]], ids=["waits", "deaf", "command"])

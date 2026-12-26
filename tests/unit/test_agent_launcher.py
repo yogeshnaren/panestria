@@ -364,12 +364,16 @@ def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCapt
     case.with_pin(stand_in())
     AgentPrograms(case.root / "programs").keep(stand_in().files, FIXTURES)
     assert case.launch() == "agent_gate_unavailable"  # And the folder of the gate is gone.
-    assert "too long" in caplog.text
+    (line,) = map(json.loads, caplog.messages)
+    assert (line["event"], line["cause"]) == ("agent_gate_failed", "the path of its socket is too long")
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:
-    case.launch()
-    assert "far enough" in caplog.text
+    run = ThreadRun(str(uuid4()), 3, None)
+    case.launch(run)
+    (line,) = map(json.loads, caplog.messages)
+    assert (line["event"], line["run"]) == ("agent_container_refused", f"{run.thread_id}.3")
+    assert line["cause"] == "far enough" and line["at"]
 
 
 def test_the_program_does_not_run_as_root(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -414,10 +418,10 @@ def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.Mon
         ("exited", 0, ""),
         ("exited", 143, ""),  # Panestria told it to end.
         ("removing", 137, ""),  # Docker did that for whoever removes it.
-        ("exited", 137, "ended with the exit code 137"),
-        ("exited", 90, "ended with the exit code 90 (a mount was replaced after the check)"),
-        ("exited", 91, "ended with the exit code 91 (the relay did not start)"),
-        ("created", 0, "was never started"),
+        ("exited", 137, "exit code 137"),
+        ("exited", 90, "exit code 90 (a mount was replaced after the check)"),
+        ("exited", 91, "exit code 91 (the relay did not start)"),
+        ("created", 0, "it was never started"),
     ],
 )
 def test_the_log_says_how_a_container_ended(
@@ -429,7 +433,8 @@ def test_the_log_says_how_a_container_ended(
     monkeypatch.setattr(agent_container, "_docker", lambda *_args, **_options: json.dumps([actual]))
     monkeypatch.setattr(agent_container, "_found", lambda _name: listed.pop(0))
     assert agent_container.remove(name)
-    assert caplog.messages == ([f"The container of {name.run} {said}"] if said else [])
+    line = {"event": "agent_container_ended", "run": name.run, "cause": said}
+    assert [json.loads(message) for message in caplog.messages] == ([line] if said else [])
 
 
 def test_the_log_says_it_once_although_the_removal_takes_two_tries(

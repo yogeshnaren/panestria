@@ -21,6 +21,7 @@ import psycopg
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
 from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
+from panestria.failure_log import report_repeated
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -117,12 +118,20 @@ class Fleet:
 
     def _why_not(self, agent: AgentKind) -> str:
         try:
-            self._launcher.version(agent)
+            self._version(agent)
         except KernelDenied as error:
             return error.code
-        except Exception:  # The owner still needs the overview, for example to answer another agent.
-            return "agent_unavailable"
         return ""
+
+    def _version(self, agent: AgentKind) -> str:
+        """An agent that cannot be looked at is like one that is not here. The log says why."""
+        try:
+            return self._launcher.version(agent)
+        except KernelDenied:
+            raise
+        except Exception as error:  # The owner still needs the overview, for example to answer another agent.
+            report_repeated("agent_check_failed", error, agent=agent)
+            raise KernelDenied("agent_unavailable") from error
 
     def run(self, thread_id: str) -> None:
         """Start a program for this thread, or a new one that continues it."""
@@ -131,7 +140,7 @@ class Fleet:
         thread = self._do(threads.thread, thread_id)
         thread_id, agent = thread.id, thread.agent  # From here on in the spelling of the database.
         self._confirm_gone(thread_id)
-        version = self._launcher.version(agent)
+        version = self._version(agent)
         worker, old = _Worker(), {run.thread_id for run in self._do(threads.runs_not_gone)}
         with self._lock:
             if self._closing.is_set():

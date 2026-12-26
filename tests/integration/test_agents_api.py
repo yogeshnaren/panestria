@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
 from typing import Any, get_args
 from uuid import uuid4
@@ -14,6 +15,7 @@ from test_agent_threads import ME, Threads, another_project, fleet, said, wish  
 from test_codex_threads import TURN_STARTS, command, ended, item
 from test_fleet import Stage, soon
 
+from panestria import failure_log
 from panestria.api.app import Activity, Agents, AppProfile, ScopedBrowser, build_app
 from panestria.api.auth import GoalApi
 from panestria.api.routes import agents
@@ -22,6 +24,7 @@ from panestria.config import Settings
 from panestria.contracts.threads import AgentKind, ThreadEvent
 from panestria.execution.fleet import Fleet
 from panestria.explanations import explain
+from panestria.kernel.errors import KernelDenied
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
 
@@ -288,15 +291,38 @@ def test_an_order_and_an_answer_reach_the_program_at_once(home: Home, monkeypatc
 
 
 def test_an_agent_that_cannot_be_checked_does_not_hide_the_others(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[str] = []
+    fault: list[Exception] = [PermissionError(13, "/private/path", "/private/path")]
+
     def version(agent: str) -> str:
         if agent == "codex":
-            raise OSError("private path")
+            raise fault[0]
         return "1"
 
     monkeypatch.setattr(home.stage, "version", version)
-    assert {agent["agent"]: agent["reason"] for agent in home.get()["agents"]} == {
-        name: "agent_unavailable" if name == "codex" else "" for name in get_args(AgentKind)
-    }
+    monkeypatch.setattr(failure_log, "_written", {})
+    monkeypatch.setattr(failure_log, "_to_stderr", written.append)
+    for _ in range(3):
+        assert {agent["agent"]: agent["reason"] for agent in home.get()["agents"]} == {
+            name: "agent_unavailable" if name == "codex" else "" for name in get_args(AgentKind)
+        }
+    thread_id = home.create()["id"]
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    assert home.post(f"/threads/{thread_id}/run", expect=409) == "agent_unavailable"
+    fault[0] = KeyError("/private/path")
+    home.get(), home.get()
+    # A reason that the launcher gives itself is told as it is, and needs no line.
+    fault[0] = KernelDenied("fleet_full")
+    assert next(agent for agent in home.get()["agents"] if agent["agent"] == "codex")["reason"] == "fleet_full"
+    assert home.post(f"/threads/{thread_id}/run", expect=409) == "fleet_full"
+    failure_log.report("last", RuntimeError())
+    soon(lambda: '"last"' in written[-1])
+    lines = [json.loads(line) for line in written[:-1]]
+    assert [(line["event"], line["agent"], line["error"], line.get("errno")) for line in lines] == [
+        ("agent_check_failed", "codex", "builtins.PermissionError", "EACCES"),
+        ("agent_check_failed", "codex", "builtins.KeyError", None),
+    ]
+    assert lines[1]["at"][-2].startswith("panestria/execution/fleet.py:") and "/private/path" not in "".join(written)
 
 
 def test_the_programs_end_with_the_server(fleet: Threads, tmp_path: Any) -> None:  # noqa: F811

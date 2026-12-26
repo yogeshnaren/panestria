@@ -18,7 +18,7 @@ from test_research_submission import QUESTION  # noqa: F401
 from test_research_submission import staged as staged
 
 from browser_support import browser_node
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.activity_server import build_activity_app
 from panestria.api.local_protocol import LocalHttpProtocol
 from panestria.api.mission_web import mount_mission_control

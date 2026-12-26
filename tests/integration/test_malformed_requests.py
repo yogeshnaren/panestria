@@ -21,7 +21,7 @@ from anyio.from_thread import start_blocking_portal
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.routes.ask import AskApi
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.explanations import explain

@@ -16,7 +16,6 @@ from panestria import package_version
 from panestria.api.auth import GoalApi, LoopbackDenied, authorize, error_body
 from panestria.api.db import reuse_connections
 from panestria.api.errors import answer_errors
-from panestria.api.failure_log import write_in_background
 from panestria.api.health import (
     ErrorBody,
     HealthService,
@@ -34,6 +33,7 @@ from panestria.api.routes.events import router as events_router
 from panestria.api.routes.goals import router as goals_router
 from panestria.api.routes.quota import router as quota_router
 from panestria.config import Settings, ValidatedSettings
+from panestria.failure_log import write_in_background
 
 
 def create_app(settings: Settings | ValidatedSettings, readiness_probe: ReadinessProbe) -> FastAPI:
