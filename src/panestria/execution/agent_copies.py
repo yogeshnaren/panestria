@@ -140,9 +140,9 @@ class ProjectCopies:
                 errors="replace",
                 start_new_session=True,
             )
-        except FileNotFoundError as error:
+        except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
             if error.filename != argv[0]:
-                raise wrong("the folder is not there") from None
+                raise wrong(f"{step} cannot start, because the folder is not there or is closed") from None
             raise _StepFailed(f"{step} cannot start, because {argv[0]} is not in /usr/bin or /bin") from None
         try:
             said, wrongly = process.communicate(timeout=max(0.0, until - time.monotonic()))

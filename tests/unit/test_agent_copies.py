@@ -198,6 +198,8 @@ def test_the_settings_of_the_owner_and_the_server_do_not_count(
     copies: ProjectCopies, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+    (tmp_path / ".config/git").mkdir(parents=True)
+    (tmp_path / ".config/git/attributes").write_text("*.py text eol=crlf\n")
     git(tmp_path, "init", "-q")  # Around the project and its copies, as when somebody keeps a home folder in Git.
     git(tmp_path, "config", "url./nowhere.insteadOf", str(tmp_path))
     monkeypatch.chdir(tmp_path)
@@ -385,11 +387,17 @@ def test_without_git_the_log_says_so(
     assert cause(caplog, run) == "git config cannot start, because git is not in /usr/bin or /bin"
 
 
-def test_without_the_project_the_log_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+@pytest.mark.parametrize("what", ["moved away", "a file", "closed"])
+def test_without_the_project_the_log_says_so(tmp_path: Path, caplog: pytest.LogCaptureFixture, what: str) -> None:
+    project = tmp_path / what
+    if what == "a file":
+        project.write_text("x")
+    elif what == "closed":
+        project.mkdir(mode=0)
     run = new_run()
     with denied("agent_project_not_usable"):
-        ProjectCopies(tmp_path / "copies", tmp_path / "moved away").folder_of(run)
-    assert cause(caplog, run) == "the folder is not there"
+        ProjectCopies(tmp_path / "copies", project).folder_of(run)
+    assert cause(caplog, run) == "git config cannot start, because the folder is not there or is closed"
 
 
 def test_a_full_disk_leaves_nothing(
