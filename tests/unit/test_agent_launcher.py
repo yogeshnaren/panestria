@@ -7,7 +7,9 @@ import os
 import pwd
 import stat
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -417,6 +419,28 @@ def test_the_log_says_how_a_container_ended(
     monkeypatch.setattr(agent_container, "_found", lambda _name: listed.pop(0))
     assert agent_container.remove(name)
     assert caplog.messages == ([f"The container of {name.run} {said}"] if said else [])
+
+
+def test_two_that_ask_at_once_hear_yes_when_the_gate_is_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = ThreadRun(str(uuid4()), 1, None)
+    private_dir(case.root / "gates")
+    gate = case.launcher._open_gate(case.launcher._name(run), stand_in())
+    closing, real = threading.Event(), gate.server.shutdown
+
+    def slowly() -> None:
+        closing.set()
+        time.sleep(0.3)
+        real()
+
+    def ask() -> tuple[bool, bool, bool]:
+        return case.launcher.gone(run), gate.thread.is_alive(), gate.path.parent.exists()
+
+    monkeypatch.setattr(gate.server, "shutdown", slowly)
+    with ThreadPoolExecutor() as pool:
+        first = pool.submit(ask)
+        assert closing.wait(5)
+        second = pool.submit(ask)
+    assert first.result() == second.result() == (True, False, False)
 
 
 def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

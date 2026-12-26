@@ -148,17 +148,16 @@ class ContainerLauncher:
         name = self._name(run)
         if not agent_container.remove(name):
             return False
-        with self._lock:
-            gate = self._gates.pop(name.run, None)
         folder = self._root / "gates" / _short(name)
-        try:
-            if gate is not None:
-                gate.__exit__()
-            elif folder.exists():  # The server that opened it was killed.
-                (folder / "connect.sock").unlink(missing_ok=True)
-                folder.rmdir()
-        except OSError:
-            return False
+        with self._lock:  # Somebody else can ask at the same time, and must not hear yes before the gate is closed.
+            try:
+                if (gate := self._gates.pop(name.run, None)) is not None:
+                    gate.__exit__()
+                elif folder.exists():  # The server that opened it was killed.
+                    (folder / "connect.sock").unlink(missing_ok=True)
+                    folder.rmdir()
+            except OSError:
+                return False
         return True
 
     def keep_programs(self, agent: AgentKind, installed: Path) -> None:
