@@ -75,6 +75,7 @@ INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'
 )
+NO_ANSWER = "Docker does not answer"
 DOCKER_FIRST = "Not known, because Docker does not answer", "First repair Docker, then run `panestria doctor` again."
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
 OLLAMA_VERSION = "0.7.1"
@@ -182,14 +183,15 @@ def _usual_docker() -> str:
     return "Use the Docker of this computer with `docker context use default`."
 
 
-def _docker() -> Check:
+def docker_check(seconds: float | None = None) -> Check:
+    """NO_ANSWER is found when Docker needs longer than `seconds`. Setup can give it more than a check does."""
     if shutil.which("docker") is None:
         return Check("docker", "PROBLEM", "Docker is not installed", INSTALL_DOCKER)
     restart = "Restart Docker with `sudo systemctl restart docker`."
     try:
-        answer = _run("docker", "info", "--format", "{{json .}}")
+        answer = _run("docker", "info", "--format", "{{json .}}", seconds=seconds)
     except TimeoutError:
-        return Check("docker", "PROBLEM", "Docker does not answer", _usual_docker() if _named_docker() else restart)
+        return Check("docker", "PROBLEM", NO_ANSWER, _usual_docker() if _named_docker() else restart)
     try:
         info = json.loads(answer.stdout)
         version = str(info["ServerVersion"])
@@ -660,7 +662,7 @@ BEFORE_SETUP: tuple[tuple[str, Callable[[], Check]], ...] = (
     ("system", _system),
     ("user", _user),
     ("python", _python),
-    ("docker", _docker),
+    ("docker", docker_check),
     ("ollama", _ollama),
     ("start", _start),
     ("processor", _processor),
