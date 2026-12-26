@@ -4102,6 +4102,17 @@
             "title": "Events",
             "type": "integer"
           },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
           "id": {
             "title": "Id",
             "type": "string"
@@ -4136,6 +4147,7 @@
           "id",
           "agent",
           "title",
+          "folder",
           "state",
           "started",
           "can_start",
@@ -4774,7 +4786,7 @@
             "application/json": {
               "schema": {
                 "additionalProperties": false,
-                "description": "`thread_id` is chosen by the page, so that a repeated request makes one thread.",
+                "description": "`thread_id` is chosen by the page, so that a repeated request makes one thread.\n\n`folder` is the top folder of the owner's Git repository, as a whole path or from `~/` on. The thread keeps its real\npath, without links.",
                 "properties": {
                   "agent": {
                     "enum": [
@@ -4784,6 +4796,12 @@
                       "copilot"
                     ],
                     "title": "Agent",
+                    "type": "string"
+                  },
+                  "folder": {
+                    "maxLength": 4096,
+                    "minLength": 1,
+                    "title": "Folder",
                     "type": "string"
                   },
                   "thread_id": {
@@ -4801,7 +4819,8 @@
                 "required": [
                   "thread_id",
                   "agent",
-                  "title"
+                  "title",
+                  "folder"
                 ],
                 "title": "NewThread",
                 "type": "object"

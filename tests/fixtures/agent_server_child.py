@@ -4,6 +4,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 from test_agent_threads import ME
 
@@ -12,9 +13,8 @@ from panestria.execution.agent_launcher import ContainerLauncher
 from panestria.execution.fleet import Fleet
 
 dsn, root, project, project_id, thread_id = json.loads(sys.argv[1])
-launcher = ContainerLauncher(
-    Path(root), project_id, lambda _run: Path(project), agents={"codex": stand_in()}, limits=SMALL
-)
+copies = SimpleNamespace(folder_of=lambda _run: Path(project))
+launcher = ContainerLauncher(Path(root), project_id, copies, agents={"codex": stand_in()}, limits=SMALL)
 fleet = Fleet(dsn, ME, launcher)
 fleet.start()
 assert fleet._ready.wait(10)

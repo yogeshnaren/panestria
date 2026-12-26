@@ -20,6 +20,7 @@ import panestria
 from panestria import failure_log, installation
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
+from panestria.execution.agent_copies import ProjectCopies
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
@@ -76,7 +77,7 @@ class ContainerLauncher:
 
     `root` is a private folder of Panestria: the programs, the sign-in of each vendor, the conversation of each thread,
     and the sockets of the gates.
-    `folder_of` says which copy of a project a run works on. `private` is what no agent may see besides the places that
+    `copies` has the copy of the project that a run works on. `private` is what no agent may see besides the places that
     are known here: the folders of this installation's settings and data, if they are not at their usual place.
     """
 
@@ -84,13 +85,13 @@ class ContainerLauncher:
         self,
         root: Path,
         project_id: str,
-        folder_of: Callable[[ThreadRun], Path],
+        copies: ProjectCopies,
         *,
         private: Sequence[Path] = (),
         agents: Mapping[AgentKind, AgentPin] = AGENTS,
         limits: AgentLimits = LIMITS,
     ) -> None:
-        self._root, self._project_id, self._folder_of = root, project_id, folder_of
+        self._root, self._project_id, self._copies = root, project_id, copies
         self._agents, self._limits = agents, limits
         self._programs = AgentPrograms(root / PROGRAMS_FOLDER)
         self._private = (root, *private)
@@ -107,6 +108,9 @@ class ContainerLauncher:
         if not present:
             raise KernelDenied("agent_image_missing")
         return pin.version
+
+    def project(self, folder: str) -> str:
+        return self._copies.project(folder)
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:
         self.version(agent)
@@ -185,7 +189,7 @@ class ContainerLauncher:
 
     def _project(self, run: ThreadRun) -> Path:
         """The folder that this run may write. Refused if it could show or change anything else of the owner."""
-        folder = self._folder_of(run)
+        folder = self._copies.folder_of(run)
         homes = {Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(), Path.home().resolve()}
         private = [*self._private, installation.folder(), *agent_container.TAKEN]
         private += [Path(panestria.__file__).parent, Path(sys.prefix)]  # This program runs outside of any container.
