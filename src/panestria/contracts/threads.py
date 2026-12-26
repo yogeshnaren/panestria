@@ -205,6 +205,13 @@ class ThreadPage(ThreadContract):
     waiting_orders: tuple[WaitingOrder, ...]
 
 
+class SignInPage(ThreadContract):
+    """Where the owner signs in at the vendor, and what they type there. The code is of use for some minutes."""
+
+    page: str = Field(max_length=200)
+    code: str = Field(max_length=20)
+
+
 class NewThread(ThreadContract):
     """`thread_id` is chosen by the page, so that a repeated request makes one thread."""
 

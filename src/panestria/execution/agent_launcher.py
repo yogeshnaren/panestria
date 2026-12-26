@@ -1,4 +1,5 @@
-"""Starts the programs of agent threads, each in a container of its own (ADR 0010). Nothing else in Panestria does.
+"""Starts the programs of agents, each in a container of its own (ADR 0010): for a thread here, for a sign-in in
+`agent_sign_in.py`. Nothing else in Panestria does.
 
 The table `AGENTS` has what differs between the vendors. What a container is stands in `sandbox/agent_container.py`.
 """
@@ -18,6 +19,7 @@ from uuid import UUID
 
 import panestria
 from panestria import failure_log, installation
+from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
 from panestria.execution.agent_programs import AgentPrograms
@@ -34,7 +36,7 @@ from panestria.sandbox.profiles import SandboxRejected
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
 ROOT_FOLDER = "agents"  # In the folder of an installation. The launcher gets it as `root`.
-PROGRAMS_FOLDER = "programs"  # Below it.
+PROGRAMS_FOLDER, SIGN_IN_FOLDER = "programs", "sign-in"  # Below it.
 _SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
 
 
@@ -52,6 +54,7 @@ class AgentPin:
     # the next run starts with the settings of this table and of the adapter.
     conversation: str = "sessions"  # The folder that a thread is continued from. Each thread has its own.
     sign_in: str = ""  # The file that all threads share, because its refresh token counts only once.
+    signs_in: Callable[[AgentLaunch], CodexSignIn] | None = None  # It makes that file.
 
 
 AGENTS: Mapping[AgentKind, AgentPin] = {
@@ -67,33 +70,23 @@ AGENTS: Mapping[AgentKind, AgentPin] = {
         hosts=HOSTS["codex"],
         env={"CODEX_HOME": STATE},
         sign_in="auth.json",
+        signs_in=CodexSignIn,
     ),
 }
 
 
-class ContainerLauncher:
-    """The `Launcher` of the product.
+class AgentContainers:
+    """Starts and ends the programs of the vendors.
 
     `root` is a private folder of Panestria: the programs, the sign-in of each vendor, the conversation of each thread,
     and the sockets of the gates.
-    `folder_of` says which copy of a project a run works on. `private` is what no agent may see besides the places that
-    are known here: the folders of this installation's settings and data, if they are not at their usual place.
     """
 
     def __init__(
-        self,
-        root: Path,
-        project_id: str,
-        folder_of: Callable[[ThreadRun], Path],
-        *,
-        private: Sequence[Path] = (),
-        agents: Mapping[AgentKind, AgentPin] = AGENTS,
-        limits: AgentLimits = LIMITS,
+        self, root: Path, *, agents: Mapping[AgentKind, AgentPin] = AGENTS, limits: AgentLimits = LIMITS
     ) -> None:
-        self._root, self._project_id, self._folder_of = root, project_id, folder_of
-        self._agents, self._limits = agents, limits
+        self._root, self._agents, self._limits = root, agents, limits
         self._programs = AgentPrograms(root / PROGRAMS_FOLDER)
-        self._private = (root, *private)
         self._lock = threading.Lock()
         self._gates: dict[str, EgressGateway] = {}
 
@@ -108,19 +101,20 @@ class ContainerLauncher:
             raise KernelDenied("agent_image_missing")
         return pin.version
 
-    def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:
-        self.version(agent)
-        pin, name = self._pin(agent), self._name(run)
-        try:
-            kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
-            private_dir(self._root / "gates")
-            if pin.sign_in:
-                kept[pin.sign_in] = private_dir(self._root / "sign-in" / agent) / pin.sign_in
-        except (LocalStateUnavailable, OSError):
-            raise KernelDenied("agent_state_not_private") from None
-        project = self._project(run)
-        if pin.sign_in:
-            _check_sign_in(kept[pin.sign_in])
+    def _pin(self, agent: AgentKind) -> AgentPin:
+        pin = self._agents.get(agent)
+        if pin is None:
+            raise KernelDenied("agent_not_supported")
+        return pin
+
+    def _start[Program](
+        self,
+        name: RunName,
+        pin: AgentPin,
+        kept: Mapping[str, Path],
+        project: Path,
+        adapter: Callable[[AgentLaunch], Program],
+    ) -> Program:
         try:
             gate = self._open_gate(name, pin)
             box = AgentBox(
@@ -135,9 +129,9 @@ class ContainerLauncher:
                 limits=self._limits,
             )
             argv, env = agent_container.client(agent_container.create(box))
-            return pin.adapter(AgentLaunch(argv, project, env, ended=lambda: self.gone(run)))
+            return adapter(AgentLaunch(argv, project, env, ended=lambda: self._end(name)))
         except BaseException as error:
-            self.gone(run)
+            self._end(name)
             if isinstance(error, SandboxRejected):
                 # The cause names settings of Docker, never their values.
                 failure_log.report("agent_container_refused", error, run=name.run, cause=str(error))
@@ -146,9 +140,8 @@ class ContainerLauncher:
                 raise KernelDenied("agent_container_refused") from None
             raise
 
-    def gone(self, run: ThreadRun) -> bool:
+    def _end(self, name: RunName) -> bool:
         """Ends what is left of this run: the container, and then its gate."""
-        name = self._name(run)
         if not agent_container.remove(name):
             return False
         folder = self._root / "gates" / _short(name)
@@ -156,18 +149,12 @@ class ContainerLauncher:
             try:
                 if (gate := self._gates.pop(name.run, None)) is not None:
                     gate.__exit__()
-                elif folder.exists():  # The server that opened it was killed.
+                elif folder.exists():  # The process that opened it was killed.
                     (folder / "connect.sock").unlink(missing_ok=True)
                     folder.rmdir()
             except OSError:
                 return False
         return True
-
-    def _pin(self, agent: AgentKind) -> AgentPin:
-        pin = self._agents.get(agent)
-        if pin is None:
-            raise KernelDenied("agent_not_supported")
-        return pin
 
     def _open_gate(self, name: RunName, pin: AgentPin) -> EgressGateway:
         try:
@@ -179,6 +166,46 @@ class ContainerLauncher:
         with self._lock:
             self._gates[name.run] = gate
         return gate
+
+
+class ContainerLauncher(AgentContainers):
+    """The `Launcher` of the product. `root` is the one of `AgentContainers`.
+
+    `folder_of` says which copy of a project a run works on. `private` is what no agent may see besides the places that
+    are known here: the folders of this installation's settings and data, if they are not at their usual place.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        project_id: str,
+        folder_of: Callable[[ThreadRun], Path],
+        *,
+        private: Sequence[Path] = (),
+        agents: Mapping[AgentKind, AgentPin] = AGENTS,
+        limits: AgentLimits = LIMITS,
+    ) -> None:
+        super().__init__(root, agents=agents, limits=limits)
+        self._project_id, self._folder_of = project_id, folder_of
+        self._private = (root, *private)
+
+    def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:
+        self.version(agent)
+        pin, name = self._pin(agent), self._name(run)
+        try:
+            kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
+            private_dir(self._root / "gates")
+            if pin.sign_in:
+                kept[pin.sign_in] = private_dir(self._root / SIGN_IN_FOLDER / agent) / pin.sign_in
+        except (LocalStateUnavailable, OSError):
+            raise KernelDenied("agent_state_not_private") from None
+        project = self._project(run)
+        if pin.sign_in:
+            check_sign_in(kept[pin.sign_in])
+        return self._start(name, pin, kept, project, pin.adapter)
+
+    def gone(self, run: ThreadRun) -> bool:
+        return self._end(self._name(run))
 
     def _name(self, run: ThreadRun) -> RunName:
         return RunName(self._project_id, run.thread_id, run.number)
@@ -211,7 +238,7 @@ class ContainerLauncher:
         return folder
 
 
-def _check_sign_in(path: Path) -> None:
+def check_sign_in(path: Path) -> None:
     """Every thread can write in this file, but not put another one in its place. It is looked at, and never read."""
     try:
         info = path.lstat()

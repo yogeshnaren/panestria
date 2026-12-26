@@ -104,6 +104,16 @@ def test_what_is_said_about_a_cause_makes_it_another_one(caplog: pytest.LogCaptu
     assert [json.loads(line)["agent"] for line in caplog.messages] == ["codex", "cursor"]
 
 
+def test_a_command_can_keep_the_lines(caplog: pytest.LogCaptureFixture) -> None:
+    with failure_log.keep_lines() as lines:
+        failure_log.say("first", cause="a full disk")
+        failure_log.report("second", ValueError("text of the owner"))
+    assert [line["event"] for line in lines] == ["first", "second"] and lines[0]["cause"] == "a full disk"
+    assert not caplog.messages
+    failure_log.say("third")
+    assert len(lines) == 2 and json.loads(caplog.messages[0]) == {"event": "third"}
+
+
 def test_only_a_server_writes_a_line_about_its_database(caplog: pytest.LogCaptureFixture) -> None:
     with pytest.raises(DatabaseUnavailable):
         open_database(DSN)

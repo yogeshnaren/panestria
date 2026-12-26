@@ -10,6 +10,7 @@ import base64
 import http.server
 import json
 import shutil
+import stat
 import subprocess
 import threading
 import time
@@ -24,7 +25,12 @@ from test_codex_threads_live import call, turn
 
 from agent_container_support import HOST, Stand, certificates, lead_to, sha256
 from fixtures.scripted_model import Model
+from panestria.brokers.harness.codex_sign_in import CodexSignIn
+from panestria.brokers.harness.codex_threads import AgentLaunch
+from panestria.contracts.threads import SignInPage
 from panestria.execution.agent_launcher import AGENTS
+from panestria.execution.agent_sign_in import AgentSignIn
+from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 from panestria.sandbox.agent_container import LIMITS, PROGRAMS, STATE
 
@@ -56,15 +62,24 @@ class Vendor(Model):
     paths: set[str] = set()  # What it was asked for.
     together = threading.Barrier(1)  # How many refreshes have to be there before one is answered.
     lock = threading.Lock()
+    code = 200  # How it answers when Codex asks for a code to sign in with.
+    typed = 0  # As long as it is 0, the owner has not typed the code. Then it is the answer.
 
     def do_GET(self) -> None:
         self.paths.add(self.path)
+        if self.path == "/backend-api/wham/accounts/check":
+            assert self.headers["chatgpt-account-id"] == "made-up"
+            account = {"id": "made-up", "plan_type": "plus", "workspace_backend_origin": f"https://{HOST}"}
+            account |= {"account_routing_override": "NO_CONSTRAINT", "structure": "personal"}
+            return self._send(200, json.dumps({"accounts": [account], "account_ordering": ["made-up"]}).encode())
         super().do_GET()
 
     def do_POST(self) -> None:
         self.paths.add(self.path)
-        if self.path == "/oauth/token":
+        if self.path == "/oauth/token" and self.headers["content-type"] == "application/json":
             return self._refresh()
+        if self.path == "/oauth/token" or self.path.startswith("/api/accounts/deviceauth/"):
+            return self._sign_in()
         _, _, token = self.headers.get("authorization", "").partition(" ")
         if self.path.endswith("/responses") and token:
             says = json.loads(base64.urlsafe_b64decode(token.split(".")[1] + "=="))
@@ -73,6 +88,19 @@ class Vendor(Model):
         elif self.refuses:
             return self._send(401, b'{"error": {"message": "Sign in again", "code": "invalid_api_key"}}')
         super().do_POST()
+
+    def _sign_in(self) -> None:
+        asked = self.rfile.read(int(self.headers["content-length"])).decode()
+        assert self.headers["host"] == SIGN_IN_HOST
+        if self.path.endswith("/usercode"):
+            offer = {"device_auth_id": "made-up", "user_code": "ABCD-EFGH", "interval": "1"}
+            return self._send(self.code, json.dumps(offer).encode())
+        if self.path.endswith("/token") and "deviceauth" in self.path:
+            assert json.loads(asked) == {"device_auth_id": "made-up", "user_code": "ABCD-EFGH"}
+            granted = {"authorization_code": "granted", "code_challenge": "made-up", "code_verifier": "made-up"}
+            return self._send(self.typed or 403, json.dumps(granted).encode())
+        assert "code=granted" in asked
+        self._send(200, json.dumps(made_up_sign_in(self.given)).encode())
 
     def _refresh(self) -> None:
         asked = json.loads(self.rfile.read(int(self.headers["content-length"])))["refresh_token"]
@@ -368,3 +396,55 @@ def test_two_threads_that_refresh_at_the_same_time(case: Case) -> None:
         assert turn(thread, allow=False) == [] and thread.state == "IDLE"
     assert json.loads(case.stand.sign_in.read_text())["tokens"]["refresh_token"] == "refresh-2"
     assert len(case.model.refreshed) == 2
+
+
+def test_the_owner_signs_in_with_a_page_and_a_code(case: Case) -> None:
+    shown = []
+
+    def show(offer: SignInPage) -> None:
+        shown.append(offer)
+        assert not case.stand.sign_in.exists()
+        case.model.typed = 200
+
+    AgentSignIn(case.stand.root, agents={"codex": case.pin}).sign_in("codex", show, seconds=60)
+    assert shown == [SignInPage(page=f"https://{SIGN_IN_HOST}/codex/device", code="ABCD-EFGH")]
+    assert set(case.asked) == {f"{HOST}:443", f"{SIGN_IN_HOST}:443"}
+    assert not case.model.paths & {"/backend-api/codex/responses", "/v1/responses"}  # No message to a model.
+    assert case.stand.nothing_is_left() and stat.S_IMODE(case.stand.sign_in.stat().st_mode) == 0o600
+    assert json.loads(case.stand.sign_in.read_text())["tokens"]["refresh_token"] == "refresh-1"
+
+    case.setting(signed_in=True)
+    thread = case.thread()  # The model takes only a sign-in of this vendor.
+    thread.open()
+    assert turn(thread, allow=False) == [] and case.model.refreshed == []
+
+
+@pytest.mark.parametrize("wrong", ["no code", "the code is refused", "the owner does nothing"])
+def test_a_sign_in_that_fails_leaves_the_old_one(case: Case, wrong: str) -> None:
+    case.signed_in()
+    before = case.stand.sign_in.read_text()
+    case.model.code, case.model.typed = 404 if wrong == "no code" else 200, 400 if "refused" in wrong else 0
+    reason = "agent_sign_in_not_offered" if wrong == "no code" else "agent_sign_in_failed"
+    with pytest.raises(KernelDenied, match=f"^{reason}$"):
+        AgentSignIn(case.stand.root, agents={"codex": case.pin}).sign_in("codex", lambda _offer: None, seconds=5)
+    assert case.stand.sign_in.read_text() == before and case.stand.nothing_is_left()
+
+
+def test_codex_ends_when_nobody_talks_to_it_any_more(case: Case, caplog: pytest.LogCaptureFixture) -> None:
+    """So it does not wait for a code for ever if Panestria is killed."""
+    programs = []
+
+    def signs_in(launch: AgentLaunch) -> CodexSignIn:
+        programs.append(CodexSignIn(launch))
+        return programs[-1]
+
+    def show(_offer: SignInPage) -> None:
+        stdin = programs[0]._process.stdin
+        assert stdin is not None
+        stdin.close()
+
+    pin = replace(case.pin, signs_in=signs_in)
+    with pytest.raises(KernelDenied, match="^agent_sign_in_failed$"):
+        AgentSignIn(case.stand.root, agents={"codex": pin}).sign_in("codex", show, seconds=30)
+    assert json.loads(caplog.records[0].message)["cause"] == "process_ended"
+    assert case.stand.nothing_is_left()
