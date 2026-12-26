@@ -60,6 +60,7 @@ def records(data: bytes, size: int = 16 * 1024, kind: int = 22) -> bytes:
 
 NAMED = (0, names(HOST))
 FILLER = b"\x14\x03\x03\x00\x01\x01"
+EARLY = b"\x17\3\3\0\1x"  # Data of the client, before the server has answered.
 RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 
 
@@ -323,12 +324,13 @@ def test_a_server_that_ends_in_its_answer_ends_the_connection(gate: Gate, answer
         assert receive(client) == answer
 
 
+@pytest.mark.parametrize("more", [b"", EARLY])
 @pytest.mark.parametrize("begun", [b"", b"\x16\3\3\0\x50"])
-def test_a_client_that_leaves_does_not_keep_its_place(gate: Gate, begun: bytes) -> None:
+def test_a_client_that_leaves_does_not_keep_its_place(gate: Gate, begun: bytes, more: bytes) -> None:
     gate.provider.reply = lambda _data: begun  # And then nothing.
     began = time.monotonic()
     with gate.client() as client:
-        client.sendall(hello())
+        client.sendall(hello() + more)
         assert take(client, len(begun)) == begun
         until(lambda: gate.provider.received)
     # `client` also waits until the provider's side is closed.
@@ -340,21 +342,71 @@ def test_a_client_that_sends_more_while_the_server_is_silent_stays(gate: Gate) -
     answer, late = records(answered(bytes(32))), threading.Event()
     gate.provider.reply = lambda data: answer if late.wait(5) else data
     with gate.client() as client:
-        client.sendall(records(message(NAMED)) + b"\x17\3\3\0\1x")
+        client.sendall(records(message(NAMED)) + EARLY)
         until(lambda: gate.provider.received)
         time.sleep(0.2)
         late.set()
         assert take(client, len(answer)) == answer
+        until(lambda: gate.provider.received == records(message(NAMED)) + EARLY)  # Every byte, and in order.
+
+
+def test_an_answer_that_is_there_when_the_client_leaves_is_no_error() -> None:
+    ours, server = socket.socketpair()
+    gate_side, client = socket.socketpair()
+    with ours, server, gate_side, client:
+        assert client_hello._is_there(gate_side, ours, 0)
+        server.sendall(b"answer")
+        assert client_hello._is_there(gate_side, ours, 5)
+        client.close()
+        assert client_hello._is_there(gate_side, ours, 5)
+        ours.recv(6)
+        assert not client_hello._is_there(gate_side, ours, 5)
+
+
+def test_closing_both_sides_ends_every_wait_at_once() -> None:
+    """The gate closes its sockets while others wait for them."""
+    pairs = [(*socket.socketpair(), *socket.socketpair()) for _ in range(20)]
+    waits = [threading.Thread(target=client_hello._is_there, args=(one, two, 8)) for one, _, two, _ in pairs]
+    for wait in waits:
+        wait.start()
+    time.sleep(0.2)
+    for one, _, two, _ in pairs:
+        for ours in (one, two):
+            ours.shutdown(socket.SHUT_RDWR)
+            ours.close()
+    until(lambda: not any(wait.is_alive() for wait in waits), seconds=2)
+    for _, theirs, _, others in pairs:
+        theirs.close()
+        others.close()
+
+
+def test_closing_the_gate_ends_a_wait_at_once(gate: Gate, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    waits, is_there = threading.Event(), client_hello._is_there
+
+    def noted(client: socket.socket, server: socket.socket, seconds: float) -> bool:
+        waits.set()
+        return is_there(client, server, seconds)
+
+    monkeypatch.setattr(client_hello, "_is_there", noted)
+    gate.provider.reply = lambda _data: b""
+    with EgressGateway(tmp_path / "own", frozenset({HOST})) as gateway, contextlib.ExitStack() as rest:
+        client = rest.enter_context(Gate(gateway.path, gate.provider, gateway).client())
+        client.sendall(hello())
+        assert waits.wait(5)
+        time.sleep(0.1)
+        rest.pop_all()  # The client stays. Only the gate closes.
+    until(lambda: gateway.server.admission._value == 8, seconds=2)
+    client.close()
 
 
 def test_a_silent_server_has_a_time_limit(gate: Gate, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(client_hello, "ANSWER_SECONDS", 0.5)
+    monkeypatch.setattr(client_hello, "ANSWER_SECONDS", 1.5)
     gate.provider.reply = lambda _data: b""
     began = time.monotonic()
     with gate.client() as client:
         client.sendall(hello())
         assert receive(client) == b""
-    assert 0.4 < time.monotonic() - began < 3 and gate.audit[-1] == ("redacted", "DENIED")
+    assert 1.4 < time.monotonic() - began < 2.9 and gate.audit[-1] == ("redacted", "DENIED")
 
 
 def test_a_slow_answer_and_a_pause_after_it_are_no_fault(gate: Gate) -> None:
@@ -393,8 +445,8 @@ def test_what_was_left_of_the_time_for_the_answer_does_not_count_later(
         until(lambda: len(gate.provider.received) == len(greeting) + len(rest))
 
 
-def until(done: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 5
+def until(done: Callable[[], object], seconds: float = 5) -> None:
+    deadline = time.monotonic() + seconds
     while not done():
         assert time.monotonic() < deadline
         time.sleep(0.02)
