@@ -195,6 +195,20 @@ def test_for_a_thread_a_silent_connection_ends_and_the_relay_goes_on(tmp_path, m
         assert not server.budget.closing.is_set()
 
 
+def test_for_a_thread_all_that_may_be_open_can_come_at_once(tmp_path):
+    with echo_gateway(tmp_path / "echo") as (endpoint, _):
+        info = endpoint.stat()
+        identity = SocketIdentity(endpoint, info.st_dev, info.st_ino)
+        with RelayServer(("127.0.0.1", 0), identity, budget=ThreadBudget()) as server:  # It does not accept yet.
+            clients = []
+            try:
+                for _ in range(native_proxy_relay.THREAD_LIVE):
+                    clients.append(socket.create_connection(server.server_address, timeout=0.5))
+            finally:
+                for client in clients:
+                    client.close()
+
+
 def test_the_relay_waits_as_long_as_the_gate():
     assert (native_proxy_relay.THREAD_LIVE, native_proxy_relay.THREAD_IDLE_SECONDS) == (
         THREAD.live,

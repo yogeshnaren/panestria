@@ -160,6 +160,7 @@ def tunnel(left: socket.socket, right: socket.socket, gateway: _Gateway) -> None
 class _Gateway(socketserver.ThreadingUnixStreamServer):
     daemon_threads = True
     block_on_close = False
+    request_queue_size = THREAD.live  # With fewer, a busy computer refuses connections that the limits allow.
     allowed_hosts: frozenset[str]
     limits: GateLimits
     connection_allowance: _Allowance

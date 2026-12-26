@@ -139,6 +139,23 @@ def test_a_program_that_tries_without_a_pause_is_stopped(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize("limits", [TASK, THREAD])
+def test_all_that_may_be_open_can_come_at_once(tmp_path: Path, limits: GateLimits) -> None:
+    with EgressGateway(tmp_path / "gate", HOSTS["codex"], limits) as gate:
+        clients = [socket.socket(socket.AF_UNIX) for _ in range(limits.live)]
+        try:
+            with gate.server.connection_allowance._lock:  # As on a busy computer: it gets no further than the first.
+                for client in clients:
+                    client.settimeout(5)
+                    client.connect(str(gate.path))  # Refused at once if the queue is full.
+            for client in clients:
+                client.sendall(b"CONNECT example.com:443 HTTP/1.1\r\n\r\n")
+                assert client.recv(12) == b"HTTP/1.1 403"
+        finally:
+            for client in clients:
+                client.close()
+
+
+@pytest.mark.parametrize("limits", [TASK, THREAD])
 def test_only_so_many_connections_are_open_at_once(tmp_path: Path, limits: GateLimits) -> None:
     def soon(what: Callable[[], bool]) -> None:
         until = time.monotonic() + 5
