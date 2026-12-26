@@ -144,7 +144,7 @@ class ContainerLauncher:
             raise
 
     def gone(self, run: ThreadRun) -> bool:
-        """Ends what is left of this run, also when an earlier server started it."""
+        """Ends what is left of this run: the container, and then its gate."""
         name = self._name(run)
         if not agent_container.remove(name):
             return False

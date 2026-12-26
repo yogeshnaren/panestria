@@ -139,7 +139,10 @@ def image_is_here() -> bool:
 
 
 def create(box: AgentBox) -> str:
-    """Create the container and compare it with what was asked for. Nothing runs yet. Returns its id."""
+    """Create the container and compare it with what was asked for. Nothing runs yet. Returns its id.
+
+    A wrong one is removed by its id, because its name and labels can be wrong too. Without an id, `remove` finds it.
+    """
     image, command, identity = _image(), _command(box), ""
     try:
         identity = _docker(*_arguments(box, command), timeout=_CREATE_SECONDS).strip()
@@ -147,10 +150,9 @@ def create(box: AgentBox) -> str:
             raise SandboxRejected("agent_container_differs: " + ", ".join(wrong))
         return identity
     except BaseException:
-        if identity:  # Whatever is wrong with it, it is ours.
+        if identity:
             with contextlib.suppress(SandboxRejected):
                 _docker("rm", "--force", "--volumes", identity)
-        remove(box.name)
         raise
 
 
