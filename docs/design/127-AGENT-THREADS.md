@@ -269,15 +269,21 @@ adapter without network and account, with a scripted stand-in for its model.
 - **What is shown is what runs.** For a command, the owner sees the text and the agent's reason.
   Only these two go back to the program. A time limit, the wish to run in the background and the
   wish to leave the sandbox are not shown, so they are taken out: the program then uses its own
-  limit, and waits for the command. A request with an unknown field in its `input` is declined.
+  limit, and a command that takes longer goes on in the background. A request with an unknown
+  field in its `input` is declined.
   What the program says next to the `input`, such as its own suggestions for rules, is neither
   shown nor used.
+- **Two things about a change of a file.** When a text is removed, the program also removes the
+  line feed that follows it; the owner is told. With "every place", it then changes only the
+  places before a line feed, so such a request is declined. And it takes curly and straight
+  quotes for the same, so a file can have the other kind than the one that is shown.
 - **A message that begins with a slash** is a command of the program and never reaches the agent.
   The adapter puts a line feed before it, and then the agent reads it.
 - **A message during a turn** is read after the next step, or starts a turn of its own.
 - **A stop does not take back such a message.** It would start a turn after the stop. The
   adapter takes back what was not read yet, and stops then. A stop also closes every open
-  request, and requests that still arrive before the turn ends are declined.
+  request, and requests that still arrive before the turn ends are declined. If the turn ends by
+  itself at that moment, a command in the background can still start a new one, which asks again.
 - **After a stop**, Claude Code calls a command not executed even if it had been running. The
   history lists it all the same. Left out is only what the owner or the adapter refused, or what
   still waited for an answer at the stop. If the program gives an exit code for it, it did run,
