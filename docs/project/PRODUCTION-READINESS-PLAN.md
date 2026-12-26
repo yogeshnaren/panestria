@@ -59,7 +59,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | Release 1 (v1.0, supported) | Release 2 (off by default) | Not planned |
 |---|---|---|
 | Offline Ask with scoped memory | Delegate research (AOS-019..023) | Hosted multi-tenant service |
-| Agent threads with Codex and Claude Code, on Mac and Linux (added 2026-12-26) | Windows | — |
+| Agent threads with Codex and Claude Code, on Mac and Linux, also on Macs with Apple processors (added 2026-12-26). Windows is next; the owner has not said in which release | — | — |
 | One-worker Claude Build on the user's own repos | Two-worker plans | — |
 | Mission Control: Ask, Build review and evidence, activity | Phone companion; background quota queue | Rootless Docker (Release 2) |
 | setup, doctor, service, backup, upgrade, logs | Encrypted profiles; cloud SDK route; usage/cost/trace views; multi-call tool loop | — |
@@ -69,7 +69,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 - one app server (API and UI) that never runs workflows;
 - one `panestria worker` process that runs Ask inference admission and durable Build workflows;
 - PostgreSQL.
-- All three are `systemd --user` units.
+- All three are `systemd --user` units. (On a Mac it needs something else: ADR 0018.)
 
 ## Phase 0: decisions (week 1)
 
