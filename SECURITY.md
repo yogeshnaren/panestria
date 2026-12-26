@@ -50,7 +50,8 @@ programs that run under your user name, or from someone with administrator right
 ## Phone view
 
 `panestria phone serve` is off unless you turn it on. It is read-only, uses TLS, listens on one private
-address, and serves paired phones that you can remove again. It has not been tested on a real phone. See
+address, and serves paired phones that you can remove again. If you also turn on `"agents": true`, a paired phone can
+read what your agents do: messages, commands and changed lines. It has not been tested on a real phone. See
 [private phone ingress](docs/testing/PRIVATE_PHONE_INGRESS.md).
 
 ## For developers

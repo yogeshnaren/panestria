@@ -682,6 +682,11 @@
       "match": "added denial_codes[HelloDenied:server_name_unclear]",
       "reason": "A TLS greeting has a field twice, hides the name, or has a name of another kind. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
       "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:phone_read_only]",
+      "reason": "The session of a phone is refused for every change, whatever its server mounts. The phone's boundary already answers with this code.",
+      "finding": "ADR 0017"
     }
   ]
 }
