@@ -89,6 +89,8 @@ class CodexThread(AgentThread):
         self._sent_turn: str | None = None  # Set by the answer to our message, which can come before its notice.
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
+        self._without_yes: set[str] = set()  # What the owner was asked about in this turn and has not allowed.
+        self._allowed_changes: dict[str, tuple[str, ...]] = {}  # The files of each one without a result.
         super().__init__(launch, answer_seconds=answer_seconds)
 
     # What the owner or the kernel asks for.
@@ -140,7 +142,13 @@ class CodexThread(AgentThread):
 
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. Codex also offers to allow later requests; that is never sent."""
-        waiting = self._take_request(request_id, request_sha256)
+        with self._changed:  # As one step, or the turn could end in between.
+            waiting = self._take_request(request_id, request_sha256)
+            request = waiting.request
+            if allow:
+                self._without_yes.discard(request.item_id)
+                if request.kind == "FILES":
+                    self._allowed_changes[request.item_id] = tuple(change.path for change in request.files)
         self._write({"id": waiting.number, "result": {"decision": "accept" if allow else "decline"}})
 
     def limits(self) -> tuple[ThreadLimit, ...] | None:
@@ -274,7 +282,15 @@ class CodexThread(AgentThread):
             text, shortened = _text(_object(error).get("message")) if error is not None else ("", False)
             for request_id in tuple(self._waiting):
                 self._close_request(request_id)
+            # These never ran, and Codex does not always report their end. All others count until it does. When their
+            # script has ended, it does not even list them (`thread/backgroundTerminals/list`), and still they can run.
+            # That was seen with 0.163.0.
+            self._commands -= self._without_yes
+            self._without_yes.clear()
             self._changes.clear()
+            for files in self._allowed_changes.values():  # Codex does not say whether they were still written.
+                self._add(kind="FILES", turn_id=turn_id, files=files, text="ended without a result")
+            self._allowed_changes.clear()
             self._ended_turns.append(turn_id)
             self._turn_id = self._sent_turn = None
             self._rest()
@@ -315,6 +331,7 @@ class CodexThread(AgentThread):
                 return
             with self._changed:
                 self._changes.pop(item_id, None)
+                self._allowed_changes.pop(item_id, None)
                 paths = tuple(change.path for change in changes or ())
                 state, _ = _text(item.get("status"), 128)
                 self._add(kind="FILES", turn_id=turn_id, files=paths, text=state, shortened=changes is None)
@@ -357,6 +374,7 @@ class CodexThread(AgentThread):
                     return
                 if request is not None and len(self._waiting) < WAITING:
                     self._waiting[request.request_id] = _Waiting(number, request)
+                    self._without_yes.add(request.item_id)
                     self._become("NEEDS_YOU")
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return
