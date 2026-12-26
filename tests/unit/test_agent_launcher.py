@@ -124,11 +124,15 @@ def test_no_folder_of_another_installation(case: Case, monkeypatch: pytest.Monke
 def test_the_home_of_the_account_counts_and_not_only_the_one_in_the_environment(
     case: Case, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setenv("HOME", str(case.folder / "elsewhere"))
+    elsewhere = case.folder / "elsewhere"
+    monkeypatch.setenv("HOME", str(elsewhere))
+    monkeypatch.setenv("PANESTRIA_HOME", str(case.folder / "installation"))
     case.given = case.home
     assert case.launch() == "agent_folder_refused"
-    (case.folder / "elsewhere" / "x").mkdir(parents=True)
-    case.given = case.folder / "elsewhere"
+    elsewhere.mkdir()
+    for name in (".codex", ".claude", ".cursor"):  # So that nothing but the home itself is in the way.
+        (elsewhere / name).symlink_to(case.folder / "signed-in")
+    case.given = elsewhere
     assert case.launch() == "agent_folder_refused"
 
 

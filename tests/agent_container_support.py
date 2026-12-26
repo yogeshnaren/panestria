@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import socket
 import ssl
 import subprocess
@@ -120,6 +121,7 @@ class Stand:
     def clean(self) -> None:
         if left := self.containers():
             docker("rm", "--force", "--volumes", *left)
+        shutil.rmtree(self.root / "programs")  # The real Codex has 300 MB, and pytest keeps the folders of three runs.
 
 
 class Sockets:
