@@ -118,7 +118,8 @@ class ClaudeThread(AgentThread):
                 if self._thread_id is None or self._state not in ("IDLE", "STILL_RUNNING"):
                     raise ThreadProtocolError("thread_not_idle")
                 self._become("WORKING")
-            self._say(text)
+                message_id = self._new_message()
+            self._say(message_id, text)
 
     def steer(self, text: str) -> None:
         """Add a message to the running turn. The agent reads it after its next step, or as a turn of its own."""
@@ -127,7 +128,8 @@ class ClaudeThread(AgentThread):
             with self._changed:
                 if self._state not in ("WORKING", "NEEDS_YOU"):
                     raise ThreadProtocolError("no_turn_running")
-            self._say(text)
+                message_id = self._new_message()
+            self._say(message_id, text)
 
     def interrupt(self) -> None:
         """Ask the agent to stop the turn. It has stopped when TURN_ENDED arrives, not before."""
@@ -139,11 +141,9 @@ class ClaudeThread(AgentThread):
             if self._state not in ("WORKING", "NEEDS_YOU"):
                 raise ThreadProtocolError("no_turn_running")
             unread = tuple(self._unread)
+            turn_id, stopped = self._turn_id, self._stopping
             self._stopping = True
-            waiting = tuple(self._waiting.values())
-            for one in waiting:  # The program takes them back itself, but a yes must not overtake that.
-                self._close_request(one.request.request_id)
-                self._refuse(one.request.item_id)
+            waiting = self._take_back()  # The program does it too, but a yes must not overtake that.
         # A message that was not read yet would start a turn after the stop. One that is read in the meantime belongs to
         # the turn that the stop ends.
         try:
@@ -152,12 +152,22 @@ class ClaudeThread(AgentThread):
             self._control("interrupt", {}, "interrupt_refused")
         except ThreadProtocolError:
             with self._changed:
-                self._stopping = False
+                self._stopping = stopped and self._turn_id == turn_id  # An earlier stop still counts.
             for one in waiting:  # The turn goes on, and still waits for them.
                 self._reply(one.number, _NO)
             raise
         with self._changed:
+            waiting = self._take_back()  # Another turn can have begun, and asked, while the stop was on its way.
             self._rest_if_nothing_is_left()  # It was stopped before a turn began.
+        for one in waiting:
+            self._reply(one.number, _NO)
+
+    def _take_back(self) -> tuple[_Waiting, ...]:
+        waiting = tuple(self._waiting.values())
+        for one in waiting:
+            self._close_request(one.request.request_id)
+            self._refuse(one.request.item_id)
+        return waiting
 
     def _rest_if_nothing_is_left(self) -> None:
         if self._turn_id is None and not self._unread and self._state == "WORKING":
@@ -195,10 +205,13 @@ class ClaudeThread(AgentThread):
         with self._changed:
             self._thread_id = expected
 
-    def _say(self, text: str) -> None:
+    def _new_message(self) -> str:
+        """Noted together with the state, so that the end of an earlier message cannot make the thread idle."""
         message_id = str(uuid4())
-        with self._changed:
-            self._unread.add(message_id)
+        self._unread.add(message_id)
+        return message_id
+
+    def _say(self, message_id: str, text: str) -> None:
         # What begins with a slash is a command of the program, and would not reach the agent.
         message = {"role": "user", "content": "\n" + text if text.startswith("/") else text}
         self._write({"type": "user", "message": message, "parent_tool_use_id": None, "uuid": message_id})
@@ -482,6 +495,11 @@ class ClaudeThread(AgentThread):
             or not isinstance(given.get("replace_all", False), bool)
         ):
             return None
+        # Without a new text, the program also takes the line feed that follows the old one. If it finds one anywhere,
+        # it changes only such places, so "every place" would not be true.
+        takes_line_feed = bool(old) and not new and not old.endswith("\n")
+        if takes_line_feed and given.get("replace_all"):
+            return None
         head = "the whole file"
         if old:
             head = "in every place that has it" if given.get("replace_all") else "in the one place that has it"
@@ -489,6 +507,8 @@ class ClaudeThread(AgentThread):
         # Where one place is changed and both parts end alike, the last line needs no word about its end.
         tell = not old or not new or given.get("replace_all") is True or ends[0] != ends[1]
         diff = f"@@ {head} @@\n" + _marked("-", old, tell) + _marked("+", new, tell)
+        if takes_line_feed:
+            diff += "\\ If a line feed follows, it goes too\n"
         if len(diff) > TEXT_CHARS:
             return None
         target, whole = os.path.join(self._folder, path), not old

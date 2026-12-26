@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, get_args
 from uuid import uuid4
 
 import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from test_agent_threads import ME, Threads, fleet, said, wish  # noqa: F401
+from test_agent_threads import ME, Threads, another_project, fleet, said, wish  # noqa: F401
 from test_codex_threads import TURN_STARTS, command, ended, item
 from test_fleet import Stage, soon
 
@@ -19,8 +19,9 @@ from panestria.api.auth import GoalApi
 from panestria.api.routes import agents
 from panestria.api.sessions import SESSION_SCOPES, BrowserScopes
 from panestria.config import Settings
-from panestria.contracts.threads import ThreadEvent
+from panestria.contracts.threads import AgentKind, ThreadEvent
 from panestria.execution.fleet import Fleet
+from panestria.explanations import explain
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
 
@@ -60,6 +61,9 @@ class Home:
         assert response.status_code == expect, response.text
         return response.json() if expect == 200 else response.json()["code"]
 
+    def create(self, title: str = "One", **kwargs: Any) -> Any:
+        return self.post("/threads", {"thread_id": str(uuid4()), "agent": "codex", "title": title}, **kwargs)
+
     def say(self, thread_id: str, kind: str = "MESSAGE", text: str = "Go", **kwargs: Any) -> Any:
         return self.post(
             f"/threads/{thread_id}/orders", {"order_id": str(uuid4()), "kind": kind, "text": text}, **kwargs
@@ -77,7 +81,7 @@ def home(fleet: Threads, tmp_path: Any) -> Iterator[Home]:  # noqa: F811
 def test_the_owner_works_with_an_agent_from_the_home_screen(home: Home) -> None:
     done = item("completed", type="agentMessage", text="Done.")
     home.stage.script(*TURN_STARTS, command(), ["expect", None], done, ended())
-    thread_id = home.post("/threads", {"agent": "codex", "title": "Fix the login"})["id"]
+    thread_id = home.create("Fix the login")["id"]
     first = home.get()
     assert (first["running"], first["running_limit"], first["more_threads"]) == (0, 6, False)
     assert {agent["agent"]: agent["reason"] for agent in first["agents"]}["codex"] == ""
@@ -92,7 +96,7 @@ def test_the_owner_works_with_an_agent_from_the_home_screen(home: Home) -> None:
     assert (asked["thread_id"], asked["request"]["command"]) == (thread_id, "make test")
     assert asked["request"]["can_leave_agent_sandbox"] is True
     answered = home.post(f"/requests/{waiting['id']}/decision", {"sha256": asked["sha256"], "allow": True})
-    assert answered["state"] == "ALLOWED"
+    assert answered["id"] == thread_id and home.get(f"/requests/{waiting['id']}")["state"] == "ALLOWED"
     soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["state"] == "IDLE")
     page = home.get(f"/threads/{thread_id}")
     assert [e["order"] or e["event"]["kind"] for e in page["entries"]] == [
@@ -119,7 +123,7 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("GET", "/v1/agents", None),
         ("GET", f"/v1/agents/threads/{run.thread_id}", None),
         ("GET", f"/v1/agents/requests/{asked.id}", None),
-        ("POST", "/v1/agents/threads", {"agent": "codex", "title": "x"}),
+        ("POST", "/v1/agents/threads", {"thread_id": str(uuid4()), "agent": "codex", "title": "x"}),
         ("POST", f"/v1/agents/threads/{idle}/run", {}),
         ("POST", f"/v1/agents/threads/{run.thread_id}/orders", order),
         ("POST", f"/v1/agents/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True}),
@@ -195,7 +199,7 @@ def test_what_does_not_exist_is_not_found(home: Home) -> None:
 
 
 def test_refusals_say_why(home: Home) -> None:
-    thread_id = home.post("/threads", {"agent": "codex", "title": "One"})["id"]
+    thread_id = home.create()["id"]
     soon(lambda: home.app.state.fleet._ready.is_set())
     assert home.say(thread_id, expect=409) == "thread_not_running"
     home.stage.known = None
@@ -208,9 +212,15 @@ def test_refusals_say_why(home: Home) -> None:
     home.post(path, {"sha256": asked.sha256, "allow": False})
     assert home.post(path, {"sha256": asked.sha256, "allow": True}, expect=409) == "request_not_waiting"
     assert home.say(run.thread_id, "CLOSE", "not allowed here", expect=422) == "invalid_thread_order"
-    for bad in ({}, {"agent": "other", "title": "x"}, {"agent": "codex", "title": ""}, {"agent": "codex"}):
+    good = {"thread_id": str(uuid4()), "agent": "codex", "title": "x"}
+    for bad in ({}, good | {"agent": "other"}, good | {"title": ""}, good | {"thread_id": "x"}, good | {"more": 1}):
         assert home.post("/threads", bad, expect=422) == "invalid_request"
-    assert home.post("/threads", {"agent": "codex", "title": "  "}, expect=422) == "invalid_thread_text"
+    assert home.create("  ", expect=422) == "invalid_thread_text"
+    assert home.say(run.thread_id, text="人" * 21_800)
+    assert home.say(run.thread_id, text="人" * 21_900, expect=413) == "body_too_large"
+    assert home.say(run.thread_id, text="x" * 32_768) and home.say(run.thread_id, text="x" * 32_769, expect=422)
+    for code in ("body_too_large", "thread_policy_changed", "agent_unavailable", "effect_digest_mismatch"):
+        assert explain(code)
     assert home.post(path, {"sha256": asked.sha256, "allow": "yes"}, expect=422) == "invalid_request"
     assert home.post(f"/threads/{thread_id}/run", {"force": True}, expect=422) == "invalid_request"
 
@@ -231,7 +241,14 @@ def test_the_home_screen_says_what_it_leaves_out_and_what_may_still_run(
     runs = [home.stored.started() for _ in range(3)]
     for run in runs[:2]:
         home.stored.asked(run)
+    other = another_project(home.stored)
+    theirs = home.stored.create(agent="codex", title="x", actor=other)
+    home.stored.begin_run(theirs, agent_version="1", actor=other)
     assert counts() == (3, 0, False, False, 3, 2)
+    assert home.get(f"/threads/{theirs}", expect=404) == "not_found"
+    monkeypatch.setattr(agents, "THREADS", 3)
+    monkeypatch.setattr(agents, "WAITING", 2)
+    assert counts() == (3, 0, False, False, 3, 2)  # Exactly as many as fit.
     monkeypatch.setattr(agents, "THREADS", 2)
     monkeypatch.setattr(agents, "WAITING", 1)
     assert counts() == (3, 0, True, True, 2, 1)
@@ -241,12 +258,60 @@ def test_the_home_screen_says_what_it_leaves_out_and_what_may_still_run(
     assert counts() == (2, 0, True, True, 2, 1)
 
 
-def test_a_repeated_message_is_one_message(home: Home) -> None:
+def test_what_is_sent_twice_counts_once(home: Home) -> None:
+    new = {"thread_id": str(uuid4()), "agent": "codex", "title": "One"}
+    assert home.post("/threads", new) == home.post("/threads", new)
+    assert home.post("/threads", new | {"title": "Two"}, expect=409) == "idempotency_conflict"
     run = home.stored.started()
     order = {"order_id": str(uuid4()), "kind": "MESSAGE", "text": "Go"}
+    path = f"/threads/{run.thread_id}"
     for _ in range(2):
-        home.post(f"/threads/{run.thread_id}/orders", order)
+        home.post(path + "/orders", order)
     assert home.stored.sql("SELECT count(*) FROM panestria.agent_thread_order") == [(1,)]
+    assert len(home.get()["threads"]) == 2
+    # The page finds its message by the id, wherever it is.
+    assert [waiting["id"] for waiting in home.get(path)["waiting_orders"]] == [order["order_id"]]
+    home.stored.end_run(run, "UNKNOWN", "contact_lost")
+    home.post(path + "/orders", order)
+    (entry,) = home.get(path)["entries"]
+    assert (entry["order_id"], entry["order_state"]) == (order["order_id"], "REFUSED")
+
+
+def test_an_order_and_an_answer_reach_the_program_at_once(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    woken: list[str] = []
+    monkeypatch.setattr(home.app.state.fleet, "wake", woken.append)
+    run = home.stored.started()
+    home.say(run.thread_id)
+    asked = home.stored.asked(run)
+    home.post(f"/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True})
+    assert woken == [run.thread_id] * 2
+
+
+def test_an_agent_that_cannot_be_checked_does_not_hide_the_others(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    def version(agent: str) -> str:
+        if agent == "codex":
+            raise OSError("private path")
+        return "1"
+
+    monkeypatch.setattr(home.stage, "version", version)
+    assert {agent["agent"]: agent["reason"] for agent in home.get()["agents"]} == {
+        name: "agent_unavailable" if name == "codex" else "" for name in get_args(AgentKind)
+    }
+
+
+def test_the_programs_end_with_the_server(fleet: Threads, tmp_path: Any) -> None:  # noqa: F811
+    home = Home(fleet, tmp_path)
+    home.stage.script(["expect", None])
+    with home.client:
+        home.session = home.pair()
+        soon(lambda: home.app.state.fleet._ready.is_set())
+        thread_id = home.create()["id"]
+        home.post(f"/threads/{thread_id}/run")
+        soon(lambda: home.stage.programs and home.get()["threads"][0]["state"] == "IDLE")
+        (program,) = home.stage.programs.values()
+        assert program._process.poll() is None
+    assert program._process.poll() is not None
+    assert fleet.sql("SELECT count(*) FROM panestria.agent_thread_run WHERE gone_at IS NULL") == [(0,)]
 
 
 def test_a_message_that_no_program_took_is_not_lost_from_view(home: Home) -> None:
@@ -263,10 +328,10 @@ def test_a_message_that_no_program_took_is_not_lost_from_view(home: Home) -> Non
     ]
 
 
-@pytest.mark.parametrize("size", [1, 60_000])
-def test_the_history_comes_in_parts_without_a_gap(home: Home, size: int) -> None:
+@pytest.mark.parametrize(("size", "count", "in_parts"), [(1, 120, 3), (1, 51, 2), (60_000, 120, 20)])
+def test_the_history_comes_in_parts_without_a_gap(home: Home, size: int, count: int, in_parts: int) -> None:
     run = home.stored.started()
-    texts = [str(number) + "x" * size for number in range(120)]
+    texts = [str(number) + "x" * size for number in range(count)]
     home.stored.record(run, [said(text) for text in texts], "IDLE")
     seen: list[str] = []
     page = home.get(f"/threads/{run.thread_id}")
@@ -278,8 +343,10 @@ def test_the_history_comes_in_parts_without_a_gap(home: Home, size: int) -> None
             break
         page = home.get(f"/threads/{run.thread_id}?before={page['before']}")
         parts += 1
-    assert seen == texts and parts == (3 if size == 1 else 20)
+    assert seen == texts and parts == in_parts
     assert home.get(f"/threads/{run.thread_id}?before=1")["entries"] == []
+    for bad in ("0", "-1", str(2**63), "x"):
+        home.get(f"/threads/{run.thread_id}?before={bad}", expect=422)
 
 
 def test_a_request_of_several_megabytes_does_not_slow_the_home_screen(home: Home) -> None:

@@ -89,14 +89,14 @@ def pair_code_command(
         ):
             raise LocalApplicationRejected("local_pairing_unavailable")
         if sys.stdout and sys.stdout.isatty():
-            typer.echo(
-                f'{body["code"]}\n\nEnter this code at {settings.origin} under "{scope.value.capitalize()} session".'
-            )
+            typer.echo(f"{body['code']}\n")
+            if scope is Scope.agents:
+                typer.echo("The page has no part for agents yet: Panestria cannot start any.")
+            else:
+                typer.echo(f'Enter this code at {settings.origin} under "{scope.value.capitalize()} session".')
             typer.echo("It works once, and for two minutes.")
             if scope is Scope.build:
                 typer.echo("The page has that part only if Panestria was started with `--build-config`.")
-            if scope is Scope.agents:
-                typer.echo("The page does not have that part yet: Panestria cannot start agents.")
         else:
             result = {"code": body["code"], "scope": scope.value, "expires_in_seconds": 120, "origin": settings.origin}
             typer.echo(json.dumps(result))

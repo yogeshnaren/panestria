@@ -8,13 +8,15 @@ name in the second one, so that is checked in the same way. What nobody can see 
 that names another host once more.
 
 A client that sends data with its first greeting cannot be asked for a second one: what it sent stands in the way.
-Then the connection ends. A server has 15 seconds for the beginning of its answer.
+Then the connection ends. A server has 15 seconds for the beginning of its answer. A client that leaves in that time, or
+says that it will send nothing more, ends the connection too.
 """
 
 from __future__ import annotations
 
 import hashlib
-import selectors
+import math
+import select
 import socket
 import time
 
@@ -149,11 +151,11 @@ def _read(source: socket.socket, count: int, deadline: float, other: socket.sock
     """Fewer bytes than ``count`` only when the source has ended. When the ``other`` side has left, nobody waits."""
     found = bytearray()
     while len(found) < count:
-        left = deadline - time.monotonic()
+        if other is not None and not _is_there(other, source, deadline - time.monotonic()):
+            raise HelloDenied("client_left")
+        left = deadline - time.monotonic()  # Read again after the wait, or the time would count twice.
         if left <= 0:
             raise TimeoutError
-        if other is not None and not _is_there(other, source, left):
-            raise HelloDenied("client_left")
         source.settimeout(left)
         part = source.recv(count - len(found))
         if not part:
@@ -164,9 +166,9 @@ def _read(source: socket.socket, count: int, deadline: float, other: socket.sock
 
 def _is_there(client: socket.socket, server: socket.socket, seconds: float) -> bool:
     """Wait for the server. False when the client leaves first, so that it does not keep its place in the gate."""
-    with selectors.DefaultSelector() as selector:
-        selector.register(server, selectors.EVENT_READ)
-        selector.register(client, selectors.EVENT_READ)
-        ready = [key.fileobj for key, _ in selector.select(seconds)]
-    # A client that sends more is still there. After that, only the time limit ends the wait.
-    return server in ready or client not in ready or bool(client.recv(1, socket.MSG_PEEK))
+    # `poll`, because `epoll` can miss that the gate closes both. What the client sends does not matter here.
+    watch, answer, its_end = select.poll(), server.fileno(), client.fileno()
+    watch.register(answer, select.POLLIN)
+    watch.register(its_end, select.POLLRDHUP)
+    ready = {number for number, _ in watch.poll(max(0, math.ceil(seconds * 1000)))}
+    return answer in ready or its_end not in ready

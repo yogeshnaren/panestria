@@ -226,14 +226,16 @@ this server is needed for all of it. The page follows as a change of its own.
 
 - An answer carries the digest of the request that the page showed. The server refuses every
   other digest.
-- An order has an id that the page chooses. When its reply was lost, sending the same order again
-  repeats it, and the server takes it once. A repeat gets the order as it is now, so it can also
-  say that the order was refused.
+- A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
+  the same again, and the server takes it once. What became of an order stands under its id: among
+  the waiting orders, or in the history, which also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.
 
 What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
 
+- The page that `serve` has today shows nothing at all when the server offers the scope `agents`.
+  So the new page comes before a launcher in `serve`, or together with it.
 - It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
 - A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
   those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
@@ -359,15 +361,21 @@ adapter without network and account, with a scripted stand-in for its model.
 - **What is shown is what runs.** For a command, the owner sees the text and the agent's reason.
   Only these two go back to the program. A time limit, the wish to run in the background and the
   wish to leave the sandbox are not shown, so they are taken out: the program then uses its own
-  limit, and waits for the command. A request with an unknown field in its `input` is declined.
+  limit, and a command that takes longer goes on in the background. A request with an unknown
+  field in its `input` is declined.
   What the program says next to the `input`, such as its own suggestions for rules, is neither
   shown nor used.
+- **Two things about a change of a file.** When a text is removed, the program also removes the
+  line feed that follows it; the owner is told. With "every place", it then changes only the
+  places before a line feed, so such a request is declined. And it takes curly and straight
+  quotes for the same, so a file can have the other kind than the one that is shown.
 - **A message that begins with a slash** is a command of the program and never reaches the agent.
   The adapter puts a line feed before it, and then the agent reads it.
 - **A message during a turn** is read after the next step, or starts a turn of its own.
 - **A stop does not take back such a message.** It would start a turn after the stop. The
   adapter takes back what was not read yet, and stops then. A stop also closes every open
-  request, and requests that still arrive before the turn ends are declined.
+  request, and requests that still arrive before the turn ends are declined. If the turn ends by
+  itself at that moment, a command in the background can still start a new one, which asks again.
 - **After a stop**, Claude Code calls a command not executed even if it had been running. The
   history lists it all the same. Left out is only what the owner or the adapter refused, or what
   still waited for an answer at the stop. If the program gives an exit code for it, it did run,

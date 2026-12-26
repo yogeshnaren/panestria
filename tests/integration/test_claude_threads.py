@@ -125,6 +125,14 @@ def request_of(thread):
     return until(thread, "REQUEST")[-1].request
 
 
+def until_read(thread):
+    """Before that, a stop also takes the message back."""
+    deadline = time.monotonic() + 10
+    while thread._unread:
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
 def kinds(thread, last="TURN_ENDED"):
     return [event.kind for event in until(thread, last)]
 
@@ -264,9 +272,16 @@ def test_the_owner_answers_a_command(play, allow):
         ),
         (
             "Edit",
-            {"file_path": "a", "old_string": "x", "new_string": "", "replace_all": True},
+            {"file_path": "a", "old_string": "x\n", "new_string": "", "replace_all": True},
             "update",
-            "@@ in every place that has it @@\n-x\n\\ No line feed at the end\n",
+            "@@ in every place that has it @@\n-x\n",
+        ),
+        (  # What the real program does.
+            "Edit",
+            {"file_path": "a", "old_string": "x", "new_string": ""},
+            "update",
+            "@@ in the one place that has it @@\n-x\n\\ No line feed at the end\n"
+            "\\ If a line feed follows, it goes too\n",
         ),
     ],
 )
@@ -325,6 +340,7 @@ def test_a_replaced_file_and_a_file_outside_are_marked(play):
         ("Write", {"file_path": "a", "content": "x" * 65_537}),
         ("Edit", {"file_path": "a", "old_string": "x", "new_string": 5}),
         ("Edit", {"file_path": "a", "old_string": "x", "new_string": "y", "replace_all": "no"}),
+        ("Edit", {"file_path": "a", "old_string": "x", "new_string": "", "replace_all": True}),
     ],
 )
 def test_what_cannot_be_shown_whole_is_declined(play, name, given):
@@ -387,6 +403,42 @@ def test_a_stop_takes_every_question_back(play):
     assert request_of(thread).command == "later"  # The next turn asks again.
 
 
+def test_a_question_of_the_next_turn_that_overtakes_the_stop_is_taken_back_too(play):
+    late = [begins(), tool(number="b", command="ls"), ask(number="b", request="r-2", command="ls"), ["sleep", 0.3]]
+    thread = play.turn(["expect", "interrupt"], ended("aborted_tools"), *late, ["done"], ["expect", "answer"], ended())
+    until(thread, "TURN_STARTED")
+    until_read(thread)
+    owner = threading.Thread(target=thread.interrupt)
+    owner.start()
+    request = request_of(thread)
+    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
+        thread.answer(request.request_id, request.sha256(), True)  # It waits until the stop is confirmed.
+    owner.join(5)
+    assert play.sent(4)[3]["response"]["response"]["behavior"] == "deny"
+    assert kinds(thread) == ["REQUEST_CLOSED", "TURN_ENDED"] and thread.state == "IDLE"
+
+
+def test_a_refused_second_stop_leaves_the_first_one_in_force(play):
+    stops = [["expect", "interrupt"], ["done"], ["expect", "interrupt"], ["refuse"]]
+    again = [["expect", "user"], begins(), ["read"], *late_again()]
+    thread = play.turn(*stops, *wants(command="ls"), ["expect", "answer"], ended("aborted_tools"), *again)
+    until(thread, "TURN_STARTED")
+    until_read(thread)
+    thread.interrupt()
+    with pytest.raises(ThreadProtocolError, match="interrupt_refused"):
+        thread.interrupt()
+    assert kinds(thread) == ["NOTICE", "TURN_ENDED"]
+    assert play.sent(5)[4]["response"]["response"]["behavior"] == "deny"
+    thread.send("Go on")
+    assert request_of(thread).command == "later"
+
+
+def test_a_question_that_the_program_takes_back_is_closed(play):
+    back = ["say", {"type": "control_cancel_request", "request_id": "r-1"}]
+    thread = play.turn(*wants(command="make"), back, result(failed=True), ended())
+    assert kinds(thread) == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED", "TURN_ENDED"] and thread.requests() == ()
+
+
 def test_a_refused_stop_answers_the_open_question_with_no(play):
     steps = [["expect", "interrupt"], ["refuse"], ["expect", "answer"], result(failed=True), *late_again()]
     thread = play.turn(*wants(command="make"), *steps)
@@ -407,6 +459,50 @@ def test_a_message_that_the_program_answers_itself_does_not_block(play):
     assert thread.state == "WORKING"
     thread._unread = {"own"}  # Its id is random, and the stand-in cannot know it.
     waits_for(thread, "IDLE")
+
+
+def about(message_id, state):
+    return say("command_lifecycle", command_uuid=message_id, state=state)
+
+
+def test_only_a_message_that_is_done_or_taken_back_counts_as_read(play):
+    more = [["expect", "user"], ["read"]]
+    waits = [about("other", "queued"), about("other", "started"), said(text("One"))]
+    thread = play.turn(*more, *waits, *more, about("other", "cancelled"), said(text("Two")), ["sleep", 60])
+    until(thread, "TURN_STARTED")
+    thread._unread.add("other")
+    thread.steer("More")
+    until(thread, "MESSAGE")
+    assert "other" in thread._unread
+    thread.steer("And more")
+    until(thread, "MESSAGE")
+    assert not thread._unread and thread.state == "WORKING"  # The turn still runs.
+
+
+def test_a_message_that_is_taken_back_leaves_the_others(play):
+    thread = play.start(*OPEN, ["expect", "user"], ["expect", "user"], about("other", "cancelled"), ["sleep", 60])
+    thread.open()
+    thread.send("Go")
+    thread._unread.add("other")
+    thread.steer("More")
+    while "other" in thread._unread:
+        time.sleep(0.01)
+    with thread._changed:
+        assert len(thread._unread) == 2 and thread.state == "WORKING"
+
+
+def test_the_end_of_an_earlier_message_does_not_make_a_new_one_idle(play, monkeypatch):
+    thread = play.turn(ended(), ["sleep", 0.3], about("earlier", "completed"), ["sleep", 60])
+    until(thread, "TURN_ENDED")
+
+    def slow_id():
+        time.sleep(0.6)
+        return uuid4()
+
+    monkeypatch.setattr(claude_threads, "uuid4", slow_id)
+    thread.send("Go on")
+    with thread._changed:
+        assert thread.state == "WORKING"
 
 
 def waits_for(thread, state):
@@ -450,6 +546,14 @@ def test_an_allowed_change_without_a_result_is_told(play, allow):
     thread.answer(request.request_id, request.sha256(), allow)
     found = [(event.files, event.text) for event in until(thread, "TURN_ENDED") if event.kind == "FILES"]
     assert found == ([(("a",), "ended without a result")] if allow else [])
+
+
+def test_an_allowed_command_without_a_result_is_not_a_change(play):
+    thread = play.turn(*wants(command="make"), ["expect", "answer"], ended("aborted_tools", failed=True))
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), True)
+    end = until(thread, "TURN_ENDED")
+    assert [event.kind for event in end] == ["REQUEST_CLOSED", "TURN_ENDED"] and end[-1].still_running == 1
 
 
 def test_a_failed_change_is_told(play):
@@ -524,8 +628,7 @@ def test_a_stop_before_the_turn_began(play):
     thread = play.start(*OPEN, ["expect", "user"], *stop, ["expect", "user"], begins(), ["read"], *late_again())
     thread.open()
     thread.send("Go")
-    while thread._unread:
-        time.sleep(0.01)
+    until_read(thread)
     thread.interrupt()
     assert thread.state == "IDLE"
     thread.send("Go on")
@@ -674,6 +777,35 @@ def test_a_stop_and_an_answer_arrive_in_the_order_in_which_they_were_noted(play,
     owner.join(5)
     answer, stop = play.sent(4)[2:]
     assert answer["response"]["response"]["behavior"] == "allow" and stop["request"]["subtype"] == "interrupt"
+
+
+@pytest.mark.parametrize("during_a_turn", [True, False])
+def test_a_message_and_a_stop_arrive_in_their_order(play, monkeypatch, during_a_turn):
+    """Otherwise a message could follow the stop that was meant for it, and start a turn."""
+    steps = [["expect", "user"], ["expect", "cancel_async_message"], ["done"], ["expect", "interrupt"], ["done"]]
+    thread = play.start(*OPEN, *(GO if during_a_turn else ()), *steps)
+    thread.open()
+    if during_a_turn:
+        thread.send("Go")
+        until(thread, "TURN_STARTED")
+        until_read(thread)
+    writes, inside = thread._write, threading.Event()
+
+    def write_slowly(message):
+        if message["type"] == "user":
+            inside.set()
+            time.sleep(0.2)
+        writes(message)
+
+    monkeypatch.setattr(thread, "_write", write_slowly)
+    owner = threading.Thread(target=thread.steer if during_a_turn else thread.send, args=("More",))
+    owner.start()
+    assert inside.wait(5)
+    thread.interrupt()
+    owner.join(5)
+    message, take_back, stop = play.sent(5 if during_a_turn else 4)[-3:]
+    assert message["type"] == "user" and take_back["request"]["message_uuid"] == message["uuid"]
+    assert stop["request"]["subtype"] == "interrupt"
 
 
 def test_what_the_owner_cannot_do(play):
