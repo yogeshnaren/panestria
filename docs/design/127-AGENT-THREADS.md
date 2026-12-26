@@ -77,7 +77,7 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 - **Isolation.** The adapter receives a launch that is already approved. It does not
   choose the program, the folder or the environment. The vendor's own sandbox does not
   hold for allowed commands. So no thread works on a real project or with a real sign-in
-  before the container of ADR 0010 is around it.
+  without the container of ADR 0010 around it. See "The container" below.
 - **Limits.** Message size, waiting time and stored text are bounded. Text from an agent
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
@@ -171,9 +171,162 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   stores the end when the database is back. A program that is not confirmed as gone keeps
   its place, also after a restart of the server, and the service looks again until it is.
   Only one server may run for a project. What starts the program is a
-  `Launcher`. The product has none before step 3.
+  `Launcher`. The one of the product is `execution/agent_launcher.py`.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
+
+## The container
+
+Every run gets a container of its own. `sandbox/agent_container.py` says what it is,
+`sandbox/agent_start.py` is the first program in it, and `execution/agent_launcher.py` starts
+it and has the table of the agents. Only Codex 0.163.0 is in that table. `panestria serve`
+does not use any of this yet.
+
+**What is in it.** The pinned image that the workers use, and these mounts. Nothing is
+downloaded when a thread starts.
+
+| Mount | Can be written |
+|---|---|
+| A copy of the vendor's program with the pinned SHA-256. The hash is taken from the copy | no |
+| The start program and the relay | no |
+| The folder with the socket of the gate | no |
+| In the state folder of the vendor's program: the conversation of this thread, and no other one | yes |
+| In the same folder: the file with the sign-in, which all threads of this vendor share | yes |
+| The thread's copy of the project, at the same path as outside | yes |
+
+It has no network, a root that cannot be written, no capabilities and no way to get new
+privileges. It runs as the owner's user, never as root. Memory, processor time, processes, open
+files and the three folders in memory (`/tmp`, the home folder and the state folder of the vendor's
+program) have limits. The environment is a fixed list.
+
+**What lasts.** The state folder is empty when a run starts, and gone when it ends. Only the
+conversation and the sign-in are mounted into it from outside. Codex continues a thread from its
+conversation alone; this was measured. So every run starts with the settings of Panestria. The
+settings, rules, programs and instructions that an allowed command leaves in the state folder reach
+neither another thread nor the next run of its own. Only what is part of the conversation already
+stays in it.
+
+A folder for each thread that lasts as a whole would not be enough. That was tried with the real
+Codex and nine kinds of changes: some of them took effect in the next run, although Panestria sends
+its own settings at every start. With the state folder as it is now, none did. One of the nine was a
+change of the conversation itself, which lasts. Codex still asked for every command.
+
+**Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
+compares these parts of the answer with what it asked for:
+
+- its name, its image, and that it has not run yet;
+- all of `HostConfig` and `Config`: the limits, the user, the command, the environment, the labels and
+  the rest. A setting there that the check does not know must be empty;
+- the mounts, and that it is in no network;
+- that Docker hides or protects at least the parts of `/proc` and `/sys` that it always does.
+
+The other parts of the answer are not compared, for example which AppArmor profile Docker chose by
+itself. If anything is different, the container is removed and nothing has run. A folder could still
+be replaced after that. So the first program in the container compares the number of every mounted
+file and folder with the one that was checked, and ends if one is different.
+
+**The network.** The one way out is a gate for each run (`sandbox/egress.py`). It opens only the
+servers in its table for this vendor, and only when the TLS greeting names the same server.
+
+| Vendor | Servers | How they are known |
+|---|---|---|
+| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With stand-ins for both, it asked for no third one. No account has confirmed the list |
+| Claude Code | `api.anthropic.com`, `claude.ai`, `platform.claude.com` | As before |
+
+Codex also has the names of servers for API keys, measurements and plugins. They are not in the
+table. Plugins are off, and so are the tools of other services that the owner's account is connected
+with (`apps`). With a sign-in, Codex would ask its vendor for them by itself.
+
+The limits of the gate and of the relay were made for one short task. A thread has others:
+
+| | Task | Thread | Why |
+|---|---|---|---|
+| Lifetime | 2 minutes for a connection | none | One answer of a model can take longer than any limit that would mean something |
+| Without a word | – | 10 minutes | Codex waits for 5 minutes, which was measured |
+| At once | 8 | 16 | The program keeps connections open, and a command may need one too |
+| New connections | 16 in total, in the relay | 600 in 10 minutes | More is a program that tries again without a pause |
+| Bytes | 16 MiB in total | 512 MiB in 10 minutes | Every message can carry the whole conversation |
+
+Only the limits of the gate count, because a program can go to its socket without the relay.
+
+**The end.** The container ends when its program ends, when the adapter stops the thread, and when
+its server is gone and the next one looks. `gone` finds the container by the label with the run,
+removes it only when its name and all its labels are those of this run, and says yes only when
+Docker finds nothing any more and the gate is closed. If Docker does not answer within three seconds,
+the answer is no, and the server asks again later.
+
+If the program ended with an error, the log of the server has the exit code
+(`agent_container_ended`). Two codes come from the
+first program in the container: 90 if a mount was replaced after the check, and 91 if the relay did
+not start.
+
+Docker has 30 seconds to make a container. After that, the start has failed and the run is cleaned up.
+Docker refuses to make the container later, because the folder of the gate is gone. Only if it had
+already looked at that folder can the container still appear. It is never started. But nobody looks
+for this run again, so it stays until the owner removes it. It has the label
+`panestria.purpose=agent`.
+
+**The folder.** It must be a folder of the owner, given without any link and without a comma in its
+path, because Docker would read an option after the comma. Refused are a home folder and everything
+above it, every hidden folder in a home, the folders of Panestria and of its program, and the places
+where the vendors keep the owner's own sign-ins, also when these were moved. So the copies for
+threads must lie somewhere else.
+
+**The sign-in.** It lies in a folder of Panestria. Nothing is copied from the owner's own Codex.
+Before every start, Panestria looks at the file and never into it: it must be a plain file of the
+owner, open to nobody else, with one name, not empty and at most 64 KiB large. Without a sign-in, or
+with a damaged one, no container is made, and the reason says so. If the vendor refuses the sign-in
+later, the turn ends with `SIGN_IN_NEEDED`.
+
+It is shared because a refresh token counts only once, so copies would not work: Codex has a message
+of its own for one that was used already. Codex writes the new sign-in into the same file, without a
+new file and without a lock. This was measured with a made-up sign-in and a stand-in for the vendor's
+server. So only the file is mounted, not its folder. A command can write in it, but cannot put
+another file in its place.
+
+Two threads can refresh at the same moment. Then one of them gets the new sign-in, and the turn of
+the other ends with `SIGN_IN_NEEDED`. Its next message works, because Codex reads the file again,
+and nobody has to sign in again. So it was with the stand-in. Whether the real server then also ends
+the new sign-in is not known.
+
+**What an allowed command can still do.** The container cannot prevent this:
+
+- Read and change the sign-in that all threads of this vendor share. It can use it, damage it, or
+  leave the one of another account there. Then other threads work with that account, and their
+  conversations go to it.
+- Change the conversation of its own thread. So what an agent remembers does not prove what the
+  owner said.
+- Send what it can read to the servers in the table above.
+- Write anything in its copy of the project, also files that the owner's own tools start later.
+- Fill the disk, because the project, the conversation and the sign-in have no limit of their own.
+- Use up the limits of its own container, or stop its relay.
+- Attack the kernel, which the container shares with the computer.
+
+**Seen with the real Codex** in this container, with a scripted model and no account: it opens,
+continues a thread in a new container, asks for a command and for a change of files, and writes
+only in the project. `tests/integration/test_codex_container_live.py` repeats that, and what is
+said above about the settings and the sign-in.
+
+- Codex finds no `bwrap` in the image, so its own sandbox is off. An allowed command then ran
+  once. The container is the only boundary.
+- The model that Codex 0.163.0 chooses by itself runs its tools through a second program,
+  `codex-code-mode-host`. Without it, every command of that model fails. The table of the agents
+  can hold several files, but the hash of this one is not known yet.
+- The image has Python and a shell, but no Git, no compiler and no Node.
+- Codex makes a new installation id in every run and sends it to its vendor. Whether the vendor
+  minds is not known.
+
+**Missing before `panestria serve` can offer Codex:**
+
+1. Which copy of which project a thread works on. The launcher takes it as a function. It has to be
+   a full copy: a hard link is the same file as outside, and the repository of a Git worktree is
+   not in the container.
+2. A command that copies the vendor's programs, `codex-code-mode-host` included, with their hashes.
+3. A sign-in that is made inside the container, with the owner's consent. It will show whether the
+   list of servers is complete.
+4. An image with the tools that a project needs.
+5. The launcher in the start of the server, with the folders of its own settings as private.
+6. The new page, because the page of today shows nothing when the server offers agents.
 
 ## The API and the home screen
 
@@ -209,7 +362,7 @@ What the page must keep. Two reviews of a first version showed that each of thes
 
 1. The contract and the Codex adapter, tested against a stand-in program.
 2. Threads and events in PostgreSQL.
-3. The container launch, then a first real thread, with the owner's consent.
+3. The container launch, which is done, then a first real thread, with the owner's consent.
 4. The API, then the home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
@@ -233,14 +386,15 @@ failed there, a second time outside it. It did not ask again and did not say so.
 can also ask for a run without the sandbox, and the request looks the same except for the
 reason. The adapter cannot prevent this. The container must. Even there, an allowed command
 can read what the container holds, Codex's own sign-in file included, and can use the
-network that the container allows. The code that launches the container has to refuse a real
-project and a real sign-in without it; nothing enforces that yet. It also gives the project
-a path without links, because the real path is worked out outside the container.
+network that the container allows. The launcher has no way to start the program without the
+container. It also takes only a project path without links, because the real path is worked out
+outside the container.
 
 **Work without a request.** Some features let work happen that no request announces, so
 they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
-that Codex starts by itself (`goals`), helper agents (`multi_agent`), reading a picture from
-anywhere on the disk (`view_image`) and web search, which runs at the vendor. If one of the
+that Codex starts by itself (`goals`), helper agents (`multi_agent`, and `agents.enabled` for the
+newest models), reading a picture from anywhere on the disk (`view_image`), and making pictures and
+searching the web, which both run at the vendor. If one of the
 first three shows up anyway, the thread stops as `UNKNOWN`. There may be others that these
 tests did not find.
 
@@ -277,7 +431,7 @@ scripts with several commands, an early stop, and a stop instead of an answer. T
 trust with a writable start was seen by hand only. File changes and the withdrawn request are
 tested with the stand-in program only.
 
-Not tried: a real sign-in, a real model, the container, and Codex plugins.
+Not tried: a real sign-in, a real model, and Codex plugins. For the container, see above.
 
 ## The Agent Client Protocol
 

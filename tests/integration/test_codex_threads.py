@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -122,7 +123,10 @@ def test_a_thread_starts_read_only_and_each_turn_carries_its_limits(play):
     above = (play.folder, *play.folder.parents)
     config = {
         "projects": {str(path): {"trust_level": "untrusted"} for path in above},
-        "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False},
+        "features": dict.fromkeys(
+            "unified_exec_tty goals multi_agent view_image image_generation plugins apps".split(), False
+        ),
+        "agents": {"enabled": False},
         "web_search": "disabled",
     }
     assert start["params"] == asks | {"sandbox": "read-only", "config": config}
@@ -285,6 +289,7 @@ def test_the_end_of_the_turn_closes_what_was_waiting(play):
         ("unauthorized", "SIGN_IN_NEEDED"),
         ("usageLimitExceeded", "LIMIT_REACHED"),
         ("rateLimitExceeded", "LIMIT_REACHED"),
+        ({"httpConnectionFailed": {"httpStatusCode": 401}}, "SIGN_IN_NEEDED"),
         ("other", "FAILED"),
         ({"httpConnectionFailed": {"httpStatusCode": 500}}, "FAILED"),
         (None, "FAILED"),
@@ -416,6 +421,22 @@ def test_no_answer_to_a_message_is_unknown(tmp_path):
 
 def test_the_end_between_turns_is_closed(play):
     stops(play.opened(["exit", 0]), "process_ended", "CLOSED")
+
+
+def test_what_is_around_the_program_ends_also_when_the_program_does_not(tmp_path, monkeypatch):
+    def fails(process):
+        raise subprocess.TimeoutExpired(process.args, 2)
+
+    ended = []
+    thread = CodexThread(AgentLaunch((sys.executable, "-c", "input()"), tmp_path, {}, ended=lambda: ended.append(1)))
+    try:
+        monkeypatch.setattr(agent_thread, "_terminate", fails)
+        with pytest.raises(subprocess.TimeoutExpired):
+            thread.close()
+        assert ended == [1]
+    finally:
+        thread._process.kill()
+        thread._process.wait()
 
 
 @pytest.mark.parametrize(

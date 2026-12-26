@@ -89,10 +89,29 @@ EXPLANATIONS: dict[str, str] = {
     "log of the server says which step failed.",
     "agent_copy_missing": "The files that this agent worked on are not there, so it cannot go on. If they are on a "
     "disk that is not connected, connect it. Otherwise start a new thread.",
+    "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
+    "process_ended": "The program of this agent has ended by itself, or it could not start. The log of the server may "
+    "say why.",
+    "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
+    # The program of an agent and its container.
+    "agent_not_supported": "Panestria cannot run this agent yet.",
+    "agent_program_missing": "Panestria has no copy of the program of this agent, or the copy was changed.",
+    "agent_program_not_tested": "This version of the program was not tested with Panestria, so it was not taken over.",
+    "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
+    "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
+    "prepare-image`.",
     "agent_state_not_private": "Panestria cannot use the folder in which it keeps what belongs to this agent. It must "
     "be a plain folder that is reached without any link and that only you have access to, on a disk that is not full.",
-    "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
-    "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
+    "agent_gate_unavailable": "Panestria could not open the gate through which this agent reaches its vendor. The path "
+    "of the folder with Panestria's data may be too long, or its disk is full. The log of the server says which.",
+    "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet. A sign-in elsewhere on this computer "
+    "does not count.",
+    "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "
+    "or not a plain file, so nothing was started. Remove the file and sign in again.",
+    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, without a comma in "
+    "its path and given without any link, that does not contain your home folder, sign-ins or Panestria itself.",
+    "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "
+    "so nothing was started. The log of the server says why.",
     # Anything that is sent to the server.
     "idempotency_conflict": "This id was used before, for something else. Nothing was changed.",
     "effect_digest_mismatch": "What you answered is not what waits now. Look at it again, then answer.",

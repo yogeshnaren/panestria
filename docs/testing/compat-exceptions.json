@@ -609,11 +609,6 @@
       "finding": "ADR 0017"
     },
     {
-      "match": "added denial_codes[KernelDenied:agent_state_not_private]",
-      "reason": "The folder for the copies cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the copies for agent threads, which no command makes yet.",
-      "finding": "ADR 0017"
-    },
-    {
       "match": "added denial_codes[KernelDenied:fleet_closed]",
       "reason": "The server is stopping and starts no agent any more. New with the service for agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
@@ -681,6 +676,76 @@
     {
       "match": "added denial_codes[HelloDenied:server_name_unclear]",
       "reason": "A TLS greeting has a field twice, hides the name, or has a name of another kind. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_container_refused]",
+      "reason": "Docker made another container than the one that was asked for, or refused to make it. Nothing was started. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_docker_unavailable]",
+      "reason": "Docker does not answer, so no agent can start. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_folder_refused]",
+      "reason": "The folder for an agent shows more than a project, is reached through a link, or has a comma in its path. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_gate_unavailable]",
+      "reason": "The gate for the network of an agent could not be opened, for example because the path of its socket is too long. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_image_missing]",
+      "reason": "The pinned image is not on this computer, and starting an agent downloads nothing. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_not_supported]",
+      "reason": "There is no tested program for this kind of agent yet. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_program_missing]",
+      "reason": "There is no copy of the agent's program with the pinned hash. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_program_not_tested]",
+      "reason": "The program that was to be copied is not the one with the pinned hash. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_damaged]",
+      "reason": "The file with the sign-in is not a plain file of the owner alone, or has a size that no sign-in has. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_sign_in_missing]",
+      "reason": "Nobody is signed in to this agent in Panestria. Seen before a container is made. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_state_not_private]",
+      "reason": "The folder with the state of an agent or with the copies of its project cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[SandboxRejected:agent_mount_has_a_comma]",
+      "reason": "Docker cannot be told to show a folder or file with a comma in its path. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[SandboxRejected:agent_mount_has_a_link]",
+      "reason": "What the container of an agent is to see is reached through a link. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[SandboxRejected:agent_mount_unavailable]",
+      "reason": "What the container of an agent is to see does not exist. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     }
   ]

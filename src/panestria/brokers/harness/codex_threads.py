@@ -60,8 +60,11 @@ _TURN_SANDBOX: dict[str, Any] = {
     "excludeTmpdirEnvVar": True,
 }
 # Each of these lets work happen that no request announces: typing into a program that was allowed earlier, turns that
-# Codex starts by itself, helper agents, and pictures from anywhere on the disk. A web search runs at the vendor.
-_FEATURES = {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False}
+# Codex starts by itself, helper agents, and pictures from anywhere on the disk. The vendor itself makes new pictures,
+# searches the web and has plugins and the tools of other services (`apps`). What the program was started with does not
+# count here: these replace all of it.
+_FEATURES = dict.fromkeys("unified_exec_tty goals multi_agent view_image image_generation plugins apps".split(), False)
+_NO_HELPERS = {"enabled": False}  # The feature alone does not count for the newest models.
 _NO_WEB_SEARCH = "disabled"
 _COMMAND = "item/commandExecution/requestApproval"
 _FILE_CHANGE = "item/fileChange/requestApproval"
@@ -188,7 +191,8 @@ class CodexThread(AgentThread):
             if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
                 raise ThreadProtocolError("version_not_tested")
         self._write({"method": "initialized"})
-        config = {"projects": _untrusted(self._folder), "features": _FEATURES, "web_search": _NO_WEB_SEARCH}
+        config = {"projects": _untrusted(self._folder), "features": _FEATURES, "agents": _NO_HELPERS}
+        config["web_search"] = _NO_WEB_SEARCH
         params = {"cwd": self._folder, "sandbox": "read-only", "config": config} | _APPROVALS | extra
         answer = self._ask(method, params, opening=(expected,))
         if "error" in answer:
@@ -407,7 +411,9 @@ def _result(status: object, error: object) -> TurnResult:
     if status != "failed":
         raise ThreadProtocolError("turn_status_unknown")
     info = error.get("codexErrorInfo") if isinstance(error, dict) else None
-    if info == "unauthorized":
+    # Codex 0.163.0 has two ways to say that the server refused the sign-in.
+    details = info.values() if isinstance(info, dict) else ()
+    if info == "unauthorized" or any(isinstance(one, dict) and one.get("httpStatusCode") == 401 for one in details):
         return "SIGN_IN_NEEDED"
     return "LIMIT_REACHED" if info in ("usageLimitExceeded", "rateLimitExceeded") else "FAILED"
 

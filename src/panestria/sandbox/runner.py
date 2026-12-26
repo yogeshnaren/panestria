@@ -24,7 +24,7 @@ from uuid import UUID, uuid4
 
 from panestria.contracts.private_paths import folded_name
 from panestria.sandbox.compiled import LIBRARY, compiled_library
-from panestria.sandbox.docker_socket import SocketAttachment, discard, docker_socket
+from panestria.sandbox.docker_socket import DockerSocket, SocketAttachment, discard, docker_socket
 from panestria.sandbox.native_tool_input import MAX_FRAME_BYTES
 from panestria.sandbox.profiles import ReadOnlyMount, SandboxProfile, SandboxRejected
 
@@ -425,6 +425,21 @@ class _ProgramAttachment:
             self.output.close()
 
 
+def ask_docker(docker: DockerSocket | None, args: list[str], *, timeout: float) -> subprocess.CompletedProcess[str]:
+    """What the `docker` program does with these arguments, over the socket if there is one."""
+    try:
+        if docker is not None:
+            result = docker.run(args, timeout=timeout)
+        else:
+            result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        raise SandboxRejected("container_runtime_unavailable") from None
+    if result.returncode != 0:
+        # Docker diagnostics may contain host paths; do not echo them to clients.
+        raise SandboxRejected("container_operation_failed")
+    return result
+
+
 # How the runner is connected to its worker.
 _Attachment = _ProgramAttachment | SocketAttachment
 
@@ -449,17 +464,7 @@ class DockerSandbox:
         self._socket = docker_socket()
 
     def _docker(self, args: list[str], *, timeout: float = 30) -> subprocess.CompletedProcess[str]:
-        try:
-            if self._socket is not None:
-                result = self._socket.run(args, timeout=timeout)
-            else:
-                result = subprocess.run(["docker", *args], text=True, capture_output=True, timeout=timeout, check=False)
-        except (OSError, subprocess.TimeoutExpired):
-            raise SandboxRejected("container_runtime_unavailable") from None
-        if result.returncode != 0:
-            # Docker diagnostics may contain host paths; do not echo them to clients.
-            raise SandboxRejected("container_operation_failed")
-        return result
+        return ask_docker(self._socket, args, timeout=timeout)
 
     def run(
         self,

@@ -85,6 +85,9 @@ question, a stored value or an address.
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
 | `agent_copy_failed` | The project could not be copied for an agent. `thread` says for which thread. `cause` is what is wrong, without names of files: which step ended how and, if Git said a known reason, that reason. An error of the operating system has its `errno` instead. | every time |
+| `agent_container_refused` | The container of an agent was not made, or it was not what Panestria had asked for. `run` says for which thread and which start of it, here and below. `cause` says what was wrong. | every time |
+| `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why. | every time |
+| `agent_container_ended` | The program of an agent ended with an error, or never started. `cause` has the exit code. | at most once for each run |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 
 A database that is older than the program gives a 500 with the `sqlstate`

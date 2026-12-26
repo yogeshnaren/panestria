@@ -85,18 +85,22 @@ def write_in_background() -> Iterator[None]:
         writer.close()
 
 
+def say(event: str, **about: object) -> None:
+    """One line without an error of Python. No value may be a text of the owner or name one of their files."""
+    line, writer = json.dumps({"event": event, **about}), _writer
+    if writer is None:
+        _LOG.error(line)
+    else:
+        writer.put(line)
+
+
 def report(event: str, error: BaseException, **about: object) -> None:
     """Say what failed and where in the code, so that the owner or a developer can find the cause.
 
     Never the message of ``error``: it may quote a request, a question, a stored row or the database URL.
     """
     error = _first(error)
-    line = json.dumps({"event": event, **about, **_kind(error), "at": _places(error)})
-    writer = _writer
-    if writer is None:
-        _LOG.error(line)
-    else:
-        writer.put(line)
+    say(event, **{**about, **_kind(error), "at": _places(error)})
 
 
 def report_repeated(event: str, error: BaseException, **about: object) -> None:

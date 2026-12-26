@@ -57,13 +57,20 @@ class AgentProgram(Protocol):
 
 class Launcher(Protocol):
     def version(self, agent: AgentKind) -> str:
-        """The pinned version. `KernelDenied` if this agent cannot be used here. It is asked often, so it is quick."""
+        """The pinned version. `KernelDenied` if this agent cannot be used here.
+
+        It is asked often, so it takes milliseconds, or a few seconds if what it needs does not answer.
+        """
         ...
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram: ...
 
     def gone(self, run: ThreadRun) -> bool:
-        """Is it certain that nothing of this run is left? It looks, and does not wait."""
+        """End whatever is left of this run, and say whether it is certain that nothing is.
+
+        It waits for that end, which can take seconds. After a no, ask again. It can be asked at any time, by two at
+        once, and for a run of an earlier server.
+        """
         ...
 
 
