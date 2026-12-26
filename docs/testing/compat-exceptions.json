@@ -594,6 +594,26 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:agent_copy_failed]",
+      "reason": "The project could not be copied for a thread. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_copy_missing]",
+      "reason": "The copy that a thread worked in is gone, so its conversation does not go on in a new one. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_project_not_usable]",
+      "reason": "A project is not the top folder of a Git repository with a commit, so it cannot be copied. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_state_not_private]",
+      "reason": "The folder for the copies cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the copies for agent threads, which no command makes yet.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:fleet_closed]",
       "reason": "The server is stopping and starts no agent any more. New with the service for agent threads; no existing operation returns it.",
       "finding": "ADR 0017"

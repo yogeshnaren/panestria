@@ -81,6 +81,39 @@ Each program is pinned by version and by hash. A newer one is refused until its 
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
 
+## The copy of the project
+
+`execution/agent_copies.py`. No command uses it yet.
+
+The first run of a thread copies the project, and the thread keeps that copy. The owner's
+folder is only read. If the copy is gone, the thread cannot go on, because its conversation is
+about those files.
+
+- **What is in it.** A Git repository of its own, with the commit that is checked out in the
+  owner's folder and the history of that commit. It is on a new branch, `panestria/` and the
+  beginning of the thread's id.
+- **What is not in it.** Changes without a commit, files that Git ignores (`.env`, for
+  example), other branches, tags, the remote with its address, and the owner's settings and
+  hooks. Submodules are empty folders, and a file in Git LFS is only its pointer.
+- **What cannot be copied.** A folder that is not the top of a Git repository, one without a
+  commit, and a partial clone, which loads missing files only when it needs them. A shallow
+  clone works, and the copy is as shallow.
+- **No link to the owner's folder.** No shared object, no hard link and no path. So the copy
+  works when only its own folder is in the container.
+- **Nothing is started.** Git runs without the settings of the owner and the computer, without
+  hooks and without a network. A program that the repository names in its settings or
+  attributes does not run.
+- **What the agent began with** is a file next to the copy. The agent cannot change it.
+
+An agent can change the settings and hooks in its copy. Git would start the programs named
+there. So outside of the container, nobody may run Git in a copy that an agent had. This
+includes the owner, and the later step that brings work back.
+
+This repository, with 63 MB, took 1.5 to 3 seconds. After ten minutes the copy is given up.
+
+Still missing: telling the owner that there are changes without a commit, the place for the
+copies, and a way to delete them.
+
 ## What is stored
 
 Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.

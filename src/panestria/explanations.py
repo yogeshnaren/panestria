@@ -82,6 +82,13 @@ EXPLANATIONS: dict[str, str] = {
     "End the thread, and start it again.",
     "invalid_thread_order": "Only a message has a text, and a message needs one.",
     "agent_unavailable": "This agent cannot be used on this computer.",
+    "agent_project_not_usable": "An agent works in a copy of your project, and this folder cannot be copied. It must "
+    "be the top folder of a Git repository that has at least one commit.",
+    "agent_copy_failed": "The project could not be copied for this agent. Perhaps the disk is full. The log of the "
+    "server says more.",
+    "agent_copy_missing": "The files that this agent worked on are gone, so it cannot go on. Start a new thread.",
+    "agent_state_not_private": "Panestria cannot use the folder in which it keeps what belongs to this agent. It must "
+    "be a plain folder that is reached without any link and that only you have access to, on a disk that is not full.",
     "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
     "invalid_thread_text": "The text is empty, too long, or contains characters that cannot be stored.",
     # Anything that is sent to the server.

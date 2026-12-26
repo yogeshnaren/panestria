@@ -1,0 +1,268 @@
+"""Copies of a project for agent threads, made with the real Git."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+
+from panestria.execution import agent_copies
+from panestria.execution.agent_copies import ProjectCopies
+from panestria.explanations import explain
+from panestria.kernel.errors import KernelDenied
+from panestria.kernel.threads import ThreadRun
+
+
+def git(folder: Path, *args: str) -> str:
+    settings = ("user.name=owner", "user.email=owner@example.invalid", "protocol.file.allow=always")
+    argv = ["git", "-C", str(folder), *(part for one in settings for part in ("-c", one)), *args]
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(folder), "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+    return subprocess.run(argv, env=env, check=True, capture_output=True, text=True).stdout.strip()
+
+
+def commit(folder: Path, name: str, text: str) -> str:
+    (folder / name).parent.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(text)
+    git(folder, "add", "-f", name)
+    git(folder, "commit", "-q", "-m", f"Change {name}")
+    return git(folder, "rev-parse", "HEAD")
+
+
+def new_run(number: int = 1, vendor: str | None = None, thread_id: str = "") -> ThreadRun:
+    return ThreadRun(thread_id or str(uuid4()), number, vendor)
+
+
+def everything(folder: Path) -> dict[str, Any]:
+    """Every name with its content, its mode and its time."""
+    seen = {}
+    for path in sorted(folder.rglob("*")):
+        info = path.lstat()
+        text = os.readlink(path) if path.is_symlink() else path.read_bytes() if path.is_file() else None
+        seen[str(path.relative_to(folder))] = (info.st_mode, info.st_mtime_ns, text)
+    return seen
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    project = tmp_path / "my project"
+    project.mkdir()
+    git(project, "init", "-q", "-b", "main")
+    commit(project, ".gitignore", ".env\n")
+    commit(project, "src/app.py", "print(1)\n")
+    return project
+
+
+@pytest.fixture
+def copies(tmp_path: Path, project: Path) -> Iterator[ProjectCopies]:
+    yield ProjectCopies(tmp_path / "copies", project)
+    assert not list((tmp_path / "copies").glob(".*")), "something unfinished was left"
+
+
+def denied(code: str) -> Any:
+    assert explain(code)
+    return pytest.raises(KernelDenied, match=f"^{code}$")
+
+
+def test_a_copy_is_a_complete_repository_without_a_way_back(copies: ProjectCopies, project: Path) -> None:
+    (project / ".env").write_text("SECRET=1")
+    (project / "notes.txt").write_text("not committed")
+    (project / "src/app.py").write_text("print(2)  # not committed")
+    git(project, "remote", "add", "origin", "https://user:token@example.invalid/x.git")
+    git(project, "tag", "v1")
+    git(project, "branch", "other")
+    before = everything(project)
+    run = new_run()
+    folder = copies.folder_of(run)
+    assert everything(project) == before
+    assert {path.name for path in folder.iterdir()} == {".git", ".gitignore", "src"}
+    assert (folder / "src/app.py").read_text() == "print(1)\n"
+    head = git(project, "rev-parse", "HEAD")
+    assert git(folder, "log", "--format=%H", "--all") == git(project, "log", "--format=%H", "main")
+    assert git(folder, "for-each-ref", "--format=%(refname) %(objectname)") == (
+        f"refs/heads/panestria/{run.thread_id[:8]} {head}"
+    )
+    assert git(folder, "status", "--porcelain", "--branch") == f"## panestria/{run.thread_id[:8]}"
+    assert git(folder, "remote") == "" and not (folder / ".git/objects/info/alternates").exists()
+    assert (folder.parent / "commit").read_text().strip() == head
+    git(folder, "fsck", "--full", "--strict")
+    for path in filter(Path.is_file, folder.rglob("*")):
+        assert path.stat().st_nlink == 1  # A second name would be the same file as the owner's.
+        assert str(project).encode() not in path.read_bytes() and b"token" not in path.read_bytes()
+    assert (folder.parent.stat().st_mode | folder.parent.parent.stat().st_mode) & 0o077 == 0
+
+
+def test_every_thread_has_its_own_copy_and_keeps_it(copies: ProjectCopies, project: Path) -> None:
+    run, other = new_run(), new_run()
+    folder = copies.folder_of(run)
+    (folder / "work.txt").write_text("of the agent")
+    commit(project, "later.txt", "of the owner")
+    assert copies.folder_of(new_run(2, "vendor-1", run.thread_id)) == folder
+    assert copies.folder_of(new_run(2, None, run.thread_id.upper())) == folder  # The first one never opened.
+    assert (folder / "work.txt").exists() and not (folder / "later.txt").exists()
+    assert (copies.folder_of(other) / "later.txt").exists()
+    assert not (copies.folder_of(other) / "work.txt").exists()
+
+
+def test_a_thread_does_not_go_on_in_a_new_copy(copies: ProjectCopies, tmp_path: Path) -> None:
+    run = new_run(2, "vendor-1")
+    with denied("agent_copy_missing"):
+        copies.folder_of(run)
+    folder = copies.folder_of(new_run(1, None, run.thread_id))
+    folder.rename(tmp_path / "moved")
+    for vendor in (None, "vendor-1"):
+        with denied("agent_copy_missing"):
+            copies.folder_of(new_run(2, vendor, run.thread_id))
+
+
+@pytest.mark.parametrize("kind", ["worktree", "detached", "bare", "borrowed", "sha256", "shallow"])
+def test_every_kind_of_repository_becomes_a_complete_one(tmp_path: Path, project: Path, kind: str) -> None:
+    source = tmp_path / "source"
+    if kind == "worktree":
+        git(project, "worktree", "add", "-q", "-b", "side", str(source))
+        commit(source, "side.txt", "x")
+    elif kind == "detached":
+        git(project, "checkout", "-q", "--detach", "HEAD~1")
+        source = project
+    elif kind == "sha256":
+        source.mkdir()
+        git(source, "init", "-q", "--object-format=sha256")
+        commit(source, "a", "x")
+    else:
+        how = {"bare": "--bare", "borrowed": "--shared", "shallow": "--depth=1"}[kind]
+        git(tmp_path, "clone", "-q", how, f"file://{project}" if kind == "shallow" else str(project), str(source))
+    folder = ProjectCopies(tmp_path / "copies", source).folder_of(new_run())
+    assert git(folder, "rev-parse", "HEAD") == git(source, "rev-parse", "HEAD")
+    assert git(folder, "ls-files") == git(source, "ls-tree", "-r", "--name-only", "HEAD")
+    source.rename(tmp_path / "gone")
+    (project if project.exists() else tmp_path / "gone").rename(tmp_path / "gone too")
+    git(folder, "fsck", "--full")
+    assert git(folder, "status", "--porcelain") == ""
+
+
+def test_nothing_that_the_repository_names_is_started(copies: ProjectCopies, project: Path, tmp_path: Path) -> None:
+    program, started = tmp_path / "program", tmp_path / "started"
+    program.write_text(f'#!/bin/sh\necho "$0 $*" >> "{started}"\ncat\n')
+    program.chmod(0o700)
+    commit(project, ".gitattributes", "*.py filter=mine diff=mine\n")
+    for name in ("filter.mine.smudge", "filter.mine.process", "core.fsmonitor", "core.sshCommand", "core.pager"):
+        git(project, "config", name, str(program))
+    git(project, "config", "uploadpack.packObjectsHook", str(program))
+    hooks = project / ".git/hooks"
+    hooks.mkdir(exist_ok=True)
+    for name in ("post-checkout", "pre-commit", "reference-transaction", "post-index-change"):
+        (hooks / name).symlink_to(program)
+    folder = copies.folder_of(new_run())
+    assert (folder / "src/app.py").read_text() == "print(1)\n"
+    assert not started.exists() and not (folder / ".git/hooks").exists()
+    assert git(folder, "config", "--local", "--list").splitlines() == [
+        "core.repositoryformatversion=0",
+        "core.filemode=true",
+        "core.bare=false",
+        "core.logallrefupdates=true",
+    ]
+
+
+def test_a_repository_that_would_load_missing_parts_is_not_copied(project: Path, tmp_path: Path) -> None:
+    program, started, source = tmp_path / "program", tmp_path / "started", tmp_path / "source"
+    program.write_text(f'#!/bin/sh\necho "$0 $*" >> "{started}"\nexit 1\n')
+    program.chmod(0o700)
+    git(project, "config", "uploadpack.allowFilter", "true")
+    git(tmp_path, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{project}", str(source))
+    git(source, "config", "remote.origin.url", "ssh://example.invalid/x")
+    git(source, "config", "core.sshCommand", str(program))
+    with denied("agent_copy_failed"):
+        ProjectCopies(tmp_path / "copies", source).folder_of(new_run())
+    assert not started.exists()
+
+
+def test_the_settings_of_the_owner_and_the_server_do_not_count(
+    copies: ProjectCopies, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_DIR", str(project / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(project))
+    before = everything(project)
+    assert (copies.folder_of(new_run()) / "src/app.py").read_bytes() == b"print(1)\n"
+    assert everything(project) == before
+
+
+@pytest.mark.parametrize("what", ["nothing there", "no repository", "no commit", "a folder in it"])
+def test_a_project_that_cannot_be_copied_is_refused(tmp_path: Path, project: Path, what: str) -> None:
+    source = project / "src" if what == "a folder in it" else tmp_path / "other"
+    if what in ("no repository", "no commit"):
+        source.mkdir()
+    if what == "no commit":
+        git(source, "init", "-q")
+    run = new_run()
+    with denied("agent_project_not_usable"):
+        ProjectCopies(tmp_path / "copies", source).folder_of(run)
+    assert list((tmp_path / "copies").iterdir()) == []
+    assert ProjectCopies(tmp_path / "copies", project).folder_of(run).is_dir()  # It can be tried again.
+
+
+def test_a_copy_that_fails_leaves_nothing_and_says_why(
+    copies: ProjectCopies, project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    git(project, "repack", "-adq")
+    (pack,) = (project / ".git/objects/pack").glob("*.pack")
+    pack.chmod(0o600)
+    whole = pack.read_bytes()
+    pack.write_bytes(whole[:40] + b"\x00" * 40 + whole[80:])
+    run = new_run()
+    with denied("agent_copy_failed"):
+        copies.folder_of(run)
+    assert list((tmp_path / "copies").iterdir()) == []
+    (line,) = caplog.messages
+    assert line.startswith(f"No copy for {run.thread_id}: git fetch ended with ") and str(project) not in line
+    pack.write_bytes(whole)
+    assert copies.folder_of(run).is_dir()
+
+
+def test_a_copy_that_takes_too_long_is_given_up_with_everything_it_started(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A Git that waits for its own child, as `git fetch` does.
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "git").write_text("#!/bin/sh\nsleep 20 &\nwait\n")
+    (folder / "git").chmod(0o700)
+    real, started = subprocess.Popen, []
+
+    def start(argv: tuple[str, ...], **kwargs: Any) -> Any:
+        started.append(real((str(folder / "git"), *argv[1:]), **kwargs))
+        return started[-1]
+
+    monkeypatch.setattr(agent_copies.subprocess, "Popen", start)
+    began = time.monotonic()
+    with denied("agent_project_not_usable"):
+        ProjectCopies(tmp_path / "copies", project, seconds=0.5).folder_of(new_run())
+    assert time.monotonic() - began < 10  # Not as long as the child.
+    (process,) = started
+    with pytest.raises(ProcessLookupError):
+        for _ in range(500):  # The system still has to take note of the end of the child.
+            os.killpg(process.pid, 0)
+            time.sleep(0.02)
+
+
+def test_what_a_killed_server_left_is_removed(copies: ProjectCopies, tmp_path: Path) -> None:
+    run, other = new_run(), new_run()
+    for one in (run, other):
+        (tmp_path / "copies" / f".{one.thread_id}-abc/thread/project").mkdir(parents=True)
+    (tmp_path / "copies").chmod(0o700)
+    copies.folder_of(run)
+    assert {path.name for path in (tmp_path / "copies").iterdir()} == {run.thread_id, f".{other.thread_id}-abc"}
+    copies.folder_of(other)  # Another server may just be at it, so only this one may do that.
+
+
+def test_a_folder_that_others_can_open_is_refused(project: Path, tmp_path: Path) -> None:
+    (tmp_path / "copies").mkdir(mode=0o755)
+    (tmp_path / "copies").chmod(0o755)
+    with denied("agent_state_not_private"):
+        ProjectCopies(tmp_path / "copies", project).folder_of(new_run())
