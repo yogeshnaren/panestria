@@ -298,6 +298,11 @@ def test_a_deletion_a_replaced_file_and_a_file_outside_are_marked(play):
         ask(session="other"),
         ask(rawInput={"command": "make test", "env": "X"}),  # Something that the owner would not see.
         ask(content={"type": "diff"}),
+        ask(
+            title="Edit `a`",
+            kind="edit",
+            content=[{"type": "diff", "path": path, "oldText": "x", "newText": "y"} for path in ("a", "b")],
+        ),
         ask(content="text"),
         ask(title="Delete `a`", kind="edit", content={"type": "diff"}),
         ask(title="`make \ud800`"),
@@ -441,6 +446,7 @@ def test_one_tool_asks_for_one_thing_at_a_time(play):
     other = ask(71, title="`other`")
     thread = play.turn(ask(), other, ["expect", None], ["expect", None], other, ["expect", None], tool_ended(), ended())
     request = request_of(thread)
+    assert play.sent(5)[4] == chose("reject-once", 71)  # While the first one waits.
     thread.answer(request.request_id, request.sha256(), True)
     seen = until(thread, "TURN_ENDED")
     assert [event.text for event in seen if event.kind == "COMMAND"] == ["make test"]
@@ -529,6 +535,13 @@ def test_too_many_tools_and_requests(play, monkeypatch):
     monkeypatch.setattr(acp_threads, "WAITING", 1)
     thread = play.turn(ask(), ask(71), ["expect", None], ended())
     assert [event.kind for event in until(thread, "TURN_ENDED")][1:3] == ["REQUEST", "NOTICE"]
+
+
+def test_a_request_without_an_announcement_counts_as_a_tool(play, monkeypatch):
+    monkeypatch.setattr(acp_threads, "ITEMS", 1)
+    thread = play.turn(tool(command="x"), ask(toolCallId="tool-2"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+    assert play.sent(5)[4] == chose("reject-once")
 
 
 def test_a_very_long_message_is_shortened(play):
