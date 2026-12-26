@@ -260,7 +260,7 @@ def _arguments(box: AgentBox, command: list[str]) -> list[str]:
         args += ["--tmpfs", f"{folder}:{options}"]
     for source, target, writable in box.mounts:
         if "," in str(source):
-            raise SandboxRejected("agent_mount_unavailable")  # Docker would read an option after the comma.
+            raise SandboxRejected("agent_mount_has_a_comma")  # Docker would read an option after it.
         args += ["--mount", f"type=bind,src={source},dst={target}" + ("" if writable else ",readonly")]
     return [*args, DEFAULT_IMAGE, *command]
 

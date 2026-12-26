@@ -111,7 +111,7 @@ class ContainerLauncher:
         pin, name = self._pin(agent), self._name(run)
         try:
             kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
-            gates = private_dir(self._root / "gates")
+            private_dir(self._root / "gates")
             if pin.sign_in:
                 kept[pin.sign_in] = private_dir(self._root / "sign-in" / agent) / pin.sign_in
         except (LocalStateUnavailable, OSError):
@@ -120,9 +120,7 @@ class ContainerLauncher:
         if pin.sign_in:
             _check_sign_in(kept[pin.sign_in])
         try:
-            gate = EgressGateway(gates / _short(name), pin.hosts, THREAD).__enter__()
-            with self._lock:
-                self._gates[name.run] = gate
+            gate = self._open_gate(name, pin)
             box = AgentBox(
                 name=name,
                 argv=pin.argv,
@@ -140,6 +138,8 @@ class ContainerLauncher:
             self.gone(run)
             if isinstance(error, SandboxRejected):
                 _LOG.warning("No container for %s: %s", name.run, error)  # It names settings of Docker, never values.
+                if str(error) == "container_runtime_unavailable":  # Its program is missing, or it does not answer.
+                    raise KernelDenied("agent_docker_unavailable") from None
                 raise KernelDenied("agent_container_refused") from None
             raise
 
@@ -194,6 +194,16 @@ class ContainerLauncher:
                 raise KernelDenied("agent_program_missing") from None
         return paths
 
+    def _open_gate(self, name: RunName, pin: AgentPin) -> EgressGateway:
+        try:
+            gate = EgressGateway(self._root / "gates" / _short(name), pin.hosts, THREAD).__enter__()
+        except OSError as error:  # The path has no room for a socket, or the disk is full.
+            _LOG.warning("No gate for %s: %s", name.run, error.strerror or error)
+            raise KernelDenied("agent_gate_unavailable") from None
+        with self._lock:
+            self._gates[name.run] = gate
+        return gate
+
     def _name(self, run: ThreadRun) -> RunName:
         return RunName(self._project_id, run.thread_id, run.number)
 
@@ -210,6 +220,7 @@ class ContainerLauncher:
             info = folder.lstat()
             allowed = (
                 os.path.realpath(folder) == str(folder)
+                and "," not in str(folder)  # Docker would read an option after it.
                 and stat.S_ISDIR(info.st_mode)
                 and info.st_uid == os.getuid()
                 and not any(home.is_relative_to(folder) for home in homes)

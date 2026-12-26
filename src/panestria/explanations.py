@@ -93,16 +93,18 @@ EXPLANATIONS: dict[str, str] = {
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
     "prepare-image`.",
-    "agent_state_not_private": "Other users could read the folder in which Panestria keeps what belongs to this agent. "
-    "Give only yourself access to it.",
+    "agent_state_not_private": "Panestria cannot use the folder in which it keeps what belongs to this agent. It must "
+    "be a plain folder that is reached without any link and that only you have access to, on a disk that is not full.",
+    "agent_gate_unavailable": "Panestria could not open the gate through which this agent reaches its vendor. The path "
+    "of the folder with Panestria's data may be too long, or its disk is full. The log of the server says which.",
     "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet. A sign-in elsewhere on this computer "
     "does not count.",
     "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "
     "or not a plain file, so nothing was started. Remove the file and sign in again.",
-    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, given without any "
-    "link, that does not contain your home folder, sign-ins or Panestria itself.",
-    "agent_container_refused": "Docker did not make the container of this agent as Panestria asked for, so nothing was "
-    "started. The log of the server says what was different.",
+    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, without a comma in "
+    "its path and given without any link, that does not contain your home folder, sign-ins or Panestria itself.",
+    "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "
+    "so nothing was started. The log of the server says why.",
     # Anything that is sent to the server.
     "idempotency_conflict": "This id was used before, for something else. Nothing was changed.",
     "effect_digest_mismatch": "What you answered is not what waits now. Look at it again, then answer.",

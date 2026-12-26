@@ -660,7 +660,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_container_refused]",
-      "reason": "Docker made another container than the one that was asked for, or none. Nothing was started. New with the container for agent threads, which no command starts yet.",
+      "reason": "Docker made another container than the one that was asked for, or refused to make it. Nothing was started. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     },
     {
@@ -670,7 +670,12 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_folder_refused]",
-      "reason": "The folder for an agent shows more than a project, or is reached through a link. New with the container for agent threads, which no command starts yet.",
+      "reason": "The folder for an agent shows more than a project, is reached through a link, or has a comma in its path. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_gate_unavailable]",
+      "reason": "The gate for the network of an agent could not be opened, for example because the path of its socket is too long. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     },
     {
@@ -705,7 +710,12 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_state_not_private]",
-      "reason": "Others can read the folder with the state of an agent. New with the container for agent threads, which no command starts yet.",
+      "reason": "The folder with the state of an agent cannot be used: others have access to it, a link leads to it, or it cannot be made. New with the container for agent threads, which no command starts yet.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[SandboxRejected:agent_mount_has_a_comma]",
+      "reason": "Docker cannot be told to show a folder or file with a comma in its path. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     },
     {
@@ -715,7 +725,7 @@
     },
     {
       "match": "added denial_codes[SandboxRejected:agent_mount_unavailable]",
-      "reason": "What the container of an agent is to see does not exist, or Docker cannot name it. New with the container for agent threads, which no command starts yet.",
+      "reason": "What the container of an agent is to see does not exist. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     }
   ]

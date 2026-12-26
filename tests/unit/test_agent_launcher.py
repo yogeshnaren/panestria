@@ -8,6 +8,7 @@ import pwd
 import stat
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -154,6 +155,18 @@ def test_no_link_no_file_and_nothing_that_is_not_there(case: Case) -> None:
         assert case.launch() == "agent_folder_refused", given
 
 
+def test_no_folder_with_a_comma(case: Case) -> None:
+    """Docker would read an option after it."""
+    case.launch()
+    (box,) = case.created
+    case.created.clear()
+    case.given = case.home / "one, two" / "project"
+    case.given.mkdir(parents=True)
+    assert case.launch() == "agent_folder_refused"
+    with pytest.raises(SandboxRejected, match="^agent_mount_has_a_comma$"):  # Such as a folder of Panestria.
+        agent_container._arguments(replace(box, gate=Path("/one, two")), [])
+
+
 def test_no_folder_of_another_user(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     assert Path("/opt").stat().st_uid == 0
     case.given = Path("/opt")
@@ -183,9 +196,11 @@ def test_the_version_is_known_when_everything_is_there(case: Case) -> None:
 
 
 def test_a_docker_that_does_not_answer(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    def silent() -> bool:
+    def silent(*_box: Any) -> Any:
         raise SandboxRejected("container_runtime_unavailable")
 
+    monkeypatch.setattr(agent_container, "create", silent)
+    assert case.launch() == "agent_docker_unavailable"
     monkeypatch.setattr(agent_container, "image_is_here", silent)
     with denied("agent_docker_unavailable"):
         case.launcher.version("codex")
@@ -320,6 +335,23 @@ def test_a_folder_that_others_can_read_is_not_used(case: Case, which: str) -> No
     folder = private_dir(case.root / which.replace("ID", run.thread_id))
     folder.chmod(0o755)
     assert case.launch(run) == "agent_state_not_private"
+
+
+@pytest.mark.parametrize("by", ["a link", "a file"])
+def test_a_folder_that_is_none_is_not_used(case: Case, by: str) -> None:
+    threads = private_dir(case.root) / "threads"
+    if by == "a link":
+        threads.symlink_to(private_dir(case.folder / "elsewhere"))
+    else:
+        threads.touch()
+    assert case.launch() == "agent_state_not_private"
+
+
+def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCaptureFixture) -> None:
+    case.root = private_dir(case.folder / ("x" * 90))
+    case.with_pin(stand_in()).keep_programs("codex", FIXTURES)
+    assert case.launch() == "agent_gate_unavailable"  # And the folder of the gate is gone.
+    assert "too long" in caplog.text
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:
