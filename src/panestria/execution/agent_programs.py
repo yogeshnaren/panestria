@@ -5,6 +5,7 @@ The owner installs and updates the vendor's program as always. That one is never
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import re
 import shutil
@@ -14,7 +15,7 @@ import time
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from panestria.fsutil import private_dir
+from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
 
 _KILLED_SECONDS = 3600.0  # Nobody copies for so long. It was killed.
@@ -27,24 +28,33 @@ class AgentPrograms:
         self._folder = folder
         self._known: dict[str, tuple[int, ...]] = {}  # Those whose hash was right, and what they looked like.
 
+    def have(self, files: Mapping[str, str]) -> bool:
+        """Each is read once, and again when anything about the file has changed."""
+        return all(self._is_good(self._folder / sha256) for sha256 in files.values())
+
     def paths(self, files: Mapping[str, str]) -> dict[str, Path]:
-        """Where these are. Each is read once, and again when anything about the file has changed."""
-        paths = {name: self._folder / sha256 for name, sha256 in files.items()}
-        for path in paths.values():
-            try:
-                info = path.lstat()
-                looks = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
-                if self._known.get(path.name) != looks:
-                    if not stat.S_ISREG(info.st_mode) or _sha256(path) != path.name:
-                        raise KernelDenied("agent_program_missing")
-                    self._known[path.name] = looks
-            except OSError:
-                raise KernelDenied("agent_program_missing") from None
-        return paths
+        if not self.have(files):
+            raise KernelDenied("agent_program_missing")
+        return {name: self._folder / sha256 for name, sha256 in files.items()}
+
+    def _is_good(self, path: Path) -> bool:
+        try:
+            info = path.lstat()
+            looks = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+            if self._known.get(path.name) != looks:
+                if not stat.S_ISREG(info.st_mode) or _sha256(path) != path.name:
+                    return False
+                self._known[path.name] = looks
+        except OSError:
+            return False
+        return True
 
     def keep(self, files: Mapping[str, str], installed: Path) -> None:
         """Copy these from a folder of the owner. The copy is what is checked, because only the copy is used."""
-        private_dir(self._folder)
+        try:
+            private_dir(self._folder)
+        except (LocalStateUnavailable, OSError):
+            raise KernelDenied("agent_state_not_private") from None
         for name, sha256 in files.items():
             with tempfile.TemporaryDirectory(prefix=".new-", dir=self._folder) as new:
                 copy = Path(new, name)
@@ -60,18 +70,19 @@ class AgentPrograms:
     def forget_others(self, tested: Collection[str]) -> None:
         """Remove what this Panestria does not use any more. A program that runs from such a copy goes on."""
         for path in self._folder.iterdir():
-            if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in tested:
-                path.unlink()
-            elif path.name.startswith(".new-") and time.time() - path.stat().st_mtime > _KILLED_SECONDS:
-                shutil.rmtree(path)
+            with contextlib.suppress(FileNotFoundError):  # Somebody else has just removed it.
+                if re.fullmatch("[0-9a-f]{64}", path.name) and path.name not in tested:
+                    path.unlink()
+                elif path.name.startswith(".new-") and time.time() - path.stat().st_mtime > _KILLED_SECONDS:
+                    shutil.rmtree(path)
 
 
-def folder_of(command: str) -> Path:
-    """Where the owner has installed the program that this command starts."""
-    found = shutil.which(command)
+def folder_of(command: str, named: Path | None = None) -> Path:
+    """Where the program is that this command starts, or that is in the folder that the owner names."""
+    found = shutil.which(command) if named is None else named if named.is_file() else named / command
     if found is None:
         raise KernelDenied("agent_program_not_installed")
-    return Path(found).resolve().parent
+    return Path(found).resolve().parent  # The vendor may have made a link to it.
 
 
 def _sha256(path: Path) -> str:

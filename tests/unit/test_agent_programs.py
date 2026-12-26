@@ -84,6 +84,47 @@ def test_only_a_complete_and_tested_program_is_kept(
         programs.keep(FILES, installed / name / "below")
 
 
+def test_the_copy_is_checked_and_not_what_was_copied(
+    programs: AgentPrograms, installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner's own program can change at any moment, for example by an update."""
+    read, real = list[Path](), agent_programs._sha256
+    monkeypatch.setattr(agent_programs, "_sha256", lambda path: read.append(path) or real(path))
+    programs.keep(FILES, installed)
+    assert {path.name for path in read} == set(TEXTS)
+    assert {path.parent.parent for path in read} == {tmp_path / "home/agents/programs"}
+    assert all(path.parent.name.startswith(".new-") for path in read)  # So that it is found after a kill.
+
+
+@pytest.mark.parametrize("what", ["open to others", "a link", "a file"])
+def test_a_folder_that_is_not_private_is_not_used(
+    programs: AgentPrograms, installed: Path, tmp_path: Path, what: str
+) -> None:
+    folder = tmp_path / "home/agents/programs"
+    folder.parent.mkdir(mode=0o700, parents=True)
+    if what == "a link":
+        folder.symlink_to(installed)
+    elif what == "a file":
+        folder.touch()
+    else:
+        folder.mkdir()
+        folder.chmod(0o755)
+    with denied("agent_state_not_private"):
+        programs.keep(FILES, installed)
+
+
+def test_two_commands_can_clean_up_at_the_same_time(
+    programs: AgentPrograms, installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    programs.keep(FILES, installed)
+    folder = tmp_path / "home/agents/programs"
+    listed = [folder / ("0" * 64), folder / ".new-of-another", *folder.iterdir()]
+    monkeypatch.setattr(Path, "iterdir", lambda _folder: iter(listed))
+    programs.forget_others(FILES.values())
+    monkeypatch.undo()
+    assert kept(tmp_path) == ALL
+
+
 def test_what_is_not_used_any_more_is_removed(programs: AgentPrograms, installed: Path, tmp_path: Path) -> None:
     programs.keep(FILES, installed)
     folder = tmp_path / "home/agents/programs"
@@ -118,14 +159,58 @@ def test_the_command_finds_what_the_owner_has_installed(owner: pytest.MonkeyPatc
     assert kept(tmp_path) == ALL
 
 
+def test_a_newer_version_changes_nothing_as_long_as_the_copies_are_good(
+    owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path
+) -> None:
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    (installed / "codex").write_text("a newer one")
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    damaged = tmp_path / "home/agents/programs" / FILES["codex-code-mode-host"]
+    damaged.chmod(0o700)
+    damaged.write_text("damaged")
+    refused = CliRunner().invoke(app, ["agents", "add", "codex"])
+    assert refused.exit_code == 2 and json.loads(refused.stderr)["code"] == "agent_program_not_tested"
+    assert kept(tmp_path)[FILES["codex"]] == TEXTS["codex"]
+
+
+def test_a_refused_version_removes_nothing(owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path) -> None:
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    newer = {name: "1" * 64 for name in FILES}  # A newer Panestria, with the old version still installed.
+    owner.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], files=newer)})
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 2
+    assert kept(tmp_path) == ALL
+
+
+def test_the_folder_of_the_installation(owner: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "home").mkdir(mode=0o700)
+    (tmp_path / "link").symlink_to(tmp_path / "home")
+    owner.setenv("PANESTRIA_HOME", str(tmp_path / "link"))
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    assert kept(tmp_path) == ALL
+    owner.setenv("PANESTRIA_HOME", "relative")
+    refused = CliRunner().invoke(app, ["agents", "add", "codex"])
+    said = json.loads(refused.stderr.splitlines()[-1])  # Before it is the hint that every command prints.
+    assert (refused.exit_code, said) == (2, {"code": "panestria_home_must_be_absolute"})
+
+
 def test_the_command_takes_a_folder(owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path) -> None:
-    owner.setenv("PATH", "")
+    (tmp_path / "bin/codex").unlink()
     arguments = ["agents", "add", "codex"]
     refused = CliRunner().invoke(app, arguments)
     said = {"code": "agent_program_not_installed", "agent": "codex", "tested_version": "0.163.0"}
     assert (refused.exit_code, json.loads(refused.stderr), kept(tmp_path)) == (2, said, {})
-    assert CliRunner().invoke(app, [*arguments, "--from", str(installed)]).exit_code == 0
-    assert kept(tmp_path) == ALL
+    (tmp_path / "bin/codex").write_text("another one, which would be found")
+    (tmp_path / "bin/codex").chmod(0o755)
+    (tmp_path / "more").mkdir()
+    (tmp_path / "more/codex").symlink_to(installed / "codex")
+    for named in (installed, tmp_path / "more", tmp_path / "more/codex"):  # Also through the vendor's link.
+        assert CliRunner().invoke(app, [*arguments, "--from", str(named)]).exit_code == 0
+        assert kept(tmp_path) == ALL
+        for path in (tmp_path / "home/agents/programs").iterdir():
+            path.unlink()
+    for named in (tmp_path, tmp_path / "nothing"):
+        refused = CliRunner().invoke(app, [*arguments, "--from", str(named)])
+        assert (refused.exit_code, json.loads(refused.stderr)) == (2, said)
 
 
 def test_a_person_gets_sentences(owner: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

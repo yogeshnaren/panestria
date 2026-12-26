@@ -40,9 +40,15 @@ def add_command(
     Your installed program, its settings and its sign-in stay as they are.
     """
     pin = AGENTS[agent.value]
-    programs = agent_programs.AgentPrograms(installation.folder() / ROOT_FOLDER / PROGRAMS_FOLDER)
     try:
-        programs.keep(pin.files, installed or agent_programs.folder_of(agent.value))
+        folder = installation.folder().resolve()
+    except installation.NoFolder as error:
+        typer.echo(json.dumps({"code": str(error)}), err=True)
+        raise typer.Exit(2) from None
+    programs = agent_programs.AgentPrograms(folder / ROOT_FOLDER / PROGRAMS_FOLDER)
+    try:
+        if not programs.have(pin.files):  # Later, the owner may have a newer version.
+            programs.keep(pin.files, agent_programs.folder_of(agent.value, installed))
     except KernelDenied as error:
         typer.echo(json.dumps({"code": error.code, "agent": agent.value, "tested_version": pin.version}), err=True)
         raise typer.Exit(2) from None

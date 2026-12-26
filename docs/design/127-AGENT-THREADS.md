@@ -213,7 +213,8 @@ change of the conversation itself, which lasts. Codex still asked for every comm
 **The vendor's programs.** The owner installs them as the vendor says. `panestria agents add codex`
 finds that installation, or takes the folder that `--from` names. It copies the two files that Codex
 needs, compares each copy with the hash that was tested, and keeps it only if it is the same. Another
-version is refused, and the command says which one is tested. Copies of older versions are removed.
+version is refused, and the command says which one is tested. If Panestria has good copies already,
+nothing is copied, even after an update of the vendor. Copies of older versions are removed.
 The owner's installation is not changed and not started, and its settings and sign-in are not read.
 An update of the vendor therefore changes nothing here until a newer Panestria is tested with it.
 The copies need about 350 MB (`execution/agent_programs.py`).
