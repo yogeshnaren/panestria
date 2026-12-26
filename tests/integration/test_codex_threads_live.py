@@ -188,8 +188,9 @@ def test_a_stop_instead_of_an_answer_leaves_nothing_running(case, in_script):
     assert not list(case.project.glob("*.txt"))
 
 
-def test_every_command_of_a_script_asks_and_a_no_ends_the_script(case):
-    """Codex does not report the end of the command that was still waiting, so Panestria asks what runs."""
+@pytest.mark.parametrize("begun", [True, False])
+def test_every_command_of_a_script_asks_and_a_no_ends_the_script(case, begun):
+    """Codex reports the end of the allowed command only if that began before the no. So it counts in both cases."""
     own_model(case)
     thread = case.thread(script("touch a.txt", "touch b.txt", "sleep 4; touch c.txt"))
     thread.open()
@@ -200,16 +201,18 @@ def test_every_command_of_a_script_asks_and_a_no_ends_the_script(case):
             asked[event.request.command[-12:-1]] = event.request
     a, b, c = (asked[name] for name in ("touch a.txt", "touch b.txt", "touch c.txt"))
     thread.answer(c.request_id, c.sha256(), True)
-    time.sleep(1)
+    if begun:
+        time.sleep(1)
     thread.answer(a.request_id, a.sha256(), False)
     seen = []
     while not seen or seen[-1].kind != "TURN_ENDED":
         seen.append(thread.next_event(20))
     assert thread.requests() == () and seen[-1].still_running == 1 and thread.state == "STILL_RUNNING"
-    while (event := thread.next_event(20)).kind != "COMMAND":
-        pass
-    assert event.exit_code == 0 and thread.state == "IDLE"
-    assert [path.name for path in case.project.glob("*.txt")] == ["c.txt"] and b.request_id
+    if begun:
+        while (event := thread.next_event(20)).kind != "COMMAND":
+            pass
+        assert event.exit_code == 0 and thread.state == "IDLE"
+        assert [path.name for path in case.project.glob("*.txt")] == ["c.txt"] and b.request_id
 
 
 def test_a_running_turn_is_interrupted_right_after_the_message(case):

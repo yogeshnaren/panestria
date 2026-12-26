@@ -28,8 +28,8 @@ bypassed permissions) are never used.
 
 `IDLE`, `WORKING`, `NEEDS_YOU`, `STILL_RUNNING`, `FAILED`, `CLOSED` and `UNKNOWN`.
 
-- `STILL_RUNNING` means that the turn ended, but a command that it started did not. A command
-  that was refused, or that still waited for an answer, is not counted.
+- `STILL_RUNNING` means that the turn ended, but the end of an allowed command was not reported.
+  It can still run. A command that was refused, or that still waited for an answer, is not counted.
 - `UNKNOWN` means that contact was lost while something could still have effects. It is
   never shown as finished or as stopped, and nothing is sent again without the owner. To
   leave it, Panestria first confirms that the old program and its container are gone. The
@@ -213,13 +213,14 @@ second program of the vendor runs. Every command and every change of files in a 
 owner just as one outside of a script does. After a no, the script goes on only if it was
 written for that.
 
-**What was cut off.** Codex does not report the end of a command that never began, because the
-turn was stopped or its script ended. So after a turn Panestria asks Codex what still runs, and
-what is not in that list is over. One case stays open: a command that was allowed less than two
-seconds before the end. In 240 stops that came up to 0.04 seconds after a yes, the command ran 13
-times, and Codex never listed it. Such a command counts as running until the program ends. A
-change of files that was allowed and has no result is told as "ended without a result", because
-it can have been written.
+**What was cut off.** When a turn is stopped, or when a script ends before its commands do, Codex
+does not always report what became of them. A command without a yes never ran, so it is over. An
+allowed one counts as running until Codex reports its end, or until the program ends. Codex has a
+list of what runs, but it cannot be used: a command that was allowed up to 0.1 seconds before the
+end of its script or turn sometimes ran, and was not in that list. So a thread can say
+`STILL_RUNNING` although nothing runs any more. It never says `IDLE` while such a command runs. A
+change of files that was allowed and has no result is told as "ended without a result", because it
+can have been written.
 
 **Timing.** Codex answers a message about 40 ms before its turn can be stopped. Stop and
 steer wait for the notice that the turn began.
@@ -228,8 +229,9 @@ steer wait for the notice that the turn began.
 
 `tests/integration/test_codex_threads_live.py` repeats, with the installed Codex: the
 untrusted start and resume, the second run outside the sandbox, the features that are off,
-scripts with several commands, an early stop, and a stop instead of an answer. The automatic trust with a writable start was seen by hand only. File changes
-and the withdrawn request are tested with the stand-in program only.
+scripts with several commands, an early stop, and a stop instead of an answer. The automatic
+trust with a writable start was seen by hand only. File changes and the withdrawn request are
+tested with the stand-in program only.
 
 Not tried: a real sign-in, a real model, the container, and Codex plugins.
 
