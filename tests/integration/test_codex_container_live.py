@@ -91,7 +91,8 @@ class Case:
         context, authority = certificates(folder, HOST, SIGN_IN_HOST)
         installed = folder / "installed"
         installed.mkdir()
-        (installed / "codex").symlink_to(codex)
+        for name in AGENTS["codex"].files:
+            (installed / name).symlink_to(codex.parent / name)
         (installed / "ca.pem").write_bytes(authority)
         pin = AGENTS["codex"]
         self.pin = replace(
@@ -208,19 +209,52 @@ def test_a_sign_in_that_does_not_count_any_more_is_said(case: Case) -> None:
     assert result(thread) == "SIGN_IN_NEEDED"
 
 
-def test_the_model_that_codex_chooses_itself_needs_a_second_program(case: Case) -> None:
-    """Not wanted, but so it is: without `codex-code-mode-host` that model has no tool that works. See design 127."""
+def script(text: str) -> list[dict[str, Any]]:
+    """The one tool of the newer models. It runs JavaScript in `codex-code-mode-host`, and that calls the others."""
+    return [{"type": "custom_tool_call", "namespace": "functions", "name": "exec", "input": text, "call_id": "c-exec"}]
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_the_model_that_codex_chooses_itself_asks_for_every_step_of_a_script(case: Case, allow: bool) -> None:
     case.setting('model_reasoning_effort = "medium"')  # And no model.
-    thread = case.thread()
+    steps = """for (const step of [
+        () => tools.exec_command({cmd: "touch one.txt"}),
+        () => tools.exec_command({cmd: "touch two.txt"}),
+        () => tools.apply_patch("*** Begin Patch\\n*** Add File: new.txt\\n+hello\\n*** End Patch"),
+    ]) try { text(await step()) } catch (error) { text(`refused: ${error}`) }"""
+    thread = case.thread(script(steps))
     thread.open()
-    thread.send("Go")
-    said = []
-    while (event := thread.next_event(60)) is not None and event.kind != "TURN_ENDED":
-        said.append(event.text)
-    assert any("codex-code-mode-host" in text for text in said), said
-    tools = json.dumps([item["tools"] for item in case.told()["input"] if item["type"] == "additional_tools"])
+    asked = turn(thread, allow)
+    assert [one.kind for one in asked] == ["COMMAND", "COMMAND", "FILES"]
+    assert "touch one.txt" in asked[0].command and "touch two.txt" in asked[1].command
+    assert {asked[0].folder, asked[1].folder} == {str(case.stand.project)}
+    made = {path.name for path in case.stand.project.iterdir()} - {".git"}
+    assert made == ({"one.txt", "two.txt", "new.txt"} if allow else set())
+    given = case.told()["input"]
+    tools = json.dumps([item["tools"] for item in given if item["type"] == "additional_tools"])
     assert '"exec"' in tools
     assert not [word for word in ("spawn_agent", "goal", "view_image", "web_search") if word in tools]
+    output = json.dumps([item["output"] for item in given if item["type"] == "custom_tool_call_output"])
+    assert ("refused: " in output) is not allow
+
+
+def test_a_script_that_goes_on_after_its_turn_gets_nothing(case: Case) -> None:
+    case.setting('model_reasoning_effort = "medium"')
+    late = """// @exec: {"yield_time_ms": 200}
+    await new Promise(done => setTimeout(done, 1500));
+    await tools.exec_command({cmd: "touch late.txt"})"""
+    thread = case.thread(script(late))
+    thread.open()
+    assert turn(thread, allow=True) == []
+    time.sleep(4)
+    thread.send("Go on")  # Codex keeps what the script asked for until now.
+    seen = []
+    while (event := thread.next_event(30)) is not None and event.kind != "TURN_ENDED":
+        seen.append(event)
+    assert event is not None and event.result == "DONE"
+    assert "REQUEST" not in {one.kind for one in seen}
+    assert [one.text for one in seen if one.kind == "NOTICE"] == ["refused: item/commandExecution/requestApproval"]
+    assert not (case.stand.project / "late.txt").exists()
 
 
 # What one run leaves behind for the next one.

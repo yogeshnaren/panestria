@@ -72,6 +72,7 @@ _PANELS = {
         ("connections", "connections", "connections_app", "Declare and review what may be connected."),
         ("profile", "profile", "profile_app", "Keep an encrypted profile of your style for answers."),
         ("native", "native", "native_app", "Inspect Claude Code, and qualify it for Builds."),
+        ("agents", "agents", "agents_app", "Get agents such as Codex ready for later."),
         ("metrics", "metrics", "metrics_app", "Save and show measurements."),
     ),
 }
