@@ -168,16 +168,25 @@ def remove(name: RunName) -> bool:
     try:
         for identity in _found(name):
             actual = _inspect(identity)
-            labels, state = actual["Config"]["Labels"], actual["State"]
+            labels = actual["Config"]["Labels"]
             if actual["Name"] != "/" + name.container or any(labels.get(k) != v for k, v in name.labels.items()):
                 return False
-            code = state["ExitCode"]  # Nobody can ask for it later. During a removal, it is Docker's own.
-            if code not in _AS_TOLD and state["Status"] != "removing":
-                _LOG.warning("The container of %s ended with the exit code %s%s", name.run, code, _WHY.get(code, ""))
+            if fault := _fault(actual["State"]):
+                _LOG.warning("The container of %s %s", name.run, fault)
             _docker("rm", "--force", "--volumes", identity)
         return not _found(name)
     except SandboxRejected:
         return False
+
+
+def _fault(state: dict[str, Any]) -> str:
+    """What went wrong with a container that is removed now. Nobody can ask for it later."""
+    code = state["ExitCode"]
+    if state["Status"] == "created":
+        return "was never started"
+    if code in _AS_TOLD or state["Status"] == "removing":  # Then the code comes from the removal.
+        return ""
+    return f"ended with the exit code {code}{_WHY.get(code, '')}"
 
 
 def _docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:

@@ -401,10 +401,10 @@ def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.Mon
         ("exited", 0, ""),
         ("exited", 143, ""),  # Panestria told it to end.
         ("removing", 137, ""),  # Docker did that for whoever removes it.
-        ("exited", 137, "137"),
-        ("created", 127, "127"),  # Docker could not start it.
-        ("exited", 90, "90 (a mount was replaced after the check)"),
-        ("exited", 91, "91 (the relay did not start)"),
+        ("exited", 137, "ended with the exit code 137"),
+        ("exited", 90, "ended with the exit code 90 (a mount was replaced after the check)"),
+        ("exited", 91, "ended with the exit code 91 (the relay did not start)"),
+        ("created", 0, "was never started"),
     ],
 )
 def test_the_log_says_how_a_container_ended(
@@ -416,7 +416,7 @@ def test_the_log_says_how_a_container_ended(
     monkeypatch.setattr(agent_container, "_docker", lambda *_args, **_options: json.dumps([actual]))
     monkeypatch.setattr(agent_container, "_found", lambda _name: listed.pop(0))
     assert agent_container.remove(name)
-    assert caplog.messages == ([f"The container of {name.run} ended with the exit code {said}"] if said else [])
+    assert caplog.messages == ([f"The container of {name.run} {said}"] if said else [])
 
 
 def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

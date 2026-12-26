@@ -535,6 +535,22 @@ def test_without_the_relay_the_program_does_not_start(
     assert thread.stop_reason == "process_ended" and caplog.text.count("91 (the relay did not start)") == 1
 
 
+def test_a_container_that_docker_cannot_start(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    real = agent_container.client
+
+    def client(identity: str) -> Any:
+        next((stand.root / "programs").iterdir()).unlink()
+        return real(identity)
+
+    monkeypatch.setattr(agent_container, "client", client)
+    _, thread = stand.start(["exit", 0])
+    soon(lambda: thread.stop_reason)
+    soon(stand.nothing_is_left)
+    assert thread.stop_reason == "process_ended" and caplog.text.count("was never started") == 1
+
+
 def test_two_runs_at_once_have_a_gate_and_a_container_each(stand: Stand) -> None:
     started = [stand.start(*opening(stand), DEAF) for _ in range(2)]
     try:
