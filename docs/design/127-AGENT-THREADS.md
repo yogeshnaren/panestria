@@ -207,8 +207,9 @@ this server is needed for all of it. The page follows as a change of its own.
   the waiting orders, or in the history, which also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.
-- The overview has the beginning of what each running agent said last (300 characters). An agent wrote
-  it, so a page shows it as the words of that agent.
+- The overview has the beginning of what each running agent said last (300 characters), since its
+  program started. The server that runs the agent remembers it, so an overview reads no history for
+  it. An agent wrote it, so a page shows it as the words of that agent.
 
 What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
 

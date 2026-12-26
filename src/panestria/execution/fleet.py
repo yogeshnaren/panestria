@@ -20,7 +20,7 @@ import psycopg
 
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
-from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
+from panestria.contracts.threads import AgentKind, AgentStatus, LastWords, ThreadEvent, ThreadState
 from panestria.execution.agent_copies import Project
 from panestria.failure_log import report_repeated
 from panestria.kernel import threads
@@ -33,6 +33,7 @@ T = TypeVar("T")
 RUNNING = 6
 BATCH = 200
 BATCH_CHARS = 1024 * 1024
+SAID_CHARS = 300  # Of the last words of an agent.
 ATTEMPTS = 3  # To store events that a working database does not take.
 LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
@@ -78,6 +79,7 @@ class _Worker:
         self.ended = False  # Only its program is not confirmed as gone yet.
         self.program: AgentProgram | None = None
         self.stored: Future[None] = Future()  # Whether there is a run now.
+        self.said: LastWords | None = None
 
 
 class Fleet:
@@ -113,6 +115,11 @@ class Fleet:
 
     def agents(self) -> tuple[AgentStatus, ...]:
         return tuple(AgentStatus(agent=agent, reason=self._why_not(agent)) for agent in get_args(AgentKind))
+
+    def said(self) -> dict[str, LastWords]:
+        """What each running agent said last. An agent wrote this, and nobody has checked it."""
+        with self._lock:
+            return {name: one.said for name, one in self._workers.items() if one.said is not None and not one.ended}
 
     def project(self, folder: str) -> Project:
         """This folder, if a thread can work on it. Ask before there is a thread, which would stay."""
@@ -263,6 +270,7 @@ class Fleet:
             state = program.state
             if left and state in _LIVE:
                 self._do(threads.record, run, left, state)
+                worker.said = _last_words(run.thread_id, left) or worker.said
                 left.clear()
             if stopped:
                 return
@@ -386,6 +394,14 @@ def _store_rest(
         threads.record(uow, actor, run, events, "WORKING", again=True)
     if end is not None:
         threads.end_run(uow, actor, run, *end)
+
+
+def _last_words(thread_id: str, events: Sequence[ThreadEvent]) -> LastWords | None:
+    for event in reversed(events):
+        if event.kind == "MESSAGE" and event.text.strip():
+            cut = event.shortened or len(event.text) > SAID_CHARS
+            return LastWords(thread_id=thread_id, text=event.text[:SAID_CHARS], shortened=cut)
+    return None
 
 
 def _shut(program: AgentProgram) -> None:

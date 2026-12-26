@@ -20,7 +20,6 @@ from panestria.contracts.threads import (
     FOLDER_CHARS,
     MESSAGE_CHARS,
     AgentKind,
-    LastWords,
     OrderKind,
     StoredRequest,
     ThreadEntry,
@@ -37,7 +36,6 @@ from panestria.kernel.repositories.policy import active_policy_ref, lock_project
 from panestria.kernel.uow import UnitOfWork
 
 ANSWER_SECONDS = 30 * 60
-SAID_CHARS, SAID_EVENTS = 300, 50  # How much of an agent's last words the overview has, and how far it looks back.
 WAITING_ORDERS = 32  # Of one kind. Messages of both kinds count together, and never keep a stop out.
 _OPEN = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
 _ENDED = ("FAILED", "CLOSED", "UNKNOWN")
@@ -440,20 +438,6 @@ def threads(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[ThreadSu
         (actor.owner_id, actor.project_id, _bounded(limit)),
     ).fetchall()
     return [_summary(row) for row in rows]
-
-
-def last_words(uow: UnitOfWork, actor: Actor) -> list[LastWords]:
-    """What each agent whose program runs said last. An agent wrote this, and nobody has checked it."""
-    rows = uow.execute(
-        "SELECT t.id::text,left(w.text,%s),char_length(w.text)>%s OR w.shortened FROM panestria.agent_thread_run r"
-        " JOIN panestria.agent_thread t ON t.id=r.thread_id CROSS JOIN LATERAL ("
-        "SELECT e.body->>'text' AS text,COALESCE((e.body->>'shortened')::boolean,false) AS shortened"
-        " FROM panestria.agent_thread_event e WHERE e.thread_id=t.id AND e.seq>t.events-%s"
-        " AND e.body->>'kind'='MESSAGE' AND e.body->>'text'<>'' ORDER BY e.seq DESC LIMIT 1) w"
-        " WHERE r.owner_id=%s AND r.project_id=%s AND r.ended_at IS NULL ORDER BY r.started_at,t.id",
-        (SAID_CHARS, SAID_CHARS, SAID_EVENTS, actor.owner_id, actor.project_id),
-    ).fetchall()
-    return [LastWords(thread_id=row[0], text=row[1], shortened=row[2]) for row in rows]
 
 
 def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:

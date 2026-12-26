@@ -1550,7 +1550,7 @@ export interface components {
         JsonValue: unknown;
         /**
          * LastWords
-         * @description The beginning of what an agent said last, for the overview. The thread has all of it.
+         * @description The beginning of what a running agent said last. `shortened` says that this is not all of it.
          */
         LastWords: {
             /** Shortened */
