@@ -338,6 +338,16 @@ def test_a_client_that_leaves_does_not_keep_its_place(gate: Gate, begun: bytes, 
     assert time.monotonic() - began < 4
 
 
+def test_a_client_that_will_send_nothing_more_does_not_keep_its_place(gate: Gate) -> None:
+    gate.provider.reply = lambda _data: b""
+    with gate.client() as client:
+        client.sendall(hello())
+        until(lambda: gate.provider.received)
+        client.shutdown(socket.SHUT_WR)
+        assert receive(client) == b""
+        until(lambda: gate.gateway.server.admission._value == 8, seconds=2)
+
+
 def test_a_client_that_sends_more_while_the_server_is_silent_stays(gate: Gate) -> None:
     answer, late = records(answered(bytes(32))), threading.Event()
     gate.provider.reply = lambda data: answer if late.wait(5) else data
@@ -394,9 +404,9 @@ def test_closing_the_gate_ends_a_wait_at_once(gate: Gate, tmp_path: Path, monkey
         client.sendall(hello())
         assert waits.wait(5)
         time.sleep(0.1)
-        rest.pop_all()  # The client stays. Only the gate closes.
+        stays = rest.pop_all()  # The client. Only the gate closes.
     until(lambda: gateway.server.admission._value == 8, seconds=2)
-    client.close()
+    stays.close()
 
 
 def test_a_silent_server_has_a_time_limit(gate: Gate, monkeypatch: pytest.MonkeyPatch) -> None:
