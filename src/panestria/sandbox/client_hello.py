@@ -6,11 +6,17 @@ be the one that was allowed. Everything here comes from an untrusted program: wh
 A server can ask for a second greeting (HelloRetryRequest), and a client can bring it to do so. A server may go by the
 name in the second one, so that is checked in the same way. What nobody can see here is a request inside the encryption
 that names another host once more.
+
+A client that sends data with its first greeting cannot be asked for a second one: what it sent stands in the way.
+Then the connection ends. A server has 15 seconds for the beginning of its answer. A client that leaves in that time, or
+says that it will send nothing more, ends the connection too.
 """
 
 from __future__ import annotations
 
 import hashlib
+import math
+import select
 import socket
 import time
 
@@ -126,11 +132,11 @@ def pass_answer(server: socket.socket, client: socket.socket) -> bool:
     """Pass on the beginning of the server's answer. Return whether the server asks for a second ClientHello."""
     deadline, message, wanted = time.monotonic() + ANSWER_SECONDS, bytearray(), 38
     while len(message) < wanted:  # The kind, the length, the version and the random. It can come in small records.
-        header = _read(server, 5, deadline)
+        header = _read(server, 5, deadline, client)
         client.sendall(header)
         if len(header) < 5 or header[0] not in (_CHANGE_CIPHER, _ALERT, _HANDSHAKE):
             return False
-        body = _read(server, int.from_bytes(header[3:]), deadline)
+        body = _read(server, int.from_bytes(header[3:]), deadline, client)
         client.sendall(body)
         if header[0] == _HANDSHAKE:
             message += body
@@ -141,11 +147,13 @@ def pass_answer(server: socket.socket, client: socket.socket) -> bool:
     return message[6:38] == _RETRY
 
 
-def _read(source: socket.socket, count: int, deadline: float) -> bytes:
-    """Fewer bytes than ``count`` only when the other side has ended."""
+def _read(source: socket.socket, count: int, deadline: float, other: socket.socket | None = None) -> bytes:
+    """Fewer bytes than ``count`` only when the source has ended. When the ``other`` side has left, nobody waits."""
     found = bytearray()
     while len(found) < count:
-        left = deadline - time.monotonic()
+        if other is not None and not _is_there(other, source, deadline - time.monotonic()):
+            raise HelloDenied("client_left")
+        left = deadline - time.monotonic()  # Read again after the wait, or the time would count twice.
         if left <= 0:
             raise TimeoutError
         source.settimeout(left)
@@ -154,3 +162,13 @@ def _read(source: socket.socket, count: int, deadline: float) -> bytes:
             break
         found += part
     return bytes(found)
+
+
+def _is_there(client: socket.socket, server: socket.socket, seconds: float) -> bool:
+    """Wait for the server. False when the client leaves first, so that it does not keep its place in the gate."""
+    # `poll`, because `epoll` can miss that the gate closes both. What the client sends does not matter here.
+    watch, answer, its_end = select.poll(), server.fileno(), client.fileno()
+    watch.register(answer, select.POLLIN)
+    watch.register(its_end, select.POLLRDHUP)
+    ready = {number for number, _ in watch.poll(max(0, math.ceil(seconds * 1000)))}
+    return answer in ready or its_end not in ready

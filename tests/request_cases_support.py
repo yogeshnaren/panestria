@@ -154,7 +154,7 @@ DOCUMENTS: dict[str, Callable[[Env], Document]] = {
         "question": "synthetic",
         "public_question": True,
     },
-    "/v1/agents/threads": lambda env: {"agent": "codex", "title": "synthetic"},
+    "/v1/agents/threads": lambda env: {"thread_id": str(uuid4()), "agent": "codex", "title": "synthetic"},
     "/v1/agents/threads/{thread_id}/run": _nothing,
     "/v1/agents/threads/{thread_id}/orders": lambda env: {
         "order_id": str(uuid4()),
