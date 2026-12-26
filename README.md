@@ -1,8 +1,8 @@
 # Panestria
 
-Panestria runs your coding agents for you, on your own computer. You say what you want in plain words. An agent
-such as Codex or Claude Code works on it, in its own copy of your project and in a closed container. You see all
-agents and projects in one place, and you decide what an agent may do beyond that.
+Panestria is being built to run your coding agents for you, on your own computer. You say what you want in plain words.
+An agent such as Codex or Claude Code works on it, in its own copy of your project and in a closed container. You see
+all agents and projects in one place, and you decide what an agent may do beyond that.
 
 > **Status: alpha, no release yet. This is what Panestria is being built for. You cannot start an agent thread from it
 > today.** The table says what exists. It is tested with stand-ins for the agents' models, and no real agent thread has
@@ -13,17 +13,18 @@ agents and projects in one place, and you decide what an agent may do beyond tha
 
 | Part | Today |
 |---|---|
-| Threads that you can start, message, stop and continue | Built, without a page. `panestria serve` does not start agents yet |
-| A copy of your project for each thread, so that agents never touch your folder | Built |
-| One yes or no for exactly what an agent wants to do | Built |
-| A closed container for each agent. It reaches only the servers of the agent's maker | Written. It waits for an independent security review |
-| Codex | First. It waits for that review, and then for one real thread |
+| Threads: conversations with one agent, that you can start, message, stop and continue | Built, without a page. `panestria serve` does not start agents yet |
+| A copy of your project for each thread, so that agents work in the copy and not in your folder | Built. Only the container below makes sure of it |
+| A question before an agent changes a file or runs a command that can change something. Your yes counts for that one request | Built |
+| A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Linux is written. It is being changed to work on a Mac too. After that comes an independent security review |
+| Codex | First. It waits for that review, for a sign-in, and then for one real thread |
 | Claude Code | Second. Also waits for an answer whether its subscription may be used this way |
 | Cursor and Copilot | After these two |
 | Mac | Planned for the first release, not built yet. Windows is next |
 
-Your agents run with your own accounts, through the programs of their makers. Panestria shares no account and buys
-nothing. Read more in [the design](docs/design/127-AGENT-THREADS.md) and
+**An agent sends your task and the code that it reads to its maker,** such as OpenAI or Anthropic. At first, threads are
+for public projects only. Your agents run with your own accounts, through the programs of their makers. Panestria
+shares no account and buys nothing. Read more in [the design](docs/design/127-AGENT-THREADS.md) and
 [the order of work](adr/0018-two-real-threads-first.md).
 
 ## What you can use today
