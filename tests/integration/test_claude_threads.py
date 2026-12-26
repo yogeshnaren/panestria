@@ -433,6 +433,18 @@ def test_a_refused_second_stop_leaves_the_first_one_in_force(play):
     assert request_of(thread).command == "later"
 
 
+def test_a_stop_that_is_refused_after_its_turn_does_not_touch_the_next_one(play):
+    stops = [["expect", "interrupt"], ["done"], ["expect", "interrupt"]]
+    late = [ended("aborted_tools"), begins(), ["refuse"], ["sleep", 0.3]]
+    thread = play.turn(*stops, *late, *wants(command="ls"), ["sleep", 60])
+    until(thread, "TURN_STARTED")
+    until_read(thread)
+    thread.interrupt()
+    with pytest.raises(ThreadProtocolError, match="interrupt_refused"):
+        thread.interrupt()
+    assert request_of(thread).command == "ls"  # The owner is asked, because this turn was not stopped.
+
+
 def test_a_question_that_the_program_takes_back_is_closed(play):
     back = ["say", {"type": "control_cancel_request", "request_id": "r-1"}]
     thread = play.turn(*wants(command="make"), back, result(failed=True), ended())
@@ -503,6 +515,25 @@ def test_the_end_of_an_earlier_message_does_not_make_a_new_one_idle(play, monkey
     thread.send("Go on")
     with thread._changed:
         assert thread.state == "WORKING"
+
+
+def test_a_turn_that_ends_while_a_message_is_added_does_not_make_the_thread_idle(play, monkeypatch):
+    thread = play.turn(["sleep", 60])
+    until(thread, "TURN_STARTED")
+    until_read(thread)
+    _, end = ended()
+    end["session_id"] = str(thread._own_id)
+    program = threading.Thread(target=thread._receive, args=(end,))
+
+    def slow_id():
+        program.start()
+        program.join(0.3)  # The end arrives now. It has to wait until the message is noted.
+        return uuid4()
+
+    monkeypatch.setattr(claude_threads, "uuid4", slow_id)
+    thread.steer("More")
+    program.join(10)
+    assert kinds(thread) == ["TURN_ENDED"] and thread.state == "WORKING"
 
 
 def waits_for(thread, state):

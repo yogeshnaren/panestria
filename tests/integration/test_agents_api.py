@@ -287,16 +287,36 @@ def test_an_order_and_an_answer_reach_the_program_at_once(home: Home, monkeypatc
     assert woken == [run.thread_id] * 2
 
 
-def test_an_agent_that_cannot_be_checked_does_not_hide_the_others(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_agent_that_cannot_be_checked_does_not_hide_the_others(
+    home: Home, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    faults: list[Exception | None] = [PermissionError(13, "Permission denied", "/private/path")]
+
     def version(agent: str) -> str:
-        if agent == "codex":
-            raise OSError("private path")
+        if agent == "codex" and faults[-1] is not None:
+            raise faults[-1]
         return "1"
+
+    def told() -> list[str]:
+        return [record.getMessage() for record in caplog.records if record.name == "panestria.agents"]
 
     monkeypatch.setattr(home.stage, "version", version)
     assert {agent["agent"]: agent["reason"] for agent in home.get()["agents"]} == {
         name: "agent_unavailable" if name == "codex" else "" for name in get_args(AgentKind)
     }
+    thread_id = home.create()["id"]
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    assert home.post(f"/threads/{thread_id}/run", expect=409) == "agent_unavailable"
+    # The log says why, once for each cause, and without the path.
+    assert told() == ["Cannot look at the agent codex: PermissionError Permission denied"]
+    faults.append(ValueError("/private/path"))
+    home.get(), home.get()
+    assert told()[1:] == ["Cannot look at the agent codex: ValueError"]
+    faults.append(None)
+    assert {agent["reason"] for agent in home.get()["agents"]} == {""}
+    faults.append(ValueError("/private/path"))
+    home.get()
+    assert len(told()) == 3  # It worked in between.
 
 
 def test_the_programs_end_with_the_server(fleet: Threads, tmp_path: Any) -> None:  # noqa: F811
