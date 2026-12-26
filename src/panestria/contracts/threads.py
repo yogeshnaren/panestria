@@ -172,6 +172,14 @@ class WaitingRequest(ThreadContract):
     expires_at: datetime
 
 
+class LastWords(ThreadContract):
+    """The beginning of what an agent said last, for the overview. The thread has all of it."""
+
+    thread_id: str
+    text: str
+    shortened: StrictBool
+
+
 class StoredRequest(ThreadContract):
     """A request as the owner sees it. `sha256` goes back with the answer."""
 
@@ -202,6 +210,7 @@ class FleetView(ThreadContract):
     agents: tuple[AgentStatus, ...]
     threads: tuple[ThreadSummary, ...]
     more_threads: StrictBool  # There are older ones that this view leaves out.
+    said: tuple[LastWords, ...]  # Of the threads with a program. One that has said nothing lately is not here.
     waiting: tuple[WaitingRequest, ...]
     more_waiting: StrictBool
 

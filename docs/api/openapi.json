@@ -1676,6 +1676,13 @@
             "title": "Running Limit",
             "type": "integer"
           },
+          "said": {
+            "items": {
+              "$ref": "#/components/schemas/LastWords"
+            },
+            "title": "Said",
+            "type": "array"
+          },
           "threads": {
             "items": {
               "$ref": "#/components/schemas/ThreadSummary"
@@ -1701,6 +1708,7 @@
           "agents",
           "threads",
           "more_threads",
+          "said",
           "waiting",
           "more_waiting"
         ],
@@ -1778,6 +1786,31 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LastWords": {
+        "additionalProperties": false,
+        "description": "The beginning of what an agent said last, for the overview. The thread has all of it.",
+        "properties": {
+          "shortened": {
+            "title": "Shortened",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "text",
+          "shortened"
+        ],
+        "title": "LastWords",
+        "type": "object"
+      },
       "Liveness": {
         "additionalProperties": false,
         "properties": {

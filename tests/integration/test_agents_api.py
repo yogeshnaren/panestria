@@ -24,6 +24,7 @@ from panestria.config import Settings
 from panestria.contracts.threads import AgentKind, ThreadEvent
 from panestria.execution.fleet import Fleet
 from panestria.explanations import explain
+from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
@@ -115,6 +116,29 @@ def test_the_owner_works_with_an_agent_from_the_home_screen(home: Home) -> None:
     assert home.stage.sent()[4]["result"] == {"decision": "accept"} and home.get()["waiting"] == []
     home.say(thread_id, "CLOSE", "")
     soon(lambda: home.get()["threads"][0]["can_start"] and home.get()["running"] == 0)
+
+
+def test_the_overview_says_what_each_agent_said_last(home: Home) -> None:
+    def says(text: str) -> Any:
+        return item("completed", type="agentMessage", text=text)
+
+    long = "\u00e4" * (threads.SAID_CHARS + 1)
+    home.stage.script(*TURN_STARTS, says("First."), says("Then."), command(), ["expect", None], says(long), ended())
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    quiet, talks = home.create("Has said nothing")["id"], home.create("Talks")["id"]
+    assert home.get()["said"] == []
+    home.post(f"/threads/{talks}/run")
+    home.say(talks)
+    soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": "Then.", "shortened": False}])
+    (waiting,) = soon(lambda: home.get()["waiting"])
+    home.post(
+        f"/requests/{waiting['id']}/decision",
+        {"sha256": home.get(f"/requests/{waiting['id']}")["sha256"], "allow": False},
+    )
+    soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": long[:-1], "shortened": True}])
+    assert quiet not in {words["thread_id"] for words in home.get()["said"]}
+    home.say(talks, "CLOSE", "")  # The words of finished programs are in their threads.
+    soon(lambda: home.get()["said"] == [])
 
 
 def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
