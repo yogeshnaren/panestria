@@ -9,7 +9,6 @@ program is gone, with everything that it started.
 
 from __future__ import annotations
 
-import logging
 import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
@@ -22,6 +21,7 @@ import psycopg
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
 from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
+from panestria.failure_log import report_repeated
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -36,9 +36,6 @@ ATTEMPTS = 3  # To store events that a working database does not take.
 LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
-
-
-_LOG = logging.getLogger("panestria.agents")
 
 
 class AgentProgram(Protocol):
@@ -88,7 +85,6 @@ class Fleet:
         )
         self._lock = threading.Condition()  # Notified when a place is free.
         self._workers: dict[str, _Worker] = {}
-        self._faults: dict[AgentKind, str] = {}  # What the log already says.
         self._closing = threading.Event()
         self._ready = threading.Event()
 
@@ -121,20 +117,14 @@ class Fleet:
         return ""
 
     def _version(self, agent: AgentKind) -> str:
-        """An agent that cannot be looked at is like one that is not here. The log says once why."""
+        """An agent that cannot be looked at is like one that is not here. The log says why."""
         try:
-            version = self._launcher.version(agent)
+            return self._launcher.version(agent)
         except KernelDenied:
             raise
         except Exception as error:  # The owner still needs the overview, for example to answer another agent.
-            # Without the text of the error, which can name a private path.
-            fault = " ".join(filter(None, (type(error).__name__, getattr(error, "strerror", None))))
-            if self._faults.get(agent) != fault:  # The overview asks every few seconds.
-                self._faults[agent] = fault
-                _LOG.warning("Cannot look at the agent %s: %s", agent, fault)
+            report_repeated("agent_check_failed", error, agent=agent)
             raise KernelDenied("agent_unavailable") from error
-        self._faults.pop(agent, None)
-        return version
 
     def run(self, thread_id: str) -> None:
         """Start a program for this thread, or a new one that continues it."""

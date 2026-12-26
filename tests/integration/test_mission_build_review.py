@@ -19,7 +19,7 @@ from test_native_plan_execution import prepared_plan as prepared_plan  # noqa: F
 from test_registered_check_authority import git
 
 from browser_support import browser_node
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.activity_server import build_activity_app
 from panestria.api.mission_web import mount_mission_control
 from panestria.config import Settings

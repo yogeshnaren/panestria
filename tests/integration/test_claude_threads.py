@@ -419,7 +419,7 @@ def test_a_question_of_the_next_turn_that_overtakes_the_stop_is_taken_back_too(p
 
 
 def test_a_refused_second_stop_leaves_the_first_one_in_force(play):
-    stops = [["expect", "interrupt"], ["done"], ["expect", "interrupt"], ["refuse"]]
+    stops = [["expect", "interrupt"], ["done"], ["expect", "interrupt"], ["refuse"], ["sleep", 0.3]]
     again = [["expect", "user"], begins(), ["read"], *late_again()]
     thread = play.turn(*stops, *wants(command="ls"), ["expect", "answer"], ended("aborted_tools"), *again)
     until(thread, "TURN_STARTED")

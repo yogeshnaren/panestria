@@ -17,8 +17,8 @@ from starlette.requests import ClientDisconnect
 
 from panestria.api.auth import error_body
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, unavailable
-from panestria.api.failure_log import report, report_repeated
 from panestria.api.security import _SECURITY_HEADERS
+from panestria.failure_log import report, report_repeated
 
 _HTTP_CODES = {404: "not_found", 405: "method_not_allowed"}
 

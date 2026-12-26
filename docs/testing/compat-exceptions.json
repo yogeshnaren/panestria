@@ -605,7 +605,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_unavailable]",
-      "reason": "Asking an agent for its version failed, for example because its program cannot be read. The start of a thread answered 500 before. The overview of the agents already had this reason, and no command starts an agent yet.",
+      "reason": "Asking an agent for its version failed, for example because its program cannot be read. The start of a thread answered 500 before, or as for a failed database if the error came from there. The overview of the agents already had this reason, and no command starts an agent yet.",
       "finding": "ADR 0017"
     },
     {
