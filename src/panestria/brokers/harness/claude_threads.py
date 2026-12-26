@@ -24,8 +24,8 @@ from panestria.brokers.harness.agent_thread import (
     ThreadProtocolError,
     _name,
     _object,
+    _prose,
     _same,
-    _text,
     _Waiting,
 )
 from panestria.contracts.threads import TEXT_CHARS, FileChange, ThreadCapabilities, ThreadRequest, TurnResult
@@ -56,6 +56,9 @@ _INPUTS = {
     "Edit": {"file_path", "old_string", "new_string", "replace_all"},
     "Write": {"file_path", "content"},
 }
+# Not shown to the owner, so not passed on either.
+_HIDDEN = {"timeout": (int, float), "run_in_background": (bool,), "dangerouslyDisableSandbox": (bool,)}
+_NO = {"behavior": "deny", "message": "The owner did not allow this."}
 _NOT_DONE: dict[str, TurnResult] = {
     "authentication_failed": "SIGN_IN_NEEDED",
     "oauth_org_not_allowed": "SIGN_IN_NEEDED",
@@ -90,6 +93,7 @@ class ClaudeThread(AgentThread):
         self._tools: dict[str, _Tool] = {}
         self._unread: set[str] = set()  # Our messages that the agent has not read yet.
         self._error = ""
+        self._stopping = False  # The owner stopped this turn.
         which = "--session-id" if continues is None else "--resume"
         argv = (*launch.argv, *_ARGUMENTS, which, self._own_id)
         super().__init__(replace(launch, argv=argv), answer_seconds=answer_seconds)
@@ -135,25 +139,42 @@ class ClaudeThread(AgentThread):
             if self._state not in ("WORKING", "NEEDS_YOU"):
                 raise ThreadProtocolError("no_turn_running")
             unread = tuple(self._unread)
+            self._stopping = True
+            waiting = tuple(self._waiting.values())
+            for one in waiting:  # The program takes them back itself, but a yes must not overtake that.
+                self._close_request(one.request.request_id)
+                self._refuse(one.request.item_id)
         # A message that was not read yet would start a turn after the stop. One that is read in the meantime belongs to
         # the turn that the stop ends.
-        for message_id in unread:
-            self._control("cancel_async_message", {"message_uuid": message_id}, "interrupt_refused")
-        self._control("interrupt", {}, "interrupt_refused")
+        try:
+            for message_id in unread:
+                self._control("cancel_async_message", {"message_uuid": message_id}, "interrupt_refused")
+            self._control("interrupt", {}, "interrupt_refused")
+        except ThreadProtocolError:
+            with self._changed:
+                self._stopping = False
+            for one in waiting:  # The turn goes on, and still waits for them.
+                self._reply(one.number, _NO)
+            raise
         with self._changed:
-            if self._turn_id is None and not self._unread and self._state == "WORKING":
-                self._rest()  # It was stopped before a turn began.
+            self._rest_if_nothing_is_left()  # It was stopped before a turn began.
+
+    def _rest_if_nothing_is_left(self) -> None:
+        if self._turn_id is None and not self._unread and self._state == "WORKING":
+            self._stopping = False
+            self._rest()
 
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. The agent also offers to allow later requests; that is never sent."""
         with self._acting:
-            waiting = self._take_request(request_id, request_sha256)
-            assert isinstance(waiting, _Asked)
-            if allow:
-                self._allow(waiting.request)
-                self._reply(waiting.number, {"behavior": "allow", "updatedInput": waiting.given})
-            else:
-                self._decline(waiting.number, waiting.request.item_id)
+            with self._changed:  # Otherwise the turn could end in between.
+                waiting = self._take_request(request_id, request_sha256)
+                assert isinstance(waiting, _Asked)
+                if allow:
+                    self._allow(waiting.request)
+                else:
+                    self._refuse(waiting.request.item_id)
+            self._reply(waiting.number, {"behavior": "allow", "updatedInput": waiting.given} if allow else _NO)
 
     # The connection.
 
@@ -178,7 +199,8 @@ class ClaudeThread(AgentThread):
         message_id = str(uuid4())
         with self._changed:
             self._unread.add(message_id)
-        message = {"role": "user", "content": text}
+        # What begins with a slash is a command of the program, and would not reach the agent.
+        message = {"role": "user", "content": "\n" + text if text.startswith("/") else text}
         self._write({"type": "user", "message": message, "parent_tool_use_id": None, "uuid": message_id})
 
     def _control(self, subtype: str, params: dict[str, Any], refused: str) -> None:
@@ -196,7 +218,7 @@ class ClaudeThread(AgentThread):
     def _decline(self, number: int | str, tool_id: str) -> None:
         with self._changed:
             self._refuse(tool_id)
-        self._reply(number, {"behavior": "deny", "message": "The owner did not allow this."})
+        self._reply(number, _NO)
 
     def _take(self, message: dict[str, Any]) -> None:
         kind = message.get("type")
@@ -241,8 +263,9 @@ class ClaudeThread(AgentThread):
                     self._unread.discard(str(params.get("uuid")))
                 else:
                     self._tool_results(_object(params.get("message")).get("content"), params.get("tool_use_result"))
-            elif method == "command_lifecycle" and params.get("state") == "cancelled":
+            elif method == "command_lifecycle" and params.get("state") in ("cancelled", "completed"):
                 self._unread.discard(str(params.get("command_uuid")))
+                self._rest_if_nothing_is_left()  # The program took it back, or answered it without the agent.
             elif method == "result":
                 self._turn_ended(params)
 
@@ -256,7 +279,7 @@ class ClaudeThread(AgentThread):
                 raise ThreadProtocolError("tasks_invalid")
             running = {"task " + _name(_object(task).get("task_id")) for task in tasks}
             self._commands = {one for one in self._commands if not one.startswith("task ")} | running
-            if self._state == "STILL_RUNNING":
+            if self._state in ("IDLE", "STILL_RUNNING"):
                 self._rest()
 
     def _turn_started(self, params: dict[str, Any]) -> None:
@@ -268,8 +291,7 @@ class ClaudeThread(AgentThread):
             params.get("permissionMode") != "default"  # Its other name is "manual".
             or not isinstance(tools, list)
             or not set(map(str, tools)) <= set(_TOOLS)
-            or params.get("mcp_servers")
-            or params.get("plugins")
+            or any(params.get(name) != [] for name in ("mcp_servers", "plugins", "skills", "slash_commands"))
         ):
             raise ThreadProtocolError("settings_not_accepted")
         if self._turn_id is not None:
@@ -285,7 +307,7 @@ class ClaudeThread(AgentThread):
             if self._turn_id is None:
                 raise ThreadProtocolError("unexpected_turn")
             if part.get("type") == "text":
-                text, shortened = _text(part.get("text"))
+                text, shortened = _prose(part.get("text"))
                 if text:
                     self._add(kind="MESSAGE", turn_id=self._turn_id, text=text, shortened=shortened)
             elif part.get("type") == "tool_use":
@@ -305,30 +327,27 @@ class ClaudeThread(AgentThread):
                 continue
             self._commands.discard(str(part.get("tool_use_id")))
             failed = part.get("is_error") is True
+            code = _exit_code(failed, told)
             # After a stop, Claude Code calls a command not executed that had already run for a while. So only what was
-            # refused here counts as not done.
-            if tool.refused and failed:
+            # refused here counts as not done, and not even that when it has an exit code.
+            if tool.refused and failed and code is None:
                 continue
             if tool.name == "Bash":
-                code = re.match(r"Error: Exit code ([0-9]{1,3})(?:\n|$)", told) if isinstance(told, str) else None
-                text, shortened = _text(tool.text)
+                text, shortened = _prose(tool.text)
                 self._add(
                     kind="COMMAND",
                     turn_id=self._turn_id,
                     text=text,
                     shortened=shortened,
-                    exit_code=None if code is None else int(code[1]),
+                    exit_code=code,
                 )
             elif tool.name in ("Edit", "Write"):
-                named = 0 < len(tool.text) <= 4096
-                state = "failed" if failed else "completed"
-                self._add(
-                    kind="FILES",
-                    turn_id=self._turn_id,
-                    files=(tool.text,) if named else (),
-                    text=state,
-                    shortened=not named,
-                )
+                self._add_files(tool, "failed" if failed else "completed")
+
+    def _add_files(self, tool: _Tool, result: str) -> None:
+        named = 0 < len(tool.text) <= 4096
+        files = (tool.text,) if named else ()
+        self._add(kind="FILES", turn_id=self._turn_id, files=files, text=result, shortened=not named)
 
     def _allow(self, request: ThreadRequest) -> None:
         """What the owner allows can happen now, also when it was refused before."""
@@ -350,7 +369,7 @@ class ClaudeThread(AgentThread):
     def _turn_ended(self, params: dict[str, Any]) -> None:
         if self._turn_id is None:
             raise ThreadProtocolError("unexpected_turn")
-        failed, reason = params.get("is_error"), str(params.get("terminal_reason", "completed"))
+        failed, reason = params.get("is_error"), str(params.get("terminal_reason"))
         result: TurnResult = "FAILED"
         if reason.startswith("aborted"):
             result = "INTERRUPTED"
@@ -359,9 +378,13 @@ class ClaudeThread(AgentThread):
         elif reason == "completed":
             result = "DONE"
         told = params.get("result") if result not in ("DONE", "INTERRUPTED") else None
-        text, shortened = _text(told if isinstance(told, str) else None)
+        text, shortened = _prose(told if isinstance(told, str) else None)
         for request_id in tuple(self._waiting):
             self._close_request(request_id)
+        for tool in self._tools.values():
+            if tool.allowed and tool.name != "Bash":
+                self._add_files(tool, "ended without a result")
+        self._stopping = False
         turn_id, self._turn_id = self._turn_id, None
         self._tools = {key: tool for key, tool in self._tools.items() if key in self._commands}
         if self._unread:
@@ -388,7 +411,8 @@ class ClaudeThread(AgentThread):
             if any(_same(waiting.number, number) for waiting in self._waiting.values()):
                 raise ThreadProtocolError("request_id_reused")
             request = None
-            if self._turn_id is not None and self._may_ask(tool_id) and len(self._waiting) < WAITING:
+            free = not self._stopping and len(self._waiting) < WAITING
+            if self._turn_id is not None and free and self._may_ask(tool_id):
                 self._asked += 1
                 try:
                     request = self._read_request(str(self._asked), tool_id, params.get("tool_name"), given)
@@ -397,7 +421,10 @@ class ClaudeThread(AgentThread):
             if self._stop_reason:
                 return
             if request is not None:
-                self._waiting[request.request_id] = _Asked(number, request, given)
+                # Only what the owner sees goes back. A command then runs with the program's own time limit, and not in
+                # the background from its beginning.
+                seen = {key: value for key, value in given.items() if key not in _HIDDEN}
+                self._waiting[request.request_id] = _Asked(number, request, seen)
                 self._become("NEEDS_YOU")
                 self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                 return
@@ -430,6 +457,8 @@ class ClaudeThread(AgentThread):
             command, reason = given.get("command"), given.get("description", "")
             if not isinstance(command, str) or not 0 < len(command) <= TEXT_CHARS or not isinstance(reason, str):
                 return None
+            if any(type(given[key]) not in kinds for key, kinds in _HIDDEN.items() if key in given):
+                return None
             return ThreadRequest(
                 **common,
                 kind="COMMAND",
@@ -457,8 +486,8 @@ class ClaudeThread(AgentThread):
         if old:
             head = "in every place that has it" if given.get("replace_all") else "in the one place that has it"
         ends = old[-1:] == "\n", new[-1:] == "\n"
-        # The last line of a part of a file needs no word about its end, unless this is the difference.
-        tell = not old or (bool(new) and ends[0] != ends[1])
+        # Where one place is changed and both parts end alike, the last line needs no word about its end.
+        tell = not old or not new or given.get("replace_all") is True or ends[0] != ends[1]
         diff = f"@@ {head} @@\n" + _marked("-", old, tell) + _marked("+", new, tell)
         if len(diff) > TEXT_CHARS:
             return None
@@ -470,6 +499,15 @@ class ClaudeThread(AgentThread):
             replaces_a_file=whole and os.path.lexists(target),
             outside_the_project=not Path(os.path.realpath(target)).is_relative_to(os.path.realpath(self._folder)),
         )
+
+
+def _exit_code(failed: bool, told: object) -> int | None:
+    """None when the program does not say how the command ended, for example because it goes on in the background."""
+    if isinstance(told, dict):
+        clear = told.get("interrupted") is False and not {"backgroundTaskId", "returnCodeInterpretation"} & told.keys()
+        return 0 if clear and not failed else None
+    code = re.match(r"Error: Exit code ([0-9]{1,3})(?:\n|$)", told) if isinstance(told, str) else None
+    return None if code is None else int(code[1])
 
 
 def _marked(sign: str, text: str, tell: bool) -> str:

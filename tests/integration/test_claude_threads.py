@@ -23,7 +23,10 @@ SETUP = {
     "tools": ["Bash", "Edit", "Read", "Write"],
     "mcp_servers": [],
     "plugins": [],
+    "skills": [],
+    "slash_commands": [],
 }
+FINE = {"stdout": "", "stderr": "", "interrupted": False}  # What the program says of a command that ended well.
 
 
 def say(kind, **values):
@@ -65,6 +68,15 @@ def ask(name="Bash", number="tool-1", request="r-1", **given):
 
 def wants(name="Bash", **given):
     return [tool(name, **given), ask(name, **given)]
+
+
+def late_again():
+    return [tool(number="c", command="later"), ask(number="c", request="r-3", command="later")]
+
+
+def no_reason(step):
+    del step[1]["terminal_reason"]
+    return step
 
 
 def ended(reason="completed", failed=False, **values):
@@ -118,7 +130,7 @@ def kinds(thread, last="TURN_ENDED"):
 
 
 def test_a_whole_turn(play):
-    thread = play.turn(said(text("I test it.")), tool(command="make"), result(), said(text("Done.")), ended())
+    thread = play.turn(said(text("I test it.")), tool(command="make"), result(told=FINE), said(text("Done.")), ended())
     seen = until(thread, "TURN_ENDED")
     assert [(event.kind, event.text) for event in seen] == [
         ("TURN_STARTED", ""),
@@ -127,6 +139,7 @@ def test_a_whole_turn(play):
         ("MESSAGE", "Done."),
         ("TURN_ENDED", ""),
     ]
+    assert seen[2].exit_code == 0
     assert seen[-1].result == "DONE" and thread.state == "IDLE" and {event.turn_id for event in seen} == {"1"}
     first, message = play.sent(2)
     assert first == {"type": "control_request", "request_id": "1", "request": {"subtype": "initialize", "hooks": None}}
@@ -140,14 +153,12 @@ def test_the_program_starts_without_anything_that_a_project_could_set(play):
     thread_id = thread.open()
     arguments = thread._process.args[5:]
     assert arguments[-2:] == ("--session-id", thread_id) and UUID(thread_id)
-    fixed = " ".join(arguments[:-2])
-    for part in (
-        "--permission-mode manual --permission-prompt-tool stdio",
-        "--restricted --setting-sources  --strict-mcp-config --disable-slash-commands",
-        "--tools Bash,Edit,Read,Write",
-    ):
-        assert part in fixed
-    assert "bypass" not in fixed and "dangerously" not in fixed
+    # Every word counts: without `--replay-user-messages`, for example, nobody knows what the agent has read.
+    assert " ".join(arguments[:-2]) == (
+        "--print --verbose --input-format stream-json --output-format stream-json --replay-user-messages"
+        " --permission-mode manual --permission-prompt-tool stdio"
+        " --restricted --setting-sources  --strict-mcp-config --disable-slash-commands --tools Bash,Edit,Read,Write"
+    )
 
 
 def test_a_thread_is_continued_by_its_own_id(play):
@@ -183,6 +194,9 @@ def test_a_program_that_does_not_open_fails(play, step):
         ({"tools": None}, "settings_not_accepted"),
         ({"mcp_servers": [{"name": "x"}]}, "settings_not_accepted"),
         ({"plugins": [{"name": "x"}]}, "settings_not_accepted"),
+        ({"plugins": None}, "settings_not_accepted"),
+        ({"skills": ["x"]}, "settings_not_accepted"),
+        ({"slash_commands": ["x"]}, "settings_not_accepted"),
         ({"session_id": "other"}, "other_thread_reported"),
     ],
 )
@@ -195,7 +209,8 @@ def test_another_setup_stops_the_thread(play, values, reason):
 
 @pytest.mark.parametrize("allow", [True, False])
 def test_the_owner_answers_a_command(play, allow):
-    given = {"command": "make\ntest", "description": "Runs it", "timeout": 1000}
+    shown = {"command": "make\ntest", "description": "Runs it"}
+    given = shown | {"timeout": 1000, "run_in_background": True, "dangerouslyDisableSandbox": True}
     told = "Error: Exit code 2\nExit code 7" if allow else "Error: The owner did not allow this."
     thread = play.turn(*wants(**given), ["expect", "answer"], result(failed=True, told=told), ended())
     asked = request_of(thread)
@@ -215,7 +230,7 @@ def test_the_owner_answers_a_command(play, allow):
     assert (answer["subtype"], answer["request_id"]) == ("success", "r-1")
     if allow:
         # Exactly what was shown, and nothing that allows more.
-        assert answer["response"] == {"behavior": "allow", "updatedInput": given}
+        assert answer["response"] == {"behavior": "allow", "updatedInput": shown}
     else:
         assert answer["response"]["behavior"] == "deny"
     seen = until(thread, "TURN_ENDED")
@@ -251,7 +266,7 @@ def test_the_owner_answers_a_command(play, allow):
             "Edit",
             {"file_path": "a", "old_string": "x", "new_string": "", "replace_all": True},
             "update",
-            "@@ in every place that has it @@\n-x\n",
+            "@@ in every place that has it @@\n-x\n\\ No line feed at the end\n",
         ),
     ],
 )
@@ -266,11 +281,25 @@ def test_a_change_is_shown_whole(play, name, given, change, diff):
     assert found == [(("a",), "completed")]
 
 
+def test_two_different_changes_never_look_the_same(play):
+    parts = [
+        *((old, new, True) for old, new in (("1", "2"), ("1\n", "2\n"), ("1", "2\n"), ("1\n", "2"))),
+        *((old, new, False) for old, new in (("1", "2"), ("1", "2\n"), ("1\n", "2"), ("1", ""), ("1\n", ""))),
+    ]
+    seen = set()
+    for old, new, everywhere in parts:
+        given = {"file_path": "a", "old_string": old, "new_string": new, "replace_all": everywhere}
+        seen.add(request_of(play.turn(*wants("Edit", **given))).files[0].diff)
+    assert len(seen) == len(parts)
+
+
 def test_a_replaced_file_and_a_file_outside_are_marked(play):
     (play.folder / "there").write_text("x")
     (play.folder / "link").symlink_to("/etc")
     (file,) = request_of(play.turn(*wants("Write", file_path="there", content="new"))).files
     assert file.replaces_a_file and not file.outside_the_project
+    (play.folder / "nowhere").symlink_to("missing")
+    assert request_of(play.turn(*wants("Write", file_path="nowhere", content="new"))).files[0].replaces_a_file
     for path in ("link/passwd", "../b", "/etc/passwd"):
         (file,) = request_of(play.turn(*wants("Edit", file_path=path, old_string="a", new_string="b"))).files
         assert file.outside_the_project and not file.replaces_a_file
@@ -286,6 +315,11 @@ def test_a_replaced_file_and_a_file_outside_are_marked(play):
         ("Bash", {"command": "x" * 65_537}),
         ("Bash", {"command": "ls", "description": 5}),
         ("Bash", {"command": "ls", "something_new": True}),
+        ("Bash", {"command": "ls", "timeout": {"any": "thing"}}),
+        ("Bash", {"command": "ls", "run_in_background": 1}),
+        ("Bash", {"command": "ls", "dangerouslyDisableSandbox": "yes"}),
+        ("Edit", {"file_path": "a", "old_string": "x", "new_string": "y", "something_new": True}),
+        ("Write", {"file_path": "a", "content": "x", "something_new": True}),
         ("Write", {"file_path": "a"}),
         ("Write", {"file_path": "", "content": "x"}),
         ("Write", {"file_path": "a", "content": "x" * 65_537}),
@@ -338,6 +372,146 @@ def test_a_stop_takes_back_what_was_not_read_yet(play):
         thread.interrupt()
 
 
+def test_a_stop_takes_every_question_back(play):
+    late = [tool(number="b", command="ls"), ask(number="b", request="r-2", command="ls")]
+    done = ["say", {"type": "control_response", "response": {"subtype": "success", "request_id": "2"}}]
+    stop = [["expect", "interrupt"], *late, ["expect", "answer"], done, ended("aborted_tools", failed=True)]
+    thread = play.turn(*wants(command="make"), *stop, ["expect", "user"], begins(), ["read"], *late_again())
+    request = request_of(thread)
+    thread.interrupt()
+    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
+        thread.answer(request.request_id, request.sha256(), True)
+    assert [event.kind for event in until(thread, "TURN_ENDED")] == ["REQUEST_CLOSED", "NOTICE", "TURN_ENDED"]
+    assert play.sent(4)[3]["response"]["response"]["behavior"] == "deny"
+    thread.send("Go on")
+    assert request_of(thread).command == "later"  # The next turn asks again.
+
+
+def test_a_refused_stop_answers_the_open_question_with_no(play):
+    steps = [["expect", "interrupt"], ["refuse"], ["expect", "answer"], result(failed=True), *late_again()]
+    thread = play.turn(*wants(command="make"), *steps)
+    request_of(thread)
+    with pytest.raises(ThreadProtocolError, match="interrupt_refused"):
+        thread.interrupt()
+    assert play.sent(4)[3]["response"]["response"]["behavior"] == "deny"
+    assert request_of(thread).command == "later"
+
+
+def test_a_message_that_the_program_answers_itself_does_not_block(play):
+    done = say("command_lifecycle", command_uuid="own", state="completed")
+    thread = play.start(*OPEN, ["expect", "user"], begins(), ended(), ["sleep", 0.5], done, ["sleep", 60])
+    thread.open()
+    thread.send("/etc/hosts is wrong")
+    assert play.sent(2)[1]["message"]["content"] == "\n/etc/hosts is wrong"  # With a slash first it would be a command.
+    until(thread, "TURN_ENDED")
+    assert thread.state == "WORKING"
+    thread._unread = {"own"}  # Its id is random, and the stand-in cannot know it.
+    waits_for(thread, "IDLE")
+
+
+def waits_for(thread, state):
+    deadline = time.monotonic() + 10
+    while thread.state != state:
+        assert time.monotonic() < deadline, thread.state
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize(
+    ("failed", "told", "code"),
+    [
+        (False, FINE, 0),
+        (False, FINE | {"interrupted": True}, None),
+        (False, FINE | {"backgroundTaskId": "b"}, None),
+        (False, FINE | {"returnCodeInterpretation": "No matches found"}, None),
+        (False, None, None),
+        (True, FINE, None),
+        (True, "Error: Exit code 3", 3),
+        (True, "User rejected tool use", None),
+    ],
+)
+def test_success_is_told_only_when_the_program_says_so(play, failed, told, code):
+    thread = play.turn(tool(command="make"), result(failed=failed, told=told), ended())
+    assert [event.exit_code for event in until(thread, "TURN_ENDED") if event.kind == "COMMAND"] == [code]
+
+
+def test_a_refused_command_with_an_exit_code_had_run(play):
+    ran = result(failed=True, told="Error: Exit code 3")
+    thread = play.turn(*wants(command="make"), ["expect", "answer"], ran, ended())
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), False)
+    assert [event.exit_code for event in until(thread, "TURN_ENDED") if event.kind == "COMMAND"] == [3]
+
+
+@pytest.mark.parametrize("allow", [True, False])
+def test_an_allowed_change_without_a_result_is_told(play, allow):
+    steps = wants("Write", file_path="a", content="x")
+    thread = play.turn(*steps, ["expect", "answer"], ended("aborted_tools", failed=True))
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), allow)
+    found = [(event.files, event.text) for event in until(thread, "TURN_ENDED") if event.kind == "FILES"]
+    assert found == ([(("a",), "ended without a result")] if allow else [])
+
+
+def test_a_failed_change_is_told(play):
+    thread = play.turn(tool("Write", file_path="a", content="x"), result(failed=True), ended())
+    assert [event.text for event in until(thread, "TURN_ENDED") if event.kind == "FILES"] == ["failed"]
+
+
+def test_a_command_that_is_reported_after_the_turn_still_runs(play):
+    thread = play.turn(ended(), tasks("b"), ["sleep", 0.5], tasks(), ["expect", "user"], begins(), ["read"], ended())
+    until(thread, "TURN_ENDED")
+    waits_for(thread, "STILL_RUNNING")
+    waits_for(thread, "IDLE")
+
+
+def test_the_owner_goes_on_while_a_command_still_runs(play):
+    thread = play.turn(tasks("b"), ended(), ["expect", "user"], begins(), ["read"], ended())
+    until(thread, "TURN_ENDED")
+    assert thread.state == "STILL_RUNNING"
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+
+
+def test_a_turn_cannot_end_between_an_answer_and_its_note(play, monkeypatch):
+    thread = play.turn(*wants("Write", file_path="a", content="x"), ["sleep", 0.3], ended())
+    request, notes = request_of(thread), thread._allow
+
+    def note_slowly(allowed):
+        time.sleep(0.8)
+        notes(allowed)
+
+    monkeypatch.setattr(thread, "_allow", note_slowly)
+    thread.answer(request.request_id, request.sha256(), True)
+    # The file may have changed, so the history has to say so.
+    assert [event.text for event in until(thread, "TURN_ENDED") if event.kind == "FILES"] == ["ended without a result"]
+
+
+def test_a_question_outside_of_a_turn_is_declined(play):
+    early = ask(command="ls")
+    thread = play.turn(tool(command="ls"), tasks("b"), ended(), early, ["expect", "answer"])
+    until(thread, "TURN_ENDED")
+    assert play.sent(3)[2]["response"]["response"]["behavior"] == "deny" and not thread.requests()
+
+
+def test_a_long_reason_is_marked_as_shortened(play):
+    request = request_of(play.turn(*wants(command="ls", description="x" * 4097)))
+    assert (len(request.reason), request.reason_shortened) == (4096, True)
+
+
+def test_an_error_counts_for_its_own_turn_only(play):
+    limit = [said(text("No"), error="rate_limit"), ended("api_error", failed=True)]
+    again = [["expect", "user"], begins(), ["read"], ended("api_error", failed=True)]
+    thread = play.turn(*limit, *again)
+    assert until(thread, "TURN_ENDED")[-1].result == "LIMIT_REACHED"
+    thread.send("Again")
+    assert until(thread, "TURN_ENDED")[-1].result == "FAILED"
+
+
+def test_half_a_letter_does_not_stop_the_thread(play):
+    thread = play.turn(said(text("a \ud800 b")), ended())
+    assert [event.text for event in until(thread, "TURN_ENDED") if event.kind == "MESSAGE"] == ["a \ufffd b"]
+
+
 def test_a_command_that_a_stop_ended_had_run(play):
     # Claude Code calls it rejected all the same.
     rejected = result(failed=True, told="User rejected tool use")
@@ -346,13 +520,16 @@ def test_a_command_that_a_stop_ended_had_run(play):
 
 
 def test_a_stop_before_the_turn_began(play):
-    thread = play.start(*OPEN, ["expect", "user"], ["read"], ["expect", "interrupt"], ["done"])
+    stop = [["read"], ["expect", "interrupt"], ["done"]]
+    thread = play.start(*OPEN, ["expect", "user"], *stop, ["expect", "user"], begins(), ["read"], *late_again())
     thread.open()
     thread.send("Go")
     while thread._unread:
         time.sleep(0.01)
     thread.interrupt()
     assert thread.state == "IDLE"
+    thread.send("Go on")
+    assert request_of(thread).command == "later"  # The stop does not count for the next turn.
 
 
 @pytest.mark.parametrize("refused", ["cancel_async_message", "interrupt"])
@@ -398,6 +575,7 @@ def test_a_command_in_the_background(play):
         ("server_error", ended("api_error", failed=True, result="Sign in"), "FAILED"),
         (None, ended("max_turns", result="Sign in"), "FAILED"),
         (None, ended("completed", failed=None, result="Sign in"), "FAILED"),
+        (None, no_reason(ended(result="Sign in")), "FAILED"),
     ],
 )
 def test_how_a_turn_ends(play, error, end, result_):

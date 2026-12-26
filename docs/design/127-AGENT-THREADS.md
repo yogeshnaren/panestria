@@ -249,15 +249,31 @@ adapter without network and account, with a scripted stand-in for its model.
 - **It asks** before commands that write, and before every change of a file. It reads files
   and runs commands that it holds to be only reading, such as `ls`, without a question. Its
   file tools refuse paths outside the project; commands do not.
+- **What is shown is what runs.** For a command, the owner sees the text and the agent's reason.
+  Only these two go back to the program. A time limit, the wish to run in the background and the
+  wish to leave the sandbox are not shown, so they are taken out: the program then uses its own
+  limit, and waits for the command. A request with an unknown field in its `input` is declined.
+  What the program says next to the `input`, such as its own suggestions for rules, is neither
+  shown nor used.
+- **A message that begins with a slash** is a command of the program and never reaches the agent.
+  The adapter puts a line feed before it, and then the agent reads it.
 - **A message during a turn** is read after the next step, or starts a turn of its own.
 - **A stop does not take back such a message.** It would start a turn after the stop. The
-  adapter takes back what was not read yet, and stops then.
+  adapter takes back what was not read yet, and stops then. A stop also closes every open
+  request, and requests that still arrive before the turn ends are declined.
 - **After a stop**, Claude Code calls a command not executed even if it had been running. The
-  history lists it all the same. Only what the owner or the adapter refused is left out.
+  history lists it all the same. Left out is only what the owner or the adapter refused, or what
+  still waited for an answer at the stop. If the program gives an exit code for it, it did run,
+  and is listed too.
+- **An exit code of 0** is stored only when the program says that the command ended well. Without
+  one, nobody knows: the command was stopped, goes on in the background, or the program explains
+  the result in words. An allowed change of a file without a result is listed as "ended without
+  a result".
 - **A command in the background** outlives its turn. When it ends, Claude Code begins a turn by
-  itself. An allowed command can be of this kind; the request does not say so.
+  itself. An allowed command can still start something that goes on, with `&` for example. For a
+  moment between the end of such a command and that turn, the thread counts as idle.
 - **A thread without any message** cannot be continued, because nothing was stored.
-- **Every turn reports** the version, the permission mode, the tools and the servers. Anything
-  else than expected ends the thread.
+- **Every turn reports** the version, the permission mode, the tools, and that there are no
+  servers, plugins, skills and commands. Anything else than expected ends the thread.
 - **Not used yet:** the quota that it reports with a subscription. Whether a subscription may
   be used through Panestria is gate 0.5 of the production plan, which is the owner's decision.
