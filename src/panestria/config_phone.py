@@ -31,7 +31,8 @@ class PhoneSettings(ActivitySettings):
     key_file: Path
     build_evidence_store: Path | None = None
     # Shows the agents' work: names, messages, commands and changed lines. Without it, a phone sees none of that.
-    # Naming it changes the identity of this configuration, so each phone needs a new code.
+    # Naming it, also as false, changes the identity of this configuration, so each phone needs a new code. That is why
+    # it has no default of its own: the phones that were paired before it existed stay paired.
     agents: bool | None = None
 
     @field_validator("bind_address")

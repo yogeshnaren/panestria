@@ -180,6 +180,10 @@ def tls_server_config(app: FastAPI, config: PhoneSettings) -> uvicorn.Config:
 def serve_phone(path: Path, assets: Path) -> None:
     config, token = load_phone_settings(path)
     settings = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile()
+    if config.agents:  # Otherwise no phone could be paired, and the reason would be hard to find.
+        from panestria.api.local_server import require_schema
+
+        require_schema(settings)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     app = build_phone_app(config, settings, token.get_secret_value(), assets)
     listener = tcp_socket(socket.AF_INET)

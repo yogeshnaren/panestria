@@ -45,6 +45,8 @@ class PhoneSessionService(SessionService):
     def authenticate(
         self, uow: UnitOfWork, actor: Actor, token: str, *, csrf: str | None = None, mutation: bool = False
     ) -> str:
+        if mutation:  # Whatever is mounted, and whoever let the request in.
+            raise KernelDenied("phone_read_only")
         identity = super().authenticate(uow, actor, token, csrf=csrf, mutation=mutation)
         row = uow.execute(
             "SELECT session_id FROM panestria.phone_device WHERE session_id=%s AND owner_id=%s "
