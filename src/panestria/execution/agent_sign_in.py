@@ -39,9 +39,7 @@ class AgentSignIn(AgentContainers):
         try:
             folder = private_dir(self._root / SIGN_IN_FOLDER / agent)
             private_dir(self._root / "gates")
-            if (
-                folder / pin.sign_in
-            ).is_dir():  # Nothing could take its place, and the owner would sign in for nothing.
+            if (folder / pin.sign_in).is_dir():  # Nothing could replace it, not even a sign-in that worked.
                 raise LocalStateUnavailable
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
