@@ -869,6 +869,13 @@ def test_every_run_of_a_thread_knows_its_project(fleet: Threads) -> None:
     assert fleet.lose_open_runs(thread_id) == [run] == fleet.runs_not_gone()
 
 
+def test_postgresql_keeps_no_sample_of_what_the_owner_wrote(fleet: Threads) -> None:
+    fleet.order(fleet.started().thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
+    fleet.sql("ANALYZE panestria.agent_thread,panestria.agent_thread_order")
+    kept = {name for (name,) in fleet.sql("SELECT attname FROM pg_stats WHERE tablename LIKE 'agent_thread%%'")}
+    assert {"agent", "kind"} <= kept and not kept & {"title", "folder", "text"}
+
+
 @pytest.mark.parametrize("folder", ["'/home/me/other'", "NULL"])
 def test_the_project_of_a_thread_never_changes(fleet: Threads, folder: str) -> None:
     fleet.create(agent="codex", title="x")
