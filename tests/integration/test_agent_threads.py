@@ -881,8 +881,14 @@ def test_the_project_of_a_thread_never_changes(fleet: Threads, folder: str) -> N
     fleet.create(agent="codex", title="x")
     with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
         fleet.sql(f"UPDATE panestria.agent_thread SET folder={folder}")
-    with pytest.raises(psycopg.errors.CheckViolation):  # Relative to what?
+    with denied("agent_project_not_usable"):  # Relative to what?
         fleet.create(agent="codex", title="x", folder="ledger")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        fleet.sql(
+            "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title,folder)"
+            " VALUES (%s,%s,%s,'codex','x','ledger')",
+            *(str(uuid4()), ME.owner_id, ME.project_id),
+        )
 
 
 def test_a_thread_from_before_projects_stays_and_a_downgrade_keeps_every_project(r1_database: str) -> None:

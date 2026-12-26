@@ -84,6 +84,8 @@ def create(
 ) -> str:
     """A new thread. The same ``thread_id`` again changes nothing. ``folder`` is a whole path, and is not looked at."""
     title, folder = _storable(title.strip(), 200), _storable(folder, FOLDER_CHARS)
+    if not folder.startswith("/"):
+        raise KernelDenied("agent_project_not_usable")
     lock_project(uow, actor)
     thread_id = str(uuid4()) if thread_id is None else _uuid(thread_id)
     values = (thread_id, actor.owner_id, actor.project_id, agent, title, folder)
