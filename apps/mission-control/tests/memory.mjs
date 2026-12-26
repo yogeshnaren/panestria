@@ -358,7 +358,6 @@ try {
     }
     await pair('ask');
     for (const n of [1,2,3,4]) await question(`Is fact ${n} about onionsoup?`);
-    await press(all);
     const used = ask.getByTestId('ask-memories');
     await expect(used).toContainText('Onionsoup');
 
@@ -551,6 +550,7 @@ try {
       await question('Is this fact about something?');await expect(used).toContainText(text);
       if (reason==='failed') {  // Also from a search, which does not tell what is not finished.
         await memory.getByLabel('Search memories').fill('bricks');await page.keyboard.press('Enter');
+        await expect(memory.getByRole('heading',{name:'Memories for “bricks”',exact:true})).toBeVisible();
         await expect(rows.filter({hasText:'bricks'})).toHaveCount(1);
       } else await showAll();
       await press(first(id));
