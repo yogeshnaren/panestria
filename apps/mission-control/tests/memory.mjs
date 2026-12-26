@@ -20,6 +20,8 @@ try {
   const field = memory.getByLabel('New memory'), save = memory.getByRole('button',{name:'Save memory',exact:true});
   // Presses a button as somebody without a mouse does.
   async function press(button) {await button.focus();await page.keyboard.press('Enter');}
+  // The new list closes what was opened in the old one. The notice before must be another one.
+  async function showAll() {await press(all);await expect(notice).toHaveText(/^\d+ shown, the newest text first\.$/);}
   async function pair(scope) {
     const {code} = JSON.parse(cli('pair-code','--scope',scope));
     const name = scope==='ask' ? 'Ask' : 'Activity', session = page.getByRole('region',{name:`${name} session`,exact:true});
@@ -516,7 +518,7 @@ try {
     // The page is left in the middle: nothing is sent any more.
     const [left,begun,...others] = rest;
     await question('Is this fact about something?');await question('And is that fact?');
-    await press(all);await press(first(left));
+    await showAll();await press(first(left));
     go = await hold(1);const before = purges.length;
     await confirm(left);await expect(notice).toHaveText('Deleting. This can take a minute.');
     assert.equal(await page.evaluate(()=>{
@@ -550,7 +552,7 @@ try {
       if (reason==='failed') {  // Also from a search, which does not tell what is not finished.
         await memory.getByLabel('Search memories').fill('bricks');await page.keyboard.press('Enter');
         await expect(rows.filter({hasText:'bricks'})).toHaveCount(1);
-      } else await press(all);
+      } else await showAll();
       await press(first(id));
       const change = async route => {
         if (route.request().method()!=='POST') return route.fallback();
