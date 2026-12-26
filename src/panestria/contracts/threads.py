@@ -210,7 +210,7 @@ class FleetView(ThreadContract):
     agents: tuple[AgentStatus, ...]
     threads: tuple[ThreadSummary, ...]
     more_threads: StrictBool  # There are older ones that this view leaves out.
-    said: tuple[LastWords, ...]  # Of the threads with a program. One that has said nothing lately is not here.
+    said: tuple[LastWords, ...]  # Of the threads with a program. One whose program has said nothing yet is not here.
     waiting: tuple[WaitingRequest, ...]
     more_waiting: StrictBool
 
