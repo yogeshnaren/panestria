@@ -587,6 +587,41 @@
       "match": "added denial_codes[KernelDenied:too_many_thread_orders]",
       "reason": "More than 32 messages, or 32 stops of one kind, wait for one thread. New with the stored agent threads; no existing operation returns it.",
       "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:client_hello_required]",
+      "reason": "A connection does not begin with a TLS greeting. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:client_hello_too_long]",
+      "reason": "A TLS greeting is longer than the gate reads. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:client_hello_too_slow]",
+      "reason": "A TLS greeting does not arrive in time. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:invalid_client_hello]",
+      "reason": "A TLS greeting has a form that the gate cannot read. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:server_name_denied]",
+      "reason": "A TLS greeting names another server than the one that was allowed. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:server_name_required]",
+      "reason": "A TLS greeting names no server. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[HelloDenied:server_name_unclear]",
+      "reason": "A TLS greeting names several servers, or hides the name. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
+      "finding": "ADR 0010"
     }
   ]
 }
