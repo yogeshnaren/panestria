@@ -16,9 +16,9 @@ all agents and projects in one place, and you decide what an agent may do beyond
 | Threads: conversations with one agent, that you can start, message, stop and continue | Built, without a page. `panestria serve` does not start agents yet |
 | A copy of your project for each thread, so that agents work in the copy and not in your folder | Built. Only the container below makes sure of it |
 | A question before an agent changes a file or runs a command that can change something. Your yes counts for that one request | Built |
-| A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Linux is written. It is being changed to work on a Mac too. After that comes an independent security review |
-| Codex | First. It waits for that review, for a sign-in, and then for one real thread |
-| Claude Code | Second. Also waits for an answer whether its subscription may be used this way |
+| A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Codex on Linux is written. It is to be changed so that it can work on a Mac too. After that comes an independent security review |
+| Codex | First. It waits for that review, a check of its maker's terms, a sign-in, and then one real thread |
+| Claude Code | Second. It needs an answer whether its subscription may be used this way, and then a container of its own |
 | Cursor and Copilot | After these two |
 | Mac | Planned for the first release, not built yet. Windows is next |
 
