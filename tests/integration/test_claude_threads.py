@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -410,6 +411,7 @@ def test_how_a_turn_ends(play, error, end, result_):
     ("steps", "reason"),
     [
         ([tool(), tool()], "tool_id_reused"),
+        ([*wants(command="ls"), tool(number="b"), ask(number="b", command="ls")], "request_id_reused"),
         ([begins()], "unexpected_turn"),
         ([ended(), said(text("x"))], "unexpected_turn"),
         ([ended(), ended()], "unexpected_turn"),
@@ -432,6 +434,68 @@ def test_too_many_tools_and_requests(play, monkeypatch):
     monkeypatch.setattr(claude_threads, "WAITING", 1)
     two = [tool(number="b", command="ls"), ask(number="b", request="r-2", command="ls")]
     assert kinds(play.turn(*wants(command="ls"), *two, ["expect", "answer"], ended()))[1:3] == ["REQUEST", "NOTICE"]
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_what_was_allowed_after_a_refusal_is_in_the_history(play, ends):
+    again, last = ask(request="r-2", command="make"), [result()] if ends else []
+    thread = play.turn(*wants(command="make"), ["expect", "answer"], again, ["expect", "answer"], *last, ended())
+    for allow in (False, True):
+        request = request_of(thread)
+        thread.answer(request.request_id, request.sha256(), allow)
+    seen = until(thread, "TURN_ENDED")
+    assert [event.text for event in seen if event.kind == "COMMAND"] == ["make"] * ends
+    assert seen[-1].still_running == (0 if ends else 1)
+
+
+def test_one_tool_asks_for_one_thing_at_a_time(play):
+    others = [ask(request=number, command="other") for number in ("r-2", "r-3")]
+    thread = play.turn(
+        *wants(command="make"),
+        others[0],
+        ["expect", "answer"],
+        ["expect", "answer"],
+        others[1],
+        ["expect", "answer"],
+        result(failed=True),
+        ended(),
+    )
+    request = request_of(thread)
+    assert play.sent(3)[2]["response"]["request_id"] == "r-2"  # Declined while the first one waits.
+    thread.answer(request.request_id, request.sha256(), True)
+    seen = until(thread, "TURN_ENDED")
+    assert [event.text for event in seen if event.kind == "COMMAND"] == ["make"]
+    assert "REQUEST" not in [event.kind for event in seen]
+    behaviors = [message["response"]["response"]["behavior"] for message in play.sent(5)[2:]]
+    assert behaviors == ["deny", "allow", "deny"]
+
+
+def test_a_request_with_half_a_letter_is_declined(play):
+    thread = play.turn(*wants(command="make \ud800"), ["expect", "answer"], ended())
+    assert "REQUEST" not in kinds(thread)
+    assert play.sent(3)[2]["response"]["response"]["behavior"] == "deny"
+
+
+def test_a_stop_and_an_answer_arrive_in_the_order_in_which_they_were_noted(play, monkeypatch):
+    """Otherwise a yes that came first could reach the program after the stop."""
+    thread = play.turn(
+        *wants(command="make"), ["expect", "answer"], ["expect", "interrupt"], ["done"], ended("aborted_tools")
+    )
+    request, writes, inside = request_of(thread), thread._write, threading.Event()
+
+    def write_slowly(message):
+        inside.set()
+        time.sleep(0.2 if "response" in message else 0)
+        writes(message)
+
+    monkeypatch.setattr(thread, "_write", write_slowly)
+    owner = threading.Thread(target=thread.answer, args=(request.request_id, request.sha256(), True))
+    owner.start()
+    assert inside.wait(5)
+    thread.interrupt()
+    owner.join(5)
+    answer, stop = play.sent(4)[2:]
+    assert answer["response"]["response"]["behavior"] == "allow" and stop["request"]["subtype"] == "interrupt"
 
 
 def test_what_the_owner_cannot_do(play):

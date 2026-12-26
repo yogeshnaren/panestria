@@ -88,6 +88,7 @@ class AgentThread(ABC):
         self._answer_seconds = answer_seconds
         self._changed = threading.Condition()
         self._writing = threading.Lock()
+        self._acting = threading.RLock()  # What the owner does reaches the program in the order in which it is noted.
         self._events: deque[ThreadEvent] = deque()
         self._event_chars = 0
         self._seq = 0

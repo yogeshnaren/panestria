@@ -24,6 +24,7 @@ from panestria.brokers.harness.agent_thread import (
     ThreadProtocolError,
     _name,
     _object,
+    _same,
     _text,
     _Waiting,
 )
@@ -68,6 +69,7 @@ class _Tool:
     name: str
     text: str  # The command, or the file.
     refused: bool = False
+    allowed: bool = False
 
 
 @dataclass(frozen=True)
@@ -107,22 +109,28 @@ class ClaudeThread(AgentThread):
     def send(self, text: str) -> None:
         """Start a turn. TURN_STARTED says that it has begun."""
         text = self._checked(text)
-        with self._changed:
-            if self._thread_id is None or self._state not in ("IDLE", "STILL_RUNNING"):
-                raise ThreadProtocolError("thread_not_idle")
-            self._become("WORKING")
-        self._say(text)
+        with self._acting:
+            with self._changed:
+                if self._thread_id is None or self._state not in ("IDLE", "STILL_RUNNING"):
+                    raise ThreadProtocolError("thread_not_idle")
+                self._become("WORKING")
+            self._say(text)
 
     def steer(self, text: str) -> None:
         """Add a message to the running turn. The agent reads it after its next step, or as a turn of its own."""
         text = self._checked(text)
-        with self._changed:
-            if self._state not in ("WORKING", "NEEDS_YOU"):
-                raise ThreadProtocolError("no_turn_running")
-        self._say(text)
+        with self._acting:
+            with self._changed:
+                if self._state not in ("WORKING", "NEEDS_YOU"):
+                    raise ThreadProtocolError("no_turn_running")
+            self._say(text)
 
     def interrupt(self) -> None:
         """Ask the agent to stop the turn. It has stopped when TURN_ENDED arrives, not before."""
+        with self._acting:
+            self._interrupt()
+
+    def _interrupt(self) -> None:
         with self._changed:
             if self._state not in ("WORKING", "NEEDS_YOU"):
                 raise ThreadProtocolError("no_turn_running")
@@ -138,12 +146,14 @@ class ClaudeThread(AgentThread):
 
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. The agent also offers to allow later requests; that is never sent."""
-        waiting = self._take_request(request_id, request_sha256)
-        assert isinstance(waiting, _Asked)
-        if allow:
-            self._reply(waiting.number, {"behavior": "allow", "updatedInput": waiting.given})
-        else:
-            self._decline(waiting.number, waiting.request.item_id)
+        with self._acting:
+            waiting = self._take_request(request_id, request_sha256)
+            assert isinstance(waiting, _Asked)
+            if allow:
+                self._allow(waiting.request)
+                self._reply(waiting.number, {"behavior": "allow", "updatedInput": waiting.given})
+            else:
+                self._decline(waiting.number, waiting.request.item_id)
 
     # The connection.
 
@@ -320,9 +330,21 @@ class ClaudeThread(AgentThread):
                     shortened=not named,
                 )
 
+    def _allow(self, request: ThreadRequest) -> None:
+        """What the owner allows can happen now, also when it was refused before."""
+        with self._changed:
+            command = request.kind == "COMMAND"
+            name, text = ("Bash", request.command) if command else ("Edit", request.files[0].path)
+            self._tools[request.item_id] = _Tool(name, text, allowed=True)
+            if command:
+                self._commands.add(request.item_id)
+
     def _refuse(self, tool_id: str) -> None:
+        tool = self._tools.get(tool_id)
+        if tool is not None and tool.allowed:
+            return  # An earlier request for it was allowed, so it can have run.
         self._commands.discard(tool_id)
-        if tool := self._tools.get(tool_id):
+        if tool is not None:
             self._tools[tool_id] = replace(tool, refused=True)
 
     def _turn_ended(self, params: dict[str, Any]) -> None:
@@ -363,10 +385,15 @@ class ClaudeThread(AgentThread):
             return
         tool_id, given = _name(params.get("tool_use_id")), _object(params.get("input"))
         with self._changed:
+            if any(_same(waiting.number, number) for waiting in self._waiting.values()):
+                raise ThreadProtocolError("request_id_reused")
             request = None
-            if self._turn_id is not None and tool_id in self._tools and len(self._waiting) < WAITING:
+            if self._turn_id is not None and self._may_ask(tool_id) and len(self._waiting) < WAITING:
                 self._asked += 1
-                request = self._read_request(str(self._asked), tool_id, params.get("tool_name"), given)
+                try:
+                    request = self._read_request(str(self._asked), tool_id, params.get("tool_name"), given)
+                except ValueError:  # For example half a letter, which no page can show.
+                    request = None
             if self._stop_reason:
                 return
             if request is not None:
@@ -377,6 +404,12 @@ class ClaudeThread(AgentThread):
         # Not something the owner can see completely, so it is not something the owner can allow.
         self._decline(number, tool_id)
         self._refused(method)
+
+    def _may_ask(self, tool_id: str) -> bool:
+        """One tool asks for one thing at a time. Otherwise the history could name the wrong one."""
+        tool = self._tools.get(tool_id)
+        waits = any(waiting.request.item_id == tool_id for waiting in self._waiting.values())
+        return tool is not None and not tool.allowed and not waits
 
     def _refused(self, method: str) -> None:
         with self._changed:
