@@ -27,6 +27,7 @@ from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 from panestria.sandbox import agent_container
+from panestria.sandbox.agent_container import AgentLimits
 from panestria.sandbox.egress import HOSTS
 from panestria.sandbox.profiles import SandboxRejected
 
@@ -82,6 +83,19 @@ def test_what_is_pinned_for_codex() -> None:
     pin = AGENTS["codex"]
     assert pin.version == CODEX_VERSION and pin.hosts == HOSTS["codex"] and pin.sign_in == "auth.json"
     assert pin.files == {"codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215"}
+
+
+def test_what_an_agent_gets_at_most(case: Case) -> None:
+    case.launch()
+    (box,) = case.created
+    assert box.limits == AgentLimits(
+        memory_bytes=4 * 1024**3, cpu_nanos=2 * 10**9, pids=512, tmp_bytes=256 * 1024**2, files=4096
+    )
+
+
+def test_every_run_of_a_thread_has_a_container_of_its_own() -> None:
+    first, second = (agent_container.RunName("p", "00000000-0000-0000-0000-00000000000a", number) for number in (1, 2))
+    assert first.container != second.container and first.labels != second.labels
 
 
 # The folder that an agent works in.
@@ -443,16 +457,22 @@ def test_two_that_ask_at_once_hear_yes_when_the_gate_is_closed(case: Case, monke
     assert first.result() == second.result() == (True, False, False)
 
 
-def test_the_docker_program_gets_no_secrets(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_the_docker_program_finds_the_same_docker_and_gets_no_secrets(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     program = tmp_path / "docker"
     program.write_text("")
     program.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))
-    monkeypatch.setenv("DOCKER_HOST", "unix:///x.sock")
+    monkeypatch.setenv("HOME", "/home/x")
+    chosen = {name: "x" for name in ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_TLS")}
+    chosen |= {name: "x" for name in ("DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "XDG_RUNTIME_DIR")}
+    for name in chosen:
+        monkeypatch.setenv(name, "x")
     monkeypatch.setenv("PANESTRIA_SECRET", "of the owner")
     argv, env = agent_container.client("1234")
     assert argv == (str(program), "start", "--attach", "--interactive", "1234")
-    assert env["DOCKER_HOST"] == "unix:///x.sock" and "PANESTRIA_SECRET" not in env
+    assert env == chosen | {"PATH": str(tmp_path), "HOME": "/home/x"}
     monkeypatch.setenv("PATH", ".")  # That would be a program of the project.
     monkeypatch.chdir(tmp_path)
     with pytest.raises(SandboxRejected, match="^container_runtime_unavailable$"):

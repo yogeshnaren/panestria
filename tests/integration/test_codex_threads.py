@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -420,6 +421,22 @@ def test_no_answer_to_a_message_is_unknown(tmp_path):
 
 def test_the_end_between_turns_is_closed(play):
     stops(play.opened(["exit", 0]), "process_ended", "CLOSED")
+
+
+def test_what_is_around_the_program_ends_also_when_the_program_does_not(tmp_path, monkeypatch):
+    def fails(process):
+        raise subprocess.TimeoutExpired(process.args, 2)
+
+    ended = []
+    thread = CodexThread(AgentLaunch((sys.executable, "-c", "input()"), tmp_path, {}, ended=lambda: ended.append(1)))
+    try:
+        monkeypatch.setattr(agent_thread, "_terminate", fails)
+        with pytest.raises(subprocess.TimeoutExpired):
+            thread.close()
+        assert ended == [1]
+    finally:
+        thread._process.kill()
+        thread._process.wait()
 
 
 @pytest.mark.parametrize(
