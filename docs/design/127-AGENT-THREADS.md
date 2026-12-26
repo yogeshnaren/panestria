@@ -231,7 +231,8 @@ without network and account, and the rest was read in its program, version 2026.
   settings must come from Panestria, and only the container is a boundary.
 - **What the owner sees.** Cursor announces a command while the model still writes it. Only
   the request has all of it, in its title, which is read back in the one possible way. A
-  request in any other form, or with a field that is not known, is declined. In the history,
+  request in any other form is declined, and so is one with a field that is not known, except
+  in its answers and in its reason. In the history,
   a command that no request confirmed is marked as shortened.
 - **What the owner does not see.** A change is shown as Cursor reports it, and nobody has
   compared it with the file. Text that the agent types into a program that already runs

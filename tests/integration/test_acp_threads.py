@@ -222,6 +222,15 @@ def test_what_was_refused_did_not_happen(play, what, kind):
     assert seen[-1].still_running == 0 and thread.state == "IDLE"
 
 
+@pytest.mark.parametrize("announced", [True, False])
+def test_what_ran_although_it_was_refused_is_in_the_history(play, announced):
+    later = [tool(command="make")] if announced else []
+    ran = [tool_ended(rawOutput={"exitCode": 0}), ended()]
+    thread = play.turn(ask(title="Something"), ["expect", None], *later, *ran)
+    seen = [(event.text, event.shortened, event.exit_code) for event in until(thread, "TURN_ENDED")[1:-1][1:]]
+    assert seen == [("make" if announced else "", True, 0)]
+
+
 def test_a_command_that_nobody_confirmed_may_be_shortened(play):
     thread = play.turn(tool(command="mak"), tool_ended(rawOutput={"exitCode": True}), ended())
     ran = until(thread, "TURN_ENDED")[1]

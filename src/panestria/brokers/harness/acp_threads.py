@@ -419,7 +419,8 @@ class AcpThread(AgentThread):
                 self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                 return
             if ours:
-                self._refuse(_name(_object(params.get("toolCall")).get("toolCallId")))
+                call = _object(params.get("toolCall"))
+                self._refuse(_name(call.get("toolCallId")), str(call.get("kind")))
         # Not something the owner can see completely, so it is not something the owner can allow.
         self._select(number, decline)
         self._refused(method)
@@ -449,7 +450,7 @@ class AcpThread(AgentThread):
             if request.kind == "COMMAND":
                 self._commands.add(request.item_id)
 
-    def _refuse(self, tool_id: str) -> None:
+    def _refuse(self, tool_id: str, kind: str = "other") -> None:
         """A refused command does not run, unless the agent reports a result of it."""
         with self._changed:
             tool = self._tools.get(tool_id)
@@ -459,7 +460,7 @@ class AcpThread(AgentThread):
             if tool is not None:
                 tool.refused = True
             elif len(self._tools) < ITEMS:
-                self._tools[tool_id] = _Tool("other", refused=True, announced=False)
+                self._tools[tool_id] = _Tool(kind, refused=True, announced=False)
 
     def _refused(self, method: str) -> None:
         with self._changed:
