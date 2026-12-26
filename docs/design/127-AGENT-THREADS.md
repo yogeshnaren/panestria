@@ -156,14 +156,15 @@ program) have limits. The environment is a fixed list.
 
 **What lasts.** The state folder is empty when a run starts, and gone when it ends. Only the
 conversation and the sign-in are mounted into it from outside. Codex continues a thread from its
-conversation alone; this was measured. So every run starts with the settings of Panestria. What an
-allowed command writes into the settings, rules, programs or instructions of Codex reaches neither
-another thread nor the next run of its own.
+conversation alone; this was measured. So every run starts with the settings of Panestria. The
+settings, rules, programs and instructions that an allowed command leaves in the state folder reach
+neither another thread nor the next run of its own. Only what is part of the conversation already
+stays in it.
 
 A folder for each thread that lasts as a whole would not be enough. That was tried with the real
 Codex and nine kinds of changes: some of them took effect in the next run, although Panestria sends
-its own settings at every start. With the state folder as it is now, none did. The conversation
-itself was one of the nine. A command can change it, but not what needs a permission.
+its own settings at every start. With the state folder as it is now, none did. One of the nine was a
+change of the conversation itself, which lasts. Codex still asked for every command.
 
 **Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
 compares all of it with what it asked for. A setting that the check does not know must be empty.
@@ -176,7 +177,7 @@ servers in its table for this vendor, and only when the TLS greeting names the s
 
 | Vendor | Servers | How they are known |
 |---|---|---|
-| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With a scripted model, it asked for `chatgpt.com` only. No account has confirmed the list |
+| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With stand-ins for both servers, it asked the first for answers and the second for a new sign-in, and nothing else. No account has confirmed the list |
 | Claude Code | `api.anthropic.com`, `claude.ai`, `platform.claude.com` | As before |
 
 Codex also has the names of servers for API keys, measurements and plugins. They are not in the
@@ -211,10 +212,11 @@ owner, open to nobody else, with one name, not empty and at most 64 KiB large. W
 with a damaged one, no container is made, and the reason says so. If the vendor refuses the sign-in
 later, the turn ends with `SIGN_IN_NEEDED`.
 
-It is shared because a refresh ends the sign-in that was there before, so copies would not work.
-Codex writes a new one into the same file, without a new file and without a lock. This was measured
-with a made-up sign-in and a stand-in for the vendor's server. So only the file is mounted, not its
-folder. A command can write in it, but cannot put another file in its place.
+It is shared because a refresh token counts only once, so copies would not work: Codex has a message
+of its own for one that was used already. Codex writes the new sign-in into the same file, without a
+new file and without a lock. This was measured with a made-up sign-in and a stand-in for the vendor's
+server. So only the file is mounted, not its folder. A command can write in it, but cannot put
+another file in its place.
 
 Two threads can refresh at the same moment. Then one of them gets the new sign-in, and the turn of
 the other ends with `SIGN_IN_NEEDED`. Its next message works, because Codex reads the file again,

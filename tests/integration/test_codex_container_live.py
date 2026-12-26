@@ -49,15 +49,21 @@ def made_up_sign_in(number: int, seconds: int = 3600) -> dict[str, str]:
 
 
 class Vendor(Model):
-    """The model and the sign-in server. A refresh token counts once, as the vendor documents it."""
+    """The model and the sign-in server. A refresh token counts once: Codex has a message for one that was used."""
 
     refuses = False
     given, needed = 1, 1  # The number of the last sign-in, and the lowest one that the model still takes.
     refreshed: list[str] = []
+    paths: set[str] = set()  # What it was asked for.
     together = threading.Barrier(1)  # How many refreshes have to be there before one is answered.
     lock = threading.Lock()
 
+    def do_GET(self) -> None:
+        self.paths.add(self.path)
+        super().do_GET()
+
     def do_POST(self) -> None:
+        self.paths.add(self.path)
         if self.path == "/oauth/token":
             return self._refresh()
         _, _, token = self.headers.get("authorization", "").partition(" ")
@@ -97,7 +103,7 @@ class Case:
         self.stand, self.threads = Stand(folder, self.pin, installed, LIMITS), list[Any]()
         subprocess.run(["git", "init", "-q", self.stand.project], check=True)
         self.setting()
-        self.model = type("Scripted", (Vendor,), {"record": str(folder / "asked"), "refreshed": []})
+        self.model = type("Scripted", (Vendor,), {"record": str(folder / "asked"), "refreshed": [], "paths": set()})
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.model)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -105,15 +111,10 @@ class Case:
 
     def setting(self, *more: str, signed_in: bool = False) -> None:
         """The start of Codex as in the product, only with another model, and without a sign-in if none is made up."""
-        provider = f'{{name = "scripted", base_url = "https://{HOST}/backend-api/codex", wire_api = "responses"'
-        provider += (
-            f", request_max_retries = 0, stream_max_retries = 0, requires_openai_auth = {str(signed_in).lower()}}}"
-        )
-        options = [
-            'model_provider = "scripted"',
-            f"model_providers.scripted = {provider}",
-            *(more or ['model = "scripted"']),
-        ]
+        provider = {"name": "scripted", "base_url": f"https://{HOST}/backend-api/codex", "wire_api": "responses"}
+        provider |= {"request_max_retries": 0, "stream_max_retries": 0, "requires_openai_auth": signed_in}
+        options = [f"model_providers.scripted.{name} = {json.dumps(value)}" for name, value in provider.items()]
+        options += ['model_provider = "scripted"', *(more or ['model = "scripted"'])]
         *start, last = self.pin.argv
         argv = (*start, *(word for option in options for word in ("-c", option)), last)
         self.stand.pin = replace(self.pin, argv=argv, sign_in=self.pin.sign_in if signed_in else "")
@@ -309,6 +310,7 @@ def test_a_refreshed_sign_in_counts_for_every_thread(case: Case) -> None:
     assert turn(two, allow=False) == [] and case.model.refreshed == ["refresh-1"]
     # With a sign-in, Codex would offer more: pictures that the vendor makes, and what the account is connected with.
     assert {tool["name"] for tool in case.told()["tools"]} == TOOLS
+    assert not [path for path in case.model.paths if "mcp" in path or "plugins" in path], case.model.paths
 
     # The second one runs out. One thread asks for the third, and the other one finds that in the file.
     case.model.needed = 3

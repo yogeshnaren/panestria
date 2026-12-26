@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import stat
 import sys
 import time
 from pathlib import Path
@@ -271,6 +272,21 @@ def test_a_damaged_sign_in_is_not_used(case: Case, damage: str) -> None:
             damage
         ]()
     assert case.launch() == "agent_sign_in_damaged"
+
+
+def test_only_a_plain_file_is_a_sign_in(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On some file systems, a folder has one name and a size, and only its kind gives it away."""
+    file = signed_in(case)
+    values = list(file.lstat())
+    for kind, taken in ((stat.S_IFREG, True), (stat.S_IFDIR, False)):
+        values[0] = kind | 0o600
+        with monkeypatch.context() as other:
+            other.setattr(Path, "lstat", lambda _path: os.stat_result(values))
+            if taken:
+                agent_launcher._check_sign_in(file)
+            else:
+                with denied("agent_sign_in_damaged"):
+                    agent_launcher._check_sign_in(file)
 
 
 def test_the_sign_in_of_another_user_is_not_used(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:

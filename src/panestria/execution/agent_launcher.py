@@ -52,7 +52,7 @@ class AgentPin:
     # Two names in the folder of its state. Nothing else there outlives a run, so whatever an allowed command writes,
     # the next run starts with the settings of this table and of the adapter.
     conversation: str = "sessions"  # The folder that a thread is continued from. Each thread has its own.
-    sign_in: str = ""  # The file that all threads share, because a refresh ends the sign-in that was there before.
+    sign_in: str = ""  # The file that all threads share, because its refresh token counts only once.
 
 
 AGENTS: Mapping[AgentKind, AgentPin] = {
@@ -230,8 +230,6 @@ def _check_sign_in(path: Path) -> None:
         info = path.lstat()
     except FileNotFoundError:
         raise KernelDenied("agent_sign_in_missing") from None
-    except OSError:
-        raise KernelDenied("agent_sign_in_damaged") from None
     if (
         not stat.S_ISREG(info.st_mode)
         or stat.S_IMODE(info.st_mode) != 0o600
