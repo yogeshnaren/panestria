@@ -6,12 +6,14 @@ No Codex, no account, no model and no internet is used here. `test_codex_contain
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import signal
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -326,6 +328,39 @@ def test_without_an_answer_of_docker_nobody_knows(stand: Stand, monkeypatch: pyt
             stand.launcher.version("codex")
     thread.close()
     assert stand.nothing_is_left()
+
+
+def test_a_silent_docker_is_not_asked_twice(
+    stand: Stand, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker_way: str
+) -> None:
+    """It takes the connection and says nothing. The overview of the agents asks for the version each time."""
+    stand.launcher.version("codex")
+    monkeypatch.setattr(agent_container, "_QUICK_SECONDS", 1)
+    with socket.socket(socket.AF_UNIX) as silent:
+        silent.bind(str(tmp_path / "s"))
+        silent.listen(50)
+        monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/s")
+        began = time.monotonic()
+        with pytest.raises(KernelDenied, match="^agent_docker_unavailable$"):
+            stand.launcher.version("codex")
+        between = time.monotonic()
+        assert not stand.launcher.gone(ThreadRun(str(uuid4()), 1, None))
+        assert 0.9 < between - began < 1.9 and 0.9 < time.monotonic() - between < 1.9
+
+
+def test_how_long_docker_may_take_for_each_step(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
+    seen, real = dict[str, int](), agent_container.ask_docker
+
+    def ask(docker: Any, args: list[str], *, timeout: float) -> Any:
+        seen[args[0]] = math.ceil(timeout)
+        return real(docker, args, timeout=timeout)
+
+    monkeypatch.setattr(agent_container, "ask_docker", ask)
+    _, thread = stand.start(*opening(stand), DEAF)
+    thread.open()
+    thread.close()
+    assert stand.nothing_is_left()
+    assert seen == {"image": 3, "create": 30, "inspect": 10, "ps": 3, "rm": 10}
 
 
 # A container that is not what was asked for never starts.

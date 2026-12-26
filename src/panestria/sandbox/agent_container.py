@@ -15,6 +15,7 @@ import logging
 import os
 import shutil
 import signal
+import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,7 +48,8 @@ TAKEN = tuple(map(Path, (INSIDE, _GATE, "/proc", "/sys", "/dev", "/run", "/usr",
 # What Docker hides from every container, unless somebody asks it not to.
 _HIDDEN = {"/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"}
 _FIXED = {"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
-_DOCKER_SECONDS = 10  # For one question.
+_DOCKER_SECONDS = 10  # For one step.
+_QUICK_SECONDS = 3  # For a question that is asked often. Docker needs some milliseconds.
 _CREATE_SECONDS = 30  # A container that comes after that is never started, but nobody removes it.
 _AS_TOLD = (0, 128 + signal.SIGTERM)  # How a program ends that was told to.
 _WHY = {
@@ -129,8 +131,10 @@ def image_is_here() -> bool:
     try:
         _image()
         return True
-    except SandboxRejected:
-        _docker("ps", "--all", "--quiet", "--no-trunc", "--filter", "id=none")  # Is it the image, or Docker?
+    except SandboxRejected as error:
+        if str(error) == "container_runtime_unavailable":
+            raise
+        _listed("id=none")  # Is it the image, or Docker?
         return False
 
 
@@ -177,12 +181,20 @@ def remove(name: RunName) -> bool:
 
 
 def _docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:
-    return ask_docker(docker_socket(), list(args), timeout=timeout).stdout
+    until = time.monotonic() + timeout
+    docker = docker_socket(_QUICK_SECONDS)
+    left = until - time.monotonic()
+    if left <= 0:  # Docker was silent. Its program would ask it once more.
+        raise SandboxRejected("container_runtime_unavailable")
+    return ask_docker(docker, list(args), timeout=left).stdout
+
+
+def _listed(wanted: str) -> list[str]:
+    return _docker("ps", "--all", "--quiet", "--no-trunc", "--filter", wanted, timeout=_QUICK_SECONDS).split()
 
 
 def _found(name: RunName) -> list[str]:
-    label = f"label=panestria.run={name.run}"
-    return _docker("ps", "--all", "--quiet", "--no-trunc", "--filter", label).split()
+    return _listed(f"label=panestria.run={name.run}")
 
 
 def _inspect(identity: str) -> dict[str, Any]:
@@ -190,7 +202,7 @@ def _inspect(identity: str) -> dict[str, Any]:
 
 
 def _image() -> dict[str, Any]:
-    return dict(json.loads(_docker("image", "inspect", DEFAULT_IMAGE))[0])
+    return dict(json.loads(_docker("image", "inspect", DEFAULT_IMAGE, timeout=_QUICK_SECONDS))[0])
 
 
 def _command(box: AgentBox) -> list[str]:

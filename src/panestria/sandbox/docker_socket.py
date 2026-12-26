@@ -37,11 +37,12 @@ class DockerAnswerInvalid(OSError):
     """Docker's socket did not answer as agreed."""
 
 
-def docker_socket() -> DockerSocket | None:
+def docker_socket(seconds: float = 5) -> DockerSocket | None:
     """The socket that the ``docker`` program would use. None if the program has to be used.
 
     That is so if the owner asks for it (``PANESTRIA_DOCKER_PROGRAM=1``), for another computer's Docker, a chosen
-    Docker context, a connection with TLS, or a version of Docker that does not know this interface.
+    Docker context, a connection with TLS, or a version of Docker that does not know this interface. It is also None if
+    Docker does not say its version in so many ``seconds``.
     """
     if os.environ.get(_PROGRAM, "0") != "0" or any(os.environ.get(each) for each in _ONLY_THE_PROGRAM):
         return None
@@ -55,7 +56,7 @@ def docker_socket() -> DockerSocket | None:
             not host.startswith("unix:///")
             or (chosen not in (None, "", "default") and not os.environ.get("DOCKER_HOST"))
             or not stat.S_ISSOCK(info.st_mode)
-            or not _understands(path, info.st_ino, info.st_ctime_ns, int(time.monotonic() // 60))
+            or not _understands(path, info.st_ino, info.st_ctime_ns, int(time.monotonic() // 60), seconds)
         ):
             return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
@@ -64,9 +65,9 @@ def docker_socket() -> DockerSocket | None:
 
 
 @lru_cache(maxsize=4)
-def _understands(path: Path, _inode: int, _changed: int, _minute: int) -> bool:
+def _understands(path: Path, _inode: int, _changed: int, _minute: int, seconds: float) -> bool:
     """Asked again each minute: Docker can be replaced by another version while its socket stays."""
-    status, answer = DockerSocket(path).exchange("GET", "/version", timeout=5, versioned=False)
+    status, answer = DockerSocket(path).exchange("GET", "/version", timeout=seconds, versioned=False)
     offered = json.loads(answer)
     oldest, newest = (_numbers(offered[key]) for key in ("MinAPIVersion", "ApiVersion"))
     return status == 200 and oldest <= _numbers(VERSION) <= newest
