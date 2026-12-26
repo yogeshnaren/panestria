@@ -1,0 +1,283 @@
+import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode} from 'react';
+import {flushSync} from 'react-dom';
+import {Busy, json, quietSeconds} from './client';
+import {Fleet, NEW, inTurn, live, maker, nothing, vendor, type Agent, type Asked, type Begun, type Kept, type Thread} from './fleet';
+import {exactName, line, quote} from './visible';
+import {Work} from './Work';
+import './home.css';
+
+export const project = (folder: string|null) => folder ? exactName(folder.replace(/\/+$/,'').split('/').at(-1) || folder) : 'an unknown project';
+export const useFleet = (fleet: Fleet) => useSyncExternalStore(fleet.subscribe,fleet.current);
+export function useNow(every: number): number {
+  const [now,setNow] = useState(Date.now());
+  useEffect(()=>{const timer = setInterval(()=>setNow(Date.now()),every); return () => clearInterval(timer);},[every]);
+  return now;
+}
+export const ago = (at: string, now: number) => {
+  const minutes = Math.floor((now-Date.parse(at))/60000);
+  return minutes<1 ? 'just now' : minutes<60 ? `${minutes} min ago` : minutes<24*60 ? `${Math.floor(minutes/60)} h ago` : new Date(at).toLocaleDateString();
+};
+// Enter sends, and Shift+Enter begins a line. Whoever picks a letter with Enter is still writing, and a key that is held
+// down sends once.
+export function sends(event: KeyboardEvent<HTMLTextAreaElement>, send: () => void) {
+  if(event.key!=='Enter' || event.shiftKey || event.nativeEvent.isComposing || event.keyCode===229) return;
+  event.preventDefault(); if(!event.repeat) send();
+}
+export const Arrow = () => <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>;
+const why: Record<string,string> = {agent_unavailable:'Not set up on this computer'};
+
+// `brief` is for the list beside an open work, whose headings say the rest. `news`: the owner has not seen all of it.
+type Row = {id:string, title:string, state:string, brief:string, quiet:boolean, news:boolean, group:'needs'|'working'|'finished'|'stopped'|'earlier', at:string, folder:string|null, until:number|null, said:string};
+const RECENT = 24*3600_000, QUIET = 5, READ_AHEAD = 6;
+const minutesLeft = (until: number, now: number) => `${Math.max(1,Math.ceil((until-now)/60000))} min left`;
+const quiet = (thread: Thread, now: number) => inTurn(thread) ? Math.max(0,Math.floor((now-Date.parse(thread.changed_at))/60000)) : 0;
+function says(thread: Thread, asks: boolean, asked: Asked|undefined, now: number): string {
+  const name = vendor[thread.agent], minutes = quiet(thread,now), files = asked?.request.files.length;
+  if(asks) return !asked ? `${name} waits for your permission` : asked.request.kind==='COMMAND' ? `${name} wants to run a command` : `${name} wants to change ${files===1 ? 'a file' : `${files} files`}`;
+  switch(thread.state) {
+    case 'IDLE': return thread.events ? `${name} has finished` : `${name} is ready`;
+    case 'WORKING': case 'NEEDS_YOU': return minutes>=QUIET ? `${name} is working, but nothing new for ${minutes<60 ? `${minutes} min` : `${Math.floor(minutes/60)} h`}` : `${name} is working`;
+    case 'STILL_RUNNING': return `${name} has finished, but a command still runs`;
+    case 'FAILED': return `${name} could not start`;
+    case 'CLOSED': return thread.started ? 'Closed' : 'Not started';
+    case 'UNKNOWN': return `Contact with ${name} was lost, so it may not be finished`;
+  }
+}
+export function rows(fleet: Fleet, now: number): Row[] {
+  // By their beginning, so that nothing moves while the owner aims at it. What waits longest for an answer comes first.
+  const queue = fleet.view?.waiting.map(({thread_id})=>thread_id) ?? [], place = ({id}: Thread) => queue.includes(id) ? queue.indexOf(id) : queue.length;
+  const threads = [...fleet.view?.threads ?? []].sort((a,b)=>place(a)-place(b) || b.created_at.localeCompare(a.created_at)), known = new Set(threads.map(({id})=>id));
+  const row = (id: string, agent: Agent, title: string, folder: string|null, at: string, state: string, group: Row['group'], news = true): Row => {
+    const mine = fleet.messages(id), failed = mine.some(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending' || state==='waiting'), asked = fleet.waiting(id).map(({expires_at})=>Date.parse(expires_at));
+    let brief = ['is working','has finished','is starting'].some(words=>state===`${vendor[agent]} ${words}`) || asked.length ? vendor[agent] : state;
+    if(failed) [state,brief,group] = ['Your message was not sent','Your message was not sent','needs'];
+    else if(sending && group!=='needs') group = 'working';
+    return {id,title:line(title),at,group,folder,state,brief,quiet:false,news,until:!failed && asked.length ? Math.min(...asked) : null,said:line(fleet.said(id))};
+  };
+  return [...fleet.begun().filter(({id})=>!known.has(id)).map((begun: Begun)=>row(begun.id,begun.agent,begun.title,begun.folder,begun.at,`${vendor[begun.agent]} is starting`,'working')),
+    ...threads.map(thread=>{
+      const asks = fleet.waiting(thread.id).length>0 || (thread.waiting_requests>0 && fleet.view!.more_waiting);
+      // What ended by itself may need the owner. It stays with its project for a day.
+      const broke = (thread.state==='UNKNOWN' || thread.state==='FAILED') && now-Date.parse(thread.changed_at)<RECENT;
+      const ends = !inTurn(thread) && thread.state!=='STILL_RUNNING', first = fleet.waiting(thread.id)[0];
+      return {...row(thread.id,thread.agent,thread.title,thread.folder,thread.changed_at,says(thread,asks,first && fleet.asked.get(first.id),now),asks ? 'needs' : !ends ? 'working' : live(thread) ? 'finished' : broke ? 'stopped' : 'earlier',!ends || (fleet.looked(thread.id) ?? -1)<thread.events),quiet:!asks && quiet(thread,now)>=QUIET};
+    })];
+}
+
+type Session = {csrf:string, expires:number};
+export function Home({scopes}: {scopes:string}) {
+  const [fleet,setFleet] = useState<Fleet|null>(null), [notice,setNotice] = useState(''), [open,setOpen] = useState<string|null>(null);
+  const kept = useRef<Kept>(nothing()), now = useRef<Fleet|null>(null), session = useRef<Session|null>(null), leaving = useRef<string|null>(null);
+  const [failed,setFailed] = useState(false);
+  const begin = useCallback((paired: Session|null) => {
+    if(now.current) kept.current = now.current.close();
+    session.current = paired;
+    const next: Fleet = new Fleet(paired?.csrf ?? null,scopes,()=>{
+      kept.current = next.close(); if(now.current!==next) return;
+      now.current = null; setFleet(null); if(paired) setNotice('Your session has ended. Enter a new code to go on.');
+    },kept.current);
+    now.current = next; setFleet(next); next.start();
+  },[scopes]);
+  const end = useCallback((words: string) => {
+    if(now.current) kept.current = now.current.close();
+    now.current = null; session.current = null; setFleet(null); setNotice(words);
+  },[]);
+  useEffect(()=>{
+    begin(null);  // A cookie outlives a reload, so this page can read before it can act.
+    const hide = () => flushSync(()=>end(''));  // Private text does not stay in a page that the browser keeps for "back".
+    const show = (event: PageTransitionEvent) => {if(event.persisted) begin(null);};
+    const stay = (event: BeforeUnloadEvent) => {if(now.current?.unsent()) event.preventDefault();};
+    const timer = setInterval(()=>{if(session.current && session.current.expires<=Date.now()) end('Your session has ended. Enter a new code to go on.');},1000);
+    window.addEventListener('pagehide',hide); window.addEventListener('pageshow',show); window.addEventListener('beforeunload',stay);
+    return () => {clearInterval(timer); window.removeEventListener('pagehide',hide); window.removeEventListener('pageshow',show); window.removeEventListener('beforeunload',stay);
+      now.current?.close();};
+  },[begin,end]);
+  // Everything is forgotten before the server answers, also what was still on its way.
+  async function leave() {
+    const csrf = session.current?.csrf ?? leaving.current; if(!csrf) return;
+    leaving.current = csrf; end('Logging out…'); kept.current = nothing(); setOpen(null); setFailed(false);
+    try {await json('/v1/session/agents/logout',AbortSignal.timeout(5000),{},csrf); leaving.current = null; setNotice('You are logged out.');}
+    catch {setNotice('Panestria did not confirm the logout. The session may still be open.'); setFailed(true);}
+  }
+  const enter = (paired: Session) => {leaving.current = null; setFailed(false); setNotice(''); begin(paired);};
+  if(!fleet) return <Center><Enter enter={enter} notice={notice}/>{failed && <p className="acts"><button className="btn" onClick={()=>void leave()}>Log out again</button></p>}</Center>;
+  return <Desk key="desk" fleet={fleet} open={open} setOpen={setOpen} enter={enter} leave={()=>void leave()} until={session.current?.expires ?? null}/>;
+}
+const Center = ({children}: {children:ReactNode}) => <div className="center" role="main"><div>{children}</div></div>;
+
+// The code from the terminal. Without one the page can show what its cookie still allows, but change nothing.
+function Enter({enter, notice, small=false}: {enter:(session:Session)=>void, notice:string, small?:boolean}) {
+  const [code,setCode] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState(''), field = useRef<HTMLInputElement>(null);
+  const command = 'panestria pair-code --scope agents', [copied,setCopied] = useState(false);
+  async function send(code: string) {
+    if(busy || !/^[0-9A-F]{8}$/.test(code)) return; setBusy(true); setError('');
+    try {
+      const data = await json<{csrf_token:string,expires_at:string}>('/v1/session/agents/pair',AbortSignal.timeout(5000),{code}), expires = Date.parse(data.expires_at);
+      if(typeof data.csrf_token!=='string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
+      enter({csrf:data.csrf_token,expires});
+    } catch(error) {
+      setCode(''); setBusy(false); field.current?.focus();
+      setError(error instanceof Busy ? error.message : 'That code did not work. A code works once, and for two minutes. Get a new one.');
+    }
+  }
+  const input = <input ref={field} id="code" value={code} autoFocus={!small} disabled={busy} maxLength={8} autoComplete="off" autoCapitalize="characters" spellCheck={false} placeholder="8 letters and digits"
+    onChange={event=>{const next = event.target.value.toUpperCase().replace(/[^0-9A-F]/g,''); setCode(next); void send(next);}}/>;
+  const copy = <button type="button" className="link" onClick={()=>void navigator.clipboard.writeText(command).then(()=>setCopied(true),()=>{})}>{copied ? 'Copied' : 'Copy'}</button>;
+  return <form className={small ? 'enter small' : 'enter'} aria-label="Open Panestria" onSubmit={(event: FormEvent)=>{event.preventDefault(); void send(code);}}>
+    {small ? <><p>You can look, but not answer or start anything. For that, run <code>{command}</code> in a terminal ({copy}).</p><p><label htmlFor="code">Enter the code that it prints:</label> {input}</p></> :
+      <><h1>Open Panestria</h1><p className="lead">Only you can open it. A code from this computer shows that it is you.</p>
+        {notice && <p role="status">{notice}</p>}
+        <ol><li><span>Open the program “Terminal” on this computer, paste this and press Enter:</span><p className="command"><code>{command}</code>{copy}</p></li>
+          <li><label htmlFor="code">Enter the code that it prints:</label>{input}</li></ol></>}
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
+function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:string|null, setOpen:(id:string|null)=>void, enter:(session:Session)=>void, leave:()=>void, until:number|null}) {
+  useFleet(fleet);
+  const now = useNow(15000), [settings,setSettings] = useState(false), [told,setTold] = useState('');
+  const page = useRef<HTMLDivElement>(null), view = fleet.view, all = rows(fleet,now), needs = all.filter(({group})=>group==='needs');
+  const show = (id: string|null, keyboard = false) => {
+    setSettings(false); setOpen(id); fleet.noted();
+    // Whoever uses the keyboard, or has a narrow window, goes on where the work is.
+    if(id && (keyboard || innerWidth<760)) requestAnimationFrame(()=>page.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true}));
+  };
+  const back = useRef(show); back.current = show;
+  const away = open!==null || settings;
+  useEffect(()=>{
+    if(!away) return;
+    const key = (event: globalThis.KeyboardEvent) => {if(event.key==='Escape' && !event.isComposing && !event.defaultPrevented && (event.target as HTMLElement).tagName!=='SELECT') back.current(null);};
+    window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
+  },[away]);
+  useEffect(()=>{document.title = needs.length ? `(${needs.length}) Panestria` : 'Panestria'; return () => {document.title = 'Panestria';};},[needs.length]);
+  const asked = useRef<Set<string>|null>(null);
+  useEffect(()=>{  // For a screen reader: a new question, once.
+    if(!view) return;
+    const fresh = view.waiting.filter(({id})=>!asked.current?.has(id)).map(({thread_id})=>fleet.thread(thread_id));
+    asked.current = new Set(view.waiting.map(({id})=>id));
+    if(fresh.length) setTold(fresh.map(thread=>thread ? `${vendor[thread.agent]} waits for your permission: ${line(thread.title)}` : 'An AI waits for your permission').join('. '));
+  },[fleet,view]);
+  const wait = quietSeconds()>0 ? `The server is busy. This page waits ${quietSeconds()} seconds before it reads again.` :
+    fleet.stale ? `Panestria does not answer.${view ? ' What you see may be old.' : ''} Trying again…` : '';
+  if(fleet.mismatch) return <Center><h1>Load this page again</h1><p className="lead">The page and the Panestria that runs now do not fit together.</p></Center>;
+  if(!view) return <Center><p role="status" className="soft">{wait || 'One moment…'}</p></Center>;
+  const code = !fleet.csrf && <Enter enter={enter} notice="" small/>, several = new Set(all.map(({folder})=>folder)).size>1;
+  const group = (name: string, found: Row[]) => found.length>0 && <><h2>{name}</h2><ul>{found.map(row=><li key={row.id}><button className="row" data-thread={row.id} data-group={row.group} data-news={row.news} data-quiet={row.quiet} aria-current={!settings && row.id===open || undefined} onClick={event=>show(row.id,event.detail===0)}>
+    <b>{row.title}</b><small>{row.brief}{several && `, ${project(row.folder)}`}{row.until!==null && `, ${minutesLeft(row.until,now)}`}</small></button></li>)}</ul></>;
+  return <div className={away ? 'app' : 'app all'} role="main">
+    {away && <nav className="side" aria-label="Your work" onKeyDown={arrows}>
+      <button className="home" onClick={()=>show(null)}>‹ All work</button>
+      {wait && <p role="status" className="wait">{wait}</p>}
+      {group(needs.length===1 ? '1 thing needs you' : `${needs.length} things need you`,needs)}{group('Being worked on',all.filter(({group})=>group==='working'))}{group('Finished',all.filter(({group})=>group==='finished'))}{group('Stopped early',all.filter(({group})=>group==='stopped'))}
+      {group('Earlier',all.filter(({group,id})=>group==='earlier' && id===open))}</nav>}
+    <section className="page" aria-label={away ? 'Details' : 'All work'} ref={page} data-scrolls key={settings ? 'settings' : open ?? ''}>
+      {away && <button className="back" onClick={()=>show(null)}>‹ All work</button>}
+      {settings ? <Settings fleet={fleet} leave={leave} until={until}/> :
+        open!==null ? <Work fleet={fleet} id={open} close={()=>show(null)} code={code} next={needs.find(({id})=>id!==open) ?? null} show={show}/> :
+        <Start fleet={fleet} all={all} now={now} wait={wait} code={code} show={show} settings={()=>setSettings(true)}/>}
+    </section>
+    <p className="quiet" role="status">{told}</p>
+  </div>;
+}
+// Moves through the work with the arrow keys. They begin in the empty field, too.
+function arrows(event: KeyboardEvent<HTMLElement>) {
+  const step = {ArrowDown:1,ArrowUp:-1}[event.key], from = event.target as HTMLElement; if(!step || event.nativeEvent.isComposing) return;
+  const found = [...event.currentTarget.querySelectorAll<HTMLElement>('.row')], at = found.indexOf(from);
+  if(at<0 && !(from instanceof HTMLTextAreaElement && from.value==='')) return;
+  event.preventDefault(); (found[at<0 ? 0 : at+step] ?? (step>0 ? event.currentTarget.querySelector<HTMLElement>('.new textarea') : null))?.focus();
+}
+
+// Everything at once: what needs the owner, then every project with the work of its agents. The field is always below.
+function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:Row[], now:number, wait:string, code:ReactNode, show:(id:string|null,keyboard?:boolean)=>void, settings:()=>void}) {
+  const view = fleet.view!, [more,setMore] = useState(false), usable = view.agents.some(({reason})=>!reason);
+  const of = (group: Row['group']) => all.filter(row=>row.group===group), needs = of('needs'), working = of('working').length, finished = of('finished').length, stopped = of('stopped').length, earlier = of('earlier');
+  // By name, so that a project stays where it is.
+  const folders = [...new Set(all.filter(({group})=>group!=='earlier').map(({folder})=>folder))].sort((a,b)=>project(a).localeCompare(project(b)) || (a ?? '').localeCompare(b ?? ''));
+  const name = (folder: string|null) => folder && folders.filter(one=>project(one)===project(folder)).length>1 ? `${project(folder)} (${exactName(folder)})` : project(folder);
+  const row = (row: Row, where = false, at = Infinity) => <li key={row.id}><button className="row" data-thread={row.id} data-group={row.group} data-news={row.news} data-quiet={row.quiet} onClick={event=>show(row.id,event.detail===0)}>
+    <b>{row.title}</b>
+    <small>{row.group==='working' && <i className="busy" aria-hidden="true"/>}{where && `${name(row.folder)}: `}{row.state}{row.until!==null && `. ${minutesLeft(row.until,now)}`}{['finished','stopped','earlier'].includes(row.group) && `, ${ago(row.at,now)}`}</small>
+    {row.until!==null ? at<READ_AHEAD && <Wanted fleet={fleet} thread={row.id}/> : row.said && row.news && row.group!=='earlier' && <q>{row.said}</q>}</button></li>;
+  const number = (count: number, words: string) => count>0 && `${count} ${count===1 ? 'is' : 'are'} ${words}`;
+  return <div className="start" onKeyDown={arrows}>
+    <header><strong>Panestria</strong><button className="link" onClick={settings}>Settings</button></header>
+    {all.length===0 ? <div className="hello"><h1>{usable ? 'What would you like done?' : 'No AI is ready yet'}</h1>
+        <p className="lead">{usable ? 'Say it below in your own words. An AI works on it, in a copy of your project. Your own folder stays as it is.' : 'Panestria gives your work to an AI on this computer, and it cannot use one now.'}</p>
+        {!usable && <Agents fleet={fleet}/>}</div> : <>
+      <h1>{needs.length===0 ? 'Nothing needs you' : needs.length===1 ? '1 thing needs you' : `${needs.length} things need you`}</h1>
+      <p className="lead">{[number(working,'being worked on'),number(finished,'finished'),stopped>0 && `${stopped} stopped early`].filter(Boolean).join('. ') || 'Nothing is being worked on'}.</p>
+      {needs.length>0 && <ul className="queue">{needs.map((one,at)=>row(one,true,at))}</ul>}
+      {view.more_waiting && <p className="soft small">Only the oldest {view.waiting.length} questions are shown. Answer some of them to see the others.</p>}
+      <div className="projects">{folders.map(folder=>{
+        const mine = all.filter(row=>row.folder===folder && row.group!=='earlier'), rest = mine.filter(({group})=>group!=='needs'), above = mine.length-rest.length;
+        return <section key={folder ?? ''} aria-label={`Project ${name(folder)}`}><h2><span>{name(folder)}</span>{above>0 && <small>{above===1 ? '1 needs you' : `${above} need you`}</small>}</h2><ul>{rest.map(one=>row(one))}</ul></section>;})}</div>
+      {earlier.length>0 && <div className="before"><button className="link" aria-expanded={more} onClick={()=>setMore(!more)}>{more ? 'Hide earlier work' : `Show earlier work (${earlier.length}${view.more_threads ? '+' : ''})`}</button>
+        {more && <ul>{earlier.map(one=>row(one,true))}</ul>}{more && view.more_threads && <p className="soft small">Only the newest {view.threads.length} are shown.</p>}</div>}</>}
+    <div className="bar">{wait && <p role="status" className="small soft">{wait}</p>}{code || (usable && <NewWork fleet={fleet} all={all} show={show} first={all.length===0}/>)}</div>
+  </div>;
+}
+
+// What the AI wants to do, in one line, before its own words about it. It is read ahead, so that the question opens at once.
+function Wanted({fleet, thread}: {fleet:Fleet, thread:string}) {
+  const id = fleet.waiting(thread)[0]?.id, request = id ? fleet.asked.get(id)?.request : undefined;
+  useEffect(()=>id ? fleet.ask(id) : undefined,[fleet,id]);
+  if(!request) return null;
+  const files = request.files, more = files.length-3;
+  return <code>{request.kind==='COMMAND' ? quote(request.command) : `${files.slice(0,3).map(({path})=>quote(path)).join(', ')}${more>0 ? ` and ${more} more` : ''}`}</code>;
+}
+
+// The field for new work. It goes to one AI and one project, and the page says which. Whoever has more to give goes on
+// writing: the work appears above, and the field is free again.
+function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:string,keyboard?:boolean)=>void, first:boolean}) {
+  const view = fleet.view!, words = fleet.draft(NEW), {agent:wanted,folder:chosen,typed} = fleet.choice(), field = useRef<HTMLTextAreaElement>(null), path = useRef<HTMLInputElement>(null);
+  const [missing,setMissing] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun);
+  const usable = view.agents.filter(({reason})=>!reason).map(({agent})=>agent), agent = (wanted && usable.includes(wanted) ? wanted : usable[0])!;
+  // The newest first. A new project is typed: a browser does not tell a page where a folder is.
+  const newest = [...view.threads].sort((a,b)=>b.created_at.localeCompare(a.created_at)), folders = [...new Set([...fleet.begun().map(({folder})=>folder),...newest.flatMap(({folder})=>folder ?? [])])];
+  const other = folders.length===0 || chosen==='', folder = other ? typed.trim() : chosen && folders.includes(chosen) ? chosen : folders[0]!;
+  const full = view.running+view.may_run>=view.running_limit;
+  const idle = full ? [...view.threads].filter(thread=>thread.state==='IDLE' && live(thread) && fleet.stops.get(thread.id)!=='' && !fleet.messages(thread.id).length).sort((a,b)=>a.changed_at.localeCompare(b.changed_at))[0] : undefined;
+  useEffect(()=>{if(innerWidth>=760 && (document.activeElement===document.body || !document.activeElement)) field.current?.focus({preventScroll:true});},[]);
+  function start() {
+    if(!words.trim() || full) return;
+    if(!folder) {setMissing(true); path.current?.focus(); return;}
+    fleet.write(NEW,''); setMissing(false);
+    if(other) fleet.choose({folder,typed:''});
+    setBegun(fleet.begin(agent,folder,words)); field.current?.focus({preventScroll:true});
+  }
+  return <form className="new" aria-label="New work" onSubmit={event=>{event.preventDefault(); start();}}>
+    {last && !words && <p className="small" role="status">{last.group==='needs' && last.until===null ? `“${last.title}” was not sent.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
+    <div className="field"><textarea ref={field} rows={1} aria-label="What would you like done?" placeholder={first ? 'For example: add dark mode to the invoices' : 'What would you like done?'} value={words} maxLength={32768}
+        onChange={event=>fleet.write(NEW,event.target.value)} onKeyDown={event=>sends(event,start)}/>
+      <button className="go" aria-label="Start" disabled={!words.trim() || full}><Arrow/></button></div>
+    <div className="where small">
+      <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({folder:event.target.value})}>
+          {folders.map(folder=><option key={folder} value={folder}>{project(folder)}{folders.filter(one=>project(one)===project(folder)).length>1 ? ` (${exactName(folder)})` : ''}</option>)}
+          <option value="">Another folder…</option></select>}
+        {other && <input ref={path} id={folders.length ? undefined : 'project'} aria-label="Folder of your project" placeholder="Its folder on this computer, such as ~/work/my-app" value={typed} maxLength={4096} spellCheck={false} autoComplete="off" aria-invalid={missing || undefined}
+          onChange={event=>{setMissing(false); fleet.choose({typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
+      <label htmlFor="agent">AI</label>{usable.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent})}>
+          {usable.map(agent=><option key={agent} value={agent}>{vendor[agent]}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
+      <p className="soft" role={missing ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : full ? <>You can have {view.running_limit} open at once. {idle ?
+          <button type="button" className="link" onClick={()=>fleet.stop(idle.id,'CLOSE')}>Close “{line(idle.title)}” to make room</button> : 'Wait until something has finished.'}{idle && '. It can go on later.'}</> :
+        `${vendor[agent]} works in a copy. What you write and what it reads goes to ${maker[agent]}.`}</p></div>
+  </form>;
+}
+const agentOf = (fleet: Fleet, id: string) => fleet.thread(id)?.agent ?? fleet.begun().find(one=>one.id===id)?.agent;
+
+function Agents({fleet}: {fleet:Fleet}) {
+  return <ul className="box">{fleet.view!.agents.map(({agent,reason})=><li key={agent}><span>{vendor[agent]}</span>
+    <small>{reason ? why[reason] ?? `Cannot be used now (${reason})` : 'Ready'}</small></li>)}</ul>;
+}
+function Settings({fleet, leave, until}: {fleet:Fleet, leave:()=>void, until:number|null}) {
+  const view = fleet.view!, unsent = fleet.unsent();
+  return <div className="settings"><h1 tabIndex={-1}>Settings</h1>
+    <h2>AIs on this computer</h2><Agents fleet={fleet}/>
+    <p className="soft small">{view.running} open now, and {view.running_limit} are possible at once.{view.may_run>0 && ` ${view.may_run} more ended, but it is not confirmed yet that nothing of them still runs. Until then they count as open.`}</p>
+    <h2>Everything else</h2><ul className="box"><li><span>Ask the AI on this computer, see what Panestria remembers, and check builds</span><a href="/#more" target="_blank" rel="noopener">Open in a new tab</a></li></ul>
+    <h2>Keyboard</h2><ul className="box"><li><span>Send</span><small>Enter</small></li><li><span>New line</span><small>Shift + Enter</small></li>
+      <li><span>Move through your work</span><small>Arrow keys</small></li><li><span>Back to all work</span><small>Esc</small></li><li><span>Allow what you have read</span><small>Ctrl + Enter</small></li></ul>
+    {until!==null && <><h2>This session</h2><ul className="box"><li><span>Open in this tab until {new Date(until).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}
+      {unsent>0 && <small>Something that you wrote was not sent. Logging out forgets it.</small>}</span><button className="btn" onClick={leave}>Log out</button></li></ul></>}
+  </div>;
+}

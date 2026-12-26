@@ -197,35 +197,48 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 ## The API and the home screen
 
 `api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
-this server is needed for all of it. The page follows as a change of its own.
+this server is needed for all of it. The page is `Home.tsx`, `Work.tsx` and `fleet.ts` in
+`apps/mission-control/src`; [the owner app](../testing/OWNER_APP.md#agent-threads) says how it is used.
 
 - An answer carries the digest of the request that the page showed. The server refuses every
   other digest.
 - A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
   the same again, and the server takes it once. One exception: if the owner moved the project in
-  between, the server refuses the same new thread again, although it is there. The overview has it. What became of an order stands under its id: among
-  the waiting orders, or in the history, which also says whether it was refused, and why.
+  between, the server refuses the same new thread again, although it is there. The overview has it.
+  What became of an order stands under its id: among the waiting orders, or in the history, which
+  also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.
 - The overview has the beginning of what each running agent said last (300 characters). An agent wrote
   it, so a page shows it as the words of that agent.
 
-What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
+What the page must keep. Two reviews of a first version showed that each of these is easy to miss.
+Each has a test in `apps/mission-control/tests/agents-page.mjs`:
 
-- The page that `serve` has today shows nothing at all when the server offers the scope `agents`.
-  So the new page comes before a launcher in `serve`, or together with it.
-- It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
-- A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
-  those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
-  stands in a marked place of its own, never in the voice of the page.
+- With the scope `agents`, the address shows this page, and `/#more` shows the older one. Without the
+  scope, everything is as before.
+- The start page has all agents and projects together, and what needs the owner first. Work and
+  projects do not change their place while agents work. One field for new work is always below.
+- A card on it shows what an agent wants to do, and not what the agent says about it. Nothing can be
+  allowed from there.
+- It has only what is needed to run agents, in words that need no knowledge of Panestria. A new part
+  needs a reason that concerns the agents.
+- A request can be allowed only after all of it was in view. One that is too long cannot be allowed.
+  Invisible characters, stacked marks and those that change the order of the text are written out,
+  such as `⟨U+202E⟩`, with a warning. What an agent says stands in a marked place of its own, never in
+  the voice of the page.
 - A button for an answer counts only when it has been visible at one place of the window for a
   second. Everything that moves it starts the second again, scrolling too. What counts is the time
   of the click, not the time at which the page handles it. A hidden tab shows nothing.
 - What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
   start is slow or refused, and when two threads begin at the same time.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
-  and nothing old is sent by the next session.
-- Buttons with different effects never take each other's place.
+  and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
+  the memory of the page, and the owner decides about them after the next login.
+- Buttons with different effects never take each other's place, and a question never takes the page
+  while the owner has begun to write.
+- Words that go with a refusal are sent only after the refusal has arrived. Until then they stay in
+  their field.
 
 ## Order of work
 

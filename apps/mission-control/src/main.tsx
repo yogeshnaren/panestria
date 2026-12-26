@@ -10,19 +10,21 @@ import {ResearchIntake} from './ResearchIntake';
 import {BuildIntake} from './BuildIntake';
 import {ReviewInbox} from './ReviewInbox';
 import {StorageNotices} from './StorageNotices';
+import {Home} from './Home';
 // Fixed server mode label; authenticated capabilities must independently agree.
 const root = document.getElementById('root')?.dataset;
 const phoneMode = root?.phoneObserver === 'true';
 // The owner app (panestria serve) names its session scopes, each paired separately.
-const SCOPES: Scope[] = ['activity','ask','build'];
+const SCOPES: Scope[] = ['agents','activity','ask','build'];
 const ownerScopes = (root?.sessionScopes ?? '').split(' ').filter(Boolean) as Scope[];
 const owner = ownerScopes.length > 0;
 const ownerModeValid = ownerScopes.every((scope,i) => SCOPES.includes(scope) && ownerScopes.indexOf(scope) === i) &&
   (!owner || (!phoneMode && ownerScopes.includes('ask')));
-const scopeName: Record<Scope,string> = {activity:'Activity', ask:'Ask', build:'Build'};
+const scopeName: Record<Scope,string> = {agents:'Agents', activity:'Activity', ask:'Ask', build:'Build'};
 const revoked = (scope: Scope) => `${scopeName[scope]} session revoked.`;
 const paired = (scope: Scope) => `${scopeName[scope]} paired in this tab.`;
 const scopeReach: Record<Scope,string> = {
+  agents:'All agent threads.',
   activity:'Shows what Panestria has done. It changes nothing.',
   ask:'Your questions, and what Panestria remembers for them.',
   build:'Lets Claude Code change public code: plans, runs, and your decisions.'};
@@ -296,4 +298,7 @@ class Boundary extends Component<{children: ReactNode},{failed:boolean}> {
   static getDerivedStateFromError() {return {failed:true};}
   render() {return this.state.failed ? <main><h1>View unconfirmed</h1><p>Reload and pair again. Inspect canonical state before retrying any action.</p></main> : this.props.children;}
 }
-createRoot(document.getElementById('root')!).render(<Boundary><Dashboard/></Boundary>);
+// With agents, the page is about their work. Everything else is as it was, in a tab of its own.
+const agentsFirst = ownerModeValid && ownerScopes.includes('agents') && location.hash !== '#more';
+if (agentsFirst) document.documentElement.classList.add('home');
+createRoot(document.getElementById('root')!).render(<Boundary>{agentsFirst ? <Home scopes={ownerScopes.join(' ')}/> : <Dashboard/>}</Boundary>);

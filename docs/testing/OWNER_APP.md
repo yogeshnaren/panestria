@@ -103,7 +103,7 @@ Browser authority is split into session scopes, each paired separately:
 | `activity` | activity, Build progress, capabilities | 8 hours |
 | `ask` | Ask, memory, corrections, local status | 8 hours |
 | `build` | Build review and decisions, plans, runs | 1 hour |
-| `agents` | agent threads; not used yet, see below | 8 hours |
+| `agents` | agent threads, activity; not used yet, see below | 8 hours |
 
 A session for any scope may observe activity. An Ask session cannot read a Build
 diff, approve a Build or start a run. Print a one-use code for one scope with:
@@ -117,9 +117,8 @@ The command never prints the bearer token. A new code for a scope replaces that
 scope's earlier unused code.
 
 The scope `agents` exists only on a server that can start agents, and
-`panestria serve` cannot yet. The page does not know this scope: with it, the
-page would show nothing at all. So the page for agents has to come before the
-server can start them, or together with it.
+`panestria serve` cannot yet. With it, the address of the server shows
+[another page](#agent-threads).
 
 ## The dashboard
 
@@ -173,9 +172,44 @@ execute goals.
 
 ## Agent threads
 
-`panestria serve` has no page for agent threads yet. `/v1/agents` exists only when the server
-has a launcher for agents, and that comes with the isolated container
-([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names `agents`,
-and `panestria pair-code --scope agents` pairs it. Such a session lasts eight hours. It can start
-and stop agents and answer them, so only the page that you paired and the token of this server
-have it. No agent does.
+`panestria serve` does not show this page yet. It appears when the server has a launcher for
+agents, and that comes with the isolated container
+([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names `agents`, and
+the address of the server shows the page of the agents. Enter a code from
+`panestria pair-code --scope agents` there. Such a session lasts eight hours. It can start and stop
+agents and answer them, so only the page that you paired and the token of this server have it. No
+agent does.
+
+**All work** is the start page. It has everything at once:
+
+- **What needs you** comes first, over all projects: questions of an AI, the oldest first, with the
+  beginning of the command or the names of the files and the time that is left, and messages that were
+  not sent.
+- **Every project** with the work in it: which AI, what it does, and the beginning of what it said
+  last. An AI wrote these words, and nobody has checked them. When an AI works but nothing new has
+  come for five minutes, the page says so. The words of finished work go away when you have seen them.
+  Work that ended by itself stays there for a day. Older work is behind "Show earlier work".
+- **What would you like done?** is always at the bottom. Below it stands which project and which AI
+  gets the work. Press Enter, and the field is free again for the next work. A new project is typed
+  as a path such as `~/work/my-app`, because a browser does not tell a page where a folder is. When
+  all six places are taken, the page offers to close work that is finished.
+- **Settings** has the state of each AI, the keys, the logout and a link to everything else (Ask,
+  memory, builds), which is `/#more` and as described above.
+
+**One piece of work** opens beside the list of the others. Esc goes back to all work.
+
+- **A question** shows the exact command or the exact changes. "Allow this" is for this text only.
+  It can be chosen when all of the text was in view and the button has stood still for a second, so
+  that a click cannot hit something that has just appeared. "Don't allow" is always the safe choice.
+  You can also write what the AI should do instead: that refuses the question and sends your words.
+  What the AI says about its question is in a marked place, and nobody has checked it.
+- After an answer, "Next" leads to the next question. Enter is enough.
+- **The conversation** has your messages, those of the AI, and in one line what it did in between.
+  Open the line to see the commands and files. When you come back, it opens at "New since you last
+  looked". "Stop" ends the current turn. "Close" is under "About this work". It gives the place to
+  other work, and a new message goes on with it.
+- A message that was not sent stays there, with the reason. "Try again" sends the same message, so it
+  arrives at most once. If the session ends by itself, unsent words are kept in this tab. Logging out
+  forgets them.
+
+After a reload, the page can show everything but change nothing until you enter a new code.
