@@ -102,6 +102,9 @@ class _NoAgents:
     def version(self, agent: str) -> str:
         raise KernelDenied("agent_unavailable")
 
+    def project(self, folder: str) -> str:
+        return folder
+
     def launch(self, run: object, agent: str) -> Any:
         raise AssertionError("no test may start an agent")
 

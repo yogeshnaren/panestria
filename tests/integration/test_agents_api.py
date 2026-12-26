@@ -11,7 +11,7 @@ import psycopg
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from test_agent_threads import ME, Threads, another_project, fleet, said, wish  # noqa: F401
+from test_agent_threads import FOLDER, ME, Threads, another_project, fleet, said, wish  # noqa: F401
 from test_codex_threads import TURN_STARTS, command, ended, item
 from test_fleet import Stage, soon
 
@@ -64,8 +64,9 @@ class Home:
         assert response.status_code == expect, response.text
         return response.json() if expect == 200 else response.json()["code"]
 
-    def create(self, title: str = "One", **kwargs: Any) -> Any:
-        return self.post("/threads", {"thread_id": str(uuid4()), "agent": "codex", "title": title}, **kwargs)
+    def create(self, title: str = "One", folder: str = FOLDER, **kwargs: Any) -> Any:
+        body = {"thread_id": str(uuid4()), "agent": "codex", "title": title, "folder": folder}
+        return self.post("/threads", body, **kwargs)
 
     def say(self, thread_id: str, kind: str = "MESSAGE", text: str = "Go", **kwargs: Any) -> Any:
         return self.post(
@@ -116,6 +117,21 @@ def test_the_owner_works_with_an_agent_from_the_home_screen(home: Home) -> None:
     soon(lambda: home.get()["threads"][0]["can_start"] and home.get()["running"] == 0)
 
 
+def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
+    home.stage.script()
+    thread = home.create(folder="~/ledger")
+    assert thread["folder"] == home.get()["threads"][0]["folder"] == FOLDER
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    home.post(f"/threads/{thread['id']}/run")
+    assert [run.folder for run in soon(lambda: home.stage.runs)] == [FOLDER]
+
+
+def test_a_folder_that_cannot_be_copied_gets_no_thread(home: Home) -> None:
+    assert home.create(folder="/home/me/pictures", expect=422) == "agent_project_not_usable"
+    assert home.create(folder="", expect=422) == home.create(folder="/" * 4097, expect=422) == "invalid_request"
+    assert home.get()["threads"] == []
+
+
 def _doors(home: Home) -> list[tuple[str, str, Any]]:
     """Every address of the home screen, with a request that would do something."""
     run = home.stored.started()
@@ -126,7 +142,7 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("GET", "/v1/agents", None),
         ("GET", f"/v1/agents/threads/{run.thread_id}", None),
         ("GET", f"/v1/agents/requests/{asked.id}", None),
-        ("POST", "/v1/agents/threads", {"thread_id": str(uuid4()), "agent": "codex", "title": "x"}),
+        ("POST", "/v1/agents/threads", {"thread_id": str(uuid4()), "agent": "codex", "title": "x", "folder": FOLDER}),
         ("POST", f"/v1/agents/threads/{idle}/run", {}),
         ("POST", f"/v1/agents/threads/{run.thread_id}/orders", order),
         ("POST", f"/v1/agents/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True}),
@@ -173,6 +189,7 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert response.status_code in (401, 403), (name, method, path, response.text)
             assert "make test" not in response.text
     assert _everything(home) == before
+    assert home.stage.asked == []  # Nobody else makes Panestria look at a folder.
     for method, path, _ in doors:
         if method == "GET":
             assert home.client.get(path, headers=mine).status_code == 200
@@ -262,7 +279,7 @@ def test_the_home_screen_says_what_it_leaves_out_and_what_may_still_run(
 
 
 def test_what_is_sent_twice_counts_once(home: Home) -> None:
-    new = {"thread_id": str(uuid4()), "agent": "codex", "title": "One"}
+    new = {"thread_id": str(uuid4()), "agent": "codex", "title": "One", "folder": FOLDER}
     assert home.post("/threads", new) == home.post("/threads", new)
     assert home.post("/threads", new | {"title": "Two"}, expect=409) == "idempotency_conflict"
     run = home.stored.started()
