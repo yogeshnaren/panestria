@@ -215,7 +215,7 @@ this server is needed for all of it. The page is `Home.tsx`, `Work.tsx` and `fle
   program started. The server that runs the agent remembers it, so an overview reads no history for
   it. An agent wrote it, so a page shows it as the words of that agent.
 
-What the page must keep. Three reviews showed that each of these is easy to miss. The tests are in
+What the page must keep. Four reviews showed that each of these is easy to miss. The tests are in
 `apps/mission-control/tests/agents-page.mjs`; only the choice of words has none:
 
 - With the scope `agents`, the address shows this page, and `/#more` shows the older one. Without the
@@ -229,38 +229,47 @@ What the page must keep. Three reviews showed that each of these is easy to miss
 - A request can be allowed only after all of it was in view. A page that was made bigger with two
   fingers shows only a part. What is too long cannot be allowed. Invisible characters, stacked marks
   and those that change the order of the text are written out, such as `⟨U+202E⟩`, with a warning. So
-  are 24 or more spaces inside a line. What an agent says stands in a marked place of its own, never
-  in the voice of the page.
+  are 40 or more spaces inside a line; tables have fewer. What an agent says stands in a marked place
+  of its own, never in the voice of the page.
 - A line that goes on below itself must not look like the next line, or the next line like a part of
-  it. So the lines of a command and of a new file have numbers. In a change, the signs stand at the
-  edge, and what goes on is set in.
+  it. So the lines of a command and of a new file have numbers when there is more than one. In a
+  change, the signs stand at the edge, and what goes on is set in.
 - A button for an answer counts only when it has been visible at one place of the window for a
   second. Everything that moves it starts the second again, scrolling too. What counts is the time
   of the click, not the time at which the page handles it. A hidden tab shows nothing.
-- The keys for yes (Ctrl+Enter) follow the same rules. They do nothing when the focus is in a field or
-  on another button, or when the owner has begun to write what should happen instead.
+- The keys for yes (Ctrl+Enter) follow the same rules. They never mean yes when the focus is in a field
+  or on another button, or when the owner has begun to write what should happen instead. In that
+  field, Enter with or without Ctrl is a no with these words.
 - What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
   start is slow or refused, and when two threads begin at the same time. When no answer came, the page
   says that nobody knows whether it arrived, and looks in the history. To change a message takes back
   everything that waited behind it, too.
 - New work goes only to the AI and the project that stand below the field. Once the owner has chosen
-  them or has begun to write, they do not change by themselves, also when that AI cannot be used now.
+  one of them or has begun to write, they do not change by themselves, also when that AI cannot be used
+  now. New work that failed goes back into the field only when no other new work is written there.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
   and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
   the memory of the page, and the owner decides about them after the next login.
 - "Stop" and "Send" never take each other's place. The second click of a double click, and a key that
-  is held down, press no button.
+  is held down, press no button. There are two exceptions. "Show more" and "Show what was before" can
+  be pressed quickly again. And whoever pressed a button for an answer too early and goes on
+  clicking is heard, but only by the button on which they began, so never by the next question.
 - A question does not take the page while the owner writes, or within five seconds after that. When a
-  question ends while the owner writes about it, they go on writing in the conversation.
+  question ends while the owner writes about it, they go on writing in the conversation. Words that
+  were written about a question open together with it, so that they are not sent as a message.
 - Words that go with a refusal are sent only after the refusal has arrived. If it did not arrive, they
   go back into their field, before what was written there meanwhile.
-- When an answer did not count, the page says so until the owner has read it, also when the question
-  is gone.
+- When an answer did not count, the page says so until the owner has read it: also when the question
+  is gone, when the same work asks again, and after the end of a session. A row shows it together with
+  the question that waits.
+- What is answered does not come back because a history was read before the answer.
 
 Known limits: the page does not remember after a reload which finished work the owner has seen. When a
 session ends because of a logout in another tab, unsent words stay in the memory of this tab, because
-the page cannot tell this end from another one. A browser whose clock is half an hour or more ahead
-takes every question as over, so nothing can be allowed there.
+the page cannot tell this end from another one. The time that is left comes from the clock of the
+browser. One that is half an hour or more ahead takes every question as over: the page says so, which is
+not true then, and nothing can be answered there. In a window that is lower than about 300 pixels, a
+question can be refused but not always allowed.
 
 ## Order of work
 

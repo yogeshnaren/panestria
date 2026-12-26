@@ -51,10 +51,10 @@ export function rows(fleet: Fleet, now: number): Row[] {
   const row = (id: string, agent: Agent, title: string, folder: string|null, at: string, state: string, group: Row['group'], news = true): Row => {
     const mine = fleet.messages(id), failed = mine.find(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending' || state==='waiting'), asked = fleet.waiting(id).map(({expires_at})=>Date.parse(expires_at));
     let brief = ['is working','has finished','is starting'].some(words=>state===`${vendor[agent]} ${words}`) || asked.length ? vendor[agent] : state;
-    const wrong = failed ? (failed.unsure ? 'Your message may not have arrived' : 'Your message was not sent') : fleet.wrong.has(id) && !asked.length ? (fleet.wrong.get(id)!.unsure ? 'Your answer may not have counted' : 'Your answer did not count') : '';
-    if(wrong) [state,brief,group] = [wrong,wrong,'needs'];
+    const answers = fleet.wrong(id), wrong = failed ? (failed.unsure ? 'Your message may not have arrived' : 'Your message was not sent') : answers.length ? (answers.every(({unsure})=>unsure) ? 'Your answer may not have counted' : 'Your answer did not count') : '';
+    if(wrong) [state,brief,group] = asked.length ? [`${wrong}. ${state}`,`${wrong}. ${vendor[agent]} waits`,'needs'] : [wrong,wrong,'needs'];
     else if(sending && group!=='needs') group = 'working';
-    return {id,title:line(title),at,group,folder,state,brief,quiet:false,news,until:!failed && asked.length ? Math.min(...asked) : null,said:line(fleet.said(id))};
+    return {id,title:line(title),at,group,folder,state,brief,quiet:false,news,until:asked.length ? Math.min(...asked) : null,said:line(fleet.said(id))};
   };
   return [...fleet.begun().filter(({id})=>!known.has(id)).map((begun: Begun)=>row(begun.id,begun.agent,begun.title,begun.folder,begun.at,`${vendor[begun.agent]} is starting`,'working')),
     ...threads.map(thread=>{
@@ -189,10 +189,13 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
   </div>;
 }
 // One press does one thing. After it, something else can be at the same place, which the second click of a double click
-// or a key that is held down would hit.
+// or a key that is held down would hit. The buttons for an answer have a rule of their own (steady.ts). There, whoever
+// was too early and goes on clicking is heard, but only by the button on which they began.
+let began: Element|null = null;
 function once(event: MouseEvent|KeyboardEvent) {
-  const on = (event.target as HTMLElement).closest('button,summary,a'); if(!on || on.hasAttribute('data-again')) return;
-  if('repeat' in event ? event.repeat && event.key==='Enter' : event.detail>1) {event.preventDefault(); event.stopPropagation();}
+  const on = (event.target as HTMLElement).closest('button,summary,a'), key = 'repeat' in event; if(!key && event.detail<=1) began = on;
+  if(!on || on.hasAttribute('data-again')) return;
+  if(key ? event.repeat && event.key==='Enter' : event.detail>1 && !(on===began && on.hasAttribute('data-steady'))) {event.preventDefault(); event.stopPropagation();}
 }
 // Moves through the work with the arrow keys. They begin in the empty field, too.
 function arrows(event: KeyboardEvent<HTMLElement>) {
@@ -269,12 +272,12 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
         onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
       <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>
     <div className="where small">
-      <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({folder:event.target.value})}>
+      <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({agent,folder:event.target.value})}>
           {folders.map(folder=><option key={folder} value={folder}>{project(folder)}{folders.filter(one=>project(one)===project(folder)).length>1 ? ` (${exactName(folder)})` : ''}</option>)}
           <option value="">Another folder…</option></select>}
         {other && <input ref={path} id={folders.length ? undefined : 'project'} aria-label="Folder of your project" placeholder="Its folder on this computer, such as ~/work/my-app" value={typed} maxLength={4096} spellCheck={false} autoComplete="off" aria-invalid={missing || undefined}
           onChange={event=>{setMissing(false); fleet.choose({folder:'',typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
-      <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent})}>
+      <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent,folder:other ? '' : folder})}>
           {offered.map(agent=><option key={agent} value={agent}>{vendor[agent]}{!usable.includes(agent) && ' (not ready now)'}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
       <p className="soft" role={missing || refused || !ready ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : !ready ? `${vendor[agent]} cannot be used now. ${usable.length ? 'Choose another AI, or wait.' : 'Your words stay here until it can.'}` :
         making ? 'Making room…' : full ? <>{refused && `${refused} `}You can have {view.running_limit} open at once. {idle ?
