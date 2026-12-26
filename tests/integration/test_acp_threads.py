@@ -61,6 +61,7 @@ def chose(option, number=70):
     return {"jsonrpc": "2.0", "id": number, "result": {"outcome": {"outcome": "selected", "optionId": option}}}
 
 
+DIFF = {"type": "diff", "path": "a", "oldText": "x", "newText": "y"}
 CANCELLED = {"jsonrpc": "2.0", "id": 70, "result": {"outcome": {"outcome": "cancelled"}}}
 
 
@@ -233,6 +234,13 @@ def test_the_reason_is_the_agents_own_text(play):
     assert (len(asked.reason), asked.reason_shortened) == (4096, True)
 
 
+@pytest.mark.parametrize("other", [{"type": "image", "data": "x"}, {"type": "text"}])
+def test_a_part_of_the_reason_that_is_no_text_is_told(play, other):
+    parts = [{"type": "content", "content": part} for part in ({"type": "text", "text": "Why"}, other)]
+    asked = request_of(play.turn(ask(content=parts), ["expect", None]))
+    assert (asked.reason, asked.reason_shortened) == ("Why", True)
+
+
 OLD = "".join(f"line {number}\n" for number in range(10))
 
 
@@ -306,6 +314,8 @@ def test_a_deletion_a_replaced_file_and_a_file_outside_are_marked(play):
         ask(content="text"),
         ask(title="Delete `a`", kind="edit", content={"type": "diff"}),
         ask(title="`make \ud800`"),
+        ask(title="Edit `a`", kind="edit", content=[DIFF | {"mode": "0777"}]),
+        ["say", ask()[1] | {"params": ask()[1]["params"] | {"cwd": "/etc"}}],
     ],
 )
 def test_what_cannot_be_shown_whole_is_declined(play, request_):
@@ -454,6 +464,40 @@ def test_one_tool_asks_for_one_thing_at_a_time(play):
     assert [play.sent(7)[number] for number in (4, 6)] == [chose("reject-once", 71)] * 2
 
 
+def test_a_refusal_before_the_announcement_is_remembered(play):
+    steps = [ask(title="Something"), ["expect", None], tool(command="make"), tool_ended(), ended()]
+    seen = until(play.turn(*steps), "TURN_ENDED")
+    assert [event.kind for event in seen] == ["TURN_STARTED", "NOTICE", "TURN_ENDED"] and seen[-1].still_running == 0
+
+
+def test_a_request_of_another_session_changes_nothing_here(play):
+    steps = [tool(command="make"), ask(session="other"), ["expect", None], tool_ended(), ended()]
+    seen = until(play.turn(*steps), "TURN_ENDED")
+    assert [event.kind for event in seen] == ["TURN_STARTED", "NOTICE", "COMMAND", "TURN_ENDED"]
+
+
+def test_what_was_announced_as_a_command_and_asked_as_a_change_ends(play):
+    done = tool_ended(content=[DIFF])
+    thread = play.turn(tool(command="x"), write("Edit `a`", "a", "x", "y"), ["expect", None], done, ended())
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), True)
+    seen = until(thread, "TURN_ENDED")
+    assert [event.kind for event in seen] == ["REQUEST_CLOSED", "FILES", "TURN_ENDED"] and thread.state == "IDLE"
+
+
+def test_a_turn_cannot_end_between_an_answer_and_its_note(play, monkeypatch):
+    thread = play.turn(ask(), ["sleep", 0.3], ended())
+    request, notes = request_of(thread), thread._allow
+
+    def note_slowly(allowed):
+        time.sleep(0.8)
+        notes(allowed)
+
+    monkeypatch.setattr(thread, "_allow", note_slowly)
+    thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1 and thread.state == "STILL_RUNNING"
+
+
 def test_an_answer_after_the_reported_end_is_not_lost(play):
     thread = play.turn(ask(), tool_ended(), ["expect", None], ended())
     request = request_of(thread)
@@ -517,6 +561,7 @@ def test_a_stop_and_an_answer_arrive_in_the_order_in_which_they_were_noted(play,
         ([["exit", 0]], "process_ended"),
         ([ask(options=None)], "options_invalid"),
         ([ask(), ask(toolCallId="tool-2")], "request_id_reused"),
+        ([ask(), tool(), tool()], "tool_id_reused"),
         ([ask("a"), ask("a", options=[])], "request_id_reused"),
     ],
 )

@@ -27,8 +27,8 @@ from panestria.brokers.harness.agent_thread import (
     ThreadProtocolError,
     _name,
     _object,
+    _prose,
     _same,
-    _text,
     _Waiting,
 )
 from panestria.contracts.threads import (
@@ -51,7 +51,9 @@ _RESULTS: dict[str, TurnResult] = {
 }
 _CONTEXT_LINES = 3
 # What a request can have. Anything else may say something about it that the owner would not see.
+_ASK = {"sessionId", "toolCall", "options"}
 _CALL = {"toolCallId", "title", "kind", "status", "content"}
+_DIFF = {"type", "path", "oldText", "newText"}
 
 
 @dataclass(frozen=True)
@@ -194,12 +196,13 @@ class AcpThread(AgentThread):
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. The agent also offers to allow later requests; that is never sent."""
         with self._acting:
-            waiting = self._take_request(request_id, request_sha256)
-            assert isinstance(waiting, _Asked)
-            if allow:
-                self._allow(waiting.request)
-            else:
-                self._refuse(waiting.request.item_id)
+            with self._changed:  # Otherwise the turn could end in between.
+                waiting = self._take_request(request_id, request_sha256)
+                assert isinstance(waiting, _Asked)
+                if allow:
+                    self._allow(waiting.request)
+                else:
+                    self._refuse(waiting.request.item_id)
             self._select(waiting.number, waiting.allow if allow else waiting.decline)
 
     # The connection.
@@ -267,7 +270,7 @@ class AcpThread(AgentThread):
             if "error" in message:
                 error = _object(message["error"])
                 result: TurnResult = "SIGN_IN_NEEDED" if error.get("code") == _SIGN_IN_NEEDED else "FAILED"
-                text, shortened = _text(error.get("message"))
+                text, shortened = _prose(error.get("message"))
             else:
                 reason = _object(message.get("result")).get("stopReason")
                 if not isinstance(reason, str) or reason not in _RESULTS:
@@ -309,7 +312,7 @@ class AcpThread(AgentThread):
     def _piece(self, content: dict[str, Any]) -> None:
         if content.get("type") != "text":
             return
-        piece, _ = _text(content.get("text"), TEXT_CHARS)
+        piece, _ = _prose(content.get("text"), TEXT_CHARS)
         if self._prompt is None and piece:
             raise ThreadProtocolError("unexpected_turn")  # Nobody asked it to work.
         kept = piece[: TEXT_CHARS - len(self._said)]
@@ -329,12 +332,13 @@ class AcpThread(AgentThread):
         tool_id = _name(update.get("toolCallId"))
         if self._prompt is None:
             raise ThreadProtocolError("unexpected_turn")
-        if known := self._tools.get(tool_id):
-            if known.announced:
-                raise ThreadProtocolError("tool_id_reused")
+        known = self._tools.get(tool_id)
+        if known is not None and known.announced:
+            raise ThreadProtocolError("tool_id_reused")
+        if known is not None and known.confirmed:
             known.announced = True  # A request came first, and says more.
             return
-        if len(self._tools) >= ITEMS:
+        if len(self._tools) >= ITEMS and known is None:
             raise ThreadProtocolError("too_many_tools")
         given = update.get("rawInput")
         given = given if isinstance(given, dict) else {}
@@ -343,8 +347,9 @@ class AcpThread(AgentThread):
             kind if isinstance(kind, str) else "other",
             command if isinstance(command, str) else "",
             path if isinstance(path, str) else "",
+            refused=known is not None,  # A request that could not be shown came first.
         )
-        if kind == "execute":
+        if kind == "execute" and known is None:
             self._commands.add(tool_id)
 
     def _tool_changed(self, update: dict[str, Any]) -> None:
@@ -359,7 +364,7 @@ class AcpThread(AgentThread):
             return
         if tool.kind == "execute":
             code = told.get("exitCode")
-            text, shortened = _text(tool.command)
+            text, shortened = _prose(tool.command)
             self._commands.discard(tool_id)
             del self._tools[tool_id]
             if self._state == "STILL_RUNNING":
@@ -396,7 +401,8 @@ class AcpThread(AgentThread):
             if any(_same(waiting.number, number) for waiting in self._waiting.values()):
                 raise ThreadProtocolError("request_id_reused")
             self._flush()
-            known = params.get("sessionId") == self._thread_id and self._prompt is not None
+            ours = params.get("sessionId") == self._thread_id
+            known = ours and self._prompt is not None and not params.keys() - _ASK
             if known and allow is not None and not self._stopping and len(self._waiting) < WAITING:
                 self._asked += 1
                 call = _object(params.get("toolCall"))
@@ -412,7 +418,8 @@ class AcpThread(AgentThread):
                 self._become("NEEDS_YOU")
                 self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                 return
-            self._refuse(_name(_object(params.get("toolCall")).get("toolCallId")))
+            if ours:
+                self._refuse(_name(_object(params.get("toolCall")).get("toolCallId")))
         # Not something the owner can see completely, so it is not something the owner can allow.
         self._select(number, decline)
         self._refused(method)
@@ -429,6 +436,8 @@ class AcpThread(AgentThread):
         kind = "execute" if request.kind == "COMMAND" else "edit"
         tool = self._tools.setdefault(request.item_id, _Tool(kind, announced=False))
         tool.kind, tool.command, tool.confirmed = kind, request.command, True
+        if kind != "execute":
+            self._commands.discard(request.item_id)
         tool.path = request.files[0].path if request.files else ""
 
     def _allow(self, request: ThreadRequest) -> None:
@@ -449,6 +458,8 @@ class AcpThread(AgentThread):
             self._commands.discard(tool_id)
             if tool is not None:
                 tool.refused = True
+            elif len(self._tools) < ITEMS:
+                self._tools[tool_id] = _Tool("other", refused=True, announced=False)
 
     def _refused(self, method: str) -> None:
         with self._changed:
@@ -490,7 +501,12 @@ class AcpThread(AgentThread):
         new: object = ""
         if parts:
             path, old, new = parts[0].get("path"), parts[0].get("oldText"), parts[0].get("newText")
-            if parts[0].get("type") != "diff" or not isinstance(path, str) or not isinstance(old, str | None):
+            if (
+                parts[0].keys() - _DIFF
+                or parts[0].get("type") != "diff"
+                or not isinstance(path, str)
+                or not isinstance(old, str | None)
+            ):
                 return None
         found = self._vendor.change(title, path, old)
         if found is None or not isinstance(new, str):
@@ -531,8 +547,9 @@ def _options(value: object) -> tuple[str | None, str | None]:
 
 
 def _said_in(parts: list[dict[str, Any]]) -> tuple[str, bool]:
-    texts = [_object(part.get("content")).get("text") for part in parts if part.get("type") == "content"]
-    text = "\n".join(text for text in texts if isinstance(text, str))
+    found = [_object(part.get("content")).get("text") for part in parts if part.get("type") == "content"]
+    texts = [text for text in found if isinstance(text, str)]
+    text = "\n".join(texts)
     return text[:4096], len(text) > 4096 or len(texts) != len(parts)
 
 
