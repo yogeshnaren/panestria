@@ -76,6 +76,15 @@ def configure_policy(uow: UnitOfWork, actor: Actor, version: int = 1) -> None:
     insert_revision(uow, policy)
 
 
+def another_project(fleet: Threads) -> Actor:
+    """Of the same owner, and complete: with a policy."""
+    other = Actor(OWNER, str(uuid4()))
+    with fleet.db.connect() as c:
+        c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (other.project_id, OWNER))
+        configure_policy(UnitOfWork(c), other)
+    return other
+
+
 @pytest.fixture
 def fleet(r1_database: str) -> Any:
     with migrated_copy(r1_database, "agent_threads") as db:
@@ -441,7 +450,7 @@ def test_another_policy_makes_a_yes_a_no(fleet: Threads) -> None:
     fleet.decide(before.id, sha256=before.sha256, allow=True)
     with fleet.db.connect() as c:
         configure_policy(UnitOfWork(c), ME, version=2)
-    with denied("policy_mismatch"):
+    with denied("thread_policy_changed"):
         fleet.decide(after.id, sha256=after.sha256, allow=True)
     fleet.decide(after.id, sha256=after.sha256, allow=False)
     assert [a.allow for a in fleet.take_answers(run)] == [False, False]
@@ -481,11 +490,8 @@ def test_closing_one_request_leaves_the_other(fleet: Threads) -> None:
 def test_nobody_else_sees_or_changes_a_thread(fleet: Threads, who: str) -> None:
     if who == "another owner":
         other = STRANGER
-    else:  # Of the same owner, and complete: with a policy.
-        other = Actor(OWNER, str(uuid4()))
-        with fleet.db.connect() as c:
-            c.execute("INSERT INTO panestria.project(id,owner_id) VALUES (%s,%s)", (other.project_id, OWNER))
-            configure_policy(UnitOfWork(c), other)
+    else:
+        other = another_project(fleet)
         mine = fleet.create(agent="codex", title="x", actor=other)
         assert [t.id for t in fleet.threads(actor=other)] == [mine]
     ended, run = fleet.started(), fleet.started()
@@ -818,3 +824,26 @@ def test_a_downgrade_restores_0045_unless_a_thread_exists(r1_database: str) -> N
         refused = db.alembic("downgrade", BEFORE)
         assert refused.returncode != 0 and "panestria.agent_thread (1 row) would be dropped" in refused.stderr
         assert db.revision() == REVISION
+
+
+def test_the_last_event_of_an_earlier_program_says_nothing_about_this_one(fleet: Threads) -> None:
+    """Every program counts from 1 again."""
+    first = fleet.started()
+    fleet.record(first, [said("One"), ENDED], "IDLE")
+    fleet.end_run(first, "CLOSED", "closed_by_owner")
+    fleet.confirm_gone(first)
+    second = fleet.begin_run(first.thread_id, agent_version="0.163.0")
+    for _ in range(2):
+        fleet.record(second, [said("Two")], "IDLE", again=True)
+    assert [entry.event.text for entry in fleet.history(first.thread_id)] == ["One", "", "Two"]
+
+
+def test_a_look_at_a_run_changes_nothing(fleet: Threads) -> None:
+    run = fleet.started()
+    fleet.record(run, [said("One"), ENDED], "IDLE")
+    before = fleet.thread(run.thread_id)
+    fleet.check_open(run)
+    assert fleet.thread(run.thread_id) == before
+    fleet.end_run(run, "CLOSED", "closed_by_owner")
+    with denied("thread_run_ended"):
+        fleet.check_open(run)

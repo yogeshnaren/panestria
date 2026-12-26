@@ -156,7 +156,7 @@ class BrowserScopes:
 
 # A Build session can read diffs, approve and start runs, so it lasts an hour;
 # re-pairing takes one CLI code. Observation and Ask sessions last a working day. So does an agents session, although it
-# can allow commands: the home screen has to stay open while agents work, and each answer counts for one exact request.
+# can allow commands: the owner has to see them while agents work, and each answer counts for one exact request.
 SESSION_SECONDS: dict[SessionScope, int] = {"agents": 8 * 3600, "activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
 
 _OWNER_NAMESPACES: dict[SessionScope, BrowserNamespace] = {

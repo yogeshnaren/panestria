@@ -101,7 +101,7 @@ class Ask:
 
 @dataclass(frozen=True)
 class Agents:
-    """The home screen of all agent threads. The fleet starts and stops with the app."""
+    """The API of all agent threads. The fleet starts and stops with the app."""
 
     fleet: Any  # Fleet; imported lazily
     scope: tuple[SessionScope, ...] = ()

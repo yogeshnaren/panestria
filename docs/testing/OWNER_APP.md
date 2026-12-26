@@ -96,13 +96,14 @@ used, and a notice says so. `PANESTRIA_HOME` has to be an absolute path.
 
 ## Browser sessions
 
-Browser authority is split into three session scopes, each paired separately:
+Browser authority is split into session scopes, each paired separately:
 
 | Scope | Reaches | Lasts |
 |---|---|---|
 | `activity` | activity, Build progress, capabilities | 8 hours |
 | `ask` | Ask, memory, corrections, local status | 8 hours |
 | `build` | Build review and decisions, plans, runs | 1 hour |
+| `agents` | agent threads; not used yet, see below | 8 hours |
 
 A session for any scope may observe activity. An Ask session cannot read a Build
 diff, approve a Build or start a run. Print a one-use code for one scope with:
@@ -114,6 +115,11 @@ panestria pair-code --config "$HOME/panestria-local-ask/local.json" --scope ask
 The code expires after 120 seconds and is paired at `/v1/session/{scope}/pair`.
 The command never prints the bearer token. A new code for a scope replaces that
 scope's earlier unused code.
+
+The scope `agents` exists only on a server that can start agents, and
+`panestria serve` cannot yet. The page does not know this scope: with it, the
+page would show nothing at all. So the page for agents has to come before the
+server can start them, or together with it.
 
 ## The dashboard
 
