@@ -257,7 +257,7 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
     ]
     written = {
         (method, route.path)
-        for route in agents.router.routes
+        for route in (*agents.reads.routes, *agents.changes.routes)
         for method in getattr(route, "methods", ())  # So that a new address cannot be forgotten here.
     }
     assert len(doors) == len(written)

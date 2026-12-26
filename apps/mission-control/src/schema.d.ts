@@ -1583,6 +1583,11 @@ export interface components {
         /** MissionCapabilities */
         MissionCapabilities: {
             /**
+             * Agents Watched
+             * @default false
+             */
+            agents_watched: boolean;
+            /**
              * Build Intake Enabled
              * @default false
              */

@@ -27,7 +27,8 @@ a migration run and what every later migration PR must prove.
   NOT NULL foreign key chain to that root. 0042, 0043 and 0044 drop no
   table or column, so they have no guard. 0045 uses the shared one: it refuses
   once a memory is purged. 0046 uses it too: it refuses once an agent thread exists,
-  and 0047 once a thread has a project folder.
+  and 0047 once a thread has a project folder. 0048 drops nothing. It checks by itself that no phone
+  has the role that the older schema does not allow.
 - **No product downgrade.** The `panestria` CLI has no downgrade or rollback
   command or option. No product module calls an alembic downgrade.
   `tests/contract/test_forward_only_migrations.py` enforces both.

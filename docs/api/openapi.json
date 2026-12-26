@@ -1846,6 +1846,11 @@
       "MissionCapabilities": {
         "additionalProperties": false,
         "properties": {
+          "agents_watched": {
+            "default": false,
+            "title": "Agents Watched",
+            "type": "boolean"
+          },
           "build_intake_enabled": {
             "default": false,
             "title": "Build Intake Enabled",
