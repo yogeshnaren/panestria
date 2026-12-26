@@ -57,7 +57,7 @@ Then a paired phone can read titles, project folders, messages, commands, the ch
 and the exact question of an agent. It can answer none of them: the server refuses every change.
 Without the line, a phone sees none of this. Adding or removing it needs a restart of
 this server and a new code for each phone. `phone devices` shows the role that each phone was paired with.
-The page of the phone does not show this work yet. That comes with the next change.
+[Using the phone](PHONE_OBSERVER_VIEWS.md#the-work-of-your-agents) says what you see then.
 
 With the existing database environment and a production Mission Control build:
 

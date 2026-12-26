@@ -29,9 +29,9 @@ and issue a new one-use code. It does not widen an existing device grant.
 ## The work of your agents
 
 With `"agents": true` in `phone.json` ([how to set it up](PRIVATE_PHONE_INGRESS.md)), the phone opens with
-the same list as your laptop. What needs you comes first, then every project
-with its work. Touch a line to see the conversation, or exactly what an AI asks you. You cannot answer or
-start anything there. For that, use your computer.
+the same list as your laptop. What needs you comes first, then every project with its work. Touch a line
+to see the conversation, or exactly what an AI asks you. You cannot answer or start anything there. For
+that, use your computer.
 
 - The code has 32 letters and digits, and works for two minutes. You can type it in groups of four, or
   paste it. After that the phone can look for one hour.
@@ -40,7 +40,9 @@ start anything there. For that, use your computer.
 - **Settings** has the logout. What this guide describes above and below, the project's activity and its
   builds, is there under "Everything else".
 
-The phone does not show what each AI said last in the list, nor which AIs are ready.
+The phone does not show what each AI said last in the list, nor which AIs are ready. It also cannot know
+whether the part of Panestria that runs the AIs has crashed: until that runs again, the phone shows the
+last state. Look at how long nothing new has come.
 
 ## Test the project's activity
 
