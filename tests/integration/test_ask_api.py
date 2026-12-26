@@ -13,7 +13,7 @@ from test_aos_009 import _client
 from test_ask_kernel import initialize
 from test_local_provider import transport, valid_frames
 
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.main import mount_ask_api
 from panestria.api.routes.ask import AskApi
 from panestria.contracts.model_manifest import MIN_MODEL_THREADS

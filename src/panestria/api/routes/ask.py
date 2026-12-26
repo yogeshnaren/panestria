@@ -25,12 +25,12 @@ from panestria.api.auth import (
     reauthorize_mutation,
 )
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
-from panestria.api.failure_log import report
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
 from panestria.contracts.hardware import HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
+from panestria.failure_log import report
 from panestria.inference.local import LocalProvider
 from panestria.kernel.ask import AskService, PreparedAsk
 from panestria.kernel.errors import KernelDenied

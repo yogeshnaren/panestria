@@ -1,4 +1,4 @@
-"""One line in the server's log for a failure that its answer does not explain."""
+"""One line in the server's log for a failure that its answer does not explain. Every part of Panestria may use it."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 # Outside a server the lines go here. Without a handler, Python writes them to stderr as they are.
 _LOG = logging.getLogger("panestria.api")
-_PACKAGE = Path(__file__).resolve().parents[1]
+_PACKAGE = Path(__file__).resolve().parent
 _PLACES = 6
 _REPEAT_SECONDS = 60.0
 _WAITING_LINES = 256
@@ -99,12 +99,12 @@ def report(event: str, error: BaseException, **about: object) -> None:
         writer.put(line)
 
 
-def report_repeated(event: str, error: BaseException) -> None:
+def report_repeated(event: str, error: BaseException, **about: object) -> None:
     """``report`` for a failure that lasts, such as a stopped database: at most once a minute for each kind."""
-    kind, now = (event, *_kind(_first(error)).values()), time.monotonic()
+    kind, now = (event, *map(str, about.values()), *_kind(_first(error)).values()), time.monotonic()
     if now - _written.get(kind, -_REPEAT_SECONDS) >= _REPEAT_SECONDS:
         _written[kind] = now
-        report(event, error)
+        report(event, error, **about)
 
 
 def _first(error: BaseException) -> BaseException:

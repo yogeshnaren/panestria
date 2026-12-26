@@ -17,7 +17,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from panestria.api import failure_log
+from panestria import failure_log
 from panestria.api.db import DatabaseUnavailable, open_database, reuse_connections, unavailable
 from panestria.api.main import create_app
 from panestria.config import Settings
@@ -96,6 +96,12 @@ def test_each_cause_has_its_own_line_and_a_repeated_one_has_none(caplog: pytest.
         *("git_output_limit", "protected_git_failed", "ENOSPC", "EACCES", "53100", "57014")
     ]
     assert SECRET not in caplog.text
+
+
+def test_what_is_said_about_a_cause_makes_it_another_one(caplog: pytest.LogCaptureFixture) -> None:
+    for agent in ("codex", "cursor") * 3:
+        failure_log.report_repeated("synthetic", OSError(errno.EACCES, SECRET), agent=agent)
+    assert [json.loads(line)["agent"] for line in caplog.messages] == ["codex", "cursor"]
 
 
 def test_only_a_server_writes_a_line_about_its_database(caplog: pytest.LogCaptureFixture) -> None:
