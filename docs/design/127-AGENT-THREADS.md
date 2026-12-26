@@ -127,11 +127,21 @@ On a disk that is busy with other data it can take longer, because the copy is w
 it counts. If the server is killed in between, Git finishes what it does, and a hidden folder
 stays. The next start of the same thread removes it, if Git is done by then.
 
+**What the owner has not committed.** The answer to a new thread names up to 20 files with changes
+that are not in a commit, and says whether there are more. They are those of the owner's own `git
+status`: Git gets the owner's settings for this one question, because they say what it ignores. The
+programs that settings name for it are switched off: filters and the monitor of files. It does not
+write to the owner's repository, so no hook runs either. It has what is left of the ten seconds of
+the check. If it cannot be found out, the thread is made all the same, and the answer says that it
+is not known. The names are in that one answer only, not in the database and not in the log. Two
+limits: a file that a filter such as Git LFS changes can be named although nobody changed it, and
+changes inside of submodules are not named.
+
 If the first run made the copy, but the program of the agent never opened, the next run works
 in that same copy, also when the owner has made commits since.
 
-Still missing: telling the owner about changes without a commit and about such an older copy,
-the place for the copies, and a way to delete them and what a killed server left.
+Still missing: telling the owner about such an older copy, the place for the copies, and a way to
+delete them and what a killed server left.
 
 ## What is stored
 

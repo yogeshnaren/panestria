@@ -33,6 +33,7 @@ from panestria.config_activity import ActivitySettings
 from panestria.config_local import LocalApplicationSettings
 from panestria.config_phone import PhoneSettings
 from panestria.contracts.plan_run import PlanRunView
+from panestria.execution.agent_copies import Project
 from panestria.execution.research_intake import ResearchIntakeService
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -102,8 +103,8 @@ class _NoAgents:
     def version(self, agent: str) -> str:
         raise KernelDenied("agent_unavailable")
 
-    def project(self, folder: str) -> str:
-        return folder
+    def project(self, folder: str) -> Project:
+        return Project(folder, None)
 
     def launch(self, run: object, agent: str) -> Any:
         raise AssertionError("no test may start an agent")

@@ -17,6 +17,7 @@ import tempfile
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from panestria.kernel.threads import ThreadRun
 
 COPY_SECONDS = 600.0
 CHECK_SECONDS = 10.0  # Of Git, while the owner waits.
+NAMED = 20
 # What Git says, and what the log says instead. Git also names files of the owner.
 _CAUSES = (
     ("No space left on device", "the disk is full"),
@@ -50,14 +52,21 @@ class _NotUsable(Exception):
     """The project is not something that can be copied. Says why."""
 
 
+@dataclass(frozen=True)
+class Project:
+    folder: str  # The real path, so that a project has one name.
+    open_changes: tuple[str, ...] | None  # The first `NAMED` files that no copy has yet. None: not known.
+    more_changes: bool = False
+
+
 class ProjectCopies:
     """`root` is a folder for copies only."""
 
     def __init__(self, root: Path, *, seconds: float = COPY_SECONDS) -> None:
         self._root, self._seconds = root, seconds
 
-    def project(self, folder: str) -> str:
-        """The real path of the owner's folder, so that a project has one name. Refuses what cannot be copied."""
+    def project(self, folder: str) -> Project:
+        """The owner's folder, and what is not committed there. Refuses what cannot be copied."""
         try:
             private_dir(self._root)
         except (LocalStateUnavailable, OSError):
@@ -70,8 +79,14 @@ class ProjectCopies:
                 path = os.path.realpath(path)
             except ValueError:
                 raise _NotUsable("no file can have such a name") from None
-            self._head(path, time.monotonic() + CHECK_SECONDS)
-        return path
+            until = time.monotonic() + CHECK_SECONDS
+            self._head(path, until)
+        try:
+            changes = self._changes(Path(path), until)
+        except (_StepFailed, OSError) as error:  # Not a reason against the thread.
+            report("agent_changes_unknown", error, **({} if isinstance(error, OSError) else {"cause": str(error)}))
+            return Project(path, None)
+        return Project(path, tuple(changes[:NAMED]), len(changes) > NAMED)
 
     def folder_of(self, run: ThreadRun) -> Path:
         """The folder that this run works in. The first run of a thread makes it, which can take minutes."""
@@ -122,6 +137,21 @@ class ProjectCopies:
             raise _NotUsable("it has no commit")
         return head
 
+    def _changes(self, project: Path, until: float) -> list[str]:
+        """What the owner's own `git status` names, without starting a program that some settings name."""
+        names = self._run(until, "git config", ("git", "config", "--list", "--name-only", "-z"), project, own=True)
+        settings = ["core.fsmonitor="]
+        for name in set(names.split("\0")):
+            if name.startswith("filter.") and name.endswith((".clean", ".process", ".required")):
+                if "=" in name:
+                    raise _StepFailed("a filter has a name that cannot be switched off")
+                settings.append(f"{name}=" + ("false" if name.endswith(".required") else ""))
+        how = ("--porcelain", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=all")
+        switched_off = (part for setting in settings for part in ("-c", setting))
+        # Without the locks it does not write to the owner's repository, which would also start a hook.
+        argv = ("git", "--no-optional-locks", *switched_off, "status", *how)
+        return [line[3:] for line in self._run(until, "git status", argv, project, own=True).split("\0") if line]
+
     def _copy(self, thread: Path, project: str, until: float) -> None:
         """It is there as a whole or not at all."""
         head, branch = self._head(project, until), f"panestria/{thread.name[:8]}"
@@ -151,22 +181,26 @@ class ProjectCopies:
         return self._run(until, f"git {step}", ("git", *settings, step, *args), at or self._root, wrong)
 
     def _run(
-        self, until: float, step: str, argv: tuple[str, ...], folder: Path, wrong: type[Exception] = _StepFailed
+        self,
+        until: float,
+        step: str,
+        argv: tuple[str, ...],
+        folder: Path,
+        wrong: type[Exception] = _StepFailed,
+        *,
+        own: bool = False,
     ) -> str:
-        """Without the settings of the owner and the computer, and without a network."""
+        """Without a network. With `own`, Git has the settings of the owner and the computer, and otherwise not."""
         try:
             process = subprocess.Popen(
                 argv,
                 cwd=folder,
                 env={
-                    "HOME": str(self._root),  # Git gives up at a setting such as `~/hooks` if there is none.
                     "PATH": "/usr/bin:/bin",
                     "LANG": "C.UTF-8",
-                    "GIT_CONFIG_GLOBAL": "/dev/null",
-                    "GIT_CONFIG_NOSYSTEM": "1",
-                    "GIT_ATTR_NOSYSTEM": "1",
                     "GIT_CEILING_DIRECTORIES": str(self._root.parent),  # The owner's home can be a repository too.
                     "GIT_ALLOW_PROTOCOL": "file",
+                    **(self._own() if own else self._none()),
                 },
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
@@ -193,6 +227,19 @@ class ProjectCopies:
             cause = next((cause for sign, cause in _CAUSES if sign in wrongly), "")
             raise wrong(f"{step} ended with {process.returncode}" + (f", {cause}" if cause else ""))
         return said
+
+    def _none(self) -> dict[str, str]:
+        return {
+            "HOME": str(self._root),  # Git gives up at a setting such as `~/hooks` if there is none.
+            "GIT_CONFIG_GLOBAL": "/dev/null",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ATTR_NOSYSTEM": "1",
+        }
+
+    @staticmethod
+    def _own() -> dict[str, str]:
+        """Where the owner's Git finds its settings, for example the files that it ignores everywhere."""
+        return {name: os.environ[name] for name in ("HOME", "XDG_CONFIG_HOME") if name in os.environ}
 
 
 def _exactly(project: str) -> str:

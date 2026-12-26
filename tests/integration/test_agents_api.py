@@ -126,6 +126,15 @@ def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
     assert [run.folder for run in soon(lambda: home.stage.runs)] == [FOLDER]
 
 
+def test_a_new_thread_says_what_its_agent_will_not_see(home: Home) -> None:
+    for changes in ((), None, ("src/app.py",), ("a", "b")):  # What the owner has not committed.
+        home.stage.changes = changes
+        made = home.create()
+        assert made["open_changes"] == (None if changes is None else list(changes))
+        assert made["more_changes"] == (changes == ("a", "b"))
+        assert "open_changes" not in home.get(f"/threads/{made['id']}")["thread"]  # They were true at that moment.
+
+
 def test_a_folder_that_cannot_be_copied_gets_no_thread(home: Home) -> None:
     assert home.create(folder="/home/me/pictures", expect=422) == "agent_project_not_usable"
     assert home.create(folder="", expect=422) == home.create(folder="/" * 4097, expect=422) == "invalid_request"

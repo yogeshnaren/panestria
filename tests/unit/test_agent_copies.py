@@ -15,7 +15,7 @@ from uuid import uuid4
 import pytest
 
 from panestria.execution import agent_copies
-from panestria.execution.agent_copies import ProjectCopies
+from panestria.execution.agent_copies import Project, ProjectCopies
 from panestria.explanations import explain
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
@@ -62,7 +62,10 @@ def everything(folder: Path) -> dict[str, Any]:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Path:
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))  # Not the settings of whoever runs these tests.
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     project = tmp_path / "my project"
     project.mkdir()
     git(project, "init", "-q", "-b", "main")
@@ -231,7 +234,7 @@ def test_unusual_names(tmp_path: Path, project: Path) -> None:
     (refs / "HEAD").write_text(head + "\n")
     git(project, "update-ref", "refs/heads/HEAD", "HEAD~1")
     copies = Copies(tmp_path / "copies", project)
-    assert copies.project(str(project)) == str(project)
+    assert copies.project(str(project)) == Project(str(project), ())
     assert git(copies.folder_of(new_run()), "rev-parse", "HEAD") == head
 
 
@@ -242,7 +245,7 @@ def test_a_project_has_one_name_and_is_only_read(
     monkeypatch.setenv("HOME", str(tmp_path))
     before = everything(project)
     names = (str(project), f"{project}/", f"{project}/src/..", str(tmp_path / "link"), "~/my project", "~/link/")
-    assert {copies.project(name) for name in names} == {str(project)}
+    assert {copies.project(name) for name in names} == {Project(str(project), ())}
     assert everything(project) == before and list((tmp_path / "copies").iterdir()) == []
     assert not caplog.messages
 
@@ -282,7 +285,7 @@ def test_the_inside_of_a_repository_is_no_project(
         copies.project(f"{project}/.git")
     assert json.loads(caplog.messages[0])["cause"] == "it is the inside of a repository"
     git(tmp_path, "clone", "-q", "--bare", str(project), str(tmp_path / "bare.git"))
-    assert copies.project(str(tmp_path / "bare.git")) == str(tmp_path / "bare.git")
+    assert copies.project(str(tmp_path / "bare.git")).folder == str(tmp_path / "bare.git")
 
 
 def test_the_log_does_not_blame_git_for_a_fault_of_the_system(
@@ -295,6 +298,86 @@ def test_the_log_does_not_blame_git_for_a_fault_of_the_system(
     with denied("agent_copy_failed"):
         copies.project(str(project))
     assert json.loads(caplog.messages[0])["errno"] == "EMFILE" and "cause" not in caplog.text
+
+
+def test_what_is_not_committed_is_named(copies: Copies, project: Path, tmp_path: Path) -> None:
+    for name in ("staged", "gone", "odd\nname ü.txt"):
+        commit(project, name, "x")
+    assert copies.project(str(project)) == Project(str(project), ())
+    (project / "src/app.py").write_text("print(2)\n")
+    (project / "staged").write_text("y")
+    git(project, "mv", "staged", "moved")
+    (project / "gone").unlink()
+    (project / "odd\nname ü.txt").write_text("y")
+    (project / "new/deep").mkdir(parents=True)
+    (project / "new/deep/file").write_text("x")
+    for ignored in (".env", ".idea"):
+        (project / ignored).write_text("x")
+    (tmp_path / "home/.gitconfig").write_text("[core]\n\texcludesFile = ~/everywhere\n")
+    (tmp_path / "home/everywhere").write_text(".idea\n")
+    changes = copies.project(str(project)).open_changes
+    assert changes is not None and set(changes) == {
+        "src/app.py", "staged", "moved", "gone", "odd\nname ü.txt", "new/",
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("many", [20, 21])
+def test_not_every_change_is_named(copies: Copies, project: Path, many: int) -> None:
+    for number in range(many):
+        (project / f"{number:02}.txt").write_text("x")
+    found = copies.project(str(project))
+    assert found.open_changes == tuple(f"{number:02}.txt" for number in range(20))
+    assert found.more_changes == (many == 21)
+
+
+@pytest.mark.parametrize("where", ["the repository", "the settings of the owner"])
+def test_looking_for_changes_starts_nothing_and_writes_nothing(
+    copies: Copies, project: Path, tmp_path: Path, where: str
+) -> None:
+    program = tmp_path / "program"
+    program.write_text(f"#!/bin/sh\necho ran >> '{tmp_path}/ran'\ncat\n")
+    program.chmod(0o700)
+    hooks = tmp_path / "hooks"
+    hooks.mkdir()
+    (hooks / "post-index-change").symlink_to(program)
+    commit(project, ".gitattributes", "*.py filter=a.b\n*.md filter=c\n")
+    commit(project, "README.md", "x\n")
+    file = str(project / ".git/config" if where == "the repository" else tmp_path / "home/.gitconfig")
+    for name, value in {
+        "core.fsmonitor": program, "core.hooksPath": hooks, "filter.a.b.clean": program, "filter.c.process": program,
+        "filter.a.b.required": "true", "filter.c.required": "true",
+    }.items():  # fmt: skip
+        git(project, "config", "--file", file, name, str(value))
+    os.utime(project / "src/app.py")  # So that Git has to read them.
+    os.utime(project / "README.md")
+    before = everything(project)
+    assert copies.project(str(project)) == Project(str(project), ())
+    assert not (tmp_path / "ran").exists() and everything(project) == before
+    subprocess.run(["git", "status"], cwd=project, capture_output=True)
+    assert (tmp_path / "ran").exists()  # Git alone would have started it.
+
+
+@pytest.mark.parametrize("what", ["the name of a filter", "status fails", "status takes too long"])
+def test_changes_that_cannot_be_found_out_stop_no_thread(
+    copies: Copies,
+    project: Path,
+    programs: Programs,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    what: str,
+) -> None:
+    (project / "new.txt").write_text("x")
+    why = "a filter has a name that cannot be switched off"
+    if what == "the name of a filter":
+        git(project, "config", "filter.a=b.clean", "false")
+    else:
+        programs.at, programs.script, why = "status", "exit 3", "git status ended with 3"
+    if what == "status takes too long":
+        monkeypatch.setattr(agent_copies, "CHECK_SECONDS", 3.0)
+        programs.script, why = "sleep 20", "git status took too long"
+    assert copies.project(str(project)) == Project(str(project), None)
+    (line,) = map(json.loads, caplog.messages)
+    assert (line["event"], line["cause"]) == ("agent_changes_unknown", why)
 
 
 def test_what_an_agent_had_is_no_project(copies: Copies, tmp_path: Path, programs: Programs) -> None:

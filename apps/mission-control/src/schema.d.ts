@@ -2394,6 +2394,54 @@ export interface components {
             thread_id: string;
         };
         /**
+         * TakenThread
+         * @description A thread that was just made, and what its agent will not see: the owner's changes without a commit.
+         *
+         *     They are of the moment when the server looked. The files that Git ignores are not in the copy either, and not here.
+         */
+        TakenThread: {
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "claude-code" | "codex" | "cursor" | "copilot";
+            /** Can Add */
+            can_add: boolean;
+            /** Can Start */
+            can_start: boolean;
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Events */
+            events: number;
+            /** Folder */
+            folder: string | null;
+            /** Id */
+            id: string;
+            /** More Changes */
+            more_changes: boolean;
+            /** Open Changes */
+            open_changes: string[] | null;
+            /** Started */
+            started: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "IDLE" | "WORKING" | "NEEDS_YOU" | "STILL_RUNNING" | "FAILED" | "CLOSED" | "UNKNOWN";
+            /** Title */
+            title: string;
+            /** Waiting Requests */
+            waiting_requests: number;
+        };
+        /**
          * ThreadEntry
          * @description One line of a thread's history: what the agent did, or an order of the owner.
          */
@@ -2988,7 +3036,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ThreadSummary"];
+                    "application/json": components["schemas"]["TakenThread"];
                 };
             };
         };

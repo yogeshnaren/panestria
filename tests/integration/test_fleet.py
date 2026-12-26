@@ -21,6 +21,7 @@ from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
 from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread, ThreadProtocolError
 from panestria.contracts.threads import ThreadEvent, ThreadRequest
 from panestria.execution import fleet as fleet_module
+from panestria.execution.agent_copies import Project
 from panestria.execution.fleet import Fleet
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
@@ -39,6 +40,7 @@ class Stage:
         self.broken = False
         self.projects = {FOLDER: FOLDER, "~/ledger": FOLDER}
         self.asked: list[str] = []
+        self.changes: tuple[str, ...] | None = ()
         self.runs: list[ThreadRun] = []
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
@@ -49,11 +51,11 @@ class Stage:
             raise KernelDenied("agent_unavailable")
         return self.known
 
-    def project(self, folder: str) -> str:
+    def project(self, folder: str) -> Project:
         self.asked.append(folder)
         if folder not in self.projects:
             raise KernelDenied("agent_project_not_usable")
-        return self.projects[folder]
+        return Project(self.projects[folder], self.changes, self.changes is not None and len(self.changes) > 1)
 
     def launch(self, run: ThreadRun, agent: str) -> CodexThread | AcpThread:
         self.runs.append(run)

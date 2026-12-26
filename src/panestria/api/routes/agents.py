@@ -30,6 +30,7 @@ from panestria.contracts.threads import (
     NewThread,
     RequestDecision,
     StoredRequest,
+    TakenThread,
     ThreadEntry,
     ThreadPage,
     ThreadSummary,
@@ -178,22 +179,22 @@ def _asked(request: Request, request_id: str) -> StoredRequest:
         return threads.request(UnitOfWork(connection), actor, request_id)
 
 
-@router.post("/v1/agents/threads", responses={200: {"model": ThreadSummary}}, openapi_extra=_takes(NewThread))
+@router.post("/v1/agents/threads", responses={200: {"model": TakenThread}}, openapi_extra=_takes(NewThread))
 async def create(request: Request) -> JSONResponse:
     return await _change(_create, request, NewThread)
 
 
-def _create(request: Request, body: NewThread) -> ThreadSummary:
-    folder = _fleet(request).project(body.folder)  # A thread for a wrong one would stay, and never start.
+def _create(request: Request, body: NewThread) -> TakenThread:
+    project = _fleet(request).project(body.folder)  # A thread for a wrong one would stay, and never start.
 
     def work(uow: UnitOfWork, actor: Actor) -> ThreadSummary:
         thread_id = threads.create(
-            uow, actor, agent=body.agent, title=body.title, folder=folder, thread_id=body.thread_id
+            uow, actor, agent=body.agent, title=body.title, folder=project.folder, thread_id=body.thread_id
         )
         return threads.thread(uow, actor, thread_id)
 
     summary: ThreadSummary = _write(request, work)
-    return summary
+    return TakenThread(**dict(summary), open_changes=project.open_changes, more_changes=project.more_changes)
 
 
 @router.post("/v1/agents/threads/{thread_id}/run", responses={200: {"model": ThreadSummary}})
