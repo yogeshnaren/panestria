@@ -8,6 +8,9 @@ that AGENTS.md requires before R7 distribution work is pulled ahead of the R3 ga
 first. It overrides decision 2 below only where that puts Codex, multi-agent work, the
 phone or background work behind flags until Release 2. The rest of this record is unchanged.
 
+[ADR 0018](0018-two-real-threads-first.md) (owner decision, 2026-12-26) replaces decision 3 below: the launch is for
+Mac and Linux, and Windows is next. It pauses work on Ask and memory commands. They stay in the release as they are.
+
 ## Context
 
 A production-readiness review on 2026-11-23 found that the tree is a single-owner, loopback-only system.

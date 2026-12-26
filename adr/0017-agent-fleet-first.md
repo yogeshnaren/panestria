@@ -2,6 +2,9 @@
 
 Status: accepted owner decision (2026-12-25). Implementation pending; no code changes in this record.
 
+Changed on 2026-12-26 by [ADR 0018](0018-two-real-threads-first.md): two real threads come before anything else, macOS
+is part of the first launch, and step 4 is a local extension for the Claude desktop app.
+
 ## Context
 
 The specification describes one control plane for many agents, across the owner's

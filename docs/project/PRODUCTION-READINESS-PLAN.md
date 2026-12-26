@@ -2,6 +2,8 @@
 
 **Status:** proposed, 2026-11-23. The owner made the scope decisions below and approved this plan in a working session. They take effect when [ADR 0016](../../adr/0016-self-hosted-release-1-scope.md) is accepted.
 
+**Changed on 2026-12-26 by [ADR 0018](../../adr/0018-two-real-threads-first.md):** the launch is for Mac and Linux, not for Linux only, and Windows is next. Agents come first: one real Codex thread, then one real Claude Code thread. Open items here about Ask and memory commands are paused unless they block that. Where this document says "Linux x86-64 only", that record applies.
+
 **How to read this document:**
 - Code paths are relative to `src/panestria/` unless they start with `tests/`, `migrations/`, `docs/`, `tools/`, `apps/` or `.github/`, or name a repository-root file.
 - "RP" is the [R3 remediation plan](R3-REMEDIATION-PLAN.md). Items here reuse its IDs and do not duplicate them.
@@ -39,7 +41,7 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
    - one-worker Claude Build;
    - Mission Control for these.
    - Delegate, Codex, two-worker Build, phone, background quota work, encrypted profiles and cloud inference move to Release 2 behind flags that default to off.
-3. **Platform:** Linux x86-64 only.
+3. **Platform:** Linux x86-64 only. *Replaced on 2026-12-26: Mac and Linux, Windows next.*
 
 **Outcome:** a signed v1.0 that a new user can install, set up, run as a service, back up, upgrade and recover after a crash. It must pass a Release-1 gate, a 14-day owner trial, an external beta and a pentest.
 
@@ -57,7 +59,8 @@ An adversarial review on 2026-11-23 of `main` at `29c2092` found:
 | Release 1 (v1.0, supported) | Release 2 (off by default) | Not planned |
 |---|---|---|
 | Offline Ask with scoped memory | Delegate research (AOS-019..023) | Hosted multi-tenant service |
-| One-worker Claude Build on the user's own repos | Codex adapter; two-worker plans | macOS, Windows, arm64 |
+| Agent threads with Codex and Claude Code, on Mac and Linux (added 2026-12-26) | Windows | — |
+| One-worker Claude Build on the user's own repos | Two-worker plans | — |
 | Mission Control: Ask, Build review and evidence, activity | Phone companion; background quota queue | Rootless Docker (Release 2) |
 | setup, doctor, service, backup, upgrade, logs | Encrypted profiles; cloud SDK route; usage/cost/trace views; multi-call tool loop | — |
 

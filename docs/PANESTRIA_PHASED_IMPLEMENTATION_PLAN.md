@@ -4,6 +4,8 @@
 
 **Order changed on 2026-12-25.** The owner approved building the agent fleet first and moved the R4-R7 items named in [ADR 0017](../adr/0017-agent-fleet-first.md) forward, before MVP acceptance. Where this plan calls those items blocked, that record applies. Everything else in R4-R7 stays blocked, and no gate has passed because of it.
 
+**Changed again on 2026-12-26.** [ADR 0018](../adr/0018-two-real-threads-first.md): one real Codex thread and then one real Claude Code thread come before anything else, on Mac and Linux from the start. Ask, memory commands and speed work are paused unless they block that. [Section 16](#16-the-interface-in-the-owners-words) has the owner's message about the interface and a test for each part.
+
 **Build from this document.** The [active revision-3 specification](specification/architecture/05-PERSONAL-PLATFORM-REVISION-3.md) defines new contracts and acceptance; [phase tracker](phase-tracker.json), [backlog](specification/backlog.json), [slice manifest](implementation-slices.json) and [test catalog/gates](testing/release-gates.json) are synchronized. Read one selected item/slice and actual code after these shared decisions. Older status headers, slice prompts and original download archives are historical where superseded; they do not override this revision. No new requirement is implemented merely because it is documented.
 
 The delivery path is R0 → R1 → R2 → R3 → **owner MVP review and acceptance** → R4 → R5 → R6 → R7. Every original capability remains assigned to a phase or a named evidence-gated candidate. R1 and R2 are useful pilots; the complete MVP is accepted at R3. SOTA implementation requires a separate owner decision after MVP review.
@@ -260,3 +262,31 @@ The old architecture's Phase 0–5 labels and this roadmap's R0–R7 labels use 
 R3 delivers the bounded owner profile/style, useful-work quota queue and private read-only phone view. R4 expands telemetry/forecasting, model qualification and Linux efficiency. R5 adds a versioned qualified Byzantium voice adapter, separate TTS, richer style/context, push/approved remote actions and per-app integrations. R6 adds consented coaching/graph experiments, permitted teacher datasets and post-training only after measured benefit over prompting/retrieval/skills, with independent promotion/rollback. R7 adds adversarial multi-user/multi-host boundaries and distribution. No brain metaphor, graph database, fine-tune or release name establishes intelligence or SOTA leadership.
 
 Use REA's investigation workflow for material borrowing/recreation: direct source inspection when source is complete, artifact/runtime tools when that evidence is needed, pinned findings and minimum tested integration. Pythonic code does not require rewriting useful browser/native components. Keep account quotas separate from API money, ordinary offline knowledge from training eligibility, and inference/learning candidates separate from accepted decisions. The revision-3 spec supplies exact boundaries and the coverage register preserves the original full target.
+
+## 16. The interface, in the owner's words
+
+The owner's message of 2026-12-25, unchanged:
+
+> The interface screams AI slip. The design, color, UX, interactivity. I want it to be as minimal as possible, use Apple aesthetics and design principles and redesign to make the user work with it easily, efficiently and quickly! It must be seamless. We are not just asking for permissions through panestria. We are learnjng user behavior, user needs and much more! We want not only orchestration but leading but increasingly seamless working to be able to achieve more with the agent OS in creating and driving software factories, performing reflecting, having multiple persistent agent and collaborate with the local LLM models and learn how the user is working quickly and accurately, deploying swarms when actually needed and not just running them without any real value , properly utilizing the subscription amounts and using the limits properly, using the right priorities for the user and having what the recommended options should be based on the works. Making this ultra personalized so that it works extremely efficiently and breaks the speed records because with any other software competitors given the optimizations we can do to the system. So I need you to do all these. Please research, plan and review with design experts and the latests advancements to share the designs and ratings with proper rubric and why so that I can choose the right one !
+
+On 2026-12-26 the owner chose the design: one list of work in plain words, laptop first, with one view of all agents and projects. The phone shows the same list and changes nothing until step 5 of ADR 0017.
+
+Each part is done only when its test passes. The answers of every test are written down before the test runs. The numbers are proposals until the owner changes or confirms them. On 2026-12-26 none of these parts is finished, and none of these tests has run.
+
+| Part | What it means | The test |
+|---|---|---|
+| **Leading** | The page says what to do next, and a lead agent splits a goal and watches the others. It brings the owner decisions, not questions that it could answer itself | 20 recorded situations with a known right next step. The first proposal is right in at least 16. It never starts anything alone. For 5 recorded goals the owner is asked at most twice each, and every question is one that only the owner can answer |
+| **Learning how I work** | It notices what the owner prefers, says so in plain words, and uses it | Decisions of the owner are played back in order. From the earlier ones it predicts the later ones better than "the same as last time" does. Everything learned is on one page and can be switched off. After that, nothing uses it any more. It learns nothing from confidential projects |
+| **Local models** | The model on this computer does small jobs, so that they cost nothing of a plan | On a fixed set, titles and summaries by the local model are as useful to a reader who does not know which is which as those of the agent. With the internet off they still appear. The number of turns on a plan does not grow. On a computer that is too small, the page works without them |
+| **Swarms only when they win** | Several agents work at once only where that was measured to be better | 10 recorded goals: 5 whose parts depend on each other and 5 whose parts do not. Several agents are proposed only for a kind of work where a comparison on the same tasks showed a better result, or the same result in at most 70% of the time, and the page shows what more it costs. Without such a comparison it is one agent |
+| **Plan limits** | It uses what the owner has paid for, and never more | With made-up vendors that report limits: the page shows exactly what the vendor says, and "not known" stays "not known". Work stops before the owner's reserve is touched, also when six threads ask at the same moment. After a reset it goes on by itself. It never buys anything |
+| **Suggestions** | One recommended option, with the reason | Every suggestion has one reason that the owner can check with one click. Taking it is one step, and it can be undone. One that was refused does not come back unless something has changed. On the recorded situations the owner takes at least 70% of them |
+
+The rest of the message has tests of its own:
+
+| Part | The test |
+|---|---|
+| **Minimal, easy and quick** | People who have never seen the page answer 9 of 10 questions about it correctly, on the laptop and on the phone. The seven usual jobs take at most 13 steps together. A click shows its result within 0.1 seconds |
+| **Agents that stay, and look back** | A thread goes on after a restart of the computer with everything it knew. After a goal, the lead names at most three things to do differently. Each is used only after the owner's yes, and it is measured whether it helped |
+
+Tests with AI readers are only a first check. The tests about understanding and suggestions count when real people have done them.
