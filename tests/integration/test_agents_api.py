@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_agent_threads import FOLDER, ME, Threads, another_project, fleet, said, wish  # noqa: F401
-from test_codex_threads import TURN_STARTS, command, ended, item
+from test_codex_threads import TURN, TURN_STARTS, command, ended, item
 from test_fleet import Stage, soon
 
 from panestria import failure_log
@@ -21,10 +21,9 @@ from panestria.api.auth import GoalApi
 from panestria.api.routes import agents
 from panestria.api.sessions import SESSION_SCOPES, BrowserScopes
 from panestria.config import Settings
-from panestria.contracts.threads import AgentKind, ThreadEvent
-from panestria.execution.fleet import Fleet
+from panestria.contracts.threads import AgentKind, LastWords, ThreadEvent
+from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
-from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
@@ -122,11 +121,17 @@ def test_the_overview_says_what_each_agent_said_last(home: Home) -> None:
     def says(text: str) -> Any:
         return item("completed", type="agentMessage", text=text)
 
-    long = "\u00e4" * (threads.SAID_CHARS + 1)
+    long = "\u00e4" * (SAID_CHARS + 1)
+    home.stage.script(*TURN_STARTS, ended())
     home.stage.script(*TURN_STARTS, says("First."), says("Then."), command(), ["expect", None], says(long), ended())
+    second_turn = json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2")
+    home.stage.scripts[1] += json.loads(second_turn)
     soon(lambda: home.app.state.fleet._ready.is_set())
-    quiet, talks = home.create("Has said nothing")["id"], home.create("Talks")["id"]
-    assert home.get()["said"] == []
+    quiet, talks = home.create("Says nothing")["id"], home.create("Talks")["id"]
+    home.post(f"/threads/{quiet}/run")
+    home.say(quiet)
+    soon(lambda: "TURN_ENDED" in [(e["event"] or {}).get("kind") for e in home.get(f"/threads/{quiet}")["entries"]])
+    assert home.get()["running"] == 1 and home.get()["said"] == []
     home.post(f"/threads/{talks}/run")
     home.say(talks)
     soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": "Then.", "shortened": False}])
@@ -136,9 +141,65 @@ def test_the_overview_says_what_each_agent_said_last(home: Home) -> None:
         {"sha256": home.get(f"/requests/{waiting['id']}")["sha256"], "allow": False},
     )
     soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": long[:-1], "shortened": True}])
-    assert quiet not in {words["thread_id"] for words in home.get()["said"]}
-    home.say(talks, "CLOSE", "")  # The words of finished programs are in their threads.
+    last = home.get()["said"]
+    home.say(talks)  # This turn has no words, so the last ones stay.
+    soon(lambda: str(home.get(f"/threads/{talks}")["entries"]).count("TURN_ENDED") == 2)
+    assert home.get()["said"] == last
+    # The words of ended programs are in their threads, also while such a program is not confirmed as gone.
+    home.stage.not_gone.add(1)
+    home.say(talks, "CLOSE", "")
+    soon(lambda: home.get()["may_run"] == 1)
     soon(lambda: home.get()["said"] == [])
+    home.stage.not_gone.clear()
+    # A new program has said nothing yet, although its thread goes on.
+    home.stage.script(method="thread/resume")
+    soon(lambda: home.get(f"/threads/{talks}")["thread"]["can_start"])
+    soon(lambda: talks not in home.app.state.fleet._workers)
+    home.post(f"/threads/{talks}/run")
+    soon(lambda: home.get()["running"] == 2)
+    assert home.get()["said"] == []
+
+
+def test_nothing_that_an_agent_does_takes_the_overview_away(home: Home) -> None:
+    zero = "a\x00b"
+    ran = {"command": zero, "aggregatedOutput": zero, "exitCode": 0, "status": "completed"}
+    many = [item("completed", type="commandExecution", **{**ran, "command": f"make {n}"}) for n in range(60)]
+    words = item("completed", type="agentMessage", text=zero)
+    home.stage.script(*TURN_STARTS, words, item("completed", type="commandExecution", **ran), *many, ended())
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    thread_id = home.create()["id"]
+    home.post(f"/threads/{thread_id}/run")
+    home.say(thread_id)
+    soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["state"] == "IDLE")
+    soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["events"] > 60)
+    assert home.get()["said"] == [{"thread_id": thread_id, "text": zero, "shortened": False}]
+
+
+def test_the_overview_has_only_words_of_its_own_threads(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    mine, other = home.stored.started().thread_id, str(uuid4())
+    said = {name: LastWords(thread_id=name, text="Hello", shortened=False) for name in (other, mine)}
+    monkeypatch.setattr(home.app.state.fleet, "said", lambda: said)
+    assert [words["thread_id"] for words in home.get()["said"]] == [mine]
+
+
+@pytest.mark.parametrize(
+    ("events", "words"),
+    [
+        ([], None),
+        ([("COMMAND", "make", False)], None),
+        ([("MESSAGE", "One", False), ("MESSAGE", "Two", False)], ("Two", False)),
+        ([("MESSAGE", "One", False), ("COMMAND", "make", False)], ("One", False)),
+        ([("MESSAGE", "One", False), ("MESSAGE", " \n ", False), ("MESSAGE", "", False)], ("One", False)),
+        ([("MESSAGE", "One", True)], ("One", True)),
+        ([("MESSAGE", "\U0001f600" * SAID_CHARS, False)], ("\U0001f600" * SAID_CHARS, False)),
+        ([("MESSAGE", "\U0001f600" * (SAID_CHARS + 1), False)], ("\U0001f600" * SAID_CHARS, True)),
+    ],
+)
+def test_the_last_words_are_the_newest_message_with_words(events: Any, words: Any) -> None:
+    found = _last_words(
+        "t", [ThreadEvent(seq=n, kind=kind, text=text, shortened=cut) for n, (kind, text, cut) in enumerate(events, 1)]
+    )
+    assert (found and (found.text, found.shortened)) == words
 
 
 def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:

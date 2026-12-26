@@ -120,7 +120,7 @@ def _overview(request: Request) -> FleetView:
         found = threads.threads(uow, actor, limit=THREADS + 1)
         waiting = threads.waiting_requests(uow, actor, limit=WAITING + 1)
         running, may_run = threads.programs(uow, actor)
-        said = threads.last_words(uow, actor)
+    said = fleet.said()
     return FleetView(
         owner_id=actor.owner_id,
         project_id=actor.project_id,
@@ -131,7 +131,7 @@ def _overview(request: Request) -> FleetView:
         agents=fleet.agents(),
         threads=tuple(found[:THREADS]),
         more_threads=len(found) > THREADS,
-        said=tuple(said),
+        said=tuple(said[thread.id] for thread in found[:THREADS] if thread.id in said),
         waiting=tuple(waiting[:WAITING]),
         more_waiting=len(waiting) > WAITING,
     )

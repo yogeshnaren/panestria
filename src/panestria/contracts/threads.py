@@ -173,7 +173,7 @@ class WaitingRequest(ThreadContract):
 
 
 class LastWords(ThreadContract):
-    """The beginning of what an agent said last, for the overview. The thread has all of it."""
+    """The beginning of what a running agent said last. `shortened` says that this is not all of it."""
 
     thread_id: str
     text: str
