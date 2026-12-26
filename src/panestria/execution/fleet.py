@@ -113,6 +113,8 @@ class Fleet:
             self._launcher.version(agent)
         except KernelDenied as error:
             return error.code
+        except Exception:  # The owner still needs the overview, for example to answer another agent.
+            return "agent_unavailable"
         return ""
 
     def run(self, thread_id: str) -> None:
@@ -315,7 +317,7 @@ class Fleet:
     def _database_answers(self, run: ThreadRun) -> bool:
         """Also whether nobody else holds this thread in the database."""
         try:
-            self._do(threads.record, run, (), "WORKING")
+            self._do(threads.check_open, run)
             return True
         except Exception:
             return False

@@ -8,7 +8,7 @@ splits browser authority by scope (``sessions.BrowserScopes``):
 - ``activity``: content-free observation (``/v1/activity``, Build progress,
   capabilities). A session for any scope may read these.
 - ``ask``: questions, memory, corrections and ``/v1/local/status``.
-- ``agents``: the home screen of all agent threads: start, message, stop and
+- ``agents``: all agent threads: start, message, stop and
   answer. Mounted only with a launcher, which ``serve_owner`` does not have yet:
   no agent runs before the isolated container of ADR 0010 is around it.
 - ``build``: Build review and decisions, plan staging and acceptance, runs.

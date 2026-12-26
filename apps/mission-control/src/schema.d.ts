@@ -130,8 +130,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Home */
-        get: operations["home_v1_agents_get"];
+        /** Overview */
+        get: operations["overview_v1_agents_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1491,7 +1491,7 @@ export interface components {
         };
         /**
          * FleetView
-         * @description The home screen: all threads, and everything that waits for the owner.
+         * @description The overview: all threads, and everything that waits for the owner.
          */
         FleetView: {
             /** Agents */
@@ -2406,6 +2406,8 @@ export interface components {
             event?: components["schemas"]["ThreadEvent"] | null;
             /** Order */
             order?: ("MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE") | null;
+            /** Order Id */
+            order_id?: string | null;
             /** Order Reason */
             order_reason?: string | null;
             /** Order State */
@@ -2528,7 +2530,7 @@ export interface components {
         };
         /**
          * ThreadSummary
-         * @description One line of the home screen.
+         * @description One thread in the overview.
          */
         ThreadSummary: {
             /**
@@ -2855,7 +2857,7 @@ export interface operations {
             };
         };
     };
-    home_v1_agents_get: {
+    overview_v1_agents_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -2932,7 +2934,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["StoredRequest"];
+                    "application/json": components["schemas"]["ThreadSummary"];
                 };
             };
             /** @description Validation Error */
@@ -2961,6 +2963,8 @@ export interface operations {
                      * @enum {string}
                      */
                     agent: "claude-code" | "codex" | "cursor" | "copilot";
+                    /** Thread Id */
+                    thread_id: string;
                     /** Title */
                     title: string;
                 };

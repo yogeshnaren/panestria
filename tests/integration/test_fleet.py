@@ -608,7 +608,7 @@ def test_a_thread_that_somebody_else_holds_loses_no_events(case: Case, monkeypat
         with other.transaction():
             other.execute("SELECT 1 FROM panestria.agent_thread WHERE id=%s FOR UPDATE", (thread_id,))
             case.stage.programs[thread_id, 1].close()
-            soon(lambda: tries.count(threads.record) >= 1, 60)
+            soon(lambda: tries.count(threads.check_open) >= 1, 60)
     soon(lambda: case.kinds(thread_id)[-1] == "STOPPED")
     assert case.stored.sql("SELECT end_reason FROM panestria.agent_thread_run") != [("events_not_stored",)]
 
