@@ -30,6 +30,8 @@ from panestria.sandbox.agent_container import LIMITS, PROGRAMS, STATE
 
 pytestmark = pytest.mark.live
 SIGN_IN_HOST = "auth.openai.com"
+TOOLS = {"exec_command", "write_stdin", "request_user_input"}
+TOOLS |= {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}  # Of servers that do not exist.
 DONE = [{"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "done"}]}]
 
 
@@ -305,6 +307,9 @@ def test_a_refreshed_sign_in_counts_for_every_thread(case: Case) -> None:
     two = case.thread()  # It starts with the new one.
     two.open()
     assert turn(two, allow=False) == [] and case.model.refreshed == ["refresh-1"]
+    # With a sign-in, Codex would offer more: pictures that the vendor makes, and what the account is connected with.
+    assert {tool["name"] for tool in case.told()["tools"]} == TOOLS
+
     # The second one runs out. One thread asks for the third, and the other one finds that in the file.
     case.model.needed = 3
     assert turn(one, allow=False) == turn(two, allow=False) == []

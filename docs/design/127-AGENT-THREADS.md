@@ -180,7 +180,8 @@ servers in its table for this vendor, and only when the TLS greeting names the s
 | Claude Code | `api.anthropic.com`, `claude.ai`, `platform.claude.com` | As before |
 
 Codex also has the names of servers for API keys, measurements and plugins. They are not in the
-table, and plugins are off.
+table. Plugins are off, and so are the tools of other services that the owner's account is connected
+with (`apps`). With a sign-in, Codex would ask its vendor for them by itself.
 
 The limits of the gate and of the relay were made for one short task. A thread has others:
 
@@ -324,8 +325,8 @@ outside the container.
 **Work without a request.** Some features let work happen that no request announces, so
 they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
 that Codex starts by itself (`goals`), helper agents (`multi_agent`, and `agents.enabled` for the
-newest models), reading a picture from anywhere on the disk (`view_image`) and web search, which
-runs at the vendor. If one of the
+newest models), reading a picture from anywhere on the disk (`view_image`), and making pictures and
+searching the web, which both run at the vendor. If one of the
 first three shows up anyway, the thread stops as `UNKNOWN`. There may be others that these
 tests did not find.
 

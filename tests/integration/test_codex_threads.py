@@ -122,7 +122,9 @@ def test_a_thread_starts_read_only_and_each_turn_carries_its_limits(play):
     above = (play.folder, *play.folder.parents)
     config = {
         "projects": {str(path): {"trust_level": "untrusted"} for path in above},
-        "features": {"unified_exec_tty": False, "goals": False, "multi_agent": False, "view_image": False},
+        "features": dict.fromkeys(
+            ("unified_exec_tty", "goals", "multi_agent", "view_image", "image_generation"), False
+        ),
         "agents": {"enabled": False},
         "web_search": "disabled",
     }
