@@ -593,7 +593,7 @@ const tests = {
   async 'on a phone all of it can be seen and nothing changed'() {
     const [one,asked] = waitsFor('Add payment reminders',{},{command:'npm run migrate',reason:'For the test copy.'}), work = working({title:'Faster list'}), done = thread({title:'Tax'}), closed = thread({title:'Old',state:'CLOSED',can_start:true});
     const s = {threads:[one,work,done,closed],waiting:[asked],entries:{[work.id]:[told(1,'Make it fast.','DONE'),said(2,'I look for the cause.')],[done.id]:[told(1,'Repair it.','REFUSED','stopped'),said(2,'Done.')]}};
-    const {page,close,show,home,row} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'1 thing needs you'})).toBeVisible();
+    s.session = false; const {page,close,show,enter,row} = await open(s,onPhone); await enter(); await expect(page.getByRole('heading',{name:'1 thing needs you'})).toBeVisible();  // With its code, the page could send something.
     await expect(row('Add payment reminders')).toContainText('Codex wants to run a command'); await expect(row('Add payment reminders').locator('code')).toHaveText('npm run migrate');
     const pressed = [], look = async () => {  // Every button and field of a page. The phone has none that changes something.
       const shown = await page.evaluate(()=>[...document.querySelectorAll('button,input,textarea,select,[contenteditable]')].filter(one=>one.checkVisibility()).map(one=>one.matches('.row') ? 'row' : one.innerText || one.tagName));
@@ -606,7 +606,7 @@ const tests = {
     await phoneHome(page); await row('Faster list').click(); await expect(page.getByText('I look for the cause.')).toBeVisible(); await page.getByText('About this work').click(); await look();
     await phoneHome(page); await row('Tax').click(); await expect(page.getByText('Done.',{exact:true})).toBeVisible(); await look();
     await phoneHome(page); await button(page,'Show earlier work (1)').click(); await row('Old').click(); await expect(page.getByText('It is closed.',{exact:true})).toBeVisible(); await look();
-    assert.deepEqual([...new Set(pressed)].sort(),['Hide earlier work','Settings','Show earlier work (1)','row','‹ All work'].filter(name=>pressed.includes(name)).sort()); assert.deepEqual(s.sent,[]); await close();
+    assert.deepEqual([...new Set(pressed)].sort(),['Hide earlier work','Settings','Show earlier work (1)','row','‹ All work'].filter(name=>pressed.includes(name)).sort()); assert.deepEqual(s.sent,['/v1/session/pair']); await close();
   },
   async 'a phone opens with its long code, and can log out'() {
     const s = {session:false,threads:[thread({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await expect(page.getByText('panestria phone pair-code --config phone.json')).toBeVisible();
