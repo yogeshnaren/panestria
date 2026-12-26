@@ -35,7 +35,7 @@ changes all the time. A hidden tab sends nothing.
 | Pending reviews | 1 every 2 seconds | 30 |
 | Run of a plan | 1 every 2 seconds | 30 |
 | Build progress and Build review | 1 each every 10 seconds | 12 |
-| All agent threads, and the open one | 1 each every 2 seconds | 60 |
+| All agent threads, and the open one (the page for them comes later) | 1 each every 2 seconds | 60 |
 | Together | | 312 |
 
 When nothing changes, the same page sends about 50. Two such windows side by

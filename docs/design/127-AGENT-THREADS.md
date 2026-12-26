@@ -130,39 +130,40 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
 
-## The home screen
+## The API and the home screen
 
-`Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
-all of it.
+`api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
+this server is needed for all of it. The page follows as a change of its own.
 
-- The page has only what is needed to run agents: what needs the owner, one field that starts
-  or answers a thread, and the threads. Everything else is behind "More". A new panel needs a
-  reason that concerns the agents.
-- A request is shown complete, or it cannot be allowed. When a part of it is out of sight,
-  the page says so. Characters that are invisible or that change the order of the text are
-  written out, such as `⟨U+202E⟩`, and no letter changes the order of the others. A request
-  of more than four million characters is not shown, and can only be refused. The reason is
-  marked as the agent's claim. What an approval can cause is said next to the buttons.
-- An answer carries the digest of the request that the page showed. A button for an answer
-  works only when it has been at its place in the page for one second. So a click cannot
-  reach another request that has just moved there.
-- A message has an id that the page chooses. When its answer was lost, sending the same text
-  again repeats the same message, and the server takes it once. After a reload the page has
-  forgotten that. A message
-  that no program took stays visible, and the page says why it was not delivered.
-- The history says what became of every order and request. "Nobody knows" is one of the
-  answers.
-- The page counts the programs that run. It also says how many ended without being
-  confirmed as gone.
-- After a logout, or when the page is left, no text of a thread stays on it. That does not
-  wait for the server.
+- An answer carries the digest of the request that the page showed. The server refuses every
+  other digest.
+- An order has an id that the page chooses. When its reply was lost, sending the same order again
+  repeats it, and the server takes it once. A repeat gets the order as it is now, so it can also
+  say that the order was refused.
+- The history says what became of every order and request. "Nobody knows" is one of the answers.
+- The API counts the programs that run, and those that ended without being confirmed as gone.
+
+What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
+
+- It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
+- A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
+  those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
+  stands in a marked place of its own, never in the voice of the page.
+- A button for an answer counts only when it has been visible at one place of the window for a
+  second. Everything that moves it starts the second again, scrolling too. What counts is the time
+  of the click, not the time at which the page handles it. A hidden tab shows nothing.
+- What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
+  start is slow or refused, and when two threads begin at the same time.
+- A late reply changes only the view that asked for it. After a logout, no text stays on the page,
+  and nothing old is sent by the next session.
+- Buttons with different effects never take each other's place.
 
 ## Order of work
 
 1. The contract and the Codex adapter, tested against a stand-in program.
 2. Threads and events in PostgreSQL.
 3. The container launch, then a first real thread, with the owner's consent.
-4. The home screen.
+4. The API, then the home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
 

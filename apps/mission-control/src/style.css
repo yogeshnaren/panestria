@@ -28,28 +28,3 @@ button[aria-disabled=true] { opacity: .5; cursor: default; }
 summary { cursor: pointer; }
 .memories, h3 { overflow-wrap: anywhere; }
 [tabindex='-1']:focus { outline: 3px solid #85e9df; outline-offset: 3px; }
-select { font: inherit; padding: 10px 14px; border: 1px solid #7f9eb5; border-radius: 5px; background: #253d4e; color: #fff; }
-select:focus-visible { outline: 3px solid #85e9df; outline-offset: 3px; }
-article { border: 1px solid #d8a94a; border-radius: 8px; padding: 16px; margin: 12px 0; background: #13202a; overflow-wrap: anywhere; }
-article h4 { margin: 0; }
-.history { list-style: none; padding: 0; }
-.history p { margin: 0; }
-.history pre { margin: 4px 0; max-height: 20rem; }
-/* As it is: every space counts, and no letter changes the order of the others. */
-.exact { white-space: pre-wrap; direction: ltr; unicode-bidi: bidi-override; }
-/* The home screen of the agents: words on a dark page, and a frame only around what waits for the owner. */
-.fleet { max-width: 760px; }
-.fleet > header { margin: 0 0 24px; }
-.fleet h1 { font-size: 1rem; margin: 0; color: #80d3cb; letter-spacing: .02em; }
-.fleet > section, .fleet > section > section { border: 0; padding: 0; background: none; }
-.fleet > section > h2 { font-size: 1.5rem; margin: 0; }
-.fleet > section > [role=status] { margin: 0 0 20px; color: #b4c5d4; font-size: .9rem; }
-.threads { list-style: none; padding: 0; margin: 28px 0; }
-.threads li { margin: 0; border-top: 1px solid #2a3b4a; }
-.threads button { display: block; width: 100%; padding: 14px 4px; text-align: left; background: none; border: 0; border-radius: 0; overflow-wrap: anywhere; }
-.threads button:hover { background: #182530; }
-.threads span { display: block; }
-button.link { padding: 4px 0; background: none; border: 0; color: #80d3cb; }
-.history li:empty { display: none; }
-.more { margin-top: 48px; }
-.more > summary { padding: 12px 0; color: #b4c5d4; }
