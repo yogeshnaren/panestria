@@ -1,7 +1,8 @@
 """A sign-in to ChatGPT through the vendor's own `codex app-server`: a page and a short code for it.
 
 Codex asks its vendor for the code, waits until the owner has typed it there, and writes the sign-in into its state
-folder by itself. Panestria neither sees the sign-in nor the account, and no message goes to a model.
+folder by itself. Panestria does not see the sign-in. It asks Codex only which kind of account it is, and keeps nothing
+of the answer. No message goes to a model.
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import re
 import time
 from typing import Any
 
-from panestria.brokers.harness.agent_thread import AgentThread, ThreadProtocolError, _name, _object
+from panestria.brokers.harness.agent_thread import AgentLaunch, AgentThread, ThreadProtocolError, _name, _object
 from panestria.brokers.harness.codex_threads import say_hello
 from panestria.contracts.threads import SignInPage
 
@@ -22,8 +23,10 @@ _CODE = re.compile(r"[A-Z0-9]+(-[A-Z0-9]+)*")
 class CodexSignIn(AgentThread):
     """Call `begin` once, then `finish`. No thread is opened with it."""
 
-    _login: str | None = None
-    _result: tuple[str, bool] | None = None
+    def __init__(self, launch: AgentLaunch, *, answer_seconds: float = 30.0) -> None:
+        self._results: dict[str, bool] = {}  # Of each sign-in, by its id. The first word counts.
+        self._login = ""
+        super().__init__(launch, answer_seconds=answer_seconds)
 
     def begin(self) -> SignInPage:
         say_hello(self)
@@ -43,12 +46,12 @@ class CodexSignIn(AgentThread):
         """Wait until the owner has signed in. Codex has written the sign-in before it says so."""
         until = time.monotonic() + seconds
         with self._changed:
-            while self._result is None or self._result[0] != self._login:
+            while self._login not in self._results:
                 if self._stop_reason:
                     raise ThreadProtocolError(self._stop_reason)
                 if not self._changed.wait(max(0.0, until - time.monotonic())) and time.monotonic() >= until:
                     raise ThreadProtocolError("sign_in_not_finished")
-            if not self._result[1]:
+            if not self._results[self._login]:
                 raise ThreadProtocolError("sign_in_refused")
         account = _object(self._ask("account/read", {}).get("result")).get("account")
         if _object(account).get("type") != "chatgpt":
@@ -60,7 +63,7 @@ class CodexSignIn(AgentThread):
     def _notice(self, method: str, params: dict[str, Any]) -> None:
         if method == "account/login/completed":
             with self._changed:
-                self._result = _name(params.get("loginId")), params.get("success") is True
+                self._results.setdefault(_name(params.get("loginId")), params.get("success") is True)
                 self._changed.notify_all()
 
     def _request(self, number: int | str, method: str, params: dict[str, Any]) -> None:

@@ -1,4 +1,5 @@
-"""Starts the programs of agent threads, each in a container of its own (ADR 0010). Nothing else in Panestria does.
+"""Starts the programs of agents, each in a container of its own (ADR 0010): for a thread here, for a sign-in in
+`agent_sign_in.py`. Nothing else in Panestria does.
 
 The table `AGENTS` has what differs between the vendors. What a container is stands in `sandbox/agent_container.py`.
 """

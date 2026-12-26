@@ -21,6 +21,7 @@ from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.cli import agents
 from panestria.cli.main import app
 from panestria.contracts.threads import SignInPage
+from panestria.execution import agent_sign_in
 from panestria.execution.agent_launcher import AGENTS, AgentPin
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.agent_sign_in import AgentSignIn
@@ -62,7 +63,8 @@ def wrong(code: str) -> Any:
 
 
 def test_a_page_and_a_code_and_then_the_sign_in(play: Play) -> None:
-    program = play.start(*OFFERED, done("another", success=False), ["sleep", 0.1], *SIGNED_IN)
+    others = [done("another", success=False), done("one more", success=False)]
+    program = play.start(*OFFERED, others[0], ["sleep", 0.1], SIGNED_IN[0], others[1], *SIGNED_IN[1:])
     assert program.begin() == SignInPage(page=PAGE, code=CODE)
     program.finish(10)
     said = [json.loads(line) for line in play.files[1].read_text().splitlines()]
@@ -109,6 +111,7 @@ def test_another_version_is_not_used(play: Play) -> None:
     [
         ([done(success=False, error="text of the vendor")], "sign_in_refused"),
         ([done(success="yes")], "sign_in_refused"),
+        ([done(success=False), *SIGNED_IN], "sign_in_refused"),  # The first word counts.
         ([["exit", 1]], "process_ended"),
         ([["say", {"id": 7, "method": "account/chatgptAuthTokens/refresh", "params": {}}]], "request_not_wanted"),
         ([done(), ["expect", "account/read"], ["answer", {"account": None}]], "object_expected"),
@@ -202,7 +205,7 @@ def test_the_container_gets_an_empty_folder_and_a_new_file(case: Case) -> None:
         ([done(success=False)], "agent_sign_in_failed"),
         ([["exit", 1]], "agent_sign_in_failed"),
         ([["sleep", 30]], "agent_sign_in_failed"),
-        (SIGNED_IN, "agent_sign_in_damaged"),  # It says that all is well, and the file is empty.
+        (SIGNED_IN, "agent_sign_in_failed"),  # It says that all is well, and the file is empty.
     ],
 )
 def test_without_a_sign_in_nothing_changes(case: Case, caplog: pytest.LogCaptureFixture, steps: Any, code: str) -> None:
@@ -214,15 +217,48 @@ def test_without_a_sign_in_nothing_changes(case: Case, caplog: pytest.LogCapture
     case.refused(code, seconds=1)
     assert case.left() == {"auth.json": "new"}
     lines = [json.loads(record.message) for record in caplog.records]
-    assert [line["event"] for line in lines] == ["agent_sign_in_failed"] * (code == "agent_sign_in_failed")
+    assert [line["event"] for line in lines] == ["agent_sign_in_failed"]
+    assert lines[0]["cause"] == "sign_in_not_written" if steps is SIGNED_IN else lines[0]["cause"]
 
 
-def test_without_a_code_the_reason_is_another_one(case: Case, caplog: pytest.LogCaptureFixture) -> None:
-    case.steps_file.write_text(json.dumps([*OFFERED[:-1], ["refuse", "text of the vendor"]]))
-    case.refused("agent_sign_in_refused")
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        (["refuse", "text of the vendor"], "sign_in_not_offered"),
+        (["answer", OFFER | {"verificationUrl": "https://example.com/of-the-vendor"}], "sign_in_page_invalid"),
+        (["exit", 1], "process_ended"),
+    ],
+)
+def test_without_a_page_and_a_code_the_reason_is_another_one(
+    case: Case, caplog: pytest.LogCaptureFixture, answer: Any, cause: str
+) -> None:
+    case.steps_file.write_text(json.dumps([*OFFERED[:-1], answer]))
+    case.refused("agent_sign_in_not_offered")
     assert case.shown == [] and case.left() == {}
-    assert json.loads(caplog.records[0].message)["cause"] == "sign_in_not_offered"
-    assert "text of the vendor" not in caplog.text
+    assert json.loads(caplog.records[0].message)["cause"] == cause
+    assert "of the vendor" not in caplog.text and "of-the-vendor" not in caplog.text
+
+
+def test_the_new_file_is_on_the_disk_before_it_counts(case: Case) -> None:
+    case.sign_in()
+    done_so_far, real_sync, real_replace = list[str](), os.fsync, os.replace
+
+    def sync(descriptor: int) -> None:
+        done_so_far.append(Path(os.readlink(f"/proc/self/fd/{descriptor}")).name)
+        real_sync(descriptor)
+
+    def replace_file(old: Path, new: Path) -> None:
+        done_so_far.append("replace")
+        real_replace(old, new)
+
+    case.monkeypatch.setattr(os, "fsync", sync)
+    case.monkeypatch.setattr(os, "replace", replace_file)
+    case.sign_in()
+    assert done_so_far == ["auth.json", "replace", "codex"]
+
+
+def test_the_owner_has_as_long_as_the_code_works() -> None:
+    assert 15 * 60 < agent_sign_in.SECONDS <= 20 * 60
 
 
 def test_a_container_that_may_still_be_there_gives_nothing(case: Case) -> None:
@@ -273,9 +309,18 @@ def test_what_a_killed_one_has_left_is_removed(case: Case) -> None:
     (case.folder / "new/auth.json").write_text("of the killed one, and longer")
     case.sign_in()
     assert case.left() == {"auth.json": "new"}
+    assert (case.root / "gates").stat().st_mode & 0o777 == 0o700
 
 
-@pytest.mark.parametrize("what", ["the program", "the image", "a private folder", "a way to sign in"])
+def test_a_closed_folder_of_the_program_does_not_stop_the_next_one(case: Case) -> None:
+    closed = f"{case.folder}/new/empty/closed"
+    case.steps(["run", f"mkdir -p {closed}/x; chmod 0 {closed}; {case.writes('new')}"], *SIGNED_IN)
+    for _ in range(2):
+        case.sign_in()
+        assert case.left() == {"auth.json": "new"}
+
+
+@pytest.mark.parametrize("what", ["the program", "the image", "a private folder", "a place", "a way to sign in"])
 def test_what_is_missing_is_named_before_anything_starts(case: Case, what: str) -> None:
     if what == "the program":
         next((case.root / "programs").iterdir()).unlink()
@@ -286,6 +331,12 @@ def test_what_is_missing_is_named_before_anything_starts(case: Case, what: str) 
     elif what == "a private folder":
         case.folder.mkdir(parents=True)
         case.folder.chmod(0o755)
+        code = "agent_state_not_private"
+    elif what == "a place":  # A folder is where the sign-in has to go.
+        AgentSignIn(case.root, agents={"codex": case.pin}).sign_in("codex", lambda _offer: None)
+        (case.folder / "auth.json").unlink()
+        (case.folder / "auth.json").mkdir()
+        case.boxes.clear()
         code = "agent_state_not_private"
     else:
         case.signs_in = AgentSignIn(case.root, agents={"codex": replace(case.pin, signs_in=None)})
@@ -318,16 +369,21 @@ def test_a_person_is_told_what_to_do(
     monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     agents.sign_in_command(agents.Agent.codex)
     said = capsys.readouterr().out
-    assert f"1. Open this page and sign in:  {PAGE}\n" in said and f"{CODE}\n" in said
+    assert f"1. Open this page and sign in:  {PAGE}\n" in said and f"{CODE}\n" in said and "Ctrl+C stops" in said
     assert said.endswith("You are signed in to Codex for Panestria. Panestria cannot start it yet.\n")
 
 
-def test_the_command_names_why_it_failed(command: Case) -> None:
+def test_the_command_says_one_line_about_an_error(command: Case, caplog: pytest.LogCaptureFixture) -> None:
     command.steps(done(success=False))
     ended = CliRunner().invoke(app, ["agents", "sign-in", "codex"])
-    assert ended.exit_code == 2
-    assert json.loads(ended.stderr.splitlines()[-1]) == {"code": "agent_sign_in_failed", "agent": "codex"}
-    os.environ["PANESTRIA_HOME"] = "relative"
+    (line,) = map(json.loads, ended.stderr.splitlines())
+    (kept,) = line.pop("log")
+    assert ended.exit_code == 1 and line == {"code": "agent_sign_in_failed", "agent": "codex"}
+    assert (kept["event"], kept["cause"]) == ("agent_sign_in_failed", "sign_in_refused") and not caplog.records
+    command.monkeypatch.setattr(agent_container, "image_is_here", lambda: False)  # It cannot even begin.
+    ended = CliRunner().invoke(app, ["agents", "sign-in", "codex"])
+    assert ended.exit_code == 2 and json.loads(ended.stderr)["code"] == "agent_image_missing"
+    command.monkeypatch.setenv("PANESTRIA_HOME", "relative")
     ended = CliRunner().invoke(app, ["agents", "sign-in", "codex"])
     assert ended.exit_code == 2 and "panestria_home_must_be_absolute" in ended.stderr
 

@@ -424,7 +424,7 @@ def test_a_sign_in_that_fails_leaves_the_old_one(case: Case, wrong: str) -> None
     case.signed_in()
     before = case.stand.sign_in.read_text()
     case.model.code, case.model.typed = 404 if wrong == "no code" else 200, 400 if "refused" in wrong else 0
-    reason = "agent_sign_in_refused" if wrong == "no code" else "agent_sign_in_failed"
+    reason = "agent_sign_in_not_offered" if wrong == "no code" else "agent_sign_in_failed"
     with pytest.raises(KernelDenied, match=f"^{reason}$"):
         AgentSignIn(case.stand.root, agents={"codex": case.pin}).sign_in("codex", lambda _offer: None, seconds=5)
     assert case.stand.sign_in.read_text() == before and case.stand.nothing_is_left()

@@ -719,8 +719,8 @@
       "finding": "ADR 0010"
     },
     {
-      "match": "added denial_codes[KernelDenied:agent_sign_in_refused]",
-      "reason": "The vendor gave no code for the sign-in. New with the sign-in for agents.",
+      "match": "added denial_codes[KernelDenied:agent_sign_in_not_offered]",
+      "reason": "No page and code for a sign-in came. New with the sign-in for agents.",
       "finding": "ADR 0010"
     },
     {

@@ -28,6 +28,7 @@ from cryptography.x509.oid import NameOID
 from panestria.brokers.harness.codex_threads import CodexThread
 from panestria.execution.agent_launcher import AgentPin, ContainerLauncher
 from panestria.execution.agent_programs import AgentPrograms
+from panestria.execution.agent_sign_in import run_name
 from panestria.fsutil import private_dir
 from panestria.kernel.threads import ThreadRun
 from panestria.sandbox import egress
@@ -145,7 +146,9 @@ class Stand:
 
     def nothing_is_left(self) -> bool:
         processes = [path for path in (*self.groups, *(Path(f"/proc/{pid}") for pid in self.pids)) if path.exists()]
-        return not (self.containers() or self.gates() or processes)
+        signs_in = f"label=panestria.run={run_name(self.sign_in.parent).run}"
+        others = docker("ps", "--all", "--quiet", "--filter", signs_in)
+        return not (self.containers() or others or self.gates() or processes)
 
     def clean(self) -> None:
         if left := self.containers():

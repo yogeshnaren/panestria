@@ -300,7 +300,8 @@ the new sign-in is not known.
 
 **Signing in.** `panestria agents sign-in codex` shows a page of the vendor and a short code. The
 owner signs in there, in their own browser, and types the code (`execution/agent_sign_in.py`).
-Panestria never sees the password, and it reads neither the sign-in nor the account.
+Panestria never sees the password, and it does not read the sign-in. It asks Codex only which kind of
+account it is, and keeps nothing of the answer.
 
 - Codex does the work, in a container like the one of a thread: the same limits, the same gate, the
   same servers. Instead of a project it has an empty folder. No thread is opened, and no message
@@ -310,6 +311,8 @@ Panestria never sees the password, and it reads neither the sign-in nor the acco
 - Codex writes into a new file. It takes the place of the old one only when Codex has confirmed the
   sign-in, the container is gone and the file passes the check that every start makes. Until then
   nothing has changed, however the sign-in ends.
+- That the sign-in is written as a whole is the word of Codex. Panestria sees only that the file is
+  not empty.
 - A thread that runs meanwhile keeps the sign-in that it has started with.
 - One sign-in for each vendor at a time. What a killed one has left is removed by the next one. Its
   container ends by itself, because Codex ends when nobody talks to it any more.

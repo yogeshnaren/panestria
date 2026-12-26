@@ -10,7 +10,7 @@ from typing import Annotated
 
 import typer
 
-from panestria import installation
+from panestria import failure_log, installation
 from panestria.contracts.threads import SignInPage
 from panestria.execution import agent_programs
 from panestria.execution.agent_launcher import AGENTS, PROGRAMS_FOLDER, ROOT_FOLDER
@@ -18,6 +18,7 @@ from panestria.execution.agent_sign_in import AgentSignIn
 from panestria.kernel.errors import KernelDenied
 
 agents_app = typer.Typer(no_args_is_help=True)
+_TRIED = ("agent_sign_in_failed", "agent_sign_in_not_offered")  # Everything was there, and the answer was no.
 
 
 class Agent(str, Enum):
@@ -73,11 +74,12 @@ def sign_in_command(agent: Annotated[Agent, typer.Argument(help="To which one.")
         else:
             typer.echo(json.dumps({"page": offer.page, "code": offer.code}))
 
-    try:
-        AgentSignIn(_root()).sign_in(agent.value, show)
-    except KernelDenied as error:
-        typer.echo(json.dumps({"code": error.code, "agent": agent.value}), err=True)
-        raise typer.Exit(2) from None
+    with failure_log.keep_lines() as log:
+        try:
+            AgentSignIn(_root()).sign_in(agent.value, show)
+        except KernelDenied as error:
+            typer.echo(json.dumps({"code": error.code, "agent": agent.value, "log": log}), err=True)
+            raise typer.Exit(1 if error.code in _TRIED else 2) from None
     if _for_a_person():
         typer.echo(f"You are signed in to {agent.value.capitalize()} for Panestria. Panestria cannot start it yet.")
     else:

@@ -18,7 +18,7 @@ from agent_container_support import FIXTURES, OFFERED, SIGNED_IN, SMALL, docker,
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.contracts.threads import SignInPage
 from panestria.execution.agent_programs import AgentPrograms
-from panestria.execution.agent_sign_in import AgentSignIn
+from panestria.execution.agent_sign_in import AgentSignIn, run_name
 from panestria.sandbox.agent_container import ENVIRONMENT, PROGRAMS, STATE
 
 pytestmark = pytest.mark.docker_boundary
@@ -58,10 +58,9 @@ class Case:
         return child
 
     def containers(self, *more: str) -> list[str]:
-        """Those with the folder of this test."""
-        listed = docker("ps", *more, "--quiet", "--no-trunc", "--filter", "label=panestria.project=sign-in").split()
-        inspected = json.loads(docker("inspect", *listed)) if listed else []
-        return [each["Id"] for each in inspected if str(self.root) in json.dumps(each["HostConfig"]["Mounts"])]
+        """Those of this test. Others may come and go at any time."""
+        mine = f"label=panestria.run={run_name(self.kept).run}"
+        return docker("ps", *more, "--quiet", "--no-trunc", "--filter", mine).split()
 
     def nothing_is_left(self) -> bool:
         return not self.containers("--all") and not list((self.root / "gates").iterdir())
