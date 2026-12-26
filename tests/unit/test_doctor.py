@@ -173,7 +173,12 @@ def test_setup_waits_longer_for_docker_than_a_check(
     assert examine(checks)[0].found == doctor.NO_ANSWER
     setup._require_no_problem(checks)
     assert "Docker does not answer yet" in capsys.readouterr().err
+    other = doctor.Check("other", "PROBLEM", "Something else is wrong", "Repair it.")
+    with pytest.raises(SetupStopped, match="computer_not_ready") as stopped:  # Only Docker is asked again.
+        setup._require_no_problem([*checks, ("other", lambda: other)])
+    assert stopped.value.found == "other: Something else is wrong"
     assert setup._missing_images(True) == []
+    assert "Looking for the images." in capsys.readouterr().err
     setup._agree(Folder(tmp_path), [], [], yes=True, backup=1)
     monkeypatch.setattr(setup, "DOCKER_SECONDS", 0.3)
     with pytest.raises(SetupStopped, match="computer_not_ready"):
