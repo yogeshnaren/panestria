@@ -2,6 +2,7 @@
 
 import json
 import sys
+import threading
 import time
 
 import pytest
@@ -264,7 +265,9 @@ def test_a_deletion_a_replaced_file_and_a_file_outside_are_marked(play):
     deleted = ask(70, title="Delete `src/a.py`", kind="edit")
     replaced = write("Write there", "there", None, "new")
     outside = write("Edit `../b`", "../b", "a", "b")
-    replaced[1]["id"], outside[1]["id"] = 71, 72
+    for number, asked in ((71, replaced), (72, outside)):
+        asked[1]["id"] = number
+        asked[1]["params"]["toolCall"]["toolCallId"] = f"tool-{number}"
     thread = play.turn(deleted, replaced, outside, ["expect", None])
     first, second, third = (request_of(thread).files[0] for _ in range(3))
     assert (first.path, first.change, first.diff) == ("src/a.py", "delete", "")
@@ -291,7 +294,18 @@ def test_a_deletion_a_replaced_file_and_a_file_outside_are_marked(play):
         write("Edit `a`", "a", "old", "x" * 65_537),
         write("Edit `a`", "a", "old", None),
         write("Edit `a`", "a", 5, "new"),
+        write("Write a", "a", None, ""),  # Cursor also says this when it does not know the text.
         ask(session="other"),
+        ask(rawInput={"command": "make test", "env": "X"}),  # Something that the owner would not see.
+        ask(content={"type": "diff"}),
+        ask(
+            title="Edit `a`",
+            kind="edit",
+            content=[{"type": "diff", "path": path, "oldText": "x", "newText": "y"} for path in ("a", "b")],
+        ),
+        ask(content="text"),
+        ask(title="Delete `a`", kind="edit", content={"type": "diff"}),
+        ask(title="`make \ud800`"),
     ],
 )
 def test_what_cannot_be_shown_whole_is_declined(play, request_):
@@ -307,6 +321,8 @@ def test_what_cannot_be_shown_whole_is_declined(play, request_):
         [],
         OPTIONS[1:2],
         [OPTIONS[0], OPTIONS[0] | {"optionId": "b"}],  # A question with several answers.
+        [OPTIONS[0], OPTIONS[1] | {"optionId": "allow-once"}, OPTIONS[2]],  # One name for two answers.
+        [OPTIONS[0], OPTIONS[2] | {"optionId": "allow-once"}],
     ],
 )
 def test_without_one_way_to_allow_once_it_is_cancelled(play, options):
@@ -357,10 +373,8 @@ def test_how_a_turn_ends(play, answer, result):
     assert thread.state == "IDLE" and thread.requests() == ()
 
 
-def test_a_command_in_the_background_still_runs(play):
-    thread = play.turn(
-        tool(command="serve"), tool_ended(rawOutput={"isBackground": True}), tool(number="b", command="sleep"), ended()
-    )
+def test_a_command_without_a_reported_end_still_runs(play):
+    thread = play.turn(tool(command="serve"), tool(number="b", command="sleep"), ended())
     end = until(thread, "TURN_ENDED")[-1]
     assert end.still_running == 2 and thread.state == "STILL_RUNNING"
 
@@ -385,6 +399,114 @@ def test_files_that_changed(play):
     assert found == [("FILES", ("src/a.py",), "completed", False), ("FILES", ("c",), "failed", True)]
 
 
+def test_a_change_without_a_result_is_not_called_completed(play):
+    thread = play.turn(tool("edit", path="a"), tool_ended(), ended())
+    (change,) = until(thread, "TURN_ENDED")[1:-1]
+    assert (change.files, change.text) == (("a",), "ended without a result")
+
+
+def test_a_refused_change_that_has_a_result_is_in_the_history(play):
+    parts = [{"type": "diff", "path": "a", "oldText": "x", "newText": "y"}]
+    thread = play.turn(write("Edit `a`", "a", "x", "y"), ["expect", None], tool_ended(content=parts), ended())
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), False)
+    assert [(event.kind, event.files) for event in until(thread, "TURN_ENDED")[1:-1]] == [("FILES", ("a",))]
+
+
+@pytest.mark.parametrize("announced", ["before", "after", "never"])
+@pytest.mark.parametrize("ends", [True, False])
+def test_what_was_allowed_is_in_the_history(play, announced, ends):
+    """Cursor does not announce what its helper agents do."""
+    thread = play.turn(
+        *([tool(command="mak")] if announced == "before" else []),
+        ask(),
+        ["expect", None],
+        *([tool(command="mak")] if announced == "after" else []),
+        *([tool_ended(rawOutput={"exitCode": 0})] if ends else []),
+        ended(),
+    )
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), True)
+    seen = until(thread, "TURN_ENDED")
+    ran = [(event.text, event.shortened, event.exit_code) for event in seen if event.kind == "COMMAND"]
+    assert ran == ([("make test", False, 0)] if ends else [])
+    assert seen[-1].still_running == (0 if ends else 1)
+    assert thread.state == ("IDLE" if ends else "STILL_RUNNING")
+
+
+def test_what_was_allowed_after_a_refusal_is_in_the_history(play):
+    thread = play.turn(tool(command="make"), ask(), ["expect", None], ask(71), ["expect", None], tool_ended(), ended())
+    for allow in (False, True):
+        request = request_of(thread)
+        thread.answer(request.request_id, request.sha256(), allow)
+    assert [event.text for event in until(thread, "TURN_ENDED") if event.kind == "COMMAND"] == ["make test"]
+
+
+def test_one_tool_asks_for_one_thing_at_a_time(play):
+    other = ask(71, title="`other`")
+    thread = play.turn(ask(), other, ["expect", None], ["expect", None], other, ["expect", None], tool_ended(), ended())
+    request = request_of(thread)
+    assert play.sent(5)[4] == chose("reject-once", 71)  # While the first one waits.
+    thread.answer(request.request_id, request.sha256(), True)
+    seen = until(thread, "TURN_ENDED")
+    assert [event.text for event in seen if event.kind == "COMMAND"] == ["make test"]
+    assert "REQUEST" not in [event.kind for event in seen]
+    assert [play.sent(7)[number] for number in (4, 6)] == [chose("reject-once", 71)] * 2
+
+
+def test_an_answer_after_the_reported_end_is_not_lost(play):
+    thread = play.turn(ask(), tool_ended(), ["expect", None], ended())
+    request = request_of(thread)
+    until(thread, "COMMAND")
+    thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+
+
+def test_the_next_turn_after_a_stop_can_ask_again(play):
+    second = ["say", {"jsonrpc": "2.0", "id": PROMPT + 1, "result": {"stopReason": "end_turn"}}]
+    steps = [["expect", "session/cancel"], ended("cancelled"), GO, ask(), ["expect", None], second]
+    thread = play.turn(*steps)
+    until(thread, "TURN_STARTED")
+    thread.interrupt()
+    until(thread, "TURN_ENDED")
+    thread.send("Again")
+    request = request_of(thread)
+    thread.answer(request.request_id, request.sha256(), True)
+    until(thread, "TURN_ENDED")
+
+
+def test_the_last_words_come_before_the_end(play):
+    thread = play.turn(said("Almost"), said(" done"), ["exit", 1])
+    seen = until(thread, "STOPPED")
+    found = [(event.kind, event.text) for event in seen[1:]]
+    assert found == [("MESSAGE", "Almost done"), ("STOPPED", "process_ended")]
+
+
+def test_half_a_letter_does_not_stop_the_thread(play):
+    seen = until(play.turn(said("a\ud800b"), ended()), "TURN_ENDED")
+    assert [event.text for event in seen if event.kind == "MESSAGE"] == ["a\ufffdb"]
+
+
+def test_a_stop_and_an_answer_arrive_in_the_order_in_which_they_were_noted(play, monkeypatch):
+    """Otherwise a yes that came first could reach the program after the stop."""
+    thread = play.turn(ask(), ["expect", None], ["expect", None], ended("cancelled"))
+    request, writes, inside = request_of(thread), thread._write, threading.Event()
+
+    def write_slowly(message):
+        inside.set()
+        time.sleep(0.2 if "id" in message else 0)
+        writes(message)
+
+    monkeypatch.setattr(thread, "_write", write_slowly)
+    owner = threading.Thread(target=thread.answer, args=(request.request_id, request.sha256(), True))
+    owner.start()
+    assert inside.wait(5)
+    thread.interrupt()
+    owner.join(5)
+    answer, stop = play.sent(6)[4:]
+    assert answer == chose("allow-once") and stop["method"] == "session/cancel"
+
+
 @pytest.mark.parametrize(
     ("steps", "reason"),
     [
@@ -394,6 +516,8 @@ def test_files_that_changed(play):
         ([["raw", "no json"]], "message_invalid"),
         ([["exit", 0]], "process_ended"),
         ([ask(options=None)], "options_invalid"),
+        ([ask(), ask(toolCallId="tool-2")], "request_id_reused"),
+        ([ask("a"), ask("a", options=[])], "request_id_reused"),
     ],
 )
 def test_what_does_not_fit_stops_the_thread(play, steps, reason):
@@ -411,6 +535,13 @@ def test_too_many_tools_and_requests(play, monkeypatch):
     monkeypatch.setattr(acp_threads, "WAITING", 1)
     thread = play.turn(ask(), ask(71), ["expect", None], ended())
     assert [event.kind for event in until(thread, "TURN_ENDED")][1:3] == ["REQUEST", "NOTICE"]
+
+
+def test_a_request_without_an_announcement_counts_as_a_tool(play, monkeypatch):
+    monkeypatch.setattr(acp_threads, "ITEMS", 1)
+    thread = play.turn(tool(command="x"), ask(toolCallId="tool-2"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+    assert play.sent(5)[4] == chose("reject-once")
 
 
 def test_a_very_long_message_is_shortened(play):

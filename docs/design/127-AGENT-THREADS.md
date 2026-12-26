@@ -214,11 +214,19 @@ without network and account, and the rest was read in its program, version 2026.
   Panestria, and only the container is a boundary.
 - **What the owner sees.** Cursor announces a command while the model still writes it. Only
   the request has all of it, in its title, which is read back in the one possible way. A
-  request in any other form is declined. In the history, a command that no request confirmed
-  is marked as shortened.
+  request in any other form, or with a field that is not known, is declined. In the history,
+  a command that no request confirmed is marked as shortened.
+- **What the owner does not see.** A change is shown as Cursor reports it, and nobody has
+  compared it with the file. Text that the agent types into a program that already runs
+  needs no new permission, so allowing a program also allows what is typed into it later.
+  Cursor can also put a command into the background without saying so. Then it reports the
+  start as the end, and the thread is shown as idle while the command runs. Some failures
+  are reported as success.
+- **Helper agents** of Cursor do not announce what they do. Only their requests are seen, and
+  what the owner allowed. Work that needs no permission stays invisible.
 - **A refused command** is reported as completed too, only without a result. The adapter
   remembers the refusal, so the history does not say that it ran. A command that was
-  announced and never ended counts as still running.
+  announced or allowed and never ended counts as still running.
 - **The folder** of a command is not reported. The request says so (`folder_is_told`), and
   every screen that shows it must say so too.
 - **Never sent:** "allow always". A question with several answers is declined, as are web

@@ -6,13 +6,14 @@ protocol does not have to report it.
 
 The protocol does not promise that an agent asks before it acts, nor that a request is complete. Cursor allows some
 work by itself, for example reading, and everything that its settings allow. So the container around the program is the
-only boundary, and its settings must come from Panestria. A request that does not show everything is declined.
+only boundary, and its settings must come from Panestria. A request that is known not to show everything is declined.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +27,7 @@ from panestria.brokers.harness.agent_thread import (
     ThreadProtocolError,
     _name,
     _object,
+    _same,
     _text,
     _Waiting,
 )
@@ -48,6 +50,8 @@ _RESULTS: dict[str, TurnResult] = {
     "max_turn_requests": "LIMIT_REACHED",
 }
 _CONTEXT_LINES = 3
+# What a request can have. Anything else may say something about it that the owner would not see.
+_CALL = {"toolCallId", "title", "kind", "status", "content"}
 
 
 @dataclass(frozen=True)
@@ -102,13 +106,18 @@ CURSOR = Vendor(
 
 @dataclass
 class _Tool:
-    """One use of a tool. An agent announces it while it still writes the input, so only a request confirms that."""
+    """One use of a tool. An agent announces it while it still writes the input, so only a request confirms that.
+
+    Cursor does not announce what a helper agent of its own does. Then the request is the first to name it.
+    """
 
     kind: str
-    command: str
-    path: str
+    command: str = ""
+    path: str = ""
     confirmed: bool = False
     refused: bool = False
+    allowed: bool = False
+    announced: bool = True
 
 
 @dataclass(frozen=True)
@@ -128,6 +137,7 @@ class AcpThread(AgentThread):
         self._said = ""  # The agent's message so far. It arrives in pieces.
         self._said_cut = False
         self._stopping = False  # The owner stopped this turn.
+        self._acting = threading.RLock()  # What the owner does reaches the program in the order in which it is noted.
         super().__init__(launch, answer_seconds=answer_seconds)
 
     # What the owner or the kernel asks for.
@@ -141,6 +151,10 @@ class AcpThread(AgentThread):
     def send(self, text: str) -> None:
         """Start a turn. The program confirms it only with the end of the turn."""
         text = self._checked(text)
+        with self._acting:
+            self._send(text)
+
+    def _send(self, text: str) -> None:
         with self._changed:
             if self._thread_id is None or self._state not in ("IDLE", "STILL_RUNNING"):
                 raise ThreadProtocolError("thread_not_idle")
@@ -160,6 +174,10 @@ class AcpThread(AgentThread):
 
     def interrupt(self) -> None:
         """Ask the agent to stop the turn. It has stopped when TURN_ENDED arrives, not before."""
+        with self._acting:
+            self._interrupt()
+
+    def _interrupt(self) -> None:
         with self._changed:
             if self._thread_id is None or self._prompt is None:
                 raise ThreadProtocolError("no_turn_running")
@@ -175,11 +193,14 @@ class AcpThread(AgentThread):
 
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. The agent also offers to allow later requests; that is never sent."""
-        waiting = self._take_request(request_id, request_sha256)
-        assert isinstance(waiting, _Asked)
-        if not allow:
-            self._refuse(waiting.request.item_id)
-        self._select(waiting.number, waiting.allow if allow else waiting.decline)
+        with self._acting:
+            waiting = self._take_request(request_id, request_sha256)
+            assert isinstance(waiting, _Asked)
+            if allow:
+                self._allow(waiting.request)
+            else:
+                self._refuse(waiting.request.item_id)
+            self._select(waiting.number, waiting.allow if allow else waiting.decline)
 
     # The connection.
 
@@ -301,12 +322,18 @@ class AcpThread(AgentThread):
             self._add(kind="MESSAGE", turn_id=self._turn_id, text=self._said, shortened=self._said_cut)
         self._said, self._said_cut = "", False
 
+    def _last_words(self) -> None:
+        self._flush()
+
     def _tool(self, update: dict[str, Any]) -> None:
         tool_id = _name(update.get("toolCallId"))
         if self._prompt is None:
             raise ThreadProtocolError("unexpected_turn")
-        if tool_id in self._tools:
-            raise ThreadProtocolError("tool_id_reused")
+        if known := self._tools.get(tool_id):
+            if known.announced:
+                raise ThreadProtocolError("tool_id_reused")
+            known.announced = True  # A request came first, and says more.
+            return
         if len(self._tools) >= ITEMS:
             raise ThreadProtocolError("too_many_tools")
         given = update.get("rawInput")
@@ -333,11 +360,10 @@ class AcpThread(AgentThread):
         if tool.kind == "execute":
             code = told.get("exitCode")
             text, shortened = _text(tool.command)
-            if told.get("isBackground") is not True:  # Otherwise the command has only begun.
-                self._commands.discard(tool_id)
-                del self._tools[tool_id]
-                if self._state == "STILL_RUNNING":
-                    self._rest()
+            self._commands.discard(tool_id)
+            del self._tools[tool_id]
+            if self._state == "STILL_RUNNING":
+                self._rest()
             self._add(
                 kind="COMMAND",
                 turn_id=self._turn_id,
@@ -354,7 +380,9 @@ class AcpThread(AgentThread):
             path = tool.path if told_path is None else told_path
             files = (path,) if 0 < len(path) <= 4096 else ()
             sure = bool(files) and (tool.confirmed or told_path is not None)
-            self._add(kind="FILES", turn_id=self._turn_id, files=files, text=str(status), shortened=not sure)
+            # Without a result, Cursor has only stopped. It also calls that completed.
+            text = "ended without a result" if status == "completed" and not parts else str(status)
+            self._add(kind="FILES", turn_id=self._turn_id, files=files, text=text, shortened=not sure)
 
     def _request(self, number: int | str, method: str, params: dict[str, Any]) -> None:
         if method != "session/request_permission":
@@ -365,14 +393,21 @@ class AcpThread(AgentThread):
         allow, decline = _options(params.get("options"))
         request = None
         with self._changed:
+            if any(_same(waiting.number, number) for waiting in self._waiting.values()):
+                raise ThreadProtocolError("request_id_reused")
             self._flush()
             known = params.get("sessionId") == self._thread_id and self._prompt is not None
             if known and allow is not None and not self._stopping and len(self._waiting) < WAITING:
                 self._asked += 1
-                request = self._read_request(str(self._asked), _object(params.get("toolCall")))
+                call = _object(params.get("toolCall"))
+                try:
+                    request = self._read_request(str(self._asked), call) if self._may_begin(call) else None
+                except ValueError:  # For example half a letter, which no page can show.
+                    request = None
             if self._stop_reason:
                 return
             if request is not None and allow is not None:
+                self._confirm(request)
                 self._waiting[request.request_id] = _Asked(number, request, allow, decline)
                 self._become("NEEDS_YOU")
                 self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
@@ -382,11 +417,37 @@ class AcpThread(AgentThread):
         self._select(number, decline)
         self._refused(method)
 
+    def _may_begin(self, call: dict[str, Any]) -> bool:
+        """One tool asks for one thing at a time. Otherwise the history could name the wrong one."""
+        tool_id = _name(call.get("toolCallId"))
+        if (tool := self._tools.get(tool_id)) is None:
+            return len(self._tools) < ITEMS
+        return not tool.allowed and all(waiting.request.item_id != tool_id for waiting in self._waiting.values())
+
+    def _confirm(self, request: ThreadRequest) -> None:
+        """Only the request has all of it, whether the tool was announced or not."""
+        kind = "execute" if request.kind == "COMMAND" else "edit"
+        tool = self._tools.setdefault(request.item_id, _Tool(kind, announced=False))
+        tool.kind, tool.command, tool.confirmed = kind, request.command, True
+        tool.path = request.files[0].path if request.files else ""
+
+    def _allow(self, request: ThreadRequest) -> None:
+        """What the owner allows can happen now, also when it was not announced, or was refused before."""
+        with self._changed:
+            self._confirm(request)  # Once more: the agent may have reported an end while it waited.
+            tool = self._tools[request.item_id]
+            tool.allowed, tool.refused = True, False
+            if request.kind == "COMMAND":
+                self._commands.add(request.item_id)
+
     def _refuse(self, tool_id: str) -> None:
         """A refused command does not run, unless the agent reports a result of it."""
         with self._changed:
+            tool = self._tools.get(tool_id)
+            if tool is not None and tool.allowed:
+                return  # An earlier request for it was allowed, so it can have run.
             self._commands.discard(tool_id)
-            if tool := self._tools.get(tool_id):
+            if tool is not None:
                 tool.refused = True
 
     def _refused(self, method: str) -> None:
@@ -397,6 +458,8 @@ class AcpThread(AgentThread):
         """The request in the common form, or None when the owner could not see all of it."""
         tool_id, title, kind = _name(call.get("toolCallId")), call.get("title"), call.get("kind")
         content = call.get("content")
+        if call.keys() - _CALL or not isinstance(content, list | None):
+            return None
         parts = [_object(part) for part in content] if isinstance(content, list) else []
         common: dict[str, Any] = {
             "request_id": request_id,
@@ -405,15 +468,12 @@ class AcpThread(AgentThread):
             "item_id": tool_id,
             "can_leave_agent_sandbox": True,
         }
-        tool = self._tools.get(tool_id)
         if not isinstance(title, str):
             return None
         if kind == "execute":
             command = self._vendor.command(title)
             if not command or len(command) > TEXT_CHARS:
                 return None
-            if tool is not None:
-                tool.command, tool.confirmed = command, True
             reason, cut = _said_in(parts)
             return ThreadRequest(
                 **common,
@@ -435,11 +495,11 @@ class AcpThread(AgentThread):
         found = self._vendor.change(title, path, old)
         if found is None or not isinstance(new, str):
             return None
+        if found[0] == "add" and not new:  # Cursor also says this when it does not know the text.
+            return None
         change = self._change(found[1], found[0], _diff(old or "", new) if parts else "")
         if change is None:
             return None
-        if tool is not None:
-            tool.path, tool.confirmed = change.path, True
         return ThreadRequest(**common, kind="FILES", files=(change,))
 
     def _change(self, path: str, change: str, diff: str) -> FileChange | None:
@@ -460,10 +520,12 @@ def _options(value: object) -> tuple[str | None, str | None]:
     if not isinstance(value, list):
         raise ThreadProtocolError("options_invalid")
     found: dict[str, list[str]] = {"allow_once": [], "reject_once": []}
-    for option in map(_object, value):
-        kind = option.get("kind")
-        if kind in found:
-            found[str(kind)].append(_name(option.get("optionId")))
+    names = [_name(_object(option).get("optionId")) for option in value]
+    if len(set(names)) < len(names):  # Then nobody knows which of them an answer would choose.
+        return None, None
+    for name, option in zip(names, value, strict=True):
+        if option.get("kind") in found:
+            found[option["kind"]].append(name)
     allow, decline = found["allow_once"], found["reject_once"]
     return allow[0] if len(allow) == 1 else None, decline[0] if decline else None
 
