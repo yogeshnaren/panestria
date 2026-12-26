@@ -13,7 +13,9 @@ from contextlib import contextmanager
 import pytest
 
 from native_relay_support import PROGRAM, echo_gateway
-from panestria.sandbox.native_proxy_relay import RelayBudget, RelayServer, SocketIdentity
+from panestria.sandbox import native_proxy_relay
+from panestria.sandbox.egress import THREAD
+from panestria.sandbox.native_proxy_relay import RelayBudget, RelayServer, SocketIdentity, ThreadBudget
 
 
 @contextmanager
@@ -166,3 +168,35 @@ def test_actual_socket_concurrency_and_attempt_caps_close_only_owned_channels(tm
                     first.settimeout(2)
                     second.settimeout(2)
                     assert first.recv(1) == second.recv(1) == b""
+
+
+def test_for_a_thread_the_relay_has_no_end_and_no_total(tmp_path, monkeypatch):
+    payload = b"x" * 500_000
+    with echo_gateway(tmp_path / "echo") as (endpoint, _), server_for(endpoint, budget=ThreadBudget()) as server:
+        assert server.deadline == float("inf") and server.budget.remaining > 2**60
+        for _ in range(20):  # More connections and more bytes than a task has.
+            with socket.create_connection(server.server_address, timeout=5) as peer:
+                peer.sendall(payload)
+                peer.shutdown(socket.SHUT_WR)
+                received = 0
+                while part := peer.recv(65536):
+                    received += len(part)
+            assert received == len(payload)
+
+
+def test_for_a_thread_a_silent_connection_ends_and_the_relay_goes_on(tmp_path, monkeypatch):
+    monkeypatch.setattr(native_proxy_relay, "THREAD_IDLE_SECONDS", 0.5)
+    with echo_gateway(tmp_path / "echo") as (endpoint, _), server_for(endpoint, budget=ThreadBudget()) as server:
+        for _ in range(2):
+            began = time.monotonic()
+            with socket.create_connection(server.server_address, timeout=5) as peer:
+                assert peer.recv(1) == b""
+            assert 0.4 < time.monotonic() - began < 3
+        assert not server.budget.closing.is_set()
+
+
+def test_the_relay_waits_as_long_as_the_gate():
+    assert (native_proxy_relay.THREAD_LIVE, native_proxy_relay.THREAD_IDLE_SECONDS) == (
+        THREAD.live,
+        THREAD.idle_seconds,
+    )

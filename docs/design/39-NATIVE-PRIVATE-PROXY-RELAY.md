@@ -28,6 +28,10 @@ application authorization remain with the trusted pinned client. Later native
 integration must reject unexpected capabilities and credential/tool sharing,
 apply current policy/grants/lease/budget and retain actual live evidence.
 
+Added 2026-12-25: with a third argument, `thread`, the relay serves a conversation of hours. It then
+has no lifetime and no total of bytes. The host gateway limits both per time instead. See "The
+container" in [Agent threads](127-AGENT-THREADS.md).
+
 ## Observed component validation
 
 Clean source `c6fa589` passes 74 focused checks plus one explicitly opted-in actual
