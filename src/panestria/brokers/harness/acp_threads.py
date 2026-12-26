@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import os
 import re
-import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -139,7 +138,6 @@ class AcpThread(AgentThread):
         self._said = ""  # The agent's message so far. It arrives in pieces.
         self._said_cut = False
         self._stopping = False  # The owner stopped this turn.
-        self._acting = threading.RLock()  # What the owner does reaches the program in the order in which it is noted.
         super().__init__(launch, answer_seconds=answer_seconds)
 
     # What the owner or the kernel asks for.

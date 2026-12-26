@@ -41,7 +41,7 @@ bypassed permissions) are never used.
 | Vendor | Interface | Seen on 2026-12-25 |
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
-| Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
+| Claude Code | `claude -p` with JSON messages in both directions | 2.1.273, adapter run with the real program and a scripted stand-in for its model; not run with an account |
 | Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04, adapter with a stand-in; not run with an account. `--print` has write and shell tools and no way to ask was found, so it is not used |
 | Copilot | `copilot --acp`, the same protocol | not examined; only the starter that VS Code brings is installed. GitHub calls it a [public preview](https://docs.github.com/en/copilot/reference/acp-server) |
 
@@ -256,3 +256,49 @@ without network and account, and the rest was read in its program, version 2026.
 - **The version** is not reported either. Whoever launches the program has to check it.
 - **Sign-in.** The adapter asks Cursor to use the sign-in that it has. Without one, Cursor
   tries to open a browser. In the container there is none, so the thread fails.
+
+## What the real Claude Code does
+
+`brokers/harness/claude_threads.py`. The real program, version 2.1.273, was run through this
+adapter without network and account, with a scripted stand-in for its model.
+
+- **A project cannot change the rules.** A project with its own permissions, hooks and MCP
+  server was opened: no hook ran, no server started, and every write still asked. This
+  also leaves out the project's `CLAUDE.md`, so the agent does not know it by itself.
+- **It asks** before commands that write, and before every change of a file. It reads files
+  and runs commands that it holds to be only reading, such as `ls`, without a question. Its
+  file tools refuse paths outside the project; commands do not.
+- **What is shown is what runs.** For a command, the owner sees the text and the agent's reason.
+  Only these two go back to the program. A time limit, the wish to run in the background and the
+  wish to leave the sandbox are not shown, so they are taken out: the program then uses its own
+  limit, and a command that takes longer goes on in the background. A request with an unknown
+  field in its `input` is declined.
+  What the program says next to the `input`, such as its own suggestions for rules, is neither
+  shown nor used.
+- **Two things about a change of a file.** When a text is removed, the program also removes the
+  line feed that follows it; the owner is told. With "every place", it then changes only the
+  places before a line feed, so such a request is declined. And it takes curly and straight
+  quotes for the same, so a file can have the other kind than the one that is shown.
+- **A message that begins with a slash** is a command of the program and never reaches the agent.
+  The adapter puts a line feed before it, and then the agent reads it.
+- **A message during a turn** is read after the next step, or starts a turn of its own.
+- **A stop does not take back such a message.** It would start a turn after the stop. The
+  adapter takes back what was not read yet, and stops then. A stop also closes every open
+  request, and requests that still arrive before the turn ends are declined. If the turn ends by
+  itself at that moment, a command in the background can still start a new one, which asks again.
+- **After a stop**, Claude Code calls a command not executed even if it had been running. The
+  history lists it all the same. Left out is only what the owner or the adapter refused, or what
+  still waited for an answer at the stop. If the program gives an exit code for it, it did run,
+  and is listed too.
+- **An exit code of 0** is stored only when the program says that the command ended well. Without
+  one, nobody knows: the command was stopped, goes on in the background, or the program explains
+  the result in words. An allowed change of a file without a result is listed as "ended without
+  a result".
+- **A command in the background** outlives its turn. When it ends, Claude Code begins a turn by
+  itself. An allowed command can still start something that goes on, with `&` for example. For a
+  moment between the end of such a command and that turn, the thread counts as idle.
+- **A thread without any message** cannot be continued, because nothing was stored.
+- **Every turn reports** the version, the permission mode, the tools, and that there are no
+  servers, plugins, skills and commands. Anything else than expected ends the thread.
+- **Not used yet:** the quota that it reports with a subscription. Whether a subscription may
+  be used through Panestria is gate 0.5 of the production plan, which is the owner's decision.
