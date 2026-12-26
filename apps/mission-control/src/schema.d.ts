@@ -2559,6 +2559,8 @@ export interface components {
             created_at: string;
             /** Events */
             events: number;
+            /** Folder */
+            folder: string | null;
             /** Id */
             id: string;
             /** Started */
@@ -2970,6 +2972,8 @@ export interface operations {
                      * @enum {string}
                      */
                     agent: "claude-code" | "codex" | "cursor" | "copilot";
+                    /** Folder */
+                    folder: string;
                     /** Thread Id */
                     thread_id: string;
                     /** Title */

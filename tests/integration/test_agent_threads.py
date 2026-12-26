@@ -29,6 +29,7 @@ from panestria.kernel.uow import UnitOfWork
 
 ME = Actor(OWNER, PROJECT)
 BEFORE, REVISION = "0045_memory_purge", "0046_agent_threads"
+WITH_FOLDER, FOLDER = "0047_agent_thread_folder", "/home/me/ledger"
 ACTIONS = ["read", "edit", "tool-install", "external-send", "spend", "merge", "delete", "policy-change"]
 STRANGER = Actor(str(uuid4()), PROJECT)
 
@@ -45,6 +46,9 @@ class Threads:
                 return getattr(threads, name)(UnitOfWork(c), actor, *args, **kwargs)
 
         return call
+
+    def create(self, *, folder: str = FOLDER, **kwargs: Any) -> str:
+        return str(self.__getattr__("create")(folder=folder, **kwargs))
 
     def waiting(self) -> list[Any]:
         return [self.request(found.id) for found in self.waiting_requests()]
@@ -172,6 +176,10 @@ def test_what_the_owner_cannot_send(fleet: Threads) -> None:
     for title in ("", "  ", "x" * 201, "a\x00"):
         with denied("invalid_thread_text"):
             fleet.create(agent="codex", title=title)
+    for folder in ("", " ", "/a\x00", "/\udce9", "/" + "x" * 4096):
+        with denied("invalid_thread_text"):
+            fleet.create(agent="codex", title="One", folder=folder)
+    assert fleet.threads(limit=10)[0].id == run.thread_id and len(fleet.threads(limit=10)) == 1
 
 
 def test_the_same_thread_twice_is_one_thread(fleet: Threads) -> None:
@@ -179,7 +187,7 @@ def test_the_same_thread_twice_is_one_thread(fleet: Threads) -> None:
     for spelling, title in ((identity, "One"), (identity, "One"), (identity.upper(), " One ")):
         assert fleet.create(agent="codex", title=title, thread_id=spelling) == identity
     # Whoever asks for anything else with this id does not get a thread that is not theirs.
-    for change in ({"title": "Two"}, {"agent": "cursor"}, {"actor": other}):
+    for change in ({"title": "Two"}, {"agent": "cursor"}, {"actor": other}, {"folder": "/home/me/other"}):
         with denied("idempotency_conflict"):
             fleet.create(**{"agent": "codex", "title": "One", "thread_id": identity} | change)
     assert fleet.sql("SELECT agent,title,project_id::text FROM panestria.agent_thread WHERE id=%s", identity) == [
@@ -821,6 +829,16 @@ def test_the_database_itself_refuses_another_answer(fleet: Threads, before: str,
         fleet.sql(f"UPDATE panestria.agent_thread_request {change}")
 
 
+def thread_before_projects(db: MigrationDatabase) -> str:
+    identity = str(uuid4())
+    with db.connect() as c:
+        c.execute(
+            "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title) VALUES (%s,%s,%s,'codex','x')",
+            (identity, ME.owner_id, ME.project_id),
+        )
+    return identity
+
+
 def test_an_upgrade_from_0045_changes_no_row(r1_database: str) -> None:
     def check(db: MigrationDatabase) -> None:
         with db.connect() as c:
@@ -837,10 +855,59 @@ def test_a_downgrade_restores_0045_unless_a_thread_exists(r1_database: str) -> N
         db.migrate("downgrade", BEFORE)
         assert db.schema_fingerprint() == schema and db.data_snapshot() == rows
         db.migrate("upgrade", REVISION)
-        Threads(db).create(agent="codex", title="x")
+        thread_before_projects(db)
         refused = db.alembic("downgrade", BEFORE)
         assert refused.returncode != 0 and "panestria.agent_thread (1 row) would be dropped" in refused.stderr
         assert db.revision() == REVISION
+
+
+def test_every_run_of_a_thread_knows_its_project(fleet: Threads) -> None:
+    thread_id = fleet.create(agent="codex", title="x", folder="/home/me/a b\n'ü")
+    assert fleet.thread(thread_id).folder == fleet.threads(limit=1)[0].folder == "/home/me/a b\n'ü"
+    run = fleet.begin_run(thread_id, agent_version="1")
+    assert run.folder == "/home/me/a b\n'ü"
+    assert fleet.lose_open_runs(thread_id) == [run] == fleet.runs_not_gone()
+
+
+def test_postgresql_keeps_no_sample_of_what_the_owner_wrote(fleet: Threads) -> None:
+    fleet.order(fleet.started().thread_id, order_id=str(uuid4()), kind="MESSAGE", text="Go")
+    fleet.sql("ANALYZE panestria.agent_thread,panestria.agent_thread_order")
+    kept = {name for (name,) in fleet.sql("SELECT attname FROM pg_stats WHERE tablename LIKE 'agent_thread%%'")}
+    assert {"agent", "kind"} <= kept and not kept & {"title", "folder", "text"}
+
+
+@pytest.mark.parametrize("folder", ["'/home/me/other'", "NULL"])
+def test_the_project_of_a_thread_never_changes(fleet: Threads, folder: str) -> None:
+    fleet.create(agent="codex", title="x")
+    with pytest.raises(psycopg.errors.RaiseException, match="immutable"):
+        fleet.sql(f"UPDATE panestria.agent_thread SET folder={folder}")
+    with denied("agent_project_not_usable"):  # Relative to what?
+        fleet.create(agent="codex", title="x", folder="ledger")
+    with pytest.raises(psycopg.errors.CheckViolation):
+        fleet.sql(
+            "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title,folder)"
+            " VALUES (%s,%s,%s,'codex','x','ledger')",
+            *(str(uuid4()), ME.owner_id, ME.project_id),
+        )
+
+
+def test_a_thread_from_before_projects_stays_and_a_downgrade_keeps_every_project(r1_database: str) -> None:
+    with disposable_database(r1_database, REVISION, label="agent_thread_folder") as db:
+        seed_representative_rows(db, workflow=False)
+        old, schema, known = thread_before_projects(db), db.schema_fingerprint(), Threads(db)
+        db.migrate("upgrade", WITH_FOLDER)
+        with db.connect() as c:
+            configure_policy(UnitOfWork(c), ME)
+        assert known.thread(old).folder is None and known.begin_run(old, agent_version="1").folder is None
+        db.migrate("downgrade", REVISION)  # Nothing is lost by that.
+        assert db.schema_fingerprint() == schema
+        db.migrate("upgrade", WITH_FOLDER)
+        with pytest.raises(psycopg.errors.RaiseException, match="immutable"):  # Its conversation had no project.
+            known.sql("UPDATE panestria.agent_thread SET folder='/home/me/ledger'")
+        known.create(agent="codex", title="y")
+        refused = db.alembic("downgrade", REVISION)
+        assert refused.returncode != 0 and "panestria.agent_thread" in refused.stderr
+        assert db.revision() == WITH_FOLDER and known.thread(old).folder is None
 
 
 def test_the_last_event_of_an_earlier_program_says_nothing_about_this_one(fleet: Threads) -> None:
