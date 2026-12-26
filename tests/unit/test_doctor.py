@@ -24,12 +24,14 @@ from typer.testing import CliRunner
 
 from panestria import installation
 from panestria.brokers.harness.event_parser import CLAUDE_VERSION
+from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings
 from panestria.contracts.hardware import HostCapacity
 from panestria.inference import runtime
 from panestria.ops import database, doctor
 from panestria.ops.doctor import Check, examine
+from panestria.ops.folder import Folder, SetupStopped
 from panestria.resources.primary import PrimaryLease
 from panestria.resources.storage import Capacity
 
@@ -156,6 +158,22 @@ def test_missing_images(programs: Path, monkeypatch: pytest.MonkeyPatch) -> None
     # A Docker that is stopped does not know which images it has.
     fake_docker(programs, "exit 1", "echo 'Cannot connect to the Docker daemon' >&2; exit 1")
     assert "Not known" in look("images").found and "First repair Docker" in look("images").advice
+
+
+def test_setup_waits_longer_for_docker_than_a_check(
+    programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Docker was only slow once, on a busy computer, and setup gave up."""
+    monkeypatch.setattr(doctor, "ANSWER_SECONDS", 0.3)
+    info = json.dumps(docker_info(DockerRootDir=str(tmp_path)))
+    fake_docker(programs, f"sleep 0.7; echo {shlex.quote(info)}", "sleep 0.7")
+    assert look("docker").status == "PROBLEM"
+    assert setup._missing_images(True) == []
+    setup._agree(Folder(tmp_path), [], [], yes=True, backup=1)
+    monkeypatch.setattr(setup, "DOCKER_SECONDS", 0.3)
+    for ask in (lambda: setup._missing_images(True), lambda: setup._agree(Folder(tmp_path), [], [], True, 1)):
+        with pytest.raises(SetupStopped, match="docker_unavailable"):
+            ask()
 
 
 def test_the_docker_of_a_snap(programs: Path) -> None:

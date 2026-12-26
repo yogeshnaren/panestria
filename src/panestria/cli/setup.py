@@ -51,6 +51,7 @@ from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
 from panestria.sandbox.profiles import DEFAULT_IMAGE
 
 MB = 1_000_000
+DOCKER_SECONDS = 60.0  # For one answer, as in ops/database.py. A busy computer can need more time than a check gives.
 # What it is, and the size of the download.
 _IMAGES = {
     DEFAULT_IMAGE: ("Python image, in which the model and Builds are shut in", 45 * MB),
@@ -160,7 +161,7 @@ def _stored_database() -> str | None:
 
 def _missing_images(with_database: bool) -> list[str]:
     try:
-        missing = doctor.missing_images()
+        missing = doctor.missing_images(DOCKER_SECONDS)
     except (OSError, TimeoutError):
         raise SetupStopped("docker_unavailable", "Docker does not answer", "Run `panestria doctor`.") from None
     return [image for image in missing if with_database or image != database.IMAGE]
@@ -173,9 +174,11 @@ def _agree(folder: Folder, images: list[str], parts: list[model_files.Part], yes
         downloads.append((f"Local model {MODEL}", size, model_files.REGISTRY.removeprefix("https://")))
     needs = [(folder.path, model_files.missing_bytes(folder.path / "models", parts))]
     try:
-        needs += [(doctor.image_folder(), doctor.IMAGE_BYTES[image]) for image in images]
+        if images or backup:
+            docker = doctor.image_folder(DOCKER_SECONDS)
+            needs += [(docker, doctor.IMAGE_BYTES[image]) for image in images]
         if backup:  # At least this much, for its files and for the database. Only PostgreSQL knows how much exactly.
-            needs += [(folder.path, backup), (doctor.image_folder(), backup)]
+            needs += [(folder.path, backup), (docker, backup)]
     except (OSError, ValueError, KeyError):
         raise SetupStopped("docker_unavailable", "Docker does not answer", "Run `panestria doctor`.") from None
     if (problem := doctor.disk_problem(needs)) is not None:
