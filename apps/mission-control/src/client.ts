@@ -2,7 +2,7 @@ import type { components } from './schema';
 export type Activity = components['schemas']['ProjectActivity'];
 export type Timeline = components['schemas']['ActivityTimeline'];
 export type Event = components['schemas']['ActivityEvent'];
-export type Scope = 'agents'|'activity'|'ask'|'build';
+export type Scope = 'activity'|'ask'|'build';
 // A 401/403 refusal. Only the server's fixed code is kept (for example
 // session_scope_denied: paired, but for another scope); the body is never shown.
 export class Denied extends Error {
@@ -49,8 +49,8 @@ export function event(value: unknown): value is Event {
   return cursor(x.seq) && typeof x.id === 'string' && /^[0-9a-f-]{36}$/.test(x.id) &&
     typeof x.kind === 'string' && x.kind.length <= 128 && typeof x.privacy_label === 'string';
 }
-export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000, limit = 262144): Promise<T> {
-  try {return JSON.parse(await bounded(await send(path, signal, body, csrf, timeoutMs), limit)) as T;}
+export async function json<T>(path: string, signal: AbortSignal, body?: object, csrf?: string, timeoutMs = 8000): Promise<T> {
+  try {return JSON.parse(await bounded(await send(path, signal, body, csrf, timeoutMs), 262144)) as T;}
   // Also after a failure: it may have been recorded. The views that read again show no session, loaded model or memory.
   finally {if (body && !/^\/(v1\/session|v1\/ask\/load|v2\/memory)/.test(path)) noticeChange();}
 }
@@ -89,7 +89,7 @@ async function send(path: string, signal: AbortSignal, body: object | undefined,
     if(body && /^\/v1\/mission\/build\/plans(?:\/[0-9a-f-]{36}\/accept)?$/.test(path) &&
        [409,422].includes(response.status) && response.headers.get('X-Panestria-Mutation')==='NOT_COMMITTED')
       throw new NotCommitted('This request was rejected before commit.');
-    const refused = /^\/(v1\/a(sk|gents)|v2\/memory)/.test(path) ? refusal(JSON.parse(await bounded(response, 4096))) : null;
+    const refused = /^\/(v1\/ask|v2\/memory)/.test(path) ? refusal(JSON.parse(await bounded(response, 4096))) : null;
     if (refused) throw refused;
     throw new Error('Server unavailable or request denied.');
   }

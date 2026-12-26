@@ -28,12 +28,3 @@ button[aria-disabled=true] { opacity: .5; cursor: default; }
 summary { cursor: pointer; }
 .memories, h3 { overflow-wrap: anywhere; }
 [tabindex='-1']:focus { outline: 3px solid #85e9df; outline-offset: 3px; }
-select { font: inherit; padding: 10px 14px; border: 1px solid #7f9eb5; border-radius: 5px; background: #253d4e; color: #fff; }
-select:focus-visible { outline: 3px solid #85e9df; outline-offset: 3px; }
-article { border: 1px solid #d8a94a; border-radius: 8px; padding: 16px; margin: 12px 0; background: #13202a; overflow-wrap: anywhere; }
-article h4 { margin: 0; }
-.history { list-style: none; padding: 0; }
-.history p { margin: 0; }
-.history pre { margin: 4px 0; max-height: 20rem; }
-tr[aria-current] { background: #22384a; }
-.more > summary { padding: 12px 0; font-weight: 600; }

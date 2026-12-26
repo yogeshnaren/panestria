@@ -108,7 +108,10 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 - **A stop** goes before all messages. It also stops what waited before it: those messages
   are refused with the reason `stopped`, and every open request gets a no. The program is
   told that too, because it can refuse the stop. What the owner orders after the stop
-  stays. Waiting messages never keep a stop out.
+  stays. Waiting messages never keep a stop out. An approval that the program does not have
+  yet when the owner stops becomes a no. While a program still owes the reply to an order,
+  a stop waits for that. A program has 30 seconds for each reply, and an addition to a
+  running turn can need two.
 - **Nothing disappears.** `waiting_orders` has what no program got yet. Everything else is
   in the history, also an order that was refused, with the reason.
 - **An answer** counts for one request, by its digest, until its end time (30 minutes, if
@@ -121,33 +124,46 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   first and then acts. It checks about every five seconds, and at once after `wake`,
   whether there is something to hand over. Without a database it stops the program and
   stores the end when the database is back. A program that is not confirmed as gone keeps
-  its place, and the service looks again until it is. What starts the program is a
+  its place, also after a restart of the server, and the service looks again until it is.
+  Only one server may run for a project. What starts the program is a
   `Launcher`. The product has none before step 3.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
 
-## The home screen
+## The API and the home screen
 
-`Agents.tsx` and `api/routes/agents.py`. A session of its own scope, `agents`, is needed for
-all of it.
+`api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
+this server is needed for all of it. The page follows as a change of its own.
 
-- A request is shown complete, or it cannot be answered. Characters that are invisible or
-  that change the order of the text are written out, such as `⟨U+202E⟩`. The reason is
-  marked as the agent's claim. What an approval can cause is said next to the buttons.
-- An answer carries the digest of the request that the page showed. When the list of
-  requests moves, no button works for one second.
-- A message has an id that the page chooses, so a repeated click sends it once. A message
-  that no program took stays visible, and the page says why it was not delivered.
-- The history says what became of every order and request. "Nobody knows" is one of the
-  answers.
-- After a logout, or when the page is left, no text of a thread stays on it.
+- An answer carries the digest of the request that the page showed. The server refuses every
+  other digest.
+- An order has an id that the page chooses. When its reply was lost, sending the same order again
+  repeats it, and the server takes it once. A repeat gets the order as it is now, so it can also
+  say that the order was refused.
+- The history says what became of every order and request. "Nobody knows" is one of the answers.
+- The API counts the programs that run, and those that ended without being confirmed as gone.
+
+What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
+
+- It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
+- A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
+  those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
+  stands in a marked place of its own, never in the voice of the page.
+- A button for an answer counts only when it has been visible at one place of the window for a
+  second. Everything that moves it starts the second again, scrolling too. What counts is the time
+  of the click, not the time at which the page handles it. A hidden tab shows nothing.
+- What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
+  start is slow or refused, and when two threads begin at the same time.
+- A late reply changes only the view that asked for it. After a logout, no text stays on the page,
+  and nothing old is sent by the next session.
+- Buttons with different effects never take each other's place.
 
 ## Order of work
 
 1. The contract and the Codex adapter, tested against a stand-in program.
 2. Threads and events in PostgreSQL.
 3. The container launch, then a first real thread, with the owner's consent.
-4. The home screen.
+4. The API, then the home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
 

@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
+from concurrent.futures import Future
 from typing import Any, Protocol, TypeVar, get_args
+from uuid import UUID
 
 import psycopg
 
@@ -22,14 +24,15 @@ from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, Thr
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
-from panestria.kernel.threads import Answer, ThreadRun
+from panestria.kernel.threads import Answer, Order, ThreadRun
 from panestria.kernel.uow import UnitOfWork
 
 T = TypeVar("T")
 RUNNING = 6
 BATCH = 200
 BATCH_CHARS = 1024 * 1024
-LOOK_SECONDS = 0.1  # So long an order waits at most, once `wake` was called.
+ATTEMPTS = 3  # To store events that a working database does not take.
+LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
 
@@ -67,7 +70,8 @@ class _Worker:
     def __init__(self) -> None:
         self.wake = threading.Event()
         self.ended = False  # Only its program is not confirmed as gone yet.
-        self.thread: threading.Thread | None = None
+        self.program: AgentProgram | None = None
+        self.stored: Future[None] = Future()  # Whether there is a run now.
 
 
 class Fleet:
@@ -78,7 +82,7 @@ class Fleet:
             connect_timeout=2,
             options="-c statement_timeout=5000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=10000",
         )
-        self._lock = threading.Lock()
+        self._lock = threading.Condition()  # Notified when a place is free.
         self._workers: dict[str, _Worker] = {}
         self._closing = threading.Event()
         self._ready = threading.Event()
@@ -92,16 +96,10 @@ class Fleet:
             try:
                 self._do(threads.lose_open_runs)
                 self._ready.set()
-            except psycopg.Error:
+            except Exception:  # Whatever it is, without this step no agent can start.
                 if self._closing.wait(CHECK_SECONDS):
                     return
         self._until_gone()
-
-    @property
-    def running(self) -> int:
-        """Programs that run, or that may still run."""
-        with self._lock:
-            return len(self._workers)
 
     @property
     def limit(self) -> int:
@@ -121,33 +119,39 @@ class Fleet:
         """Start a program for this thread, or a new one that continues it."""
         if not self._ready.is_set():
             raise KernelDenied("fleet_not_ready")
+        thread = self._do(threads.thread, thread_id)
+        thread_id, agent = thread.id, thread.agent  # From here on in the spelling of the database.
         self._confirm_gone(thread_id)
-        agent = self._do(threads.thread, thread_id).agent
         version = self._launcher.version(agent)
-        worker = _Worker()
+        worker, old = _Worker(), {run.thread_id for run in self._do(threads.runs_not_gone)}
         with self._lock:
             if self._closing.is_set():
                 raise KernelDenied("fleet_closed")
-            if (known := self._workers.get(thread_id)) is not None:
-                raise KernelDenied("old_program_not_confirmed_gone" if known.ended else "thread_already_running")
-            if len(self._workers) >= self._limit:
+            if (known := self._workers.get(thread_id)) is not None and not known.ended:
+                raise KernelDenied("thread_already_running")
+            if known is not None or thread_id in old:
+                raise KernelDenied("old_program_not_confirmed_gone")
+            if len(old | self._workers.keys()) >= self._limit:  # Also what an earlier server left behind.
                 raise KernelDenied("fleet_full")
             self._workers[thread_id] = worker
         try:
-            run = self._do(threads.begin_run, thread_id, agent_version=version)
-            worker.thread = threading.Thread(
-                target=self._work, args=(run, agent, worker), daemon=True, name="panestria-agent-thread"
-            )
-            worker.thread.start()
+            threading.Thread(
+                target=self._work, args=(thread_id, agent, version, worker), daemon=True, name="panestria-agent-thread"
+            ).start()
         except BaseException:
-            with self._lock:
-                del self._workers[thread_id]
+            self._free(thread_id)
             raise
+        worker.stored.result()
+
+    def _free(self, thread_id: str) -> None:
+        with self._lock:
+            del self._workers[thread_id]
+            self._lock.notify_all()
 
     def wake(self, thread_id: str) -> None:
         """There is a new order or answer. Call it after the commit. Without it, only the wait is longer."""
         with self._lock:
-            worker = self._workers.get(thread_id)
+            worker = self._workers.get(str(UUID(thread_id)))
         if worker is not None:
             worker.wake.set()
 
@@ -155,22 +159,58 @@ class Fleet:
         """End every program and store how it ended."""
         with self._lock:
             self._closing.set()
-            workers = [worker.thread for worker in self._workers.values() if worker.thread is not None]
-        deadline = time.monotonic() + 30
-        for thread in workers:
-            thread.join(max(0.0, deadline - time.monotonic()))
+            programs = [worker.program for worker in self._workers.values() if worker.program is not None]
+        for program in programs:  # Its worker may wait for an answer of the program.
+            threading.Thread(target=_shut, args=(program,), daemon=True, name="panestria-agent-close").start()
+        with self._lock:
+            self._lock.wait_for(lambda: not self._workers, 30)
         self._pool.close()
 
-    # One thread, from the start of its program to its end.
+    # One thread, from before the start of its program to its end.
 
-    def _work(self, run: ThreadRun, agent: AgentKind, worker: _Worker) -> None:
+    def _work(self, thread_id: str, agent: AgentKind, version: str, worker: _Worker) -> None:
+        try:
+            run = self._begin(thread_id, version, worker)
+            if run is not None:
+                self._run(run, agent, worker)
+            worker.ended = True
+            self._until_gone(thread_id)  # Until then it takes one of the places, because it may still run.
+        finally:
+            self._free(thread_id)
+
+    def _begin(self, thread_id: str, version: str, worker: _Worker) -> ThreadRun | None:
+        try:
+            run = self._do(threads.begin_run, thread_id, agent_version=version)
+        except KernelDenied as error:
+            worker.stored.set_exception(error)
+            return None
+        except Exception as error:  # Nobody knows whether there is a run now. No program was started for it.
+            worker.ended = True
+            worker.stored.set_exception(error)
+            while True:
+                try:
+                    self._do(threads.lose_open_runs, thread_id)
+                    return None
+                except Exception:
+                    if self._closing.wait(CHECK_SECONDS):
+                        return None
+        worker.stored.set_result(None)
+        return run
+
+    def _run(self, run: ThreadRun, agent: AgentKind, worker: _Worker) -> None:
         program: AgentProgram | None = None
         left: list[ThreadEvent] = []
         state: ThreadState = "FAILED"
         reason = "launch_failed"
         try:
+            if self._closing.is_set():
+                raise KernelDenied("fleet_closed")
             program = self._launcher.launch(run, agent)
             state, reason = "UNKNOWN", "fleet_failed"
+            with self._lock:
+                worker.program, closing = program, self._closing.is_set()
+            if closing:  # `close` has not seen this program.
+                _shut(program)
             name = program.resume(run.vendor_thread_id) if run.vendor_thread_id else program.open()
             self._do(threads.opened, run, name)
             self._serve(run, program, worker, left)
@@ -183,20 +223,16 @@ class Fleet:
             reason = "database_failed"
         except Exception:
             pass  # An unforeseen error may contain text of the agent, so only `reason` is kept.
-        finally:
-            try:
-                if program is not None:
-                    program.close()
-                    if state in _LIVE:
-                        state = program.state
-                    while (event := program.next_event(0)) is not None:
-                        left.append(event)
-                self._finish(run, left, state, reason)
-                worker.ended = True
-                self._until_gone(run.thread_id)  # Until then it takes one of the places, because it may still run.
-            finally:
-                with self._lock:
-                    del self._workers[run.thread_id]
+        try:
+            if program is not None:
+                _shut(program)
+                if state in _LIVE:
+                    state = program.state
+                while (event := program.next_event(0)) is not None:
+                    left.append(event)
+        except Exception:
+            state, reason = "UNKNOWN", "fleet_failed"
+        self._finish(run, left, state, reason)
 
     def _serve(self, run: ThreadRun, program: AgentProgram, worker: _Worker, left: list[ThreadEvent]) -> None:
         """Until the program has stopped. What is not stored yet is then in `left`."""
@@ -211,64 +247,85 @@ class Fleet:
             if stopped:
                 return
             if self._closing.is_set():
-                program.close()
+                _shut(program)
             elif worker.wake.is_set() or time.monotonic() >= check:
                 worker.wake.clear()
                 check = time.monotonic() + CHECK_SECONDS
                 self._hand_over(run, program)
 
     def _hand_over(self, run: ThreadRun, program: AgentProgram) -> None:
-        _tell(program, self._do(threads.take_answers, run))
-        while not program.stop_reason and (order := self._do(threads.take_order, run)) is not None:
-            refused = None
-            try:
-                if order.kind == "MESSAGE":
-                    program.send(order.text)
-                elif order.kind == "STEER":
-                    program.steer(order.text)
-                elif order.kind == "INTERRUPT":
-                    program.interrupt()
-                else:
-                    program.close()
-            except ThreadProtocolError as error:
-                if program.stop_reason:
-                    return  # Nobody knows whether it arrived. The end of the run says so.
-                refused = str(error)
-            except ValueError:
-                refused = "invalid_message"
-            _tell(program, order.answers)  # After the stop, because a no alone would let the agent go on.
-            self._do(threads.settle_order, run, order.id, refused=refused)
+        """Orders first: a stop must not come after a yes that the owner gave before it."""
+        while not program.stop_reason:
+            order = self._do(threads.take_order, run)
+            if order is not None and not self._deliver(run, program, order):
+                return
+            _tell(program, self._do(threads.take_answers, run))
+            if order is None:
+                return
+
+    def _deliver(self, run: ThreadRun, program: AgentProgram, order: Order) -> bool:
+        refused = None
+        try:
+            if order.kind == "MESSAGE":
+                program.send(order.text)
+            elif order.kind == "STEER":
+                program.steer(order.text)
+            elif order.kind == "INTERRUPT":
+                program.interrupt()
+            else:
+                _shut(program)
+        except ThreadProtocolError as error:
+            if program.stop_reason:
+                return False  # Nobody knows whether it arrived. The end of the run says so.
+            refused = str(error)
+        except ValueError:
+            refused = "invalid_message"
+        _tell(program, order.answers)  # After the stop, because a no alone would let the agent go on.
+        self._do(threads.settle_order, run, order.id, refused=refused)
+        return True
 
     def _finish(self, run: ThreadRun, left: list[ThreadEvent], state: ThreadState, reason: str) -> None:
-        """Store the end. Without a database it waits, because this thread must not look as if it still ran."""
+        """Store the rest and the end. Without a database it waits: this thread must not look as if it still ran."""
         if state in _LIVE:
             state = "UNKNOWN"
-
-        def end(uow: UnitOfWork, actor: Actor) -> None:
-            if left:
-                threads.record(uow, actor, run, left, "IDLE")
-            threads.end_run(uow, actor, run, state, reason)
-
+        failures = 0
         while True:
+            part = left[: _fitting(left)]
+            end = (state, reason) if len(part) == len(left) else None
             try:
-                self._do(end)
-                break
-            except (KernelDenied, psycopg.Error) as error:
+                self._do(_store_rest, run, part, end)
+                if end is not None:
+                    return
+                del left[: len(part)]
+                failures = 0
+                continue
+            except Exception as error:
                 if isinstance(error, KernelDenied) and (error.code == "thread_run_ended" or not left):
-                    break  # Another server has already given this run up.
-                if left and not isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError)):
-                    # The database works, but not with these events. The end counts more than they do.
-                    left, state, reason = [], "UNKNOWN", "events_not_stored"
-                    continue
-                if self._closing.wait(CHECK_SECONDS):
-                    return  # The next start finds the run open and gives it up.
+                    return  # Another server has already given this run up.
+                if not isinstance(error, (psycopg.OperationalError, psycopg.InterfaceError)):
+                    failures = ATTEMPTS
+                elif left and self._database_answers(run):
+                    failures += 1
+            if left and failures >= ATTEMPTS:
+                # The database works, but not with these events. The end counts more than they do.
+                left, state, reason = [], "UNKNOWN", "events_not_stored"
+            elif self._closing.wait(CHECK_SECONDS):
+                return  # The next start finds the run open and gives it up.
+
+    def _database_answers(self, run: ThreadRun) -> bool:
+        """Also whether nobody else holds this thread in the database."""
+        try:
+            self._do(threads.record, run, (), "WORKING")
+            return True
+        except Exception:
+            return False
 
     def _until_gone(self, thread_id: str | None = None) -> None:
         while True:
             try:
                 if self._confirm_gone(thread_id):
                     return
-            except psycopg.Error:
+            except Exception:
                 pass
             if self._closing.wait(CHECK_SECONDS):
                 return
@@ -277,10 +334,16 @@ class Fleet:
         """Whether every ended program, or that of one thread, is gone."""
         waiting = [run for run in self._do(threads.runs_not_gone) if thread_id in (None, run.thread_id)]
         for run in list(waiting):
-            if self._launcher.gone(run):
+            if self._is_gone(run):
                 self._do(threads.confirm_gone, run)
                 waiting.remove(run)
         return not waiting
+
+    def _is_gone(self, run: ThreadRun) -> bool:
+        try:
+            return self._launcher.gone(run)
+        except Exception:
+            return False  # Who cannot look does not know.
 
     def _do(self, work: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         """One transaction."""
@@ -296,11 +359,41 @@ def _tell(program: AgentProgram, answers: Iterable[Answer]) -> None:
             pass  # The agent took its request back in the meantime, or the program stopped. Its events say which.
 
 
+def _store_rest(
+    uow: UnitOfWork, actor: Actor, run: ThreadRun, events: list[ThreadEvent], end: tuple[ThreadState, str] | None
+) -> None:
+    if events:  # An earlier attempt may have stored them, but its answer was lost.
+        threads.record(uow, actor, run, events, "WORKING", again=True)
+    if end is not None:
+        threads.end_run(uow, actor, run, *end)
+
+
+def _shut(program: AgentProgram) -> None:
+    try:
+        program.close()
+    except Exception:
+        pass  # Whether it is gone is the launcher's word.
+
+
+def _size(event: ThreadEvent) -> int:
+    return len(event.text) + sum(map(len, event.files))
+
+
+def _fitting(events: Sequence[ThreadEvent]) -> int:
+    """How many of them one transaction can store quickly. A request can be large, so it is the last one."""
+    chars = 0
+    for count, event in enumerate(events, 1):
+        chars += _size(event)
+        if count >= BATCH or chars >= BATCH_CHARS or event.request is not None:
+            return count
+    return len(events)
+
+
 def _read(program: AgentProgram, into: list[ThreadEvent]) -> None:
-    """What one transaction can store quickly. A request, which can be large, ends it, and reaches the owner sooner."""
+    """What one transaction can store. A request ends it, and so reaches the owner sooner."""
     event, chars = program.next_event(LOOK_SECONDS), 0
     while event is not None:
         into.append(event)
-        chars += len(event.text)
+        chars += _size(event)
         full = len(into) >= BATCH or chars >= BATCH_CHARS or event.request is not None
         event = None if full else program.next_event(0)
