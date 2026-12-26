@@ -210,8 +210,9 @@ without network and account, and the rest was read in its program, version 2026.
 
 - **The protocol promises less than Codex does.** An agent may ask before it acts, but does
   not have to. Cursor reads files without a question and allows what its settings allow. It
-  also approves an operation by itself when that has no id. So its settings must come from
-  Panestria, and only the container is a boundary.
+  also approves an operation by itself when that has no id, and it runs a command without a
+  question, whatever its settings say, when the call itself carries `skipApproval`. So its
+  settings must come from Panestria, and only the container is a boundary.
 - **What the owner sees.** Cursor announces a command while the model still writes it. Only
   the request has all of it, in its title, which is read back in the one possible way. A
   request in any other form, or with a field that is not known, is declined. In the history,

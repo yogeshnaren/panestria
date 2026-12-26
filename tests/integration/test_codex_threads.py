@@ -173,6 +173,11 @@ def test_the_answer_and_the_notices_arrive_in_any_order(play, order):
     assert thread.state == "IDLE"
 
 
+@pytest.mark.parametrize("field", ["command", "cwd", "reason"])
+def test_a_request_with_half_a_letter_is_never_shown_as_something_else(play, field):
+    stops(play.turn(command(**{field: "/a \ud800x"})), "message_invalid", "UNKNOWN")
+
+
 @pytest.mark.parametrize("allow,decision", [(True, "accept"), (False, "decline")])
 def test_the_owner_answers_exactly_one_command(play, allow, decision):
     thread = play.turn(command(reason="to check"), ["expect", None], ended())

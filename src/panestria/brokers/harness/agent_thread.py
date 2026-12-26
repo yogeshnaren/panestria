@@ -52,8 +52,13 @@ def _text(value: object, limit: int = TEXT_CHARS) -> tuple[str, bool]:
         return "", False
     if not isinstance(value, str):
         raise ThreadProtocolError("text_expected")
-    kept = value[:limit].encode("utf-16", "surrogatepass").decode("utf-16", "replace")  # Half a letter is no text.
-    return kept, len(value) > limit
+    return value[:limit], len(value) > limit
+
+
+def _prose(value: object, limit: int = TEXT_CHARS) -> tuple[str, bool]:
+    """Text that nobody decides about. Half a letter in it becomes a mark, and does not stop the thread."""
+    text, shortened = _text(value, limit)
+    return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace"), shortened
 
 
 def _same(one: object, other: object) -> bool:
