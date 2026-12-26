@@ -201,12 +201,14 @@ agent does.
 
 - **A question** shows the exact command or the exact changes. "Allow this" is for this text only.
   It can be chosen when all of the text was in view and the button has stood still for a second, so
-  that a click cannot hit something that has just appeared. When a command has more than one line, its
-  lines have numbers. "Don't allow" is always the safe choice.
+  that a click cannot hit something that has just appeared. When a command or a new file has more than
+  one line, its lines have numbers. "Don't allow" is always the safe choice.
   You can also write what the AI should do instead: that refuses the question and sends your words.
-  If your answer did not count, for example because its time was over, the page says so.
+  If your answer did not count, for example because its time was over, the page says so until you
+  press "OK".
   What the AI says about its question is in a marked place, and nobody has checked it.
-- After an answer, "Next" leads to the next question. Enter is enough.
+- After an answer, "Next" leads to the next question. Enter is enough, unless you have written what
+  the AI should do instead. Then the field below stays ready for more.
 - **The conversation** has your messages, those of the AI, and in one line what it did in between.
   Open the line to see the commands and files. When you come back, it opens at "New since you last
   looked". "Stop", at the top, ends the current turn. "Close" is under "About this work". It gives the
@@ -214,6 +216,7 @@ agent does.
   at the top. Press "Look at it" when you are ready.
 - A message that was not sent stays there, with the reason. "Try again" sends the same message, so it
   arrives at most once. "Change it" puts it back into the field, with the messages that waited behind
-  it. If the session ends by itself, unsent words are kept in this tab. Logging out forgets them.
+  it. New work can be changed when you are not writing other new work. If the session ends by itself,
+  unsent words are kept in this tab. Logging out forgets them.
 
 After a reload, the page can show everything but change nothing until you enter a new code.

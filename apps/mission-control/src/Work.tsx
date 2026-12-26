@@ -11,14 +11,13 @@ type Next = {id:string, title:string};
 export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:string, close:()=>void, code:ReactNode, next:Next|null, show:(id:string,keyboard?:boolean)=>void}) {
   useEffect(()=>fleet.follow(id),[fleet,id]);
   const thread = fleet.thread(id), begun = fleet.begun().find(one=>one.id===id), history = fleet.history(id), root = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null);
-  const done = (request: string) => fleet.answers.get(request)?.state==='done';
-  const waits = fleet.waiting(id)[0]?.id ?? history.page?.entries.find(entry=>entry.request_state==='WAITING' && entry.request_id && !done(entry.request_id))?.request_id ?? null;
-  // A question takes the page, but not from an owner who writes. Then a line says that it is there until they open it.
-  const [looking,setLooking] = useState<string|null>(null), aside = useRef<string|null>(null), opened = useRef(false);
+  const waits = fleet.asks(id);
+  // A question takes the page, but not from an owner who writes something else. Then a line says that it is there until
+  // they open it.
+  const [looking,setLooking] = useState<string|null>(null), opened = useRef(false);
   useLayoutEffect(()=>{
-    const writes = opened.current ? fleet.writing(id) : fleet.draft(id)!==''; opened.current = true;
-    if(looking===waits || (waits && aside.current===waits)) return;
-    if(waits && writes) {aside.current = waits; setLooking(null);} else setLooking(waits);
+    const writes = opened.current ? fleet.writing(id) : fleet.draft(id)!=='' && fleet.about(id)!==waits; opened.current = true;
+    if(looking!==waits) setLooking(waits && writes ? null : waits);
   },[fleet,id,waits,looking]);
   // What had the focus may be gone now. The next key must not start at the top of the page, and whoever wrote about a
   // question that is over goes on writing in the conversation.
@@ -30,13 +29,13 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
   });
   const title = thread?.title ?? begun?.title, agent = thread?.agent ?? begun?.agent;
   if(title===undefined || !agent) return <div><h1 tabIndex={-1}>This work is not here</h1><p>{history.stale ? 'Panestria does not answer. Trying again…' : 'One moment…'}</p></div>;
-  const name = vendor[agent];
-  if(waits && looking===waits) return <div ref={root}><Question key={waits} fleet={fleet} id={waits} thread={id} name={name} title={line(title)} code={code} adds={thread?.can_add ?? false}
+  const name = vendor[agent], wrong = fleet.wrong(id);
+  const told = wrong.length>0 && <p className="banner bad" role="alert"><span>{wrong.map(({text})=>text).join(' ')}</span> <button className="btn" onClick={()=>fleet.understood(id)}>OK</button></p>;
+  if(waits && looking===waits) return <div ref={root}>{told}<Question key={waits} fleet={fleet} id={waits} thread={id} name={name} title={line(title)} code={code} adds={thread?.can_add ?? false}
     before={<details className="part"><summary>What {name} did before</summary><History fleet={fleet} id={id} name={name}/></details>}/></div>;
   return <div ref={root} className="talk"><Talk fleet={fleet} id={id} name={name} title={line(title)} thread={thread} folder={thread ? thread.folder : begun!.folder} field={field} close={close} code={code}
-    banner={waits ? <p className="banner" role="status">{name} waits for your permission. <button className="link" onClick={()=>setLooking(waits)}>Look at it</button></p> :
-      fleet.wrong.has(id) ? <p className="banner bad" role="alert"><span>{fleet.wrong.get(id)!.text}</span> <button className="btn" onClick={()=>fleet.understood(id)}>OK</button></p> :
-      fleet.note?.thread===id ? <Answered text={fleet.note.text} next={next} show={show} close={close}/> : null}/></div>;
+    banner={<>{told}{waits ? <p className="banner" role="status">{name} waits for your permission. <button className="link" onClick={()=>setLooking(waits)}>Look at it</button></p> :
+      !told && fleet.note?.thread===id && <Answered text={fleet.note.text} next={next} show={show} close={close}/>}</>}/></div>;
 }
 // After an answer, the next question is one key away.
 function Answered({text, next, show, close}: {text:string, next:Next|null, show:(id:string,keyboard?:boolean)=>void, close:()=>void}) {
@@ -87,11 +86,11 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
           adds ? `Not sure? Choose “Don't allow”, or say what ${name} should do instead.` : `Not sure? Choose “Don't allow”. ${name} is told, and you can write to it when it has finished.`}</p>
         {answer?.state==='failed' && <p role="alert">{answer.error}</p>}
         <div className="acts" ref={buttons}>
-          <button className="btn" data-allow onClick={event=>decide(true,event.nativeEvent)} aria-disabled={!open || tooLong || !still || !whole} aria-keyshortcuts="Control+Enter" title="Ctrl + Enter">Allow this</button>
-          <button className="btn" onClick={event=>decide(false,event.nativeEvent)} aria-disabled={!open || !still}>Don't allow</button></div>
+          <button className="btn" data-allow data-steady onClick={event=>decide(true,event.nativeEvent)} aria-disabled={!open || tooLong || !still || !whole} aria-keyshortcuts="Control+Enter" title="Ctrl + Enter">Allow this</button>
+          <button className="btn" data-steady onClick={event=>decide(false,event.nativeEvent)} aria-disabled={!open || !still}>Don't allow</button></div>
         {adds && fleet.csrf && left>0 && <form onSubmit={event=>{event.preventDefault(); instead(event.nativeEvent);}}><div className="field">
           <textarea rows={1} aria-label={`Say what ${name} should do instead`} placeholder={`Say what ${name} should do instead`} value={words} maxLength={32768}
-            onChange={event=>fleet.write(thread,event.target.value)} onKeyDown={event=>sends(event,()=>instead(event.nativeEvent))}/>
+            onChange={event=>fleet.write(thread,event.target.value,id)} onKeyDown={event=>sends(event,()=>instead(event.nativeEvent))}/>
           <button className="go wide" disabled={!open || !words.trim()}>Don't allow, and send</button></div></form>}
         {stop && <p role="alert">{stop}</p>}
         <p className="small soft">{fleet.csrf && <button className="link" aria-disabled={stop===''} onClick={()=>fleet.stop(asked.thread_id,'INTERRUPT')}>{stop==='' ? 'Stopping…' : 'Stop this work'}</button>}</p></>}</div></>}
@@ -176,8 +175,10 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     before.current = first; height.current = scroller.scrollHeight-scroller.scrollTop;
   });
   const send = () => {if(!fleet.csrf || !words.trim() || deaf) return; fleet.write(id,''); bottom.current = true; fleet.say(id,words);};
+  // New work goes back into the field for new work, with its AI and its project. Not when other new work is written there.
+  const isNew = fleet.begun().find(one=>one.id===id && !one.made), taken = isNew!==undefined && fleet.draft(NEW)!=='';
   const takeBack = () => {
-    const isNew = fleet.begun().find(one=>one.id===id && !one.made), back = fleet.takeBack(id); if(!back) return;
+    const back = taken ? '' : fleet.takeBack(id); if(!back) return;
     const to = isNew ? NEW : id, draft = fleet.draft(to);
     if(isNew) fleet.choose({agent:isNew.agent,folder:'',typed:isNew.folder});
     fleet.write(to,draft ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
@@ -195,7 +196,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
-      <button className="btn" onClick={takeBack}>Change it</button></p></div>}
+      <button className="btn" aria-disabled={taken} onClick={takeBack}>Change it</button></p>{taken && <p className="small soft">You are writing other new work. Start it or remove its words first, then you can change this.</p>}</div>}
     <div className="bar" data-talk>
       {code}{!phone && <>
       {deaf && <p className="small soft">{name} takes no message while it works. Wait until it has finished, or stop it.</p>}
