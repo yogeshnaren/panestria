@@ -24,14 +24,17 @@ from typer.testing import CliRunner
 
 from panestria import installation
 from panestria.brokers.harness.event_parser import CLAUDE_VERSION
+from panestria.cli import setup
 from panestria.cli.main import app
 from panestria.config_local import LocalApplicationSettings
 from panestria.contracts.hardware import HostCapacity
 from panestria.inference import runtime
 from panestria.ops import database, doctor
 from panestria.ops.doctor import Check, examine
+from panestria.ops.folder import Folder, SetupStopped
 from panestria.resources.primary import PrimaryLease
 from panestria.resources.storage import Capacity
+from panestria.sandbox import images
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "synthetic-password-of-a-test"
@@ -156,6 +159,49 @@ def test_missing_images(programs: Path, monkeypatch: pytest.MonkeyPatch) -> None
     # A Docker that is stopped does not know which images it has.
     fake_docker(programs, "exit 1", "echo 'Cannot connect to the Docker daemon' >&2; exit 1")
     assert "Not known" in look("images").found and "First repair Docker" in look("images").advice
+
+
+def test_setup_waits_longer_for_docker_than_a_check(
+    programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A busy computer can need longer for an answer. It is no reason to give up."""
+    assert setup.DOCKER_SECONDS >= 60 <= images.INSPECT_TIMEOUT_SECONDS
+    monkeypatch.setattr(doctor, "ANSWER_SECONDS", 0.3)
+    info = json.dumps(docker_info(DockerRootDir=str(tmp_path)))
+    fake_docker(programs, f"sleep 0.7; echo {shlex.quote(info)}", "sleep 0.7")
+    checks = [entry for entry in doctor.EVERYTHING if entry[0] == "docker"]
+    assert examine(checks)[0].found == doctor.NO_ANSWER
+    setup._require_no_problem(checks)
+    assert "Docker does not answer yet" in capsys.readouterr().err
+    other = doctor.Check("other", "PROBLEM", "Something else is wrong", "Repair it.")
+    with pytest.raises(SetupStopped, match="computer_not_ready") as stopped:  # Only Docker is asked again.
+        setup._require_no_problem([*checks, ("other", lambda: other)])
+    assert stopped.value.found == "other: Something else is wrong"
+    assert setup._missing_images(True) == []
+    assert "Looking for the images." in capsys.readouterr().err
+    setup._agree(Folder(tmp_path), [], [], yes=True, backup=1)
+    monkeypatch.setattr(setup, "DOCKER_SECONDS", 0.3)
+    with pytest.raises(SetupStopped, match="computer_not_ready"):
+        setup._require_no_problem(checks)
+    for ask in (lambda: setup._missing_images(True), lambda: setup._agree(Folder(tmp_path), [], [], True, 1)):
+        with pytest.raises(SetupStopped, match="docker_unavailable") as stopped:
+            ask()
+        assert stopped.value.found == doctor.NO_ANSWER
+    fake_docker(programs, "true")
+    with pytest.raises(SetupStopped, match="docker_unavailable") as stopped:
+        setup._agree(Folder(tmp_path), [], [], yes=True, backup=1)
+    assert "cannot be read" in stopped.value.found
+
+
+def test_setup_counts_the_space_that_the_images_need(
+    programs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_docker(programs, "echo " + shlex.quote(json.dumps(docker_info(DockerRootDir=str(tmp_path)))))
+    needs: list[tuple[Path, int]] = []
+    monkeypatch.setattr(doctor, "disk_problem", lambda found: needs.extend(found) or ("Too little", "Make room."))
+    with pytest.raises(SetupStopped, match="disk_space_required"):
+        setup._agree(Folder(tmp_path / "own"), list(doctor.IMAGE_BYTES), [], yes=True)
+    assert [need for folder, need in needs if folder == tmp_path] == list(doctor.IMAGE_BYTES.values())
 
 
 def test_the_docker_of_a_snap(programs: Path) -> None:
