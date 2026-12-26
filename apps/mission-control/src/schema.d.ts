@@ -1515,6 +1515,8 @@ export interface components {
             running: number;
             /** Running Limit */
             running_limit: number;
+            /** Said */
+            said: components["schemas"]["LastWords"][];
             /** Threads */
             threads: components["schemas"]["ThreadSummary"][];
             /** Waiting */
@@ -1546,6 +1548,18 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         JsonValue: unknown;
+        /**
+         * LastWords
+         * @description The beginning of what a running agent said last. `shortened` says that this is not all of it.
+         */
+        LastWords: {
+            /** Shortened */
+            shortened: boolean;
+            /** Text */
+            text: string;
+            /** Thread Id */
+            thread_id: string;
+        };
         /** Liveness */
         Liveness: {
             /**
