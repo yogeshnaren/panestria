@@ -54,6 +54,7 @@ _STATUS = {
     "origin_required": 403,
     "invalid_thread_text": 422,
     "invalid_thread_order": 422,
+    "agent_project_not_usable": 422,
 }
 
 
@@ -183,10 +184,12 @@ async def create(request: Request) -> JSONResponse:
 
 
 def _create(request: Request, body: NewThread) -> ThreadSummary:
-    _fleet(request)
+    folder = _fleet(request).project(body.folder)  # A thread for a wrong one would stay, and never start.
 
     def work(uow: UnitOfWork, actor: Actor) -> ThreadSummary:
-        thread_id = threads.create(uow, actor, agent=body.agent, title=body.title, thread_id=body.thread_id)
+        thread_id = threads.create(
+            uow, actor, agent=body.agent, title=body.title, folder=folder, thread_id=body.thread_id
+        )
         return threads.thread(uow, actor, thread_id)
 
     summary: ThreadSummary = _write(request, work)

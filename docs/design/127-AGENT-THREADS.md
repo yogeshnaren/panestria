@@ -86,6 +86,13 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 
 `execution/agent_copies.py`. No command uses it yet.
 
+A new thread names the owner's folder. Before the thread is stored, Panestria looks whether that
+folder can be copied, because a thread stays for good, and one for a wrong folder could never
+start. It keeps the real path, without links, so that a project has one name. The folder of a
+thread never changes. A folder that lies in the copies of the threads is refused, because an agent
+had it. If the owner moves the project later, the threads that have a copy go on in it. A thread
+that has not run yet cannot start then, and the owner makes a new one.
+
 The first run of a thread copies the project, and the thread keeps that copy. The owner's
 folder is only read. If the copy is gone, the thread cannot go on, because its conversation is
 about those files.
@@ -128,11 +135,11 @@ the place for the copies, and a way to delete them and what a killed server left
 
 ## What is stored
 
-Migration 0046 and `kernel/threads.py`. `panestria serve` does not use them yet.
+Migrations 0046 and 0047 and `kernel/threads.py`. `panestria serve` does not use them yet.
 
 | Table | One row is |
 |---|---|
-| `agent_thread` | One conversation: its agent, title, state and the vendor's own id |
+| `agent_thread` | One conversation: its agent, title, project folder, state and the vendor's own id |
 | `agent_thread_run` | One program, from its start until it is confirmed as gone |
 | `agent_thread_event` | One line of the history. It is never changed |
 | `agent_thread_order` | One message or stop of the owner |

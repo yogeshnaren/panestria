@@ -14,7 +14,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 import test_acp_threads as acp
-from test_agent_threads import ME, Threads, denied, fleet  # noqa: F401
+from test_agent_threads import FOLDER, ME, Threads, denied, fleet  # noqa: F401
 from test_codex_threads import FAKE, ID, TURN, TURN_STARTS, Play, command, ended, item
 
 from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
@@ -37,6 +37,8 @@ class Stage:
         self.known: str | None = "0.163.0"
         self.agents = {"codex"}
         self.broken = False
+        self.projects = {FOLDER: FOLDER, "~/ledger": FOLDER}
+        self.runs: list[ThreadRun] = []
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
         self.scripts.append([*self.play.opening(method), *steps])
@@ -46,7 +48,13 @@ class Stage:
             raise KernelDenied("agent_unavailable")
         return self.known
 
+    def project(self, folder: str) -> str:
+        if folder not in self.projects:
+            raise KernelDenied("agent_project_not_usable")
+        return self.projects[folder]
+
     def launch(self, run: ThreadRun, agent: str) -> CodexThread | AcpThread:
+        self.runs.append(run)
         if self.broken:
             raise OSError("no program")
         number = len(self.programs)
