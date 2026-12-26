@@ -27,9 +27,8 @@ the plan.
    ChatGPT and Dots.
 8. **The README leads with running agents.** It says what works today and what does not.
 
-The new page is built now, for the laptop first, with one view of all agents and projects. It is needed for the first
-real thread, because the owner answers the agent there. Panestria's own page on the phone shows the same list and
-changes nothing until step 5 of ADR 0017.
+The new page is built for the laptop first, with one view of all agents and projects. Panestria's own page on the phone
+shows the same list and changes nothing until step 5 of ADR 0017.
 
 ## What this does not decide
 
@@ -49,9 +48,13 @@ changes nothing until step 5 of ADR 0017.
 **This part is the author's plan. The owner has not decided it.** Repairs of security problems and of things that are
 broken would also go on during the pause. That is a proposal too.
 
+**The page is built now,** because the owner answers the agent of the first real thread there. What that thread does not
+need can come later.
+
 **The container changes before its security review**, because otherwise the review would have to be repeated. That makes
 the way to the first Codex thread longer. To keep it short, only what the review looks at changes first: the first two
-rows of this table. The others can come after the first thread on Linux.
+rows of this table. The others can come after the first thread on Linux. What changes in the container after the review
+is reviewed again.
 
 What is known to be bound to Linux on 2026-12-26:
 
@@ -65,7 +68,7 @@ What is known to be bound to Linux on 2026-12-26:
 | It starts at login through systemd, and Docker Desktop is refused | A Mac has launchd, and usually Docker Desktop | Both are supported |
 
 The first row would change points 1 and 2 of [ADR 0010](0010-native-cli-os-sandbox-and-sni.md), which ask for a
-container without any network and a gate on the computer. So it needs a decision of its own. The network must not reach
+container without any network and a gate on the computer. So it needs a decision of the owner. The network must not reach
 the computer either: in an ordinary internal network of Docker, a container can still reach services of the computer
 ([Docker's page](https://docs.docker.com/engine/network/port-publishing/)).
 
