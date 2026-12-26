@@ -15,6 +15,7 @@ paired for those scopes. Single-mode servers leave it empty.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -96,6 +97,31 @@ class Ask:
 
     def mount(self, app: FastAPI) -> None:
         mount_ask_api(app, self.api, dependencies=scope_dependencies(self.scope))
+
+
+@dataclass(frozen=True)
+class Agents:
+    """The API of all agent threads. The fleet starts and stops with the app."""
+
+    fleet: Any  # Fleet; imported lazily
+    scope: tuple[SessionScope, ...] = ()
+
+    def mount(self, app: FastAPI) -> None:
+        from panestria.api.routes.agents import router
+
+        fleet = self.fleet
+        app.state.fleet = fleet
+        app.include_router(router, dependencies=scope_dependencies(self.scope))
+
+        @asynccontextmanager
+        async def fleet_lifecycle(_: FastAPI) -> AsyncIterator[None]:
+            fleet.start()
+            try:
+                yield
+            finally:
+                await asyncio.to_thread(fleet.close)
+
+        app.include_router(APIRouter(lifespan=fleet_lifecycle))
 
 
 @dataclass(frozen=True)

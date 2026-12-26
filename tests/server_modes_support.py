@@ -34,6 +34,7 @@ from panestria.config_local import LocalApplicationSettings
 from panestria.config_phone import PhoneSettings
 from panestria.contracts.plan_run import PlanRunView
 from panestria.execution.research_intake import ResearchIntakeService
+from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import offline_policy
 from panestria.kernel.plan_run import PlanRunStore
@@ -93,6 +94,19 @@ class _StubResearch(ResearchIntakeService):
     def __init__(self, path: Path, actor: Actor) -> None:
         super().__init__(path, actor)
         self.view = self.view.model_copy(update={"template_sha256": RESEARCH_TEMPLATE})
+
+
+class _NoAgents:
+    """A computer on which no agent can be used."""
+
+    def version(self, agent: str) -> str:
+        raise KernelDenied("agent_unavailable")
+
+    def launch(self, run: object, agent: str) -> Any:
+        raise AssertionError("no test may start an agent")
+
+    def gone(self, run: object) -> bool:
+        return False
 
 
 class _NoKeys:
@@ -247,13 +261,16 @@ SERVER_MODES: dict[str, Callable[[Env], FastAPI]] = {
     "owner": lambda env: build_app(
         owner_profile(env.local, _settings(env), TOKEN, env.assets, build_run=FIXED / "build.json")
     ),
+    "owner-agents": lambda env: build_app(
+        owner_profile(env.local, _settings(env), TOKEN, env.assets, launcher=_NoAgents())
+    ),
 }
 
 
 def mode_origin(name: str, env: Env) -> str:
     if name == "phone":
         return env.phone.origin
-    if name.startswith("ask-") or name == "owner":
+    if name.startswith("ask-") or name.startswith("owner"):
         return env.local.origin
     return env.activity.origin
 

@@ -76,15 +76,24 @@ class Order:
     answers: tuple[Answer, ...] = ()
 
 
-def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str) -> str:
+def create(uow: UnitOfWork, actor: Actor, *, agent: AgentKind, title: str, thread_id: str | None = None) -> str:
+    """A new thread. The same ``thread_id`` again changes nothing."""
     title = _storable(title.strip(), 200)
     lock_project(uow, actor)
-    thread_id = str(uuid4())
-    uow.execute(
-        "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title) VALUES (%s,%s,%s,%s,%s)",
-        (thread_id, actor.owner_id, actor.project_id, agent, title),
+    values = (str(uuid4()) if thread_id is None else _uuid(thread_id), actor.owner_id, actor.project_id, agent, title)
+    created = uow.execute(
+        "INSERT INTO panestria.agent_thread(id,owner_id,project_id,agent,title) VALUES (%s,%s,%s,%s,%s)"
+        " ON CONFLICT (id) DO NOTHING",
+        values,
     )
-    return thread_id
+    if created.rowcount != 1:
+        known = uow.execute(
+            "SELECT id::text,owner_id::text,project_id::text,agent,title FROM panestria.agent_thread WHERE id=%s",
+            values[:1],
+        ).fetchone()
+        if known != values:
+            raise KernelDenied("idempotency_conflict")
+    return values[0]
 
 
 def begin_run(uow: UnitOfWork, actor: Actor, thread_id: str, *, agent_version: str) -> ThreadRun:
@@ -142,7 +151,8 @@ def record(
             " WHERE thread_id=%s AND run=%s AND body IS NOT NULL ORDER BY seq DESC LIMIT 1",
             (run.thread_id, run.number),
         ).fetchone()
-        events = [event for event in events if last is None or event.seq > json.loads(last[0])["seq"]]
+        known = 0 if last is None else json.loads(last[0])["seq"]
+        events = [event for event in events if event.seq > known]
     entries: list[_Entry] = []
     for event in events:
         stored_id = None
@@ -174,6 +184,11 @@ def record(
         elif event.kind == "TURN_ENDED":
             _withdraw(uow, run)
     _append(uow, actor, run, entries, state=state)
+
+
+def check_open(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> None:
+    """Refuse if the run has ended. It waits for whoever holds the thread, and changes nothing."""
+    _lock_run(uow, actor, run)
 
 
 def order(uow: UnitOfWork, actor: Actor, thread_id: str, *, order_id: str, kind: OrderKind, text: str = "") -> None:
@@ -259,12 +274,12 @@ def settle_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, order_id: str, *
         raise KernelDenied("thread_order_not_taken")
 
 
-def decide(uow: UnitOfWork, actor: Actor, request_id: str, *, sha256: str, allow: bool) -> None:
-    """The owner's answer to exactly what `sha256` stands for."""
+def decide(uow: UnitOfWork, actor: Actor, request_id: str, *, sha256: str, allow: bool) -> str:
+    """The owner's answer to exactly what `sha256` stands for. Return the thread that asked."""
     request_id = _uuid(request_id)
     policy_ref = _hold_policy(uow, actor)
     row = uow.execute(
-        "SELECT q.sha256,q.state,q.expires_at>clock_timestamp(),r.ended_at IS NULL,r.policy_ref"
+        "SELECT q.sha256,q.state,q.expires_at>clock_timestamp(),r.ended_at IS NULL,r.policy_ref,q.thread_id::text"
         " FROM panestria.agent_thread_request q JOIN panestria.agent_thread_run r USING(thread_id,run)"
         " WHERE q.id=%s AND q.owner_id=%s AND q.project_id=%s FOR UPDATE OF q",
         (request_id, actor.owner_id, actor.project_id),
@@ -274,16 +289,18 @@ def decide(uow: UnitOfWork, actor: Actor, request_id: str, *, sha256: str, allow
     if row[0] != sha256:
         raise KernelDenied("effect_digest_mismatch")
     wanted = "ALLOWED" if allow else "REFUSED"
+    thread_id: str = row[5]
     if row[1] == wanted:
-        return
+        return thread_id
     if row[1] != "WAITING" or not row[2] or not row[3]:
         raise KernelDenied("request_not_waiting")
     if allow and row[4] != policy_ref:
-        raise KernelDenied("policy_mismatch")
+        raise KernelDenied("thread_policy_changed")
     uow.execute(
         "UPDATE panestria.agent_thread_request SET state=%s,decided_by=%s,decided_at=clock_timestamp() WHERE id=%s",
         (wanted, actor.owner_id, request_id),
     )
+    return thread_id
 
 
 def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
@@ -368,6 +385,17 @@ def lose_open_runs(uow: UnitOfWork, actor: Actor, thread_id: str | None = None) 
     return lost
 
 
+def programs(uow: UnitOfWork, actor: Actor) -> tuple[int, int]:
+    """How many run, and how many ended without being confirmed as gone."""
+    row = uow.execute(
+        "SELECT count(*) FILTER (WHERE ended_at IS NULL),count(ended_at) FROM panestria.agent_thread_run"
+        " WHERE owner_id=%s AND project_id=%s AND gone_at IS NULL",
+        (actor.owner_id, actor.project_id),
+    ).fetchone()
+    assert row is not None
+    return row[0], row[1]
+
+
 def runs_not_gone(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
     """Ended runs whose program, or a program that it started, may still run."""
     rows = uow.execute(
@@ -413,7 +441,8 @@ def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:
 
 def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, limit: int = 100) -> list[ThreadEntry]:
     rows = uow.execute(
-        "SELECT e.seq,e.run,e.created_at,e.body::text,o.kind,o.state,o.reason,COALESCE(o.text,''),q.id::text,q.state"
+        "SELECT e.seq,e.run,e.created_at,e.body::text,o.id::text,o.kind,o.state,o.reason,COALESCE(o.text,''),"
+        "q.id::text,q.state"
         " FROM panestria.agent_thread_event e LEFT JOIN panestria.agent_thread_order o ON o.id=e.order_id"
         " LEFT JOIN panestria.agent_thread_request q ON q.id=e.request_id"
         " WHERE e.thread_id=%s AND e.owner_id=%s AND e.project_id=%s AND e.seq>%s ORDER BY e.seq LIMIT %s",
@@ -425,6 +454,7 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
             run=run,
             at=at,
             event=None if body is None else ThreadEvent.model_validate_json(body),
+            order_id=order_id,
             order=kind,
             order_state=state,
             order_reason=reason,
@@ -432,7 +462,7 @@ def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, li
             request_id=request_id,
             request_state=answer,
         )
-        for seq, run, at, body, kind, state, reason, text, request_id, answer in rows
+        for seq, run, at, body, order_id, kind, state, reason, text, request_id, answer in rows
     ]
 
 

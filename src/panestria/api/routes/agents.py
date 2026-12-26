@@ -1,0 +1,251 @@
+"""Agent threads: the overview, what waits for the owner, and the owner's orders and answers.
+
+Only the owner's own session for the `agents` scope, or the command line's token, gets here. No agent has either.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any, TypeVar
+
+from fastapi import APIRouter, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ValidationError
+
+from panestria.api.auth import (
+    LoopbackDenied,
+    authorized,
+    authorized_snapshot,
+    error_body,
+    no_input,
+    read_capped_body,
+    reauthorize_mutation,
+)
+from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
+from panestria.api.routes.goals import _api
+from panestria.contracts.threads import (
+    FleetView,
+    NewOrder,
+    NewThread,
+    RequestDecision,
+    StoredRequest,
+    ThreadEntry,
+    ThreadPage,
+    ThreadSummary,
+)
+from panestria.execution.fleet import Fleet
+from panestria.kernel import threads
+from panestria.kernel.errors import KernelDenied
+from panestria.kernel.goals import Actor
+from panestria.kernel.uow import UnitOfWork
+
+router = APIRouter()
+Body = TypeVar("Body", bound=BaseModel)
+THREADS = 200
+WAITING = 100
+ENTRIES = 50
+PAGE_CHARS = 400_000  # Of JSON. One entry alone may have more.
+_STATUS = {
+    "not_found": 404,
+    "unauthorized": 401,
+    "csrf_denied": 403,
+    "origin_denied": 403,
+    "origin_required": 403,
+    "invalid_thread_text": 422,
+    "invalid_thread_order": 422,
+}
+
+
+def _fleet(request: Request) -> Fleet:
+    fleet = getattr(request.app.state, "fleet", None)
+    if not isinstance(fleet, Fleet):
+        raise KernelDenied("not_found")
+    return fleet
+
+
+def _takes(model: type[BaseModel]) -> dict[str, Any]:
+    return {
+        "requestBody": {"required": True, "content": {"application/json": {"schema": model.model_json_schema()}}},
+    }
+
+
+async def _answer(work: Callable[..., BaseModel], request: Request, *args: Any) -> JSONResponse:
+    try:
+        value = await run_database(work, request, *args)
+        return JSONResponse(value.model_dump(mode="json"), headers={"Cache-Control": "no-store"})
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    except KernelDenied as exc:
+        return JSONResponse(status_code=_STATUS.get(exc.code, 409), content=error_body(exc.code))
+    except UNAVAILABLE as exc:
+        unavailable(exc)
+        return JSONResponse(status_code=503, content=error_body("database_unavailable", retryable=True))
+
+
+async def _change(work: Callable[..., BaseModel], request: Request, model: type[Body], *args: Any) -> JSONResponse:
+    try:
+        await authorized(request, _api(request))  # A stranger is refused before the body arrives.
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    raw = await read_capped_body(request)
+    if isinstance(raw, JSONResponse):
+        return raw
+    try:
+        body = model.model_validate_json(raw)
+    except ValidationError:
+        return JSONResponse(status_code=422, content=error_body("invalid_request"))
+    return await _answer(work, request, body, *args)
+
+
+def _write(request: Request, work: Callable[[UnitOfWork, Actor], Any]) -> Any:
+    """One change. The session is checked in the same transaction, so a logout before it wins."""
+    api = _api(request)
+    with open_database(api.database_url) as connection:
+        found = work(UnitOfWork(connection), Actor(api.owner_id, api.project_id))
+        reauthorize_mutation(request, api, connection)
+    return found
+
+
+@router.get("/v1/agents", responses={200: {"model": FleetView}})
+async def overview(request: Request) -> JSONResponse:
+    return await _answer(_overview, request)
+
+
+def _overview(request: Request) -> FleetView:
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        fleet, uow = _fleet(request), UnitOfWork(connection)
+        found = threads.threads(uow, actor, limit=THREADS + 1)
+        waiting = threads.waiting_requests(uow, actor, limit=WAITING + 1)
+        running, may_run = threads.programs(uow, actor)
+    return FleetView(
+        owner_id=actor.owner_id,
+        project_id=actor.project_id,
+        observed_at=datetime.now(UTC),
+        running=running,
+        may_run=may_run,
+        running_limit=fleet.limit,
+        agents=fleet.agents(),
+        threads=tuple(found[:THREADS]),
+        more_threads=len(found) > THREADS,
+        waiting=tuple(waiting[:WAITING]),
+        more_waiting=len(waiting) > WAITING,
+    )
+
+
+@router.get("/v1/agents/threads/{thread_id}", responses={200: {"model": ThreadPage}})
+async def thread(
+    thread_id: str, request: Request, before: int | None = Query(None, ge=1, le=2**63 - 1)
+) -> JSONResponse:
+    return await _answer(_thread, request, thread_id, before)
+
+
+def _thread(request: Request, thread_id: str, before: int | None = None) -> ThreadPage:
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        _fleet(request)
+        uow = UnitOfWork(connection)
+        summary = threads.thread(uow, actor, thread_id)
+        end = summary.events if before is None else min(before - 1, summary.events)
+        first = max(0, end - ENTRIES)
+        entries = threads.history(uow, actor, thread_id, after=first, limit=end - first) if end else []
+        waiting = threads.waiting_orders(uow, actor, thread_id)
+    kept: list[ThreadEntry] = []
+    size = 0
+    for entry in reversed(entries):
+        size += len(entry.model_dump_json())
+        if kept and size > PAGE_CHARS:
+            break
+        kept.append(entry)
+    return ThreadPage(
+        owner_id=actor.owner_id,
+        project_id=actor.project_id,
+        thread=summary,
+        entries=tuple(reversed(kept)),
+        before=kept[-1].seq if kept and kept[-1].seq > 1 else None,
+        waiting_orders=tuple(waiting),
+    )
+
+
+@router.get("/v1/agents/requests/{request_id}", responses={200: {"model": StoredRequest}})
+async def asked(request_id: str, request: Request) -> JSONResponse:
+    return await _answer(_asked, request, request_id)
+
+
+def _asked(request: Request, request_id: str) -> StoredRequest:
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        _fleet(request)
+        return threads.request(UnitOfWork(connection), actor, request_id)
+
+
+@router.post("/v1/agents/threads", responses={200: {"model": ThreadSummary}}, openapi_extra=_takes(NewThread))
+async def create(request: Request) -> JSONResponse:
+    return await _change(_create, request, NewThread)
+
+
+def _create(request: Request, body: NewThread) -> ThreadSummary:
+    _fleet(request)
+
+    def work(uow: UnitOfWork, actor: Actor) -> ThreadSummary:
+        thread_id = threads.create(uow, actor, agent=body.agent, title=body.title, thread_id=body.thread_id)
+        return threads.thread(uow, actor, thread_id)
+
+    summary: ThreadSummary = _write(request, work)
+    return summary
+
+
+@router.post("/v1/agents/threads/{thread_id}/run", responses={200: {"model": ThreadSummary}})
+async def run(thread_id: str, request: Request) -> JSONResponse:
+    """Start the agent's program for this thread, or a new one that continues it."""
+    try:
+        await authorized(request, _api(request))
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    await no_input(request)
+    return await _answer(_run, request, thread_id)
+
+
+def _run(request: Request, thread_id: str) -> ThreadSummary:
+    fleet = _fleet(request)
+    _write(request, lambda uow, actor: threads.thread(uow, actor, thread_id))
+    fleet.run(thread_id)
+    return _summary(request, thread_id)
+
+
+@router.post(
+    "/v1/agents/threads/{thread_id}/orders", responses={200: {"model": ThreadSummary}}, openapi_extra=_takes(NewOrder)
+)
+async def order(thread_id: str, request: Request) -> JSONResponse:
+    return await _change(_order, request, NewOrder, thread_id)
+
+
+def _order(request: Request, body: NewOrder, thread_id: str) -> ThreadSummary:
+    fleet = _fleet(request)
+    _write(
+        request,
+        lambda uow, actor: threads.order(uow, actor, thread_id, order_id=body.order_id, kind=body.kind, text=body.text),
+    )
+    fleet.wake(thread_id)
+    return _summary(request, thread_id)
+
+
+@router.post(
+    "/v1/agents/requests/{request_id}/decision",
+    responses={200: {"model": ThreadSummary}},
+    openapi_extra=_takes(RequestDecision),
+)
+async def decide(request_id: str, request: Request) -> JSONResponse:
+    return await _change(_decide, request, RequestDecision, request_id)
+
+
+def _decide(request: Request, body: RequestDecision, request_id: str) -> ThreadSummary:
+    fleet = _fleet(request)
+    thread_id: str = _write(
+        request, lambda uow, actor: threads.decide(uow, actor, request_id, sha256=body.sha256, allow=body.allow)
+    )
+    fleet.wake(thread_id)
+    return _summary(request, thread_id)
+
+
+def _summary(request: Request, thread_id: str) -> ThreadSummary:
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        return threads.thread(UnitOfWork(connection), actor, thread_id)

@@ -42,8 +42,8 @@ bypassed permissions) are never used.
 |---|---|---|
 | Codex | `codex app-server`, JSON messages over stdio | 0.163.0; marked experimental by its own help |
 | Claude Code | `claude -p` with JSON streams in both directions | 2.1.273 |
-| Cursor | `cursor-agent --print` with JSON output and `--resume` | 2026.05.04; this mode has write and shell tools; no way to ask was found, and this is not tested; see above |
-| Copilot | not examined yet | installed |
+| Cursor | `cursor-agent acp`, the Agent Client Protocol over stdio | 2026.05.04; its code asks with `session/request_permission`, not run yet. `--print` has write and shell tools and no way to ask was found, so it is not used |
+| Copilot | not examined yet | not installed; only the starter that VS Code brings |
 
 Each program is pinned by version and by hash. A newer one is refused until its tests pass.
 
@@ -118,7 +118,8 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   nothing else is set) and under the policy that the run began with. Too late, or under
   another policy, means no.
 - **Who calls what.** Only the owner's signed-in requests may reach `order` and `decide`.
-  This module cannot check that itself. The API step has to, with a test.
+  `kernel/threads.py` cannot check that itself. The API does (`api/routes/agents.py`), and
+  a test tries every address without the right session.
 - **The service.** `execution/fleet.py` runs the programs, up to six at a time. It stores
   first and then acts. It checks about every five seconds, and at once after `wake`,
   whether there is something to hand over. Without a database it stops the program and
@@ -129,12 +130,42 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
 
+## The API and the home screen
+
+`api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
+this server is needed for all of it. The page follows as a change of its own.
+
+- An answer carries the digest of the request that the page showed. The server refuses every
+  other digest.
+- A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
+  the same again, and the server takes it once. What became of an order stands under its id: among
+  the waiting orders, or in the history, which also says whether it was refused, and why.
+- The history says what became of every order and request. "Nobody knows" is one of the answers.
+- The API counts the programs that run, and those that ended without being confirmed as gone.
+
+What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
+
+- The page that `serve` has today shows nothing at all when the server offers the scope `agents`.
+  So the new page comes before a launcher in `serve`, or together with it.
+- It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
+- A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
+  those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
+  stands in a marked place of its own, never in the voice of the page.
+- A button for an answer counts only when it has been visible at one place of the window for a
+  second. Everything that moves it starts the second again, scrolling too. What counts is the time
+  of the click, not the time at which the page handles it. A hidden tab shows nothing.
+- What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
+  start is slow or refused, and when two threads begin at the same time.
+- A late reply changes only the view that asked for it. After a logout, no text stays on the page,
+  and nothing old is sent by the next session.
+- Buttons with different effects never take each other's place.
+
 ## Order of work
 
 1. The contract and the Codex adapter, tested against a stand-in program.
 2. Threads and events in PostgreSQL.
 3. The container launch, then a first real thread, with the owner's consent.
-4. The home screen.
+4. The API, then the home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
 

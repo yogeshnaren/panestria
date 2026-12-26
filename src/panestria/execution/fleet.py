@@ -13,14 +13,14 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
-from typing import Any, Protocol, TypeVar
+from typing import Any, Protocol, TypeVar, get_args
 from uuid import UUID
 
 import psycopg
 
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
-from panestria.contracts.threads import AgentKind, ThreadEvent, ThreadState
+from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -56,7 +56,7 @@ class AgentProgram(Protocol):
 
 class Launcher(Protocol):
     def version(self, agent: AgentKind) -> str:
-        """The pinned version. `KernelDenied` if this agent cannot be used here."""
+        """The pinned version. `KernelDenied` if this agent cannot be used here. It is asked often, so it is quick."""
         ...
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram: ...
@@ -100,6 +100,22 @@ class Fleet:
                 if self._closing.wait(CHECK_SECONDS):
                     return
         self._until_gone()
+
+    @property
+    def limit(self) -> int:
+        return self._limit
+
+    def agents(self) -> tuple[AgentStatus, ...]:
+        return tuple(AgentStatus(agent=agent, reason=self._why_not(agent)) for agent in get_args(AgentKind))
+
+    def _why_not(self, agent: AgentKind) -> str:
+        try:
+            self._launcher.version(agent)
+        except KernelDenied as error:
+            return error.code
+        except Exception:  # The owner still needs the overview, for example to answer another agent.
+            return "agent_unavailable"
+        return ""
 
     def run(self, thread_id: str) -> None:
         """Start a program for this thread, or a new one that continues it."""
@@ -301,7 +317,7 @@ class Fleet:
     def _database_answers(self, run: ThreadRun) -> bool:
         """Also whether nobody else holds this thread in the database."""
         try:
-            self._do(threads.record, run, (), "WORKING")
+            self._do(threads.check_open, run)
             return True
         except Exception:
             return False

@@ -8,6 +8,9 @@ splits browser authority by scope (``sessions.BrowserScopes``):
 - ``activity``: content-free observation (``/v1/activity``, Build progress,
   capabilities). A session for any scope may read these.
 - ``ask``: questions, memory, corrections and ``/v1/local/status``.
+- ``agents``: all agent threads: start, message, stop and
+  answer. Mounted only with a launcher, which ``serve_owner`` does not have yet:
+  no agent runs before the isolated container of ADR 0010 is around it.
 - ``build``: Build review and decisions, plan staging and acceptance, runs.
 
 Each scope is paired separately under ``/v1/session/{scope}``, and its session
@@ -31,8 +34,9 @@ from __future__ import annotations
 import os
 import resource
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from panestria.api.app import Activity, AppProfile, Ask, Feature, Middleware, ScopedBrowser, State, build_app
+from panestria.api.app import Activity, Agents, AppProfile, Ask, Feature, Middleware, ScopedBrowser, State, build_app
 from panestria.api.auth import GoalApi
 from panestria.api.local_protocol import AnsweringHttpProtocol
 from panestria.api.local_server import AskRuntime, owned_listener, run_owned
@@ -43,6 +47,9 @@ from panestria.assets import AssetUnavailable, mission_control
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
 
+if TYPE_CHECKING:
+    from panestria.execution.fleet import Launcher
+
 
 def owner_profile(
     config: LocalApplicationSettings,
@@ -51,8 +58,9 @@ def owner_profile(
     assets: Path,
     *,
     build_run: Path | None = None,
+    launcher: Launcher | None = None,
 ) -> AppProfile:
-    """Ask with its owned model, Mission Control and, given a Build configuration, Build."""
+    """Ask with its owned model, Mission Control and, if they are given, Build and the agent threads."""
     runtime = AskRuntime.create(config)
     actor = runtime.actor
     database_url = settings.database_url.get_secret_value()
@@ -67,7 +75,11 @@ def owner_profile(
             BuildIntake(allow_acceptance=True, scope=("build",)),
             BuildRun(run, scope=("build",)),
         ]
-    scopes = mounted_scopes(build_run)
+    if launcher is not None:
+        from panestria.execution.fleet import Fleet
+
+        features.append(Agents(Fleet(database_url, actor, launcher), scope=("agents",)))
+    scopes = mounted_scopes(build_run, launcher)
     features += [
         # Capabilities report what is mounted; the dashboard reads these.
         State("mission_offline_ask", True),
@@ -83,12 +95,15 @@ def owner_profile(
     return AppProfile(settings, api, tuple(features))
 
 
-def mounted_scopes(build_run: Path | None) -> tuple[SessionScope, ...]:
-    """The session scopes that reach something: Build only with a Build configuration."""
-    return tuple(scope for scope in SESSION_SCOPES if scope != "build" or build_run is not None)
+def mounted_scopes(build_run: Path | None, launcher: Launcher | None = None) -> tuple[SessionScope, ...]:
+    """The session scopes that reach something: Build only with a Build configuration, agents only with a launcher."""
+    absent = {"build": build_run is None, "agents": launcher is None}
+    return tuple(scope for scope in SESSION_SCOPES if not absent.get(scope, False))
 
 
-def serve_owner(path: Path, *, build_run: Path | None = None, assets: Path | None = None) -> None:
+def serve_owner(
+    path: Path, *, build_run: Path | None = None, assets: Path | None = None, launcher: Launcher | None = None
+) -> None:
     """Run the owner app in the foreground on the configured port; Ctrl+C stops it and its model."""
     config, token = load_local_settings(path)
     settings = Settings(
@@ -106,12 +121,15 @@ def serve_owner(path: Path, *, build_run: Path | None = None, assets: Path | Non
     listener = owned_listener(config)
     app = None
     try:
-        app = build_app(owner_profile(config, settings, token.get_secret_value(), assets, build_run=build_run))
+        profile = owner_profile(
+            config, settings, token.get_secret_value(), assets, build_run=build_run, launcher=launcher
+        )
+        app = build_app(profile)
         announcement = {
             "schema_version": 1,
             "status": "STARTING",
             "origin": config.origin,
-            "session_scopes": list(mounted_scopes(build_run)),
+            "session_scopes": list(mounted_scopes(build_run, launcher)),
         }
         # One header-deadline behaviour for the whole app: a stalled header block gets 408.
         run_owned(app, listener, announcement, http=AnsweringHttpProtocol)

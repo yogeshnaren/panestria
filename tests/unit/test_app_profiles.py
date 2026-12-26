@@ -188,6 +188,7 @@ def test_readiness_requires_only_what_each_mode_uses() -> None:
     expected.update(dict.fromkeys(("ask-web", "ask-profiles", "ask-mission"), (*base, "model")))
     expected["mission-build-run"] = (*base, "docker")
     expected["owner"] = (*base, "model", "docker")
+    expected["owner-agents"] = (*base, "model")
     assert required == expected
 
 
@@ -195,9 +196,10 @@ _ASSETS = ("/", "/ui/mission.js", "/ui/mission.css")
 _PUBLIC = {"GET /healthz", "GET /readyz"} | {f"GET {path} [hidden]" for path in _ASSETS}
 
 
-def test_every_owner_route_accepts_only_its_own_session_scope() -> None:
+@pytest.mark.parametrize("mode", ["owner", "owner-agents"])
+def test_every_owner_route_accepts_only_its_own_session_scope(mode: str) -> None:
     # Checked on the golden itself, so regenerating it cannot quietly widen a scope.
-    routes = json.loads(GOLDEN.read_text(encoding="utf-8"))["profiles"]["owner"]["routes"]
+    routes = json.loads(GOLDEN.read_text(encoding="utf-8"))["profiles"][mode]["routes"]
     every = set(SESSION_SCOPES)
     for entry in routes:
         if entry in _PUBLIC:
@@ -207,6 +209,8 @@ def test_every_owner_route_accepts_only_its_own_session_scope() -> None:
         path, scopes = match[1], set(match[2].split(","))
         if path.startswith(("/v1/mission/goals/", "/v1/mission/build/")):
             assert scopes == {"build"}, entry
+        elif path.startswith("/v1/agents"):
+            assert scopes == {"agents"}, entry
         elif path.startswith(("/v1/ask", "/v2/ask", "/v1/memory", "/v2/memory", "/v1/corrections", "/v1/local/")):
             assert scopes == {"ask"}, entry
         elif path.startswith("/v1/session/"):

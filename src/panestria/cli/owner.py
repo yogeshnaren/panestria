@@ -27,6 +27,7 @@ _CONFIG = typer.Option(
 
 
 class Scope(str, Enum):
+    agents = "agents"
     activity = "activity"
     ask = "ask"
     build = "build"
@@ -59,7 +60,7 @@ def serve_command(
 
 
 def pair_code_command(
-    scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: activity, ask or build.")],
+    scope: Annotated[Scope, typer.Option("--scope", help="The session to pair: agents, activity, ask or build.")],
     config: Annotated[Path | None, _CONFIG] = None,
 ) -> None:
     """Print a one-use browser code for one session scope; never print the bearer token.
@@ -88,9 +89,11 @@ def pair_code_command(
         ):
             raise LocalApplicationRejected("local_pairing_unavailable")
         if sys.stdout and sys.stdout.isatty():
-            typer.echo(
-                f'{body["code"]}\n\nEnter this code at {settings.origin} under "{scope.value.capitalize()} session".'
-            )
+            typer.echo(f"{body['code']}\n")
+            if scope is Scope.agents:
+                typer.echo("The page has no part for agents yet: Panestria cannot start any.")
+            else:
+                typer.echo(f'Enter this code at {settings.origin} under "{scope.value.capitalize()} session".')
             typer.echo("It works once, and for two minutes.")
             if scope is Scope.build:
                 typer.echo("The page has that part only if Panestria was started with `--build-config`.")

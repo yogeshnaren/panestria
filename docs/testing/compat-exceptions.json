@@ -574,6 +574,11 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:thread_policy_changed]",
+      "reason": "The owner's settings changed after an agent started, so nothing it asks for can be allowed. New with the API for agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:thread_run_ended]",
       "reason": "A program that was given up tries to write. New with the stored agent threads; no existing operation returns it.",
       "finding": "ADR 0017"

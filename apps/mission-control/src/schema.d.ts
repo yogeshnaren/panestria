@@ -123,6 +123,128 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Overview */
+        get: operations["overview_v1_agents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asked */
+        get: operations["asked_v1_agents_requests__request_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/requests/{request_id}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide */
+        post: operations["decide_v1_agents_requests__request_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/threads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create */
+        post: operations["create_v1_agents_threads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/threads/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Thread */
+        get: operations["thread_v1_agents_threads__thread_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/threads/{thread_id}/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Order */
+        post: operations["order_v1_agents_threads__thread_id__orders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/threads/{thread_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run
+         * @description Start the agent's program for this thread, or a new one that continues it.
+         */
+        post: operations["run_v1_agents_threads__thread_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/approvals": {
         parameters: {
             query?: never;
@@ -836,6 +958,19 @@ export interface components {
              */
             view_authority: "READ_ONLY_METADATA";
         };
+        /**
+         * AgentStatus
+         * @description Whether this computer can start threads of this vendor. `reason` is a code, and empty if it can.
+         */
+        AgentStatus: {
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "claude-code" | "codex" | "cursor" | "copilot";
+            /** Reason */
+            reason: string;
+        };
         /** ApprovalList */
         ApprovalList: {
             /** Approvals */
@@ -1332,6 +1467,59 @@ export interface components {
             /** Seq */
             seq: string;
         };
+        /** FileChange */
+        FileChange: {
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "add" | "update" | "delete";
+            /** Diff */
+            diff: string;
+            /**
+             * Outside The Project
+             * @default false
+             */
+            outside_the_project: boolean;
+            /** Path */
+            path: string;
+            /**
+             * Replaces A File
+             * @default false
+             */
+            replaces_a_file: boolean;
+        };
+        /**
+         * FleetView
+         * @description The overview: all threads, and everything that waits for the owner.
+         */
+        FleetView: {
+            /** Agents */
+            agents: components["schemas"]["AgentStatus"][];
+            /** May Run */
+            may_run: number;
+            /** More Threads */
+            more_threads: boolean;
+            /** More Waiting */
+            more_waiting: boolean;
+            /**
+             * Observed At
+             * Format: date-time
+             */
+            observed_at: string;
+            /** Owner Id */
+            owner_id: string;
+            /** Project Id */
+            project_id: string;
+            /** Running */
+            running: number;
+            /** Running Limit */
+            running_limit: number;
+            /** Threads */
+            threads: components["schemas"]["ThreadSummary"][];
+            /** Waiting */
+            waiting: components["schemas"]["WaitingRequest"][];
+        };
         /** GoalStatus */
         GoalStatus: {
             /** Goal Id */
@@ -1422,7 +1610,7 @@ export interface components {
              * Session Scopes
              * @default []
              */
-            session_scopes: ("activity" | "ask" | "build")[];
+            session_scopes: ("agents" | "activity" | "ask" | "build")[];
             /**
              * Storage Status Enabled
              * @default false
@@ -2182,6 +2370,202 @@ export interface components {
             /** Version */
             version: number;
         };
+        /**
+         * StoredRequest
+         * @description A request as the owner sees it. `sha256` goes back with the answer.
+         */
+        StoredRequest: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            request: components["schemas"]["ThreadRequest"];
+            /** Sha256 */
+            sha256: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "WAITING" | "ALLOWED" | "REFUSED" | "WITHDRAWN";
+            /** Thread Id */
+            thread_id: string;
+        };
+        /**
+         * ThreadEntry
+         * @description One line of a thread's history: what the agent did, or an order of the owner.
+         */
+        ThreadEntry: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            event?: components["schemas"]["ThreadEvent"] | null;
+            /** Order */
+            order?: ("MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE") | null;
+            /** Order Id */
+            order_id?: string | null;
+            /** Order Reason */
+            order_reason?: string | null;
+            /** Order State */
+            order_state?: ("WAITING" | "TAKEN" | "DONE" | "REFUSED" | "UNKNOWN") | null;
+            /** Request Id */
+            request_id?: string | null;
+            /** Request State */
+            request_state?: ("WAITING" | "ALLOWED" | "REFUSED" | "WITHDRAWN") | null;
+            /** Run */
+            run: number;
+            /** Seq */
+            seq: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+        };
+        /** ThreadEvent */
+        ThreadEvent: {
+            /** Exit Code */
+            exit_code?: number | null;
+            /**
+             * Files
+             * @default []
+             */
+            files: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "TURN_STARTED" | "MESSAGE" | "COMMAND" | "FILES" | "REQUEST" | "REQUEST_CLOSED" | "NOTICE" | "TURN_ENDED" | "STOPPED";
+            request?: components["schemas"]["ThreadRequest"] | null;
+            /** Result */
+            result?: ("DONE" | "INTERRUPTED" | "FAILED" | "SIGN_IN_NEEDED" | "LIMIT_REACHED") | null;
+            /** Seq */
+            seq: number;
+            /**
+             * Shortened
+             * @default false
+             */
+            shortened: boolean;
+            /**
+             * Still Running
+             * @default 0
+             */
+            still_running: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /** Turn Id */
+            turn_id?: string | null;
+        };
+        /**
+         * ThreadPage
+         * @description One thread and a part of its history, oldest first. Without older entries, `before` is None.
+         */
+        ThreadPage: {
+            /** Before */
+            before: number | null;
+            /** Entries */
+            entries: components["schemas"]["ThreadEntry"][];
+            /** Owner Id */
+            owner_id: string;
+            /** Project Id */
+            project_id: string;
+            thread: components["schemas"]["ThreadSummary"];
+            /** Waiting Orders */
+            waiting_orders: components["schemas"]["WaitingOrder"][];
+        };
+        /**
+         * ThreadRequest
+         * @description One thing the agent asks for, complete. An answer is for this request alone.
+         *
+         *     `reason` is the agent's own text and can be false.
+         */
+        ThreadRequest: {
+            /** Can Leave Agent Sandbox */
+            can_leave_agent_sandbox: boolean;
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+            /**
+             * Files
+             * @default []
+             */
+            files: components["schemas"]["FileChange"][];
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+            /** Item Id */
+            item_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "COMMAND" | "FILES";
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Reason Shortened
+             * @default false
+             */
+            reason_shortened: boolean;
+            /** Request Id */
+            request_id: string;
+            /** Thread Id */
+            thread_id: string;
+            /** Turn Id */
+            turn_id: string;
+        };
+        /**
+         * ThreadSummary
+         * @description One thread in the overview.
+         */
+        ThreadSummary: {
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "claude-code" | "codex" | "cursor" | "copilot";
+            /** Can Start */
+            can_start: boolean;
+            /**
+             * Changed At
+             * Format: date-time
+             */
+            changed_at: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Events */
+            events: number;
+            /** Id */
+            id: string;
+            /** Started */
+            started: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "IDLE" | "WORKING" | "NEEDS_YOU" | "STILL_RUNNING" | "FAILED" | "CLOSED" | "UNKNOWN";
+            /** Title */
+            title: string;
+            /** Waiting Requests */
+            waiting_requests: number;
+        };
         /** ValidatedDAG */
         ValidatedDAG: {
             /**
@@ -2217,6 +2601,33 @@ export interface components {
             msg: string;
             /** Error Type */
             type: string;
+        };
+        /**
+         * WaitingOrder
+         * @description An order that no program has yet. In the history it appears when it is handed over or refused.
+         */
+        WaitingOrder: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE";
+            /** Text */
+            text: string;
+        };
+        /** WaitingRequest */
+        WaitingRequest: {
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /** Id */
+            id: string;
+            /** Thread Id */
+            thread_id: string;
         };
         /** WorkerInventory */
         WorkerInventory: {
@@ -2442,6 +2853,243 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageStatus"];
+                };
+            };
+        };
+    };
+    overview_v1_agents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetView"];
+                };
+            };
+        };
+    };
+    asked_v1_agents_requests__request_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StoredRequest"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_v1_agents_requests__request_id__decision_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Allow */
+                    allow: boolean;
+                    /** Sha256 */
+                    sha256: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_v1_agents_threads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Agent
+                     * @enum {string}
+                     */
+                    agent: "claude-code" | "codex" | "cursor" | "copilot";
+                    /** Thread Id */
+                    thread_id: string;
+                    /** Title */
+                    title: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+        };
+    };
+    thread_v1_agents_threads__thread_id__get: {
+        parameters: {
+            query?: {
+                before?: number | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    order_v1_agents_threads__thread_id__orders_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Kind
+                     * @enum {string}
+                     */
+                    kind: "MESSAGE" | "STEER" | "INTERRUPT" | "CLOSE";
+                    /** Order Id */
+                    order_id: string;
+                    /**
+                     * Text
+                     * @default
+                     */
+                    text?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_v1_agents_threads__thread_id__run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

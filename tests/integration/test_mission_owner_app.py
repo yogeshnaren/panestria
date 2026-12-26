@@ -115,7 +115,7 @@ def test_browser_pairs_uses_and_logs_out_each_scope_alone(
         (SESSION_SECONDS["activity"], True),
         (SESSION_SECONDS["ask"], True),
     ]
-    assert SESSION_SECONDS == {"activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
+    assert SESSION_SECONDS == {"agents": 8 * 3600, "activity": 8 * 3600, "ask": 8 * 3600, "build": 3600}
     target = os.environ.get("PANESTRIA_MISSION_SCREENSHOT")
     if target:
         import shutil
@@ -195,5 +195,5 @@ def test_browser_refuses_a_server_whose_build_features_differ_from_its_scopes(
 ) -> None:
     # The page and capabilities agree on "activity ask", but Build is mounted and
     # reports its features: the dashboard trusts neither and shows nothing.
-    monkeypatch.setattr(owner, "mounted_scopes", lambda build_run: ("activity", "ask"))
+    monkeypatch.setattr(owner, "mounted_scopes", lambda build_run, launcher: ("activity", "ask"))
     assert _journey(owner_setup, monkeypatch, tmp_path, mismatch="build") == {"mismatch": "build"}
