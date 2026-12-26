@@ -76,7 +76,7 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 - **Isolation.** The adapter receives a launch that is already approved. It does not
   choose the program, the folder or the environment. The vendor's own sandbox does not
   hold for allowed commands. So no thread works on a real project or with a real sign-in
-  before the container of ADR 0010 is around it.
+  without the container of ADR 0010 around it. See "The container" below.
 - **Limits.** Message size, waiting time and stored text are bounded. Text from an agent
   is data and gives no permission.
 - **Quota.** "Unknown" stays "unknown". It is never shown as empty or as unlimited.
@@ -126,9 +126,98 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   stores the end when the database is back. A program that is not confirmed as gone keeps
   its place, also after a restart of the server, and the service looks again until it is.
   Only one server may run for a project. What starts the program is a
-  `Launcher`. The product has none before step 3.
+  `Launcher`. The one of the product is `execution/agent_launcher.py`.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
+
+## The container
+
+Every run gets a container of its own. `sandbox/agent_container.py` says what it is,
+`sandbox/agent_start.py` is the first program in it, and `execution/agent_launcher.py` starts
+it and has the table of the agents. Only Codex 0.163.0 is in that table. `panestria serve`
+does not use any of this yet.
+
+**What is in it.** The pinned image that the workers use, and these mounts. Nothing is
+downloaded when a thread starts.
+
+| Mount | Can be written |
+|---|---|
+| A copy of the vendor's program with the pinned SHA-256. The hash is taken from the copy | no |
+| The start program and the relay | no |
+| The folder with the socket of the gate | no |
+| The state of the vendor's program: its settings, its conversations, its sign-in | yes |
+| The thread's copy of the project, at the same path as outside | yes |
+
+It has no network, a root that cannot be written, no capabilities and no way to get new
+privileges. It runs as the owner's user, never as root. Memory, processor time, processes, open
+files and the two folders in memory (`/tmp` and the home folder) have limits. The environment is
+a fixed list.
+
+**Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
+compares all of it with what it asked for. A setting that the check does not know must be empty.
+If anything is different, the container is removed and nothing has run. A folder could still be
+replaced after that. So the first program in the container compares the number of every mounted
+file and folder with the one that was checked, and ends if one is different.
+
+**The network.** The one way out is a gate for each run (`sandbox/egress.py`). It opens only the
+servers in its table for this vendor, and only when the TLS greeting names the same server.
+
+| Vendor | Servers | How they are known |
+|---|---|---|
+| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With a scripted model, it asked for `chatgpt.com` only. No account has confirmed the list |
+| Claude Code | `api.anthropic.com`, `claude.ai`, `platform.claude.com` | As before |
+
+Codex also has the names of servers for API keys, measurements and plugins. They are not in the
+table, and plugins are off.
+
+The limits of the gate and of the relay were made for one short task. A thread has others:
+
+| | Task | Thread | Why |
+|---|---|---|---|
+| Lifetime | 2 minutes for a connection | none | One answer of a model can take longer than any limit that would mean something |
+| Without a word | – | 10 minutes | Codex waits for 5 minutes, which was measured |
+| At once | 8 | 16 | The program keeps connections open, and a command may need one too |
+| New connections | 16 in total, in the relay | 600 in 10 minutes | More is a program that tries again without a pause |
+| Bytes | 16 MiB in total | 512 MiB in 10 minutes | Every message can carry the whole conversation |
+
+Only the limits of the gate count, because a program can go to its socket without the relay.
+
+**The end.** The container ends when its program ends, when the adapter stops the thread, and when
+its server is gone and the next one looks. `gone` finds the container by the label with the run,
+removes it only when its name and all its labels are those of this run, and says yes only when
+Docker finds nothing any more. If Docker does not answer, the answer is no.
+
+**The folder.** It must be a folder of the owner, given without any link. Refused are a home
+folder and everything above it, every hidden folder in a home, the folders of Panestria and of its
+program, and the places where the vendors keep the owner's own sign-ins, also when these were
+moved. So the copies for threads must lie somewhere else.
+
+**The sign-in.** The state folder belongs to Panestria and is empty at first. Nothing is copied
+from the owner's own Codex. Without a sign-in no container is made, and the reason says so.
+Panestria looks whether the file exists, and never into it. If the vendor refuses the sign-in
+later, the turn ends with `SIGN_IN_NEEDED`.
+
+**Seen with the real Codex** in this container, with a scripted model and no account: it opens,
+continues a thread in a new container, asks for a command and for a change of files, and writes
+only in the project. `tests/integration/test_codex_container_live.py` repeats that.
+
+- Codex finds no `bwrap` in the image, so its own sandbox is off. An allowed command then ran
+  once. The container is the only boundary.
+- The model that Codex 0.163.0 chooses by itself runs its tools through a second program,
+  `codex-code-mode-host`. Without it, every command of that model fails. The table of the agents
+  can hold several files, but the hash of this one is not known yet.
+- The image has Python and a shell, but no Git, no compiler and no Node.
+
+**Missing before `panestria serve` can offer Codex:**
+
+1. Which copy of which project a thread works on. The launcher takes it as a function. It has to be
+   a full copy: a hard link is the same file as outside, and the repository of a Git worktree is
+   not in the container.
+2. A command that copies the vendor's programs, `codex-code-mode-host` included, with their hashes.
+3. A sign-in that is made inside the container, with the owner's consent. It will show whether the
+   list of servers is complete.
+4. An image with the tools that a project needs.
+5. The launcher in the start of the server, with the folders of its own settings as private.
 
 ## The API and the home screen
 
@@ -162,7 +251,7 @@ What the page must keep. Two reviews of a first version showed that each of thes
 
 1. The contract and the Codex adapter, tested against a stand-in program.
 2. Threads and events in PostgreSQL.
-3. The container launch, then a first real thread, with the owner's consent.
+3. The container launch, which is done, then a first real thread, with the owner's consent.
 4. The API, then the home screen.
 5. Claude Code, Cursor and Copilot.
 6. Private repositories under ADR 0011.
@@ -186,14 +275,15 @@ failed there, a second time outside it. It did not ask again and did not say so.
 can also ask for a run without the sandbox, and the request looks the same except for the
 reason. The adapter cannot prevent this. The container must. Even there, an allowed command
 can read what the container holds, Codex's own sign-in file included, and can use the
-network that the container allows. The code that launches the container has to refuse a real
-project and a real sign-in without it; nothing enforces that yet. It also gives the project
-a path without links, because the real path is worked out outside the container.
+network that the container allows. The launcher has no way to start the program without the
+container. It also takes only a project path without links, because the real path is worked out
+outside the container.
 
 **Work without a request.** Some features let work happen that no request announces, so
 they are off: typing into a program that was allowed earlier (`unified_exec_tty`), turns
-that Codex starts by itself (`goals`), helper agents (`multi_agent`), reading a picture from
-anywhere on the disk (`view_image`) and web search, which runs at the vendor. If one of the
+that Codex starts by itself (`goals`), helper agents (`multi_agent`, and `agents.enabled` for the
+newest models), reading a picture from anywhere on the disk (`view_image`) and web search, which
+runs at the vendor. If one of the
 first three shows up anyway, the thread stops as `UNKNOWN`. There may be others that these
 tests did not find.
 
@@ -215,7 +305,7 @@ untrusted start and resume, the second run outside the sandbox, the features tha
 and an early stop. The automatic trust with a writable start was seen by hand only. File changes
 and the withdrawn request are tested with the stand-in program only.
 
-Not tried: a real sign-in, a real model, the container, and Codex plugins.
+Not tried: a real sign-in, a real model, and Codex plugins. For the container, see above.
 
 ## The Agent Client Protocol
 

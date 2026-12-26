@@ -4,8 +4,12 @@ Status: accepted owner decision (2026-10-28). Implementation pending; no code ch
 
 Update 2026-12-25: the gateway checks the server name (`sandbox/client_hello.py`), also in the second
 ClientHello after a HelloRetryRequest. It cannot see a host that the request inside the encryption
-names. Still to come: the container, the allow-list of each vendor from the configuration and its
-digest in the manifest, the egress-observation table, and the parser fuzzing and mutation goal of
+names. The container exists for the programs of agent threads, Codex first
+(`sandbox/agent_container.py` and `execution/agent_launcher.py`), but no command of Panestria uses
+it yet. The servers of each vendor stand in a table in the code (`sandbox/egress.py`), not in the
+configuration, and on a label of the container that is checked before the start. The native Claude
+CLI of tasks still runs on the host. Still to come: the container for that CLI, a digest of the
+servers in the manifest, the egress-observation table, and the parser fuzzing and mutation goal of
 R3-REMEDIATION-PLAN item 4.1.
 
 ## Context
