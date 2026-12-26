@@ -605,7 +605,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_project_not_usable]",
-      "reason": "A project is not the top folder of a Git repository with a commit, so it cannot be copied. New with the copies for agent threads, which no command makes yet.",
+      "reason": "A project is not the top folder of a complete Git repository with a commit, or it belongs to another user, so it cannot be copied. New with the copies for agent threads, which no command makes yet.",
       "finding": "ADR 0017"
     },
     {

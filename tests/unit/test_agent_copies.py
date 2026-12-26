@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import time
@@ -62,6 +63,13 @@ def project(tmp_path: Path) -> Path:
 def copies(tmp_path: Path, project: Path) -> Iterator[ProjectCopies]:
     yield ProjectCopies(tmp_path / "copies", project)
     assert not list((tmp_path / "copies").glob(".*")), "something unfinished was left"
+
+
+def cause(caplog: pytest.LogCaptureFixture, run: ThreadRun) -> str:
+    """What the one line in the log says."""
+    (line,) = (json.loads(message) for message in caplog.messages)
+    assert (line["event"], line["thread"]) == ("agent_copy_failed", run.thread_id)
+    return str(line.get("cause") or line["errno"])
 
 
 def denied(code: str) -> Any:
@@ -168,7 +176,9 @@ def test_nothing_that_the_repository_names_is_started(copies: ProjectCopies, pro
     ]
 
 
-def test_a_repository_that_would_load_missing_parts_is_not_copied(project: Path, tmp_path: Path) -> None:
+def test_a_repository_that_would_load_missing_parts_is_not_copied(
+    project: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     program, started, source = tmp_path / "program", tmp_path / "started", tmp_path / "source"
     program.write_text(f'#!/bin/sh\necho "$0 $*" >> "{started}"\nexit 1\n')
     program.chmod(0o700)
@@ -176,15 +186,21 @@ def test_a_repository_that_would_load_missing_parts_is_not_copied(project: Path,
     git(tmp_path, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{project}", str(source))
     git(source, "config", "remote.origin.url", "ssh://example.invalid/x")
     git(source, "config", "core.sshCommand", str(program))
-    with denied("agent_copy_failed"):
-        ProjectCopies(tmp_path / "copies", source).folder_of(new_run())
-    assert not started.exists()
+    before = everything(source)
+    run = new_run()
+    with denied("agent_project_not_usable"):
+        ProjectCopies(tmp_path / "copies", source).folder_of(run)
+    assert cause(caplog, run) == "it is a partial clone"
+    assert not started.exists() and everything(source) == before
 
 
 def test_the_settings_of_the_owner_and_the_server_do_not_count(
     copies: ProjectCopies, project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (tmp_path / ".gitconfig").write_text("[core]\n\tautocrlf = true\n")
+    git(tmp_path, "init", "-q")  # Around the project and its copies, as when somebody keeps a home folder in Git.
+    git(tmp_path, "config", "url./nowhere.insteadOf", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("GIT_DIR", str(project / ".git"))
     monkeypatch.setenv("GIT_WORK_TREE", str(project))
@@ -193,13 +209,35 @@ def test_the_settings_of_the_owner_and_the_server_do_not_count(
     assert everything(project) == before
 
 
-@pytest.mark.parametrize("what", ["nothing there", "no repository", "no commit", "a folder in it"])
-def test_a_project_that_cannot_be_copied_is_refused(tmp_path: Path, project: Path, what: str) -> None:
+def test_unusual_names(tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    head = git(project, "rev-parse", "HEAD")
+    project = project.rename(tmp_path / "-a: b\n'ü")
+    refs = project / ".git" / "refs" / "remotes" / os.fsdecode(b"caf\xe9")
+    refs.mkdir(parents=True)
+    (refs / "HEAD").write_text(head + "\n")
+    git(project, "update-ref", "refs/heads/HEAD", "HEAD~1")
+    monkeypatch.chdir(tmp_path)
+    folder = ProjectCopies(tmp_path / "copies", Path(project.name)).folder_of(new_run())
+    assert git(folder, "rev-parse", "HEAD") == head
+
+
+@pytest.mark.parametrize("neighbour", [False, True])
+@pytest.mark.parametrize(
+    "what", ["nothing there", "no repository", "an empty .git", "no commit", "a new branch", "a folder in it"]
+)
+def test_a_project_that_cannot_be_copied_is_refused(tmp_path: Path, project: Path, what: str, neighbour: bool) -> None:
     source = project / "src" if what == "a folder in it" else tmp_path / "other"
-    if what in ("no repository", "no commit"):
+    if what in ("no repository", "an empty .git", "no commit"):
         source.mkdir()
+    if what == "an empty .git":
+        (source / ".git").mkdir()
     if what == "no commit":
         git(source, "init", "-q")
+    if what == "a new branch":  # There are commits, but none on it.
+        git(tmp_path, "clone", "-q", str(project), str(source))
+        git(source, "checkout", "-q", "--orphan", "new")
+    if neighbour:  # Git takes it for `source`, if that is no repository.
+        git(tmp_path, "clone", "-q", "--bare", str(project), f"{source}.git")
     run = new_run()
     with denied("agent_project_not_usable"):
         ProjectCopies(tmp_path / "copies", source).folder_of(run)
@@ -219,36 +257,125 @@ def test_a_copy_that_fails_leaves_nothing_and_says_why(
     with denied("agent_copy_failed"):
         copies.folder_of(run)
     assert list((tmp_path / "copies").iterdir()) == []
-    (line,) = caplog.messages
-    assert line.startswith(f"No copy for {run.thread_id}: git fetch ended with ") and str(project) not in line
+    assert cause(caplog, run) == "git fetch ended with 128, a part of the repository is missing or damaged"
     pack.write_bytes(whole)
     assert copies.folder_of(run).is_dir()
 
 
+class Programs:
+    """Stands between Panestria and the programs that it starts."""
+
+    def __init__(self, folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.folder, self.real, self.started = folder, subprocess.Popen, list[tuple[str, ...]]()
+        self.before: dict[str, Any] = {}  # What to do before a step of Git.
+        self.script = ""  # Instead of Git.
+        self.last: Any = None
+        monkeypatch.setattr(agent_copies.subprocess, "Popen", self.start)
+
+    def start(self, argv: tuple[str, ...], **kwargs: Any) -> Any:
+        self.started.append(argv)
+        for step in [step for step in self.before if step in argv]:
+            self.before.pop(step)()
+        if self.script and argv[0] == "git":
+            (self.folder / "git").write_text(f"#!/bin/sh\n{self.script}\n")
+            (self.folder / "git").chmod(0o700)
+            argv = (str(self.folder / "git"), *argv[1:])
+        self.last = self.real(argv, **kwargs)
+        return self.last
+
+
+@pytest.fixture
+def programs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Programs:
+    (tmp_path / "bin").mkdir()
+    return Programs(tmp_path / "bin", monkeypatch)
+
+
 def test_a_copy_that_takes_too_long_is_given_up_with_everything_it_started(
-    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    project: Path, tmp_path: Path, programs: Programs, caplog: pytest.LogCaptureFixture
 ) -> None:
-    # A Git that waits for its own child, as `git fetch` does.
-    folder = tmp_path / "bin"
-    folder.mkdir()
-    (folder / "git").write_text("#!/bin/sh\nsleep 20 &\nwait\n")
-    (folder / "git").chmod(0o700)
-    real, started = subprocess.Popen, []
-
-    def start(argv: tuple[str, ...], **kwargs: Any) -> Any:
-        started.append(real((str(folder / "git"), *argv[1:]), **kwargs))
-        return started[-1]
-
-    monkeypatch.setattr(agent_copies.subprocess, "Popen", start)
+    programs.script = "sleep 20 &\nwait"  # It waits for its own child, as `git fetch` does.
     began = time.monotonic()
-    with denied("agent_project_not_usable"):
-        ProjectCopies(tmp_path / "copies", project, seconds=0.5).folder_of(new_run())
+    run = new_run()
+    with denied("agent_copy_failed"):
+        ProjectCopies(tmp_path / "copies", project, seconds=0.5).folder_of(run)
     assert time.monotonic() - began < 10  # Not as long as the child.
-    (process,) = started
+    assert cause(caplog, run) == "git ls-remote took too long"
     with pytest.raises(ProcessLookupError):
         for _ in range(500):  # The system still has to take note of the end of the child.
-            os.killpg(process.pid, 0)
+            os.killpg(programs.last.pid, 0)
             time.sleep(0.02)
+
+
+def test_the_time_is_for_all_steps_together(project: Path, tmp_path: Path, programs: Programs) -> None:
+    programs.script = 'sleep 0.4\nexec /usr/bin/git "$@"'
+    with denied("agent_copy_failed"):
+        ProjectCopies(tmp_path / "copies", project, seconds=1.0).folder_of(new_run())
+    assert len(programs.started) < 4 and list((tmp_path / "copies").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("says", "code", "why"),
+    [
+        (
+            "detected dubious ownership in repository at",
+            "agent_project_not_usable",
+            ", the folder belongs to another user",
+        ),
+        ("cannot open", "agent_project_not_usable", ""),
+    ],
+)
+def test_the_log_names_the_cause_and_no_file(
+    project: Path,
+    tmp_path: Path,
+    programs: Programs,
+    caplog: pytest.LogCaptureFixture,
+    capfd: pytest.CaptureFixture[str],
+    says: str,
+    code: str,
+    why: str,
+) -> None:
+    programs.script = f"echo \"fatal: {says} '{project}'\" >&2\nexit 128"
+    run = new_run()
+    with denied(code):
+        ProjectCopies(tmp_path / "copies", project).folder_of(run)
+    assert cause(caplog, run) == f"git ls-remote ended with 128{why}"
+    assert str(project) not in caplog.text and capfd.readouterr() == ("", "")
+
+
+def test_without_git_the_log_says_so(
+    project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def missing(*_args: Any, **_kwargs: Any) -> Any:
+        raise FileNotFoundError(2, "No such file or directory", "git")
+
+    monkeypatch.setattr(agent_copies.subprocess, "Popen", missing)
+    run = new_run()
+    with denied("agent_copy_failed"):
+        ProjectCopies(tmp_path / "copies", project).folder_of(run)
+    assert cause(caplog, run) == "git ls-remote cannot start, because git is not in /usr/bin or /bin"
+
+
+def test_a_full_disk_leaves_nothing(
+    copies: ProjectCopies, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def full(_path: Path, _body: bytes) -> None:
+        raise OSError(28, "No space left on device", "/private/path")
+
+    monkeypatch.setattr(agent_copies, "write_private", full)
+    run = new_run()
+    with denied("agent_copy_failed"):
+        copies.folder_of(run)
+    assert cause(caplog, run) == "ENOSPC" and "/private/path" not in caplog.text
+    assert list((tmp_path / "copies").iterdir()) == []
+
+
+def test_a_commit_during_the_copy(copies: ProjectCopies, project: Path, programs: Programs) -> None:
+    old = git(project, "rev-parse", "HEAD")
+    programs.before["fetch"] = lambda: commit(project, "new.txt", "x")
+    folder = copies.folder_of(new_run())
+    assert (folder / "new.txt").exists()
+    assert (folder.parent / "commit").read_text().strip() == git(folder, "rev-parse", "HEAD") != old
+    assert ("sync", "--file-system") in [argv[:2] for argv in programs.started]  # A power loss does not damage it.
 
 
 def test_what_a_killed_server_left_is_removed(copies: ProjectCopies, tmp_path: Path) -> None:

@@ -84,6 +84,7 @@ question, a stored value or an address.
 | `database_refused_value` | The database refused a value of a request, which got a 422. | the same |
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
+| `agent_copy_failed` | The project could not be copied for an agent. `thread` says for which thread, `cause` the step and the reason, without names of files. | every time |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 
 A database that is older than the program gives a 500 with the `sqlstate`
