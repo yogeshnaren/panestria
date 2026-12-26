@@ -589,6 +589,31 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:fleet_closed]",
+      "reason": "The server is stopping and starts no agent any more. New with the service for agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:fleet_full]",
+      "reason": "Six agent programs run already. New with the service for agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:fleet_not_ready]",
+      "reason": "A new server still checks what an earlier one left running. New with the service for agent threads; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:old_program_not_confirmed_gone]",
+      "reason": "The last program of a thread may still run, so no second one starts. New with the service that keeps agent threads running; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:thread_already_running]",
+      "reason": "A thread already has a program. New with the service that keeps agent threads running; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[HelloDenied:client_hello_required]",
       "reason": "A connection does not begin with a TLS greeting. New with the check of the server name in the network gate. The gate closes the connection, and no operation returns this code.",
       "finding": "ADR 0010"

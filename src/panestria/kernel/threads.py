@@ -127,11 +127,22 @@ def record(
     state: ThreadState,
     *,
     answer_seconds: int = ANSWER_SECONDS,
+    again: bool = False,
 ) -> None:
-    """Store what the program reported, and the state after it."""
+    """Store what the program reported, and the state after it.
+
+    ``again`` leaves out what is stored already. An earlier attempt can have worked although its answer was lost.
+    """
     if state not in _OPEN or not 1 <= answer_seconds <= 24 * 3600:
         raise ValueError("invalid_thread_record")
     _lock_run(uow, actor, run)
+    if again:
+        last = uow.execute(
+            "SELECT body::text FROM panestria.agent_thread_event"  # `->>` fails if any text in it has a zero character.
+            " WHERE thread_id=%s AND run=%s AND body IS NOT NULL ORDER BY seq DESC LIMIT 1",
+            (run.thread_id, run.number),
+        ).fetchone()
+        events = [event for event in events if last is None or event.seq > json.loads(last[0])["seq"]]
     entries: list[_Entry] = []
     for event in events:
         stored_id = None
@@ -279,6 +290,7 @@ def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
     """Answers that the program does not have yet, now marked as handed over. Commit before the program is told.
 
     Too late, or under another policy, means no. A request without an answer in time is refused too.
+    While a stop waits there are none: `take_order` turns them all into a no.
     """
     open_one = "agent_thread_request w WHERE w.delivered_at IS NULL AND w.state<>'WITHDRAWN'"
     due, any_open, policy_of_run = _look(
@@ -288,6 +300,12 @@ def take_answers(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> list[Answer]:
         return []
     policy_ref = _hold_policy(uow, actor)
     _lock_run(uow, actor, run)
+    if uow.execute(
+        "SELECT 1 FROM panestria.agent_thread_order WHERE thread_id=%s AND run=%s AND state='WAITING'"
+        " AND kind IN ('INTERRUPT','CLOSE') LIMIT 1",
+        (run.thread_id, run.number),
+    ).fetchone():
+        return []
     rows = uow.execute(
         "SELECT q.id,q.request_id,q.sha256,q.state,q.expires_at>clock_timestamp() AND r.policy_ref IS NOT DISTINCT"
         " FROM %s FROM panestria.agent_thread_request q JOIN panestria.agent_thread_run r USING(thread_id,run)"
@@ -328,14 +346,15 @@ def end_run(uow: UnitOfWork, actor: Actor, run: ThreadRun, state: ThreadState, r
     _append(uow, actor, run, refused, state=state)
 
 
-def lose_open_runs(uow: UnitOfWork, actor: Actor) -> list[ThreadRun]:
-    """After a restart: nobody holds these programs any more, so nobody knows what they did."""
+def lose_open_runs(uow: UnitOfWork, actor: Actor, thread_id: str | None = None) -> list[ThreadRun]:
+    """After a restart: nobody holds these programs, or that of one thread, so nobody knows what they did."""
     _hold_policy(uow, actor)
     rows = uow.execute(
         "SELECT r.thread_id::text,r.run,t.vendor_thread_id FROM panestria.agent_thread_run r"
         " JOIN panestria.agent_thread t ON t.id=r.thread_id"
-        " WHERE r.owner_id=%s AND r.project_id=%s AND r.ended_at IS NULL ORDER BY r.started_at,r.thread_id",
-        (actor.owner_id, actor.project_id),
+        " WHERE r.owner_id=%s AND r.project_id=%s AND r.ended_at IS NULL AND r.thread_id=COALESCE(%s,r.thread_id)"
+        " ORDER BY r.started_at,r.thread_id",
+        (actor.owner_id, actor.project_id, thread_id),
     ).fetchall()
     lost = []
     for run in [ThreadRun(*row) for row in rows]:
