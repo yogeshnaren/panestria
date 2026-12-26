@@ -108,7 +108,9 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 - **A stop** goes before all messages. It also stops what waited before it: those messages
   are refused with the reason `stopped`, and every open request gets a no. The program is
   told that too, because it can refuse the stop. What the owner orders after the stop
-  stays. Waiting messages never keep a stop out.
+  stays. Waiting messages never keep a stop out. An approval that the program does not have
+  yet when the owner stops becomes a no. While a program still owes the reply to a message,
+  a stop waits for that, 30 seconds at most.
 - **Nothing disappears.** `waiting_orders` has what no program got yet. Everything else is
   in the history, also an order that was refused, with the reason.
 - **An answer** counts for one request, by its digest, until its end time (30 minutes, if
@@ -120,7 +122,8 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
   first and then acts. It checks about every five seconds, and at once after `wake`,
   whether there is something to hand over. Without a database it stops the program and
   stores the end when the database is back. A program that is not confirmed as gone keeps
-  its place, and the service looks again until it is. What starts the program is a
+  its place, also after a restart of the server, and the service looks again until it is.
+  Only one server may run for a project. What starts the program is a
   `Launcher`. The product has none before step 3.
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
