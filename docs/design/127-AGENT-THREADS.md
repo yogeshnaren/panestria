@@ -1,6 +1,8 @@
 # Agent threads
 
-**Status:** design, 2026-12-25. Implements step 1 of [ADR 0017](../../adr/0017-agent-fleet-first.md).
+**Status:** design, 2026-12-25. Implements step 1 of [ADR 0017](../../adr/0017-agent-fleet-first.md). [ADR 0018](../../adr/0018-two-real-threads-first.md)
+changed the order on 2026-12-26: one real Codex thread, then one real Claude Code thread. The author's plan builds the
+page before them, because the owner answers there.
 
 A thread is one continuing conversation with one agent, in one copy of one project. The
 owner can send it more messages, allow or refuse what it asks for, stop it and come back

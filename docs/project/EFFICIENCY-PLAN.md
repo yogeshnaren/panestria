@@ -2,6 +2,8 @@
 
 **Status:** proposed 2026-12-22, corrected 2026-12-23. All phases are finished. Four targets are missed in the final run: the work on each Ask, a check in a worker's sandbox, the idle memory and the dashboard's download. See the results of phases [0](#results-of-phase-0), [1](#results-of-phase-1), [2](#results-of-phase-2), [3](#results-of-phase-3), [4](#results-of-phase-4), [5](#results-of-phase-5) and [6](#results-of-phase-6). Some items [wait for the owner](#what-waits-for-the-owner).
 
+**Paused on 2026-12-26** by [ADR 0018](../../adr/0018-two-real-threads-first.md). Speed work goes on only where it blocks the first real agent threads. The same record replaces decision A, "no", about the graphics card: Panestria will offer it.
+
 This plan turns the [efficiency review](../reviews/EFFICIENCY-REVIEW-2026-12-22.md) into seven phases. Item numbers (E1 to E38) and all "now" values come from that review. Each phase ends with a `/goal` line that starts it.
 
 ## Overview
