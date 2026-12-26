@@ -4,9 +4,11 @@ const mark = (character: string) => `\u27e8U+${character.codePointAt(0)!.toStrin
 const all = (characters: string) => [...characters].map(mark).join('');
 // No script needs more marks on one letter than this. More of them climb over the lines above and below.
 const stacked = (text: string, most: number) => text.replace(new RegExp(`(\\p{M}{${most}})(\\p{M}+)`,'gu'), (_, kept: string, more: string) => kept+all(more));
+// Many spaces push the rest of a line out of sight, or make it look like a line of its own. At its beginning they indent.
+const gaps = (text: string) => text.replace(/ {24,}/g, (found, at: number) => /(^|\n)[+-]?$/.test(text.slice(Math.max(0,at-2),at)) ? found : `\u27e8${found.length} spaces\u27e9`);
 // For what the owner decides about: also every space that is not the ordinary one, and everything else that is invisible.
-export const exact = (text: string) => stacked(text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Me}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/gu,
-  character => character===' ' || character==='\n' ? character : character==='\t' ? '\u2192\t' : mark(character)),2);
+export const exact = (text: string) => stacked(gaps(text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Me}\p{Zl}\p{Zp}\p{Zs}\p{Default_Ignorable_Code_Point}\u2800\u{1d159}]/gu,
+  character => character===' ' || character==='\n' ? character : character==='\t' ? '\u2192\t' : mark(character))),2);
 export const hides = (text: string) => exact(text)!==text.replaceAll('\t','\u2192\t');
 // For a folder or a file: a name can contain the end of a line, and must not look like two.
 export const exactName = (text: string) => exact(text).replaceAll('\n',mark('\n'));

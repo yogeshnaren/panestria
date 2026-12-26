@@ -13,12 +13,21 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
   const thread = fleet.thread(id), begun = fleet.begun().find(one=>one.id===id), history = fleet.history(id), root = useRef<HTMLDivElement>(null), field = useRef<HTMLTextAreaElement>(null);
   const done = (request: string) => fleet.answers.get(request)?.state==='done';
   const waits = fleet.waiting(id)[0]?.id ?? history.page?.entries.find(entry=>entry.request_state==='WAITING' && entry.request_id && !done(entry.request_id))?.request_id ?? null;
-  // A question takes the page, but not from words that the owner has begun. Then a line says that it is there.
-  const [looking,setLooking] = useState<string|null>(null), writes = fleet.draft(id)!=='';
-  useLayoutEffect(()=>setLooking(prior=>waits && writes && prior!==waits ? null : waits),[waits,writes]);
-  // What had the focus may be gone now. The next key must not start at the top of the page.
-  const held = root.current?.contains(document.activeElement);
-  useLayoutEffect(()=>{if(held && document.activeElement===document.body) root.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true});});
+  // A question takes the page, but not from an owner who writes. Then a line says that it is there until they open it.
+  const [looking,setLooking] = useState<string|null>(null), aside = useRef<string|null>(null), opened = useRef(false);
+  useLayoutEffect(()=>{
+    const writes = opened.current ? fleet.writing(id) : fleet.draft(id)!==''; opened.current = true;
+    if(looking===waits || (waits && aside.current===waits)) return;
+    if(waits && writes) {aside.current = waits; setLooking(null);} else setLooking(waits);
+  },[fleet,id,waits,looking]);
+  // What had the focus may be gone now. The next key must not start at the top of the page, and whoever wrote about a
+  // question that is over goes on writing in the conversation.
+  const at = document.activeElement, held = root.current?.contains(at), wrote = held && at instanceof HTMLTextAreaElement ? at.selectionEnd : null;
+  useLayoutEffect(()=>{
+    if(!held || document.activeElement!==document.body) return;
+    const next = wrote===null ? null : root.current?.querySelector<HTMLTextAreaElement>('.bar[data-talk] textarea');
+    if(next && !next.disabled) {next.focus({preventScroll:true}); next.setSelectionRange(wrote,wrote);} else root.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true});
+  });
   const title = thread?.title ?? begun?.title, agent = thread?.agent ?? begun?.agent;
   if(title===undefined || !agent) return <div><h1 tabIndex={-1}>This work is not here</h1><p>{history.stale ? 'Panestria does not answer. Trying again…' : 'One moment…'}</p></div>;
   const name = vendor[agent];
@@ -26,6 +35,7 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
     before={<details className="part"><summary>What {name} did before</summary><History fleet={fleet} id={id} name={name}/></details>}/></div>;
   return <div ref={root} className="talk"><Talk fleet={fleet} id={id} name={name} title={line(title)} thread={thread} folder={thread ? thread.folder : begun!.folder} field={field} close={close} code={code}
     banner={waits ? <p className="banner" role="status">{name} waits for your permission. <button className="link" onClick={()=>setLooking(waits)}>Look at it</button></p> :
+      fleet.wrong.has(id) ? <p className="banner bad" role="alert"><span>{fleet.wrong.get(id)!.text}</span> <button className="btn" onClick={()=>fleet.understood(id)}>OK</button></p> :
       fleet.note?.thread===id ? <Answered text={fleet.note.text} next={next} show={show} close={close}/> : null}/></div>;
 }
 // After an answer, the next question is one key away.
@@ -40,20 +50,23 @@ function Answered({text, next, show, close}: {text:string, next:Next|null, show:
 function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:Fleet, id:string, thread:string, name:string, title:string, code:ReactNode, adds:boolean, before:ReactNode}) {
   useEffect(()=>fleet.ask(id),[fleet,id]);
   const now = useNow(1000), asked = fleet.asked.get(id), answer = fleet.answers.get(id), request = asked?.request, stop = asked && fleet.stops.get(asked.thread_id);
-  const text = useRef<HTMLDivElement>(null), buttons = useRef<HTMLDivElement>(null), {still,whole,counts,seen} = useSteady(buttons,text,asked ? id : '');
+  const text = useRef<HTMLDivElement>(null), buttons = useRef<HTMLDivElement>(null), {still,whole,fits,counts,seen} = useSteady(buttons,text,asked ? id : '');
   const tooLong = useMemo(()=>asked!==undefined && length(asked)>SHOWN_CHARS,[asked]);
   const left = asked ? Date.parse(asked.expires_at)-now : 0, open = Boolean(fleet.csrf && asked && left>0 && answer?.state!=='sending' && answer?.state!=='done');
   const decide = (allow: boolean, event: {timeStamp:number}) => {if(open && asked && !(allow && tooLong) && counts(event,allow)) fleet.answer(asked,allow);};
-  const latest = useRef(decide); latest.current = decide;
+  // The keys for yes. Not when they could mean something else: on another button, in a field, or after the owner has
+  // begun to write what should happen instead.
+  const keys = (event: KeyboardEvent) => {
+    if(event.key!=='Enter' || !(event.ctrlKey || event.metaKey) || event.repeat || words || (event.target as HTMLElement).closest('input,textarea,select,summary,a,button:not([data-allow])')) return;
+    event.preventDefault(); decide(true,event);
+  };
+  const latest = useRef(keys); latest.current = keys;
   // A no with words. They are for the question that was there while the owner wrote, not for one that has just appeared.
   const words = fleet.draft(thread), shown = useRef(Infinity);
   useEffect(()=>{if(asked) shown.current = performance.now();},[asked]);
   const instead = (event: {timeStamp:number}) => {if(open && asked && words.trim() && event.timeStamp-shown.current>=1000) fleet.answer(asked,false,words);};
   useEffect(()=>{
-    const key = (event: KeyboardEvent) => {
-      if(event.key!=='Enter' || !(event.ctrlKey || event.metaKey) || event.repeat || /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName)) return;
-      event.preventDefault(); latest.current(true,event);
-    };
+    const key = (event: KeyboardEvent) => latest.current(event);
     window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
   },[]);
   const goOn = () => {
@@ -69,14 +82,15 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
       <div className="bar" data-bar>
         {code}
         <p className="why small soft">{!fleet.csrf ? 'Then you can answer.' : left<=0 ? 'Its time is over. That counted as a no.' :
-          !whole && !tooLong ? <>There is more below. You can allow it when you have seen all of it. <button className="link" onClick={goOn}>Show more</button></> :
+          !whole && !tooLong && !fits ? 'You see only a part of it. Make the page smaller again, until all of it fits in the window.' :
+          !whole && !tooLong ? <>There is more below. You can allow it when you have seen all of it. <button className="link" data-again onClick={goOn}>Show more</button></> :
           adds ? `Not sure? Choose “Don't allow”, or say what ${name} should do instead.` : `Not sure? Choose “Don't allow”. ${name} is told, and you can write to it when it has finished.`}</p>
         {answer?.state==='failed' && <p role="alert">{answer.error}</p>}
         <div className="acts" ref={buttons}>
-          <button className="btn" onClick={event=>decide(true,event.nativeEvent)} aria-disabled={!open || tooLong || !still || !whole} aria-keyshortcuts="Control+Enter" title="Ctrl + Enter">Allow this</button>
+          <button className="btn" data-allow onClick={event=>decide(true,event.nativeEvent)} aria-disabled={!open || tooLong || !still || !whole} aria-keyshortcuts="Control+Enter" title="Ctrl + Enter">Allow this</button>
           <button className="btn" onClick={event=>decide(false,event.nativeEvent)} aria-disabled={!open || !still}>Don't allow</button></div>
         {adds && fleet.csrf && left>0 && <form onSubmit={event=>{event.preventDefault(); instead(event.nativeEvent);}}><div className="field">
-          <textarea rows={1} aria-label={`Say what ${name} should do instead`} placeholder={`Say what ${name} should do instead`} value={words} maxLength={32768} disabled={!open}
+          <textarea rows={1} aria-label={`Say what ${name} should do instead`} placeholder={`Say what ${name} should do instead`} value={words} maxLength={32768}
             onChange={event=>fleet.write(thread,event.target.value)} onKeyDown={event=>sends(event,()=>instead(event.nativeEvent))}/>
           <button className="go wide" disabled={!open || !words.trim()}>Don't allow, and send</button></div></form>}
         {stop && <p role="alert">{stop}</p>}
@@ -85,16 +99,19 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
   </div>;
 }
 const texts = ({request}: Asked) => [request.command,request.folder,request.reason,...request.files.flatMap(file=>[file.path,file.diff])];
-const length = (asked: Asked) => texts(asked).reduce((sum,text)=>sum+exact(text).length,0);
-const Exact = memo(function Exact({text}: {text:string}) {return <pre className="exact">{exact(text)}</pre>;});
-// A change of a file. The signs say what the colours say. A new file has no signs, so it gets no colours.
+const parts = (text: string) => text.replace(/\n$/,'').split('\n');
+// A line costs as much as forty letters: a page with very many of them stands still, too.
+const length = (asked: Asked) => texts(asked).reduce((sum,text)=>sum+exact(text).length+40*parts(text).length,0);
+const lines = (text: string) => {const found = parts(text).length; return found>1 ? `, ${found} lines` : '';};
+// A long line goes on below itself, and must not look like the next one, nor the next one like a part of it. So the lines
+// of a command or a new file have numbers. In a change the signs do the same. What goes on is set in.
+const Exact = memo(function Exact({text}: {text:string}) {
+  const found = parts(exact(text));
+  return <pre className="exact lines" data-numbers={found.length>1 ? String(found.length).length : undefined}>{found.map((line,index)=><span key={index} data-line={index+1}>{line+'\n'}</span>)}</pre>;
+});
+// A new file has no signs, so it gets no colours.
 const Diff = memo(function Diff({text}: {text:string}) {
-  const runs: {sign:string, text:string}[] = [];
-  for(const line of exact(text).split(/(?<=\n)/)) {
-    const sign = /^[+-]/.test(line) ? line[0]! : '', last = runs.at(-1);
-    if(last?.sign===sign) last.text += line; else runs.push({sign,text:line});
-  }
-  return <pre className="exact">{runs.map(({sign,text},index)=><span key={index} data-sign={sign}>{text}</span>)}</pre>;
+  return <pre className="exact lines">{parts(exact(text)).map((line,index)=><span key={index} data-sign={/^[+-]/.exec(line)?.[0] ?? ''}>{line+'\n'}</span>)}</pre>;
 });
 const Name = ({text}: {text:string}) => <code className="exact">{exactName(text)}</code>;
 const change = {add:'New file',update:'Change',delete:'Delete'};
@@ -102,10 +119,11 @@ const Request = memo(function Request({asked, name}: {asked:Asked, name:string})
   const {request} = asked;
   return <>
     {texts(asked).some(hides) && <p className="part warn">Careful: this has characters that you would not see. They are written out here, like ⟨U+202E⟩. They can make a text look harmless.</p>}
-    {request.kind==='COMMAND' ? <div className="part"><h2>The command, exactly</h2><Exact text={request.command}/>
+    {request.kind==='COMMAND' ? <div className="part"><h2>The command, exactly{lines(request.command)}</h2><Exact text={request.command}/>
         <p className="small soft">{request.folder_is_told ? 'In the folder ' : `${name} does not say in which folder it runs. The project is `}<Name text={request.folder}/></p></div> :
-      request.files.map((file,index)=><div key={index} className="part"><h2>{change[file.change]}{file.diff && `, ${count(file.diff.replace(/\n$/,'').split('\n').length,'line','lines')}`}</h2><p><Name text={file.path}/></p>
+      request.files.map((file,index)=><div key={index} className="part"><h2>{change[file.change]}{file.diff && (lines(file.diff) || ', 1 line')}</h2><p><Name text={file.path}/></p>
         {file.replaces_a_file && <p><strong>It replaces a file that is there already.</strong></p>}{file.outside_the_project && <p><strong>It is outside the project.</strong></p>}
+        {!file.diff && file.change!=='delete' && <p><strong>{name} does not say what it writes there.</strong></p>}
         {file.diff && (file.change==='update' ? <Diff text={file.diff}/> : <Exact text={file.diff}/>)}</div>)}
     {request.reason && <div className="part"><h2>What {name} says about it</h2><div className="says"><p className="exact">{exact(request.reason)}</p></div>
       <p className="small soft">{request.reason_shortened && 'It said more than this. '}Nobody has checked that this is true.</p></div>}
@@ -165,7 +183,9 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     fleet.write(to,draft ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
   };
   return <>
-    <header ref={top}><h1 tabIndex={-1}>{title}</h1><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
+    <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
+        {works && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
+      {stop && <p role="alert">{stop}</p>}
       <details><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
@@ -173,18 +193,16 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
       {banner}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
-    {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
+    {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
       <button className="btn" onClick={takeBack}>Change it</button></p></div>}
-    <div className="bar" data-bar>
-      {code}{stop && <p role="alert">{stop}</p>}
+    <div className="bar" data-talk>
+      {code}
       {deaf && <p className="small soft">{name} takes no message while it works. Wait until it has finished, or stop it.</p>}
       <form onSubmit={event=>{event.preventDefault(); send();}}>
         <div className="field"><textarea ref={field} rows={1} aria-label={`Write to ${name}`} placeholder={`Write to ${name}`} value={words} maxLength={32768} disabled={folder===null}
             onChange={event=>fleet.write(id,event.target.value)} onKeyDown={event=>sends(event,send)}/>
-          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div>
-        {works && <button type="button" className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}
-      </form></div>
+          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></div>
   </>;
 }
 
@@ -205,7 +223,7 @@ function History({fleet, id, name, since=null}: {fleet:Fleet, id:string, name:st
   },[older,page,since]);
   if(!page) return null;
   const from = (block: Block) => 'work' in block ? block.work[0]!.seq : block.entry.seq, fresh = since===null ? undefined : blocks.find((block,at)=>at>0 && from(block)>since);
-  return <>{before!==null && <p className="earlier"><button className="link" onClick={()=>void fleet.earlier(id)} disabled={loading}>{loading ? 'One moment…' : 'Show what was before'}</button></p>}
+  return <>{before!==null && <p className="earlier"><button className="link" data-again onClick={()=>void fleet.earlier(id)} disabled={loading}>{loading ? 'One moment…' : 'Show what was before'}</button></p>}
     <ol className="history" aria-label="What happened">{blocks.map(block=><li key={'work' in block ? `w${from(block)}` : from(block)} data-seq={'work' in block ? undefined : from(block)}>
       {block===fresh && <p className="since small">New since you last looked</p>}
       {'work' in block ? <Steps work={block.work} name={name}/> : <Line fleet={fleet} thread={id} entry={block.entry} name={name}/>}</li>)}
@@ -220,7 +238,7 @@ const Steps = memo(function Steps({work, name}: {work:Entry[], name:string}) {
   const files = (done: boolean) => {const some = changes.filter(({event})=>(event!.text==='completed')===done); return new Set(some.flatMap(({event})=>event!.files)).size || some.length;};
   const said = [commands.length ? `ran ${count(commands.length,'command','commands')}${bad ? ` (${bad} failed)` : ''}` : '',files(true) ? `changed ${count(files(true),'file','files')}` : '',files(false) ? `did not get to change ${count(files(false),'file','files')}` : ''].filter(Boolean).join(', ').replace(/, ([^,]*)$/,' and $1');
   return <details className="steps"><summary className="small">{said ? `${name} ${said}` : count(notes.length,'note','notes')}</summary>{work.map(({seq,event})=><div key={seq} data-seq={seq}>
-    {event!.kind==='COMMAND' ? <><Exact text={event!.text}/>{(event!.exit_code!=null && event!.exit_code!==0 || event!.shortened) && <p className="small soft">{event!.exit_code ? `It failed with the error number ${event!.exit_code}. ` : ''}{event!.shortened && 'Shortened.'}</p>}</> :
+    {event!.kind==='COMMAND' ? <><pre className="exact">{exact(event!.text)}</pre>{(event!.exit_code!=null && event!.exit_code!==0 || event!.shortened) && <p className="small soft">{event!.exit_code ? `It failed with the error number ${event!.exit_code}. ` : ''}{event!.shortened && 'Shortened.'}</p>}</> :
       event!.kind==='FILES' ? <><p className="small soft">{changed[event!.text] ?? prose(event!.text)}{event!.shortened && ' (not everything is known)'}</p><ul>{event!.files.map((file,index)=><li key={index}><Name text={file}/></li>)}</ul></> : <p className="small soft">{prose(event!.text)}{event!.shortened && ' (shortened)'}</p>}</div>)}</details>;
 });
 const changed: Record<string,string> = {completed:'Changed',failed:'Not changed, because it failed',declined:'Not changed, because it was not allowed'};

@@ -8,9 +8,10 @@ export type Asked = components['schemas']['StoredRequest'];
 export type Agent = Thread['agent'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
-export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number};
+// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived.
+export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean};
 export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
-export type Answer = {allow:boolean, state:'sending'|'done'|'failed', error:string};
+export type Answer = {allow:boolean, thread:string, state:'sending'|'done'|'failed', error:string, unsure?:boolean};
 type History = {page:Page|null, older:Entry[], before:number|null, stale:boolean, loading:boolean};
 // What outlives the end of a session, but not a logout: words that were not sent. Nothing of it is sent by itself.
 export type Choice = {agent?:Agent, folder?:string, typed:string};
@@ -19,9 +20,10 @@ export const nothing = (): Kept => ({messages:new Map(), begun:new Map(), drafts
 export const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
 export const maker: Record<Agent,string> = {'claude-code':'Anthropic', codex:'OpenAI', cursor:'Cursor', copilot:'GitHub'};
 export const NEW = '';  // The draft of new work.
-const TITLE = 200, KEPT_REQUESTS = 20, FLOOR = 500;
+const TITLE = 200, KEPT_REQUESTS = 20, FLOOR = 500, WRITING = 5000, CLOSING = 15000;
 const unknown = 'Panestria did not answer, so nobody knows whether this arrived. Try again: it is taken only once.';
 const reason = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted ? error.message : unknown;
+const lost = (error: unknown) => !(error instanceof Refused || error instanceof Busy);  // Then it may have arrived.
 const code = (error: unknown) => error instanceof Refused ? error.code : '';
 export const live = (thread: Thread) => ['IDLE','WORKING','NEEDS_YOU','STILL_RUNNING'].includes(thread.state) && !thread.can_start;
 export const inTurn = (thread: Thread) => live(thread) && ['WORKING','NEEDS_YOU'].includes(thread.state);
@@ -32,14 +34,17 @@ const unsettled = (entry: Entry) => entry.request_state==='WAITING' || entry.ord
 // Everything the page knows, from one login to its end. The views only show it. So what the owner wrote belongs to its
 // thread and not to the view that is open, and a late reply can only change the thread that it is about.
 export class Fleet {
-  view: View|null = null; stale = false; over = false; mismatch = false; note: {text:string, thread:string}|null = null;
+  view: View|null = null; stale = false; over = false; mismatch = false; note: {text:string, thread:string, request:string}|null = null;
+  heard = 0;  // When the last overview came, by the clock.
+  readonly wrong = new Map<string,{text:string, unsure:boolean}>();  // Answers that did not count, or perhaps not. By their thread.
   readonly answers = new Map<string,Answer>(); readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
-  private readonly histories = new Map<string,History>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity;
+  private readonly histories = new Map<string,History>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
+  private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
   private readonly end = new AbortController(); private readonly listeners = new Set<() => void>(); private version = 0;
   constructor(readonly csrf: string|null, private readonly scopes: string, private readonly denied: (reason: Denied) => void, private readonly kept: Kept) {
     for(const message of [...kept.messages.values()].flat()) if(message.state!=='sent')
-      Object.assign(message,{state:'failed',error:message.error || 'Your session ended before this was sent.'});
+      Object.assign(message,{state:'failed',after:undefined,error:message.error || 'Your session ended before this was sent.'});
   }
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
   current = () => this.version;
@@ -63,13 +68,22 @@ export class Fleet {
         const began = performance.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
         if(!Array.isArray(view.threads) || !Array.isArray(view.waiting) || !Array.isArray(view.agents) || !Array.isArray(view.said) ||
            (this.view && (view.owner_id!==this.view.owner_id || view.project_id!==this.view.project_id))) throw new Error('Unconfirmed agents.');
-        for(const {id} of view.threads) this.kept.begun.delete(id);
-        // A request that is gone needs its answer no longer.
+        for(const {id,folder} of view.threads) {
+          // The server writes the folder out. The project that the owner chose stays the same one.
+          if(folder && this.kept.begun.get(id)?.folder===this.kept.choice.folder) this.kept.choice.folder = folder;
+          this.kept.begun.delete(id);
+          if(this.messages(id).some(({unsure})=>unsure)) void this.check(id);
+        }
+        // A request that is gone needs its answer no longer. If the answer did not count, the owner has to know that.
         const waits = new Set(view.waiting.map(({id})=>id));
-        for(const [id,answer] of this.answers) if(!waits.has(id) && answer.state==='done') this.answers.delete(id);
-        for(const id of this.asked.keys()) if(this.asked.size>KEPT_REQUESTS && !waits.has(id)) this.asked.delete(id);
+        for(const [id,{state,allow,thread,error,unsure}] of this.answers) if(!waits.has(id) && state!=='sending') {
+          if(state==='failed') this.wrong.set(thread,{unsure:Boolean(unsure),text:unsure ? `Panestria did not answer, so nobody knows whether your “${allow ? 'yes' : 'no'}” counted. Below you see what became of the question.` : `Your “${allow ? 'yes' : 'no'}” did not count. ${error}`});
+          this.answers.delete(id);
+        }
+        for(const id of this.asked.keys()) if(this.asked.size>KEPT_REQUESTS && !waits.has(id) && !this.wanted.get(id)) this.asked.delete(id);
         for(const [id,at] of this.stopped) if(at<began) {this.stopped.delete(id); this.stops.delete(id);}
-        this.view = view; this.readAt = began; this.stale = false;
+        if(view.waiting.some(({id,thread_id})=>thread_id===this.note?.thread && id!==this.note.request)) this.note = null;
+        this.view = view; this.readAt = began; this.heard = Date.now(); this.stale = false;
       } catch(error) {
         if(this.refused(error)) return;
         this.stale = true;
@@ -80,11 +94,14 @@ export class Fleet {
   thread = (id: string): Thread|undefined => this.view?.threads.find(thread=>thread.id===id) ?? this.histories.get(id)?.page?.thread;
   said = (id: string) => this.view?.said.find(({thread_id})=>thread_id===id)?.text ?? '';
   noted(): void {if(this.note) {this.note = null; this.tell();}}
+  understood(id: string): void {this.wrong.delete(id); this.tell();}
   waiting = (id: string): Waiting[] => (this.view?.waiting ?? []).filter(request=>request.thread_id===id && this.answers.get(request.id)?.state!=='done');
 
   // --- What the owner writes ---
   draft = (id: string) => this.kept.drafts.get(id) ?? '';
-  write(id: string, text: string) {if(text) this.kept.drafts.set(id,text); else this.kept.drafts.delete(id); this.tell();}
+  write(id: string, text: string) {this.wroteAt.set(id,performance.now()); if(text) this.kept.drafts.set(id,text); else this.kept.drafts.delete(id); this.tell();}
+  // Whether the owner writes there now, also between two messages.
+  writing = (id: string) => this.draft(id)!=='' || performance.now()-(this.wroteAt.get(id) ?? -Infinity)<WRITING;
   messages = (id: string): Message[] => this.kept.messages.get(id) ?? [];
   begun = (): Begun[] => [...this.kept.begun.values()].reverse();
   unsent = () => [...this.kept.messages.values()].flat().filter(message=>message.state!=='sent').length+this.kept.drafts.size;
@@ -93,13 +110,13 @@ export class Fleet {
     this.kept.begun.set(id,{id,agent,title:named(text),folder,made:false,at:new Date().toISOString()});
     this.say(id,text); return id;
   }
-  say(id: string, text: string): void {
-    this.note = null; if(this.stops.get(id)) this.stops.delete(id);
-    this.kept.messages.set(id,[...this.messages(id),{id:crypto.randomUUID(),text,state:'waiting',error:'',confirmed:Infinity}]);
+  say(id: string, text: string, after?: string): void {
+    this.note = null; this.wrong.delete(id); if(this.stops.get(id)) this.stops.delete(id);
+    this.kept.messages.set(id,[...this.messages(id),{id:crypto.randomUUID(),text,state:'waiting',error:'',confirmed:Infinity,after}]);
     this.tell(); void this.deliver(id);
   }
   retry(id: string): void {
-    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:''});
+    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:'',unsure:false});
     this.tell(); void this.deliver(id);
   }
   // How far the owner has seen the history of a thread.
@@ -107,22 +124,25 @@ export class Fleet {
   look(id: string, seq: number): void {this.kept.looked.set(id,seq);}
   choice = () => this.kept.choice;
   choose(choice: Partial<Choice>) {Object.assign(this.kept.choice,choice); this.tell();}
-  // Takes back what was not sent. New work that the server does not have is gone with it.
+  // Takes back what was not sent, with everything that waited behind it, in its order. New work that the server does not
+  // have is gone with it.
   takeBack(id: string): string {
     if(this.sending.has(id)) return '';
-    const words = this.messages(id).filter(message=>message.state==='failed').map(({text})=>text).join('\n\n');
-    this.kept.messages.set(id,this.messages(id).filter(message=>message.state!=='failed'));
+    const words = this.messages(id).filter(({state})=>state!=='sent').map(({text})=>text).join('\n\n');
+    this.kept.messages.set(id,this.messages(id).filter(({state})=>state==='sent'));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
   }
-  // One after the other, in the order in which they were written. What fails holds back what comes after it.
+  // The first that was not sent, if it can be sent now. What failed, or waits for a no, holds back what comes after it.
+  private next = (id: string): Message|undefined => {const first = this.messages(id).find(({state})=>state!=='sent'); return first?.state==='waiting' && !first.after ? first : undefined;};
+  // One after the other, in the order in which they were written.
   private async deliver(id: string): Promise<void> {
     if(this.sending.has(id)) return; this.sending.add(id);
     try {
-      for(let next: Message|undefined; !this.over && !this.messages(id).some(({state})=>state==='failed') && (next = this.messages(id).find(({state})=>state==='waiting'));) {
+      for(let next: Message|undefined; !this.over && (next = this.next(id));) {
         next.state = 'sending'; this.tell();
         try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now()});}
-        catch(error) {if(!this.over) Object.assign(next,{state:'failed',error:reason(error)}); if(this.refused(error)) return;}
+        catch(error) {if(!this.over) Object.assign(next,{state:'failed',error:reason(error),unsure:lost(error)}); if(this.refused(error)) return;}
       }
     } finally {this.sending.delete(id); this.tell();}
   }
@@ -155,28 +175,46 @@ export class Fleet {
   stop(id: string, kind: 'INTERRUPT'|'CLOSE'): void {
     if(this.stops.get(id)==='') return;
     for(const message of this.messages(id)) if(message.state==='waiting') Object.assign(message,{state:'failed',error:'This was not sent, because you stopped the work first.'});
-    this.stops.set(id,''); this.stopped.delete(id); this.tell();
+    this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.tell();
     void (async () => {
       try {await this.post(`/v1/agents/threads/${id}/orders`,{order_id:crypto.randomUUID(),kind,text:''}); this.stopped.set(id,performance.now()); noticeChange();}  // Until the next read, it stops.
-      catch(error) {if(this.refused(error)) return; this.stops.set(id,error instanceof Refused || error instanceof Busy ? error.message : 'Panestria did not answer, so nobody knows whether this arrived. Look again before you repeat it.');}
+      catch(error) {if(this.refused(error)) return; this.closedAt = -Infinity; this.stops.set(id,error instanceof Refused || error instanceof Busy ? error.message : 'Panestria did not answer, so nobody knows whether this arrived. Look again before you repeat it.');}
       this.tell();
     })();
   }
 
+  // Work that gave its place back may need some seconds until its program is gone.
+  closing = () => performance.now()-this.closedAt<CLOSING;
+  // Finished work, with nothing of the owner on its way to it or begun for it.
+  idle = (thread: Thread) => thread.state==='IDLE' && live(thread) && !this.draft(thread.id) && this.messages(thread.id).every(({state,confirmed})=>state==='sent' && confirmed+WRITING<this.readAt);
+
   // --- What the agents ask ---
-  // With `words`, a no also says what the agent should do instead. They stay in the field until the no has arrived.
+  // With `words`, a no also says what the agent should do instead. They are sent when the no has arrived. If it did not,
+  // they go back into the field, before what the owner has written there since.
   answer(asked: Asked, allow: boolean, words = ''): void {
     if(this.answers.get(asked.id)?.state==='sending' || this.answers.get(asked.id)?.state==='done') return;
-    this.answers.set(asked.id,{allow,state:'sending',error:''}); this.note = null; this.tell();
+    const thread = asked.thread_id, held = () => this.messages(thread).find(({after})=>after===asked.id);
+    this.answers.set(asked.id,{allow,thread,state:'sending',error:''}); this.note = null; this.wrong.delete(thread);
+    if(words) {this.write(thread,''); this.say(thread,words,asked.id);}
+    this.tell();
     void (async () => {
-      try {await this.post(`/v1/agents/requests/${asked.id}/decision`,{sha256:asked.sha256,allow}); this.answers.set(asked.id,{allow,state:'done',error:''}); this.note = {text:allow ? 'Allowed.' : 'Not allowed. The AI is told.',thread:asked.thread_id};
-        if(words && !this.over) {const note = this.note; this.write(asked.thread_id,''); this.say(asked.thread_id,words); this.note = note;}}
-      catch(error) {if(this.refused(error)) return; this.answers.set(asked.id,{allow,state:'failed',error:reason(error)});}
+      try {
+        await this.post(`/v1/agents/requests/${asked.id}/decision`,{sha256:asked.sha256,allow}); if(this.over) return;
+        this.answers.set(asked.id,{allow,thread,state:'done',error:''}); const message = held(); if(message) message.after = undefined;
+        if(!this.waiting(thread).length) this.note = {text:allow ? 'Allowed.' : 'Not allowed. The AI is told.',thread,request:asked.id};
+        void this.deliver(thread);
+      } catch(error) {
+        if(this.refused(error)) return;
+        this.answers.set(asked.id,{allow,thread,state:'failed',error:reason(error),unsure:lost(error)}); const message = held(), draft = this.draft(thread);
+        if(message?.state==='waiting') {this.kept.messages.set(thread,this.messages(thread).filter(one=>one!==message)); this.write(thread,draft ? `${message.text}\n\n${draft}` : message.text);}
+        else if(message) message.after = undefined;
+      }
       this.tell();
     })();
   }
-  // Read a request until it is there. It never changes.
+  // Read a request until it is there. It never changes. As long as a view wants it, it is kept.
   ask(id: string): () => void {
+    this.wanted.set(id,(this.wanted.get(id) ?? 0)+1);
     const stop = new AbortController(), signal = AbortSignal.any([stop.signal,this.end.signal]);
     if(!this.asked.has(id)) void poll(async () => {
       try {
@@ -185,7 +223,7 @@ export class Fleet {
         this.asked.set(id,value); stop.abort(); this.tell();
       } catch(error) {if(!signal.aborted) this.refused(error);}
     },signal);
-    return () => stop.abort();
+    return () => {stop.abort(); const left = this.wanted.get(id)!-1; if(left) this.wanted.set(id,left); else this.wanted.delete(id);};
   }
 
   // --- The history of a thread ---
@@ -201,6 +239,12 @@ export class Fleet {
     const left = this.messages(id).filter(message=>message.state==='sending' || message.state==='waiting' || !there.has(message.id) && !(message.confirmed<began));
     if(left.length) this.kept.messages.set(id,left); else this.kept.messages.delete(id);
     if(!this.messages(id).some(({state})=>state==='sending' || state==='sent')) this.turning.delete(id);
+  }
+  // Whether something arrived although no answer came. The history knows.
+  private async check(id: string): Promise<void> {
+    if(this.checking.has(id)) return; this.checking.add(id);
+    try {const began = performance.now(), page = await this.read(id,'',this.end.signal); if(!this.over && page.thread.id===id && Array.isArray(page.entries)) {this.settle(id,page,began); this.tell();}}
+    catch(error) {this.refused(error);} finally {this.checking.delete(id);}
   }
   follow(id: string): () => void {
     const stop = new AbortController(), signal = AbortSignal.any([stop.signal,this.end.signal]);

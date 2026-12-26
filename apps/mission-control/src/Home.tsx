@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type ReactNode} from 'react';
+import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react';
 import {flushSync} from 'react-dom';
 import {Busy, json, quietSeconds} from './client';
 import {Fleet, NEW, inTurn, live, maker, nothing, vendor, type Agent, type Asked, type Begun, type Kept, type Thread} from './fleet';
@@ -47,10 +47,12 @@ export function rows(fleet: Fleet, now: number): Row[] {
   // By their beginning, so that nothing moves while the owner aims at it. What waits longest for an answer comes first.
   const queue = fleet.view?.waiting.map(({thread_id})=>thread_id) ?? [], place = ({id}: Thread) => queue.includes(id) ? queue.indexOf(id) : queue.length;
   const threads = [...fleet.view?.threads ?? []].sort((a,b)=>place(a)-place(b) || b.created_at.localeCompare(a.created_at)), known = new Set(threads.map(({id})=>id));
+  const heard = fleet.stale ? fleet.heard : now;  // Without an answer from Panestria, nobody knows whether there is something new.
   const row = (id: string, agent: Agent, title: string, folder: string|null, at: string, state: string, group: Row['group'], news = true): Row => {
-    const mine = fleet.messages(id), failed = mine.some(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending' || state==='waiting'), asked = fleet.waiting(id).map(({expires_at})=>Date.parse(expires_at));
+    const mine = fleet.messages(id), failed = mine.find(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending' || state==='waiting'), asked = fleet.waiting(id).map(({expires_at})=>Date.parse(expires_at));
     let brief = ['is working','has finished','is starting'].some(words=>state===`${vendor[agent]} ${words}`) || asked.length ? vendor[agent] : state;
-    if(failed) [state,brief,group] = ['Your message was not sent','Your message was not sent','needs'];
+    const wrong = failed ? (failed.unsure ? 'Your message may not have arrived' : 'Your message was not sent') : fleet.wrong.has(id) && !asked.length ? (fleet.wrong.get(id)!.unsure ? 'Your answer may not have counted' : 'Your answer did not count') : '';
+    if(wrong) [state,brief,group] = [wrong,wrong,'needs'];
     else if(sending && group!=='needs') group = 'working';
     return {id,title:line(title),at,group,folder,state,brief,quiet:false,news,until:!failed && asked.length ? Math.min(...asked) : null,said:line(fleet.said(id))};
   };
@@ -60,7 +62,7 @@ export function rows(fleet: Fleet, now: number): Row[] {
       // What ended by itself may need the owner. It stays with its project for a day.
       const broke = (thread.state==='UNKNOWN' || thread.state==='FAILED') && now-Date.parse(thread.changed_at)<RECENT;
       const ends = !inTurn(thread) && thread.state!=='STILL_RUNNING', first = fleet.waiting(thread.id)[0];
-      return {...row(thread.id,thread.agent,thread.title,thread.folder,thread.changed_at,says(thread,asks,first && fleet.asked.get(first.id),now),asks ? 'needs' : !ends ? 'working' : live(thread) ? 'finished' : broke ? 'stopped' : 'earlier',!ends || (fleet.looked(thread.id) ?? -1)<thread.events),quiet:!asks && quiet(thread,now)>=QUIET};
+      return {...row(thread.id,thread.agent,thread.title,thread.folder,thread.changed_at,says(thread,asks,first && fleet.asked.get(first.id),heard),asks ? 'needs' : !ends ? 'working' : live(thread) ? 'finished' : broke ? 'stopped' : 'earlier',!ends || (fleet.looked(thread.id) ?? -1)<thread.events),quiet:!asks && quiet(thread,heard)>=QUIET};
     })];
 }
 
@@ -135,7 +137,7 @@ function Enter({enter, notice, small=false}: {enter:(session:Session)=>void, not
 
 function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:string|null, setOpen:(id:string|null)=>void, enter:(session:Session)=>void, leave:()=>void, until:number|null}) {
   useFleet(fleet);
-  const now = useNow(15000), [settings,setSettings] = useState(false), [told,setTold] = useState('');
+  const now = useNow(15000), [settings,setSettings] = useState(false), [told,setTold] = useState({words:'',time:0});
   const page = useRef<HTMLDivElement>(null), view = fleet.view, all = rows(fleet,now), needs = all.filter(({group})=>group==='needs');
   const show = (id: string|null, keyboard = false) => {
     setSettings(false); setOpen(id); fleet.noted();
@@ -143,7 +145,13 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
     if(id && (keyboard || innerWidth<760)) requestAnimationFrame(()=>page.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true}));
   };
   const back = useRef(show); back.current = show;
-  const away = open!==null || settings;
+  const away = open!==null || settings, at = settings ? 'settings' : open ?? '', was = useRef(at);
+  // A row that goes to another part of the page, because its work needs the owner now, keeps the focus.
+  const focused = (document.activeElement as HTMLElement|null)?.dataset?.thread;
+  useLayoutEffect(()=>{
+    if(focused && was.current===at && document.activeElement===document.body) document.querySelector<HTMLElement>(`.row[data-thread="${CSS.escape(focused)}"]`)?.focus({preventScroll:true});
+    was.current = at;
+  });
   useEffect(()=>{
     if(!away) return;
     const key = (event: globalThis.KeyboardEvent) => {if(event.key==='Escape' && !event.isComposing && !event.defaultPrevented && (event.target as HTMLElement).tagName!=='SELECT') back.current(null);};
@@ -155,7 +163,8 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
     if(!view) return;
     const fresh = view.waiting.filter(({id})=>!asked.current?.has(id)).map(({thread_id})=>fleet.thread(thread_id));
     asked.current = new Set(view.waiting.map(({id})=>id));
-    if(fresh.length) setTold(fresh.map(thread=>thread ? `${vendor[thread.agent]} waits for your permission: ${line(thread.title)}` : 'An AI waits for your permission').join('. '));
+    const words = fresh.map(thread=>thread ? `${vendor[thread.agent]} waits for your permission: ${line(thread.title)}` : 'An AI waits for your permission').join('. ');
+    if(words) setTold(({time})=>({words,time:time+1}));
   },[fleet,view]);
   const wait = quietSeconds()>0 ? `The server is busy. This page waits ${quietSeconds()} seconds before it reads again.` :
     fleet.stale ? `Panestria does not answer.${view ? ' What you see may be old.' : ''} Trying again…` : '';
@@ -164,20 +173,26 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
   const code = !fleet.csrf && <Enter enter={enter} notice="" small/>, several = new Set(all.map(({folder})=>folder)).size>1;
   const group = (name: string, found: Row[]) => found.length>0 && <><h2>{name}</h2><ul>{found.map(row=><li key={row.id}><button className="row" data-thread={row.id} data-group={row.group} data-news={row.news} data-quiet={row.quiet} aria-current={!settings && row.id===open || undefined} onClick={event=>show(row.id,event.detail===0)}>
     <b>{row.title}</b><small>{row.brief}{several && `, ${project(row.folder)}`}{row.until!==null && `, ${minutesLeft(row.until,now)}`}</small></button></li>)}</ul></>;
-  return <div className={away ? 'app' : 'app all'} role="main">
+  return <div className={away ? 'app' : 'app all'} role="main" onClickCapture={once} onKeyDownCapture={once}>
     {away && <nav className="side" aria-label="Your work" onKeyDown={arrows}>
       <button className="home" onClick={()=>show(null)}>‹ All work</button>
       {wait && <p role="status" className="wait">{wait}</p>}
       {group(needs.length===1 ? '1 thing needs you' : `${needs.length} things need you`,needs)}{group('Being worked on',all.filter(({group})=>group==='working'))}{group('Finished',all.filter(({group})=>group==='finished'))}{group('Stopped early',all.filter(({group})=>group==='stopped'))}
       {group('Earlier',all.filter(({group,id})=>group==='earlier' && id===open))}</nav>}
-    <section className="page" aria-label={away ? 'Details' : 'All work'} ref={page} data-scrolls key={settings ? 'settings' : open ?? ''}>
+    <section className="page" aria-label={away ? 'Details' : 'All work'} ref={page} data-scrolls key={at}>
       {away && <button className="back" onClick={()=>show(null)}>‹ All work</button>}
       {settings ? <Settings fleet={fleet} leave={leave} until={until}/> :
         open!==null ? <Work fleet={fleet} id={open} close={()=>show(null)} code={code} next={needs.find(({id})=>id!==open) ?? null} show={show}/> :
         <Start fleet={fleet} all={all} now={now} wait={wait} code={code} show={show} settings={()=>setSettings(true)}/>}
     </section>
-    <p className="quiet" role="status">{told}</p>
+    <p className="quiet" role="status"><span key={told.time}>{told.words}</span></p>
   </div>;
+}
+// One press does one thing. After it, something else can be at the same place, which the second click of a double click
+// or a key that is held down would hit.
+function once(event: MouseEvent|KeyboardEvent) {
+  const on = (event.target as HTMLElement).closest('button,summary,a'); if(!on || on.hasAttribute('data-again')) return;
+  if('repeat' in event ? event.repeat && event.key==='Enter' : event.detail>1) {event.preventDefault(); event.stopPropagation();}
 }
 // Moves through the work with the arrow keys. They begin in the empty field, too.
 function arrows(event: KeyboardEvent<HTMLElement>) {
@@ -197,7 +212,7 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
   const row = (row: Row, where = false, at = Infinity) => <li key={row.id}><button className="row" data-thread={row.id} data-group={row.group} data-news={row.news} data-quiet={row.quiet} onClick={event=>show(row.id,event.detail===0)}>
     <b>{row.title}</b>
     <small>{row.group==='working' && <i className="busy" aria-hidden="true"/>}{where && `${name(row.folder)}: `}{row.state}{row.until!==null && `. ${minutesLeft(row.until,now)}`}{['finished','stopped','earlier'].includes(row.group) && `, ${ago(row.at,now)}`}</small>
-    {row.until!==null ? at<READ_AHEAD && <Wanted fleet={fleet} thread={row.id}/> : row.said && row.news && row.group!=='earlier' && <q>{row.said}</q>}</button></li>;
+    {row.until!==null ? at<READ_AHEAD && <Wanted fleet={fleet} thread={row.id}/> : row.said && row.news && row.group!=='earlier' && <><span className="quiet"> It says: </span><q>{row.said}</q></>}</button></li>;
   const number = (count: number, words: string) => count>0 && `${count} ${count===1 ? 'is' : 'are'} ${words}`;
   return <div className="start" onKeyDown={arrows}>
     <header><strong>Panestria</strong><button className="link" onClick={settings}>Settings</button></header>
@@ -213,7 +228,7 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
         return <section key={folder ?? ''} aria-label={`Project ${name(folder)}`}><h2><span>{name(folder)}</span>{above>0 && <small>{above===1 ? '1 needs you' : `${above} need you`}</small>}</h2><ul>{rest.map(one=>row(one))}</ul></section>;})}</div>
       {earlier.length>0 && <div className="before"><button className="link" aria-expanded={more} onClick={()=>setMore(!more)}>{more ? 'Hide earlier work' : `Show earlier work (${earlier.length}${view.more_threads ? '+' : ''})`}</button>
         {more && <ul>{earlier.map(one=>row(one,true))}</ul>}{more && view.more_threads && <p className="soft small">Only the newest {view.threads.length} are shown.</p>}</div>}</>}
-    <div className="bar">{wait && <p role="status" className="small soft">{wait}</p>}{code || (usable && <NewWork fleet={fleet} all={all} show={show} first={all.length===0}/>)}</div>
+    <div className="bar">{wait && <p role="status" className="small soft">{wait}</p>}{code || ((usable || fleet.draft(NEW) || fleet.choice().agent) && <NewWork fleet={fleet} all={all} show={show} first={all.length===0}/>)}</div>
   </div>;
 }
 
@@ -230,36 +245,40 @@ function Wanted({fleet, thread}: {fleet:Fleet, thread:string}) {
 // writing: the work appears above, and the field is free again.
 function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:string,keyboard?:boolean)=>void, first:boolean}) {
   const view = fleet.view!, words = fleet.draft(NEW), {agent:wanted,folder:chosen,typed} = fleet.choice(), field = useRef<HTMLTextAreaElement>(null), path = useRef<HTMLInputElement>(null);
-  const [missing,setMissing] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun);
-  const usable = view.agents.filter(({reason})=>!reason).map(({agent})=>agent), agent = (wanted && usable.includes(wanted) ? wanted : usable[0])!;
+  const [missing,setMissing] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun), failed = begun && fleet.messages(begun).find(({state})=>state==='failed');
+  // What the owner has chosen, or has begun to write for, stays: also when that AI cannot be used now.
+  const usable = view.agents.filter(({reason})=>!reason).map(({agent})=>agent), agent = wanted ?? usable[0] ?? view.agents[0]!.agent, ready = usable.includes(agent), offered = ready ? usable : [agent,...usable];
   // The newest first. A new project is typed: a browser does not tell a page where a folder is.
-  const newest = [...view.threads].sort((a,b)=>b.created_at.localeCompare(a.created_at)), folders = [...new Set([...fleet.begun().map(({folder})=>folder),...newest.flatMap(({folder})=>folder ?? [])])];
-  const other = folders.length===0 || chosen==='', folder = other ? typed.trim() : chosen && folders.includes(chosen) ? chosen : folders[0]!;
-  const full = view.running+view.may_run>=view.running_limit;
-  const idle = full ? [...view.threads].filter(thread=>thread.state==='IDLE' && live(thread) && fleet.stops.get(thread.id)!=='' && !fleet.messages(thread.id).length).sort((a,b)=>a.changed_at.localeCompare(b.changed_at))[0] : undefined;
+  const newest = [...view.threads].sort((a,b)=>b.created_at.localeCompare(a.created_at)), started = fleet.begun().filter(({id})=>!fleet.messages(id).some(({state})=>state==='failed'));
+  const folders = [...new Set([...started.map(({folder})=>folder),...newest.flatMap(({folder})=>folder ?? [])])]; if(chosen && !folders.includes(chosen)) folders.unshift(chosen);
+  const other = chosen==='' || folders.length===0, folder = other ? typed.trim() : chosen ?? folders[0]!;
+  const keep = () => {if(wanted===undefined || chosen===undefined) fleet.choose({agent,folder:other ? '' : folder});};
+  const full = view.running+view.may_run>=view.running_limit, making = full && fleet.closing();
+  const idle = full && !making ? [...view.threads].filter(fleet.idle).sort((a,b)=>a.changed_at.localeCompare(b.changed_at))[0] : undefined, refused = idle && fleet.stops.get(idle.id);
   useEffect(()=>{if(innerWidth>=760 && (document.activeElement===document.body || !document.activeElement)) field.current?.focus({preventScroll:true});},[]);
   function start() {
-    if(!words.trim() || full) return;
+    if(!words.trim() || full || !ready) return;
     if(!folder) {setMissing(true); path.current?.focus(); return;}
     fleet.write(NEW,''); setMissing(false);
-    if(other) fleet.choose({folder,typed:''});
+    fleet.choose({agent,folder,typed:''});
     setBegun(fleet.begin(agent,folder,words)); field.current?.focus({preventScroll:true});
   }
   return <form className="new" aria-label="New work" onSubmit={event=>{event.preventDefault(); start();}}>
-    {last && !words && <p className="small" role="status">{last.group==='needs' && last.until===null ? `“${last.title}” was not sent.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
+    {last && !words && <p className="small" role="status">{failed ? (failed.unsure ? `Nobody knows whether “${last.title}” arrived.` : `“${last.title}” was not sent.`) : last.group==='needs' ? `“${last.title}” needs you.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
     <div className="field"><textarea ref={field} rows={1} aria-label="What would you like done?" placeholder={first ? 'For example: add dark mode to the invoices' : 'What would you like done?'} value={words} maxLength={32768}
-        onChange={event=>fleet.write(NEW,event.target.value)} onKeyDown={event=>sends(event,start)}/>
-      <button className="go" aria-label="Start" disabled={!words.trim() || full}><Arrow/></button></div>
+        onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
+      <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>
     <div className="where small">
       <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({folder:event.target.value})}>
           {folders.map(folder=><option key={folder} value={folder}>{project(folder)}{folders.filter(one=>project(one)===project(folder)).length>1 ? ` (${exactName(folder)})` : ''}</option>)}
           <option value="">Another folder…</option></select>}
         {other && <input ref={path} id={folders.length ? undefined : 'project'} aria-label="Folder of your project" placeholder="Its folder on this computer, such as ~/work/my-app" value={typed} maxLength={4096} spellCheck={false} autoComplete="off" aria-invalid={missing || undefined}
-          onChange={event=>{setMissing(false); fleet.choose({typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
-      <label htmlFor="agent">AI</label>{usable.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent})}>
-          {usable.map(agent=><option key={agent} value={agent}>{vendor[agent]}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
-      <p className="soft" role={missing ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : full ? <>You can have {view.running_limit} open at once. {idle ?
-          <button type="button" className="link" onClick={()=>fleet.stop(idle.id,'CLOSE')}>Close “{line(idle.title)}” to make room</button> : 'Wait until something has finished.'}{idle && '. It can go on later.'}</> :
+          onChange={event=>{setMissing(false); fleet.choose({folder:'',typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
+      <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent})}>
+          {offered.map(agent=><option key={agent} value={agent}>{vendor[agent]}{!usable.includes(agent) && ' (not ready now)'}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
+      <p className="soft" role={missing || refused || !ready ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : !ready ? `${vendor[agent]} cannot be used now. ${usable.length ? 'Choose another AI, or wait.' : 'Your words stay here until it can.'}` :
+        making ? 'Making room…' : full ? <>{refused && `${refused} `}You can have {view.running_limit} open at once. {idle ?
+          <button type="button" className="link" key={idle.id} onClick={()=>fleet.stop(idle.id,'CLOSE')}>Close “{line(idle.title)}” to make room</button> : 'Wait until something has finished.'}{idle && '. It can go on later.'}</> :
         `${vendor[agent]} works in a copy. What you write and what it reads goes to ${maker[agent]}.`}</p></div>
   </form>;
 }

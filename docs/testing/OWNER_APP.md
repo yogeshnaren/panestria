@@ -191,8 +191,9 @@ agent does.
   Work that ended by itself stays there for a day. Older work is behind "Show earlier work".
 - **What would you like done?** is always at the bottom. Below it stands which project and which AI
   gets the work. Press Enter, and the field is free again for the next work. A new project is typed
-  as a path such as `~/work/my-app`, because a browser does not tell a page where a folder is. When
-  all six places are taken, the page offers to close work that is finished.
+  as a path such as `~/work/my-app`, because a browser does not tell a page where a folder is. The
+  project and the AI do not change while you write. When all six places are taken, the page offers to
+  close work that is finished, unless you have begun to write there.
 - **Settings** has the state of each AI, the keys, the logout and a link to everything else (Ask,
   memory, builds), which is `/#more` and as described above.
 
@@ -200,16 +201,19 @@ agent does.
 
 - **A question** shows the exact command or the exact changes. "Allow this" is for this text only.
   It can be chosen when all of the text was in view and the button has stood still for a second, so
-  that a click cannot hit something that has just appeared. "Don't allow" is always the safe choice.
+  that a click cannot hit something that has just appeared. When a command has more than one line, its
+  lines have numbers. "Don't allow" is always the safe choice.
   You can also write what the AI should do instead: that refuses the question and sends your words.
+  If your answer did not count, for example because its time was over, the page says so.
   What the AI says about its question is in a marked place, and nobody has checked it.
 - After an answer, "Next" leads to the next question. Enter is enough.
 - **The conversation** has your messages, those of the AI, and in one line what it did in between.
   Open the line to see the commands and files. When you come back, it opens at "New since you last
-  looked". "Stop" ends the current turn. "Close" is under "About this work". It gives the place to
-  other work, and a new message goes on with it.
+  looked". "Stop", at the top, ends the current turn. "Close" is under "About this work". It gives the
+  place to other work, and a new message goes on with it. While you write, a question only shows a line
+  at the top. Press "Look at it" when you are ready.
 - A message that was not sent stays there, with the reason. "Try again" sends the same message, so it
-  arrives at most once. If the session ends by itself, unsent words are kept in this tab. Logging out
-  forgets them.
+  arrives at most once. "Change it" puts it back into the field, with the messages that waited behind
+  it. If the session ends by itself, unsent words are kept in this tab. Logging out forgets them.
 
 After a reload, the page can show everything but change nothing until you enter a new code.

@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import {expect} from '@playwright/test';
 export const ORIGIN = 'http://127.0.0.1:47391';
 const owner = randomUUID(), project = randomUUID(), now = () => new Date().toISOString();
-export const thread = (more={}) => ({id:randomUUID(),agent:'codex',title:'One',folder:'/home/me/ledger',state:'IDLE',started:true,can_start:false,can_add:true,waiting_requests:0,events:1,created_at:now(),changed_at:now(),...more});
+let latest = 0; const later = () => new Date(latest = Math.max(latest+1,Date.now())).toISOString();  // No two threads begin in the same moment, so their order is known.
+export const thread = (more={}) => ({id:randomUUID(),agent:'codex',title:'One',folder:'/home/me/ledger',state:'IDLE',started:true,can_start:false,can_add:true,waiting_requests:0,events:1,created_at:later(),changed_at:now(),...more});
 export function wish(of, more={}, expires=30*60000) {
   const request = {request_id:'1',thread_id:'v',turn_id:'t',item_id:'i',kind:'COMMAND',command:'make test',folder:'/p',folder_is_told:true,files:[],reason:'',reason_shortened:false,can_leave_agent_sandbox:true,...more};
   return {id:randomUUID(),thread_id:of.id,request,sha256:createHash('sha256').update(JSON.stringify(request)).digest('hex'),state:'WAITING',expires_at:new Date(Date.now()+expires).toISOString()};
