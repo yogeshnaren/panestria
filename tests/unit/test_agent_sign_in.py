@@ -7,6 +7,7 @@ import os
 import sys
 import threading
 from collections.abc import Iterator
+from contextlib import nullcontext
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
@@ -96,6 +97,15 @@ def test_only_a_short_code_is_shown(play: Play, code: Any) -> None:
         play.start(*OFFERED[:-1], ["answer", OFFER | {"userCode": code}]).begin()
 
 
+@pytest.mark.parametrize("first", [True, False])
+def test_the_first_word_about_a_sign_in_counts(play: Play, first: bool) -> None:
+    """Both are read before the answer with the page, which comes after them."""
+    program = play.start(*OFFERED[:-1], done(success=first), done(success=not first), OFFERED[-1], *SIGNED_IN[1:])
+    program.begin()
+    with nullcontext() if first else wrong("sign_in_refused"):
+        program.finish(10)
+
+
 def test_no_code(play: Play) -> None:
     with wrong("sign_in_not_offered"):
         play.start(*OFFERED[:-1], ["refuse", "text of the vendor"]).begin()
@@ -111,7 +121,6 @@ def test_another_version_is_not_used(play: Play) -> None:
     [
         ([done(success=False, error="text of the vendor")], "sign_in_refused"),
         ([done(success="yes")], "sign_in_refused"),
-        ([done(success=False), *SIGNED_IN], "sign_in_refused"),  # The first word counts.
         ([["exit", 1]], "process_ended"),
         ([["say", {"id": 7, "method": "account/chatgptAuthTokens/refresh", "params": {}}]], "request_not_wanted"),
         ([done(), ["expect", "account/read"], ["answer", {"account": None}]], "object_expected"),
@@ -321,7 +330,9 @@ def test_a_closed_folder_of_the_program_does_not_stop_the_next_one(case: Case) -
 
 
 @pytest.mark.parametrize("what", ["the program", "the image", "a private folder", "a place", "a way to sign in"])
-def test_what_is_missing_is_named_before_anything_starts(case: Case, what: str) -> None:
+def test_what_is_missing_is_named_before_anything_starts(
+    case: Case, caplog: pytest.LogCaptureFixture, what: str
+) -> None:
     if what == "the program":
         next((case.root / "programs").iterdir()).unlink()
         code = "agent_program_missing"
@@ -343,6 +354,10 @@ def test_what_is_missing_is_named_before_anything_starts(case: Case, what: str) 
         code = "agent_not_supported"
     case.refused(code)
     assert case.boxes == [] and case.shown == []
+    # That the folder cannot be used is not all in this case.
+    assert [json.loads(line)["cause"] for line in caplog.messages] == ["sign_in_place_is_a_folder"] * (
+        what == "a place"
+    )
 
 
 # The command.
@@ -380,6 +395,9 @@ def test_the_command_says_one_line_about_an_error(command: Case, caplog: pytest.
     (kept,) = line.pop("log")
     assert ended.exit_code == 1 and line == {"code": "agent_sign_in_failed", "agent": "codex"}
     assert (kept["event"], kept["cause"]) == ("agent_sign_in_failed", "sign_in_refused") and not caplog.records
+    command.steps_file.write_text(json.dumps([*OFFERED[:-1], ["refuse", "text of the vendor"]]))
+    ended = CliRunner().invoke(app, ["agents", "sign-in", "codex"])
+    assert ended.exit_code == 1 and json.loads(ended.stderr)["code"] == "agent_sign_in_not_offered"
     command.monkeypatch.setattr(agent_container, "image_is_here", lambda: False)  # It cannot even begin.
     ended = CliRunner().invoke(app, ["agents", "sign-in", "codex"])
     assert ended.exit_code == 2 and json.loads(ended.stderr)["code"] == "agent_image_missing"

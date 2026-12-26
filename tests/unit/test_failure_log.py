@@ -112,6 +112,11 @@ def test_a_command_can_keep_the_lines(caplog: pytest.LogCaptureFixture) -> None:
     assert not caplog.messages
     failure_log.say("third")
     assert len(lines) == 2 and json.loads(caplog.messages[0]) == {"event": "third"}
+    with failure_log.keep_lines() as outer:
+        with failure_log.keep_lines():
+            failure_log.say("fourth")
+        failure_log.say("fifth")
+    assert [line["event"] for line in outer] == ["fifth"]
 
 
 def test_only_a_server_writes_a_line_about_its_database(caplog: pytest.LogCaptureFixture) -> None:

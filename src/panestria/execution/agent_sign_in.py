@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from uuid import NAMESPACE_URL, uuid5
 
@@ -40,6 +41,7 @@ class AgentSignIn(AgentContainers):
             folder = private_dir(self._root / SIGN_IN_FOLDER / agent)
             private_dir(self._root / "gates")
             if (folder / pin.sign_in).is_dir():  # Nothing could replace it, not even a sign-in that worked.
+                failure_log.say("agent_sign_in_failed", agent=agent, cause="sign_in_place_is_a_folder")
                 raise LocalStateUnavailable
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
@@ -89,5 +91,6 @@ def _check_new(path: Path) -> None:
 
 def _remove(folder: Path) -> None:
     if folder.exists():
-        make_removable(folder)
+        with suppress(OSError):  # A program that could not be ended may still remove folders there.
+            make_removable(folder)
         shutil.rmtree(folder, ignore_errors=True)
