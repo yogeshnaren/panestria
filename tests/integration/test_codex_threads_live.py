@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -156,6 +157,59 @@ def test_an_allowed_command_can_run_twice_and_outside_the_sandbox(case):
     assert len(asked) == 1 and asked[0].can_leave_agent_sandbox
     assert (case.project / "count.txt").read_text().split() == ["ran", "ran"]
     assert case.ran() == ["file"]
+
+
+def script(*commands):
+    """How the model that Codex chooses by itself wants commands: with a script, here all at once."""
+    wanted = ", ".join(f"tools.exec_command({json.dumps({'cmd': command})})" for command in commands)
+    text = f"text(await Promise.all([{wanted}]))"
+    return [{"type": "custom_tool_call", "namespace": "functions", "name": "exec", "input": text, "call_id": "c-exec"}]
+
+
+def own_model(case):
+    (case.home / "config.toml").write_text(
+        PROFILE.replace('model = "scripted"', 'model_reasoning_effort = "medium"', 1)
+    )
+
+
+@pytest.mark.parametrize("in_script", [False, True])
+def test_a_stop_instead_of_an_answer_leaves_nothing_running(case, in_script):
+    if in_script:
+        own_model(case)
+    thread = case.thread(script("touch a.txt", "touch b.txt") if in_script else call("exec_command", cmd="touch a.txt"))
+    thread.open()
+    thread.send("Go")
+    while thread.next_event(20).kind != "REQUEST":
+        pass
+    thread.interrupt()
+    while (event := thread.next_event(20)).kind != "TURN_ENDED":
+        pass
+    assert (event.result, event.still_running, thread.state) == ("INTERRUPTED", 0, "IDLE")
+    assert not list(case.project.glob("*.txt"))
+
+
+def test_every_command_of_a_script_asks_and_a_no_ends_the_script(case):
+    """Codex does not report the end of the command that was still waiting, so Panestria asks what runs."""
+    own_model(case)
+    thread = case.thread(script("touch a.txt", "touch b.txt", "sleep 4; touch c.txt"))
+    thread.open()
+    thread.send("Go")
+    asked = {}
+    while len(asked) < 3:
+        if (event := thread.next_event(20)).kind == "REQUEST":
+            asked[event.request.command[-12:-1]] = event.request
+    a, b, c = (asked[name] for name in ("touch a.txt", "touch b.txt", "touch c.txt"))
+    thread.answer(c.request_id, c.sha256(), True)
+    time.sleep(1)
+    thread.answer(a.request_id, a.sha256(), False)
+    seen = []
+    while not seen or seen[-1].kind != "TURN_ENDED":
+        seen.append(thread.next_event(20))
+    assert thread.requests() == () and seen[-1].still_running == 1 and thread.state == "STILL_RUNNING"
+    while (event := thread.next_event(20)).kind != "COMMAND":
+        pass
+    assert event.exit_code == 0 and thread.state == "IDLE"
+    assert [path.name for path in case.project.glob("*.txt")] == ["c.txt"] and b.request_id
 
 
 def test_a_running_turn_is_interrupted_right_after_the_message(case):

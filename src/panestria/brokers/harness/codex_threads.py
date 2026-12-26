@@ -13,9 +13,12 @@ not say so. Real work therefore needs the container around this program.
 
 from __future__ import annotations
 
+import math
 import os
 import posixpath
+import time
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -65,6 +68,9 @@ _FEATURES = {"unified_exec_tty": False, "goals": False, "multi_agent": False, "v
 _NO_WEB_SEARCH = "disabled"
 _COMMAND = "item/commandExecution/requestApproval"
 _FILE_CHANGE = "item/fileChange/requestApproval"
+_WHAT_RUNS = "thread/backgroundTerminals/list"
+# Seen with 0.163.0: a command that was allowed 0.04 seconds before the stop of its turn ran, and was never listed.
+_BEGINS_SECONDS = 2.0
 # Every field that these requests can have. A new one could change their meaning.
 _COMMAND_FIELDS = frozenset(
     """additionalPermissions approvalId availableDecisions command commandActions cwd environmentId itemId kind
@@ -84,11 +90,22 @@ _NOT_WANTED = [
 ]
 
 
+@dataclass
+class _Command:
+    turn_id: str
+    text: str
+    shortened: bool
+    allowed: float  # When it could begin: as it was announced, or at the owner's last yes.
+
+
 class CodexThread(AgentThread):
     def __init__(self, launch: AgentLaunch, *, answer_seconds: float = 30.0) -> None:
         self._sent_turn: str | None = None  # Set by the answer to our message, which can come before its notice.
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
+        self._allowed_changes: dict[str, tuple[str, ...]] = {}  # The files of each one without a result.
+        self._told: dict[str, _Command] = {}  # What is known about each command in `_commands`.
+        self._looking: tuple[int, frozenset[str]] | None = None  # The number of our question, and what it is about.
         super().__init__(launch, answer_seconds=answer_seconds)
 
     # What the owner or the kernel asks for.
@@ -141,6 +158,14 @@ class CodexThread(AgentThread):
     def answer(self, request_id: str, request_sha256: str, allow: bool) -> None:
         """Answer one request, once. Codex also offers to allow later requests; that is never sent."""
         waiting = self._take_request(request_id, request_sha256)
+        with self._changed:
+            item_id = waiting.request.item_id
+            if not allow:
+                self._over(item_id)
+            elif waiting.request.kind == "FILES":
+                self._allowed_changes[item_id] = tuple(change.path for change in waiting.request.files)
+            elif item_id in self._told:
+                self._told[item_id].allowed = time.monotonic()
         self._write({"id": waiting.number, "result": {"decision": "accept" if allow else "decline"}})
 
     def limits(self) -> tuple[ThreadLimit, ...] | None:
@@ -272,9 +297,13 @@ class CodexThread(AgentThread):
             error = turn.get("error")
             result = _result(turn.get("status"), error)
             text, shortened = _text(_object(error).get("message")) if error is not None else ("", False)
-            for request_id in tuple(self._waiting):
+            for request_id, waiting in tuple(self._waiting.items()):
+                self._over(waiting.request.item_id)  # It never ran, and Codex says nothing about it any more.
                 self._close_request(request_id)
             self._changes.clear()
+            for files in self._allowed_changes.values():  # Codex does not say whether they were still written.
+                self._add(kind="FILES", turn_id=turn_id, files=files, text="ended without a result")
+            self._allowed_changes.clear()
             self._ended_turns.append(turn_id)
             self._turn_id = self._sent_turn = None
             self._rest()
@@ -286,6 +315,38 @@ class CodexThread(AgentThread):
                 result=result,
                 still_running=len(self._commands),
             )
+            for command in self._told.values():
+                if time.monotonic() - command.allowed < _BEGINS_SECONDS:
+                    command.allowed = math.inf  # Nobody can find out whether it runs, so it counts until the end.
+            asked = frozenset(item_id for item_id, command in self._told.items() if command.allowed < math.inf)
+            if not asked:
+                return
+            self._next_id += 1
+            number, self._looking = self._next_id, (self._next_id, asked)
+        self._write(self._question(number, _WHAT_RUNS, {"threadId": self.thread_id}))
+
+    def _answered(self, number: int, message: dict[str, Any]) -> None:
+        with self._changed:
+            if self._looking is None or number != self._looking[0]:
+                super()._answered(number, message)
+                return
+            (_, asked), self._looking = self._looking, None
+            result = _object(message.get("result") or {})
+            if not isinstance(result.get("data"), list) or result.get("nextCursor") is not None:
+                return  # Then nobody knows, and they still count as running.
+            running = {_name(_object(one).get("itemId")) for one in result["data"]}
+            # The script of the agent that wanted them has ended before they began. Codex does not report that.
+            for item_id in sorted((asked & self._commands) - running):
+                gone = self._told[item_id]
+                self._over(item_id)
+                self._add(kind="COMMAND", turn_id=gone.turn_id, text=gone.text, shortened=gone.shortened)
+
+    def _over(self, item_id: str) -> None:
+        """Call with the lock held."""
+        self._commands.discard(item_id)
+        self._told.pop(item_id, None)
+        if self._state == "STILL_RUNNING":
+            self._rest()
 
     def _announce(self, item_id: str, changes: tuple[FileChange, ...] | None) -> None:
         """Keep the latest change of an item. A change that differs from what the owner sees withdraws the request."""
@@ -315,6 +376,7 @@ class CodexThread(AgentThread):
                 return
             with self._changed:
                 self._changes.pop(item_id, None)
+                self._allowed_changes.pop(item_id, None)
                 paths = tuple(change.path for change in changes or ())
                 state, _ = _text(item.get("status"), 128)
                 self._add(kind="FILES", turn_id=turn_id, files=paths, text=state, shortened=changes is None)
@@ -325,6 +387,8 @@ class CodexThread(AgentThread):
                 if _name(item.get("id")) in self._commands:  # One notice could then not tell the end of both.
                     raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
+                text, shortened = _text(item.get("command"), 4096)
+                self._told[_name(item.get("id"))] = _Command(turn_id, text, shortened, time.monotonic())
         elif done and kind == "agentMessage":
             text, shortened = _text(item.get("text"))
             with self._changed:
@@ -335,9 +399,7 @@ class CodexThread(AgentThread):
             if code is not None and (isinstance(code, bool) or not isinstance(code, int)):
                 raise ThreadProtocolError("exit_code_invalid")
             with self._changed:
-                self._commands.discard(_name(item.get("id")))
-                if self._state == "STILL_RUNNING":
-                    self._rest()
+                self._over(_name(item.get("id")))
                 self._add(kind="COMMAND", turn_id=turn_id, text=text, shortened=shortened, exit_code=code)
 
     def _request(self, number: int | str, method: str, params: dict[str, Any]) -> None:

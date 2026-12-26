@@ -573,14 +573,134 @@ def test_text_typed_into_a_running_program_stops_the_thread(play):
     stops(thread, "typed_into_program", "UNKNOWN")
 
 
-def test_a_command_that_outlives_its_turn_is_still_running(play):
-    begun = item("started", type="commandExecution", command="server", status="inProgress")
-    over = item("completed", type="commandExecution", command="server", exitCode=0, status="completed")
-    thread = play.turn(begun, ended(), ["expect", "account/rateLimits/read"], over, ["refuse", "no"])
+LIST = "thread/backgroundTerminals/list"
+
+
+def begun(number="item-1"):
+    return item("started", type="commandExecution", id=number, command=f"run {number}", status="inProgress")
+
+
+def over(number="item-1"):
+    return item("completed", type="commandExecution", id=number, command=f"run {number}", exitCode=0)
+
+
+def runs(*numbers, **more):
+    """What Codex answers when it is asked what still runs."""
+    listed = [{"itemId": number, "processId": "1", "command": "x", "cwd": "/work"} for number in numbers]
+    return [["expect", LIST], ["answer", {"data": listed, "nextCursor": None} | more]]
+
+
+def said(text="that is all"):
+    return item("completed", type="agentMessage", text=text)
+
+
+@pytest.fixture
+def later(monkeypatch):
+    """As if some time had passed since the last yes."""
+    monkeypatch.setattr(codex_threads, "_BEGINS_SECONDS", 0.0)
+
+
+def test_a_command_that_outlives_its_turn_is_still_running(play, later):
+    steps = [begun(), ended(), *runs("item-1"), ["expect", "account/rateLimits/read"], over(), ["refuse", "no"]]
+    thread = play.turn(*steps)
     assert until(thread, "TURN_ENDED")[-1].still_running == 1
     assert thread.state == "STILL_RUNNING"
     thread.limits()
-    assert until(thread, "COMMAND")[-1].exit_code == 0 and thread.state == "IDLE"
+    (told,) = until(thread, "COMMAND")
+    assert told.exit_code == 0 and thread.state == "IDLE"
+
+
+def test_a_command_without_an_answer_never_ran(play):
+    """The owner stops the turn instead. Codex says nothing about the command any more."""
+    ends = [["expect", "turn/interrupt"], ["answer", {}], ended("interrupted")]
+    thread = play.turn(begun(), command(), *ends)
+    until(thread, "REQUEST")
+    thread.interrupt()
+    assert [event.kind for event in until(thread, "TURN_ENDED")] == ["REQUEST_CLOSED", "TURN_ENDED"]
+    assert thread.state == "IDLE" and thread._told == {}
+
+
+@pytest.mark.parametrize(("allow", "ends"), [(True, False), (True, True), (False, False)])
+def test_an_allowed_change_without_a_result_is_told(play, allow, ends):
+    """Codex can have written the files right before the stop."""
+    change = [item("started", type="fileChange", changes=[PLAIN]), ask(70, "item/fileChange/requestApproval")]
+    result = [item("completed", type="fileChange", changes=[PLAIN], status="completed")] if ends else []
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    thread = play.turn(*change, ["expect", None], *result, ended("interrupted"), *again)
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), allow)
+    found = [(event.files, event.text) for event in until(thread, "TURN_ENDED") if event.kind == "FILES"]
+    assert found == ([((PLAIN["path"],), "completed" if ends else "ended without a result")] if allow else [])
+    thread.send("Go on")
+    assert not [event for event in until(thread, "TURN_ENDED") if event.kind == "FILES"]
+
+
+def test_a_refused_command_never_ran(play):
+    thread = play.turn(begun(), command(), ["expect", None], ended("interrupted"))
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), False)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 0 and thread.state == "IDLE"
+
+
+def test_a_command_that_ended_with_its_script_is_told(play, later):
+    """The agent wanted three at once, and a no to one of them has ended its script."""
+    steps = [begun("a"), begun("b"), begun("c"), ended(), *runs("b"), said()]
+    thread = play.turn(*steps)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 3
+    gone = until(thread, "MESSAGE")[:-1]
+    assert [(event.kind, event.text, event.turn_id, event.exit_code) for event in gone] == [
+        ("COMMAND", "run a", TURN, None),
+        ("COMMAND", "run c", TURN, None),
+    ]
+    assert thread.state == "STILL_RUNNING" and thread._commands == thread._told.keys() == {"b"}
+
+
+@pytest.mark.parametrize("allowed", [False, True])
+def test_a_command_that_was_just_about_to_begin_counts_as_running(play, monkeypatch, allowed):
+    """Codex neither lists nor reports such a command, and it can run. So Codex is not asked, not even later."""
+    monkeypatch.setattr(codex_threads, "_BEGINS_SECONDS", 0.5)
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    first = [begun(), *([command(), ["sleep", 0.6], ["expect", None]] if allowed else []), ended()]
+    thread = play.turn(*first, *again, ["expect", "account/rateLimits/read"], ["refuse", "no"])
+    if allowed:
+        time.sleep(0.6)
+        request = until(thread, "REQUEST")[-1].request
+        thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+    time.sleep(0.6)
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+    thread.limits()
+    assert thread.state == "STILL_RUNNING" and LIST not in play.record.read_text()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [["refuse", "no"], ["answer", {}], ["answer", {"data": [], "nextCursor": "more"}]],
+    ids=["refused", "another form", "a part"],
+)
+def test_without_a_full_list_a_command_counts_as_running(play, later, answer):
+    thread = play.turn(begun(), ended(), ["expect", LIST], answer, said())
+    assert [event.kind for event in until(thread, "MESSAGE")][-2:] == ["TURN_ENDED", "MESSAGE"]
+    assert thread.state == "STILL_RUNNING"
+
+
+def test_a_command_that_ends_before_the_list_arrives_is_told_once(play, later):
+    question, answer = runs()
+    thread = play.turn(begun(), ended(), question, over(), answer, said())
+    seen = [event for event in until(thread, "MESSAGE") if event.kind in ("COMMAND", "TURN_ENDED")]
+    assert [(event.kind, event.exit_code) for event in seen] == [("TURN_ENDED", None), ("COMMAND", 0)]
+    assert thread.state == "IDLE"
+
+
+def test_a_list_does_not_count_for_what_began_after_it_was_asked_for(play, later):
+    second = json.loads(json.dumps([*TURN_STARTS, begun("b")]).replace(TURN, "turn-2"))
+    answer = ["say", {"id": 4, "result": {"data": []}}]  # The fourth question was the one for the list.
+    thread = play.turn(begun("a"), ended(), ["expect", LIST], *second, answer, said())
+    until(thread, "TURN_ENDED")
+    thread.send("Go on")
+    assert [event.text for event in until(thread, "MESSAGE") if event.kind == "COMMAND"] == ["run a"]
+    assert thread._commands == {"b"}
 
 
 def test_a_thread_closed_while_a_command_runs_is_unknown(play):
@@ -590,9 +710,9 @@ def test_a_thread_closed_while_a_command_runs_is_unknown(play):
     assert thread.state == "UNKNOWN"
 
 
-def test_a_message_can_follow_while_a_command_still_runs(play):
+def test_a_message_can_follow_while_a_command_still_runs(play, later):
     again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
-    thread = play.turn(item("started", type="commandExecution", command="server"), ended(), *again)
+    thread = play.turn(begun(), ended(), *runs("item-1"), *again)
     until(thread, "TURN_ENDED")
     thread.send("Go on")
     assert until(thread, "TURN_ENDED")[-1].still_running == 1
