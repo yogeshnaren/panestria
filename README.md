@@ -1,13 +1,40 @@
 # Panestria
 
-Panestria is a private assistant that runs on your own Linux computer. It answers questions with a local
-model and with what you told it to remember. It can also let Claude Code work on a task, run its commands
-in a closed container, check the result, and wait for your decision.
+Panestria runs your coding agents for you, on your own computer. You say what you want in plain words. An agent
+such as Codex or Claude Code works on it, in its own copy of your project and in a closed container. You see all
+agents and projects in one place, and you decide what an agent may do beyond that.
 
-> **Status: alpha, no release yet.** You can install it from this repository and use it. There has been no
-> external security review and no trial with other users. See [what is missing](#what-is-missing).
+> **Status: alpha, no release yet. This is what Panestria is being built for. You cannot start an agent thread from it
+> today.** The table says what exists. It is tested with stand-ins for the agents' models, and no real agent thread has
+> run yet. There has been no external security review and no trial with other users. See
+> [what is missing](#what-is-missing).
 
-## What it does
+## Run agents
+
+| Part | Today |
+|---|---|
+| Threads that you can start, message, stop and continue | Built, without a page. `panestria serve` does not start agents yet |
+| A copy of your project for each thread, so that agents never touch your folder | Built |
+| One yes or no for exactly what an agent wants to do | Built |
+| A closed container for each agent. It reaches only the servers of the agent's maker | Written. It waits for an independent security review |
+| Codex | First. It waits for that review, and then for one real thread |
+| Claude Code | Second. Also waits for an answer whether its subscription may be used this way |
+| Cursor and Copilot | After these two |
+| Mac | Planned for the first release, not built yet. Windows is next |
+
+Your agents run with your own accounts, through the programs of their makers. Panestria shares no account and buys
+nothing. Read more in [the design](docs/design/127-AGENT-THREADS.md) and
+[the order of work](adr/0018-two-real-threads-first.md).
+
+## What you can use today
+
+**Build** (experimental, for public code only). Claude Code works on one task. It runs on your computer with its own
+tools turned off. The only thing it can do is send a command to a container. That container has no network and no
+sign-in, and of your files only a copy of the project that you chose. The checks run in a second container. You see the
+exact difference and approve or refuse it. Nothing is merged without you. **Build sends your task and code from
+that project to Anthropic,** because Claude Code needs them.
+
+**Mission Control.** A dashboard in your browser. There are also commands and a terminal application.
 
 **Ask.** Your question goes to a model on your computer, never to a cloud service. The answer uses the
 memories that you saved. Panestria notes which memories were used, but does not keep the text of the
@@ -17,20 +44,12 @@ answer.
 When you correct one, answers use the new version, and the old one stays in the history. You can also
 [delete a memory for good](docs/user/MEMORY.md).
 
-**Build** (experimental, for public code only). Claude Code runs on your computer with its own tools turned
-off. The only thing it can do is send a command to a container. That container has no network and no sign-in,
-and of your files only a copy of the project that you chose. The checks run in a second container. You see the
-exact difference and approve or refuse it. Nothing is merged without you. **Build sends your task and code from
-that project to Anthropic,** because Claude Code needs them.
-
-**Mission Control.** A dashboard in your browser. There are also commands and a terminal application.
-
 ## What you need
 
 Until the first release, you build the program file yourself. That also needs Git, Node 22.12 or a newer 22, and
 uv in exactly version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how.
 
-- Linux on x86-64: Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a normal user account. Panestria refuses to run
+- Linux on x86-64, for now: Ubuntu 22.04, Ubuntu 24.04 or Debian 12, and a normal user account. Panestria refuses to run
   as root.
 - 4 processor threads, 8 GB of memory and about 7 GB of free disk space. You need no graphics card. For an
   answer, about 4.5 GB of the memory must be free, and a laptop must be plugged in
@@ -82,13 +101,14 @@ features, also the phone view, have their own pages in [docs/testing](docs/testi
 
 ## What is missing
 
+- **Agent threads do not run yet.** [Run agents](#run-agents) says what each part waits for.
 - **Build works with public code only**, and one version of Claude Code. Support for private repositories is
   planned.
 - **The local model is small** (1.5 billion parameters). It is good at finding and repeating what you saved.
   It is weak at reasoning and general knowledge, and it can be wrong.
 - **No external security review.**
-- **Linux on x86-64 only.** The whole way from the installation to an answer was tried on Ubuntu 22.04, and not yet
-  on a freshly installed computer. The downloads of `panestria setup` themselves are not tested yet.
+- **Linux on x86-64 only, for now.** Mac is planned for the first release. The whole way from the installation to
+  an answer was tried on Ubuntu 22.04, and not yet on a freshly installed computer. The downloads of `panestria setup` themselves are not tested yet.
 
 The [plan for the first release](docs/project/PRODUCTION-READINESS-PLAN.md) lists what is done and what is
 open.
