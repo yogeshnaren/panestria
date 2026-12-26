@@ -47,6 +47,7 @@ def add_command(
         raise typer.Exit(2) from None
     programs = agent_programs.AgentPrograms(folder / ROOT_FOLDER / PROGRAMS_FOLDER)
     try:
+        programs.prepare()
         if not programs.have(pin.files):  # Later, the owner may have a newer version.
             programs.keep(pin.files, agent_programs.folder_of(agent.value, installed))
     except KernelDenied as error:

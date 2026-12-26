@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 import time
 from dataclasses import replace
@@ -168,9 +169,21 @@ def test_a_newer_version_changes_nothing_as_long_as_the_copies_are_good(
     damaged = tmp_path / "home/agents/programs" / FILES["codex-code-mode-host"]
     damaged.chmod(0o700)
     damaged.write_text("damaged")
+    damaged.chmod(0o500)
     refused = CliRunner().invoke(app, ["agents", "add", "codex"])
     assert refused.exit_code == 2 and json.loads(refused.stderr)["code"] == "agent_program_not_tested"
     assert kept(tmp_path)[FILES["codex"]] == TEXTS["codex"]
+
+
+def test_a_copy_that_cannot_be_started_is_replaced(owner: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    folder = tmp_path / "home/agents/programs"
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    (folder / FILES["codex"]).chmod(0o400)
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    assert stat.S_IMODE((folder / FILES["codex"]).stat().st_mode) == 0o500
+    folder.chmod(0o755)  # Good copies do not hide it.
+    refused = CliRunner().invoke(app, ["agents", "add", "codex"])
+    assert refused.exit_code == 2 and json.loads(refused.stderr)["code"] == "agent_state_not_private"
 
 
 def test_a_refused_version_removes_nothing(owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path) -> None:
@@ -211,6 +224,9 @@ def test_the_command_takes_a_folder(owner: pytest.MonkeyPatch, installed: Path, 
     for named in (tmp_path, tmp_path / "nothing"):
         refused = CliRunner().invoke(app, [*arguments, "--from", str(named)])
         assert (refused.exit_code, json.loads(refused.stderr)) == (2, said)
+    (tmp_path / "round").symlink_to("round")
+    refused = CliRunner().invoke(app, [*arguments, "--from", str(tmp_path / "round")])
+    assert json.loads(refused.stderr)["error"] == "ELOOP"
 
 
 def test_a_person_gets_sentences(owner: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:

@@ -243,6 +243,7 @@ def test_the_program_is_read_once_and_again_after_a_change(case: Case, monkeypat
         assert case.launch() == "agent_program_missing"
     case.program.chmod(0o700)
     case.program.write_bytes(good)
+    case.program.chmod(0o500)
     assert case.launcher.version("codex") == "0.163.0"
 
 
