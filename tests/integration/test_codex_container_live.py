@@ -31,7 +31,6 @@ from panestria.sandbox.agent_container import LIMITS, PROGRAMS, STATE
 pytestmark = pytest.mark.live
 SIGN_IN_HOST = "auth.openai.com"
 TOOLS = {"exec_command", "write_stdin", "request_user_input"}
-TOOLS |= {"list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"}  # Of servers that do not exist.
 DONE = [{"type": "message", "role": "assistant", "id": "m", "content": [{"type": "output_text", "text": "done"}]}]
 
 

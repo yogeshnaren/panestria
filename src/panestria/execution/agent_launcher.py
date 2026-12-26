@@ -60,8 +60,8 @@ AGENTS: Mapping[AgentKind, AgentPin] = {
         version=CODEX_VERSION,
         files={"codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215"},  # Linux on x86-64.
         adapter=CodexThread,
-        # Without these two, it loads plugins and tools from its vendor by itself, before anybody asks for something.
-        argv=(f"{PROGRAMS}/codex", "-c", "features.plugins=false", "-c", "features.apps=false", "app-server"),
+        # Without that setting, it loads plugins from its vendor by itself, before anybody opens a thread.
+        argv=(f"{PROGRAMS}/codex", "-c", "features.plugins=false", "app-server"),
         hosts=HOSTS["codex"],
         env={"CODEX_HOME": STATE},
         sign_in="auth.json",

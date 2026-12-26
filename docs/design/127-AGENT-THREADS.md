@@ -177,7 +177,7 @@ servers in its table for this vendor, and only when the TLS greeting names the s
 
 | Vendor | Servers | How they are known |
 |---|---|---|
-| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With stand-ins for both servers, it asked the first for answers and the second for a new sign-in, and nothing else. No account has confirmed the list |
+| Codex | `chatgpt.com`, `auth.openai.com` | From the texts in the program. With stand-ins for both, it asked for no third one. No account has confirmed the list |
 | Claude Code | `api.anthropic.com`, `claude.ai`, `platform.claude.com` | As before |
 
 Codex also has the names of servers for API keys, measurements and plugins. They are not in the

@@ -60,9 +60,10 @@ _TURN_SANDBOX: dict[str, Any] = {
     "excludeTmpdirEnvVar": True,
 }
 # Each of these lets work happen that no request announces: typing into a program that was allowed earlier, turns that
-# Codex starts by itself, helper agents, and pictures from anywhere on the disk. The vendor itself makes new pictures
-# and searches the web.
-_FEATURES = dict.fromkeys(("unified_exec_tty", "goals", "multi_agent", "view_image", "image_generation"), False)
+# Codex starts by itself, helper agents, and pictures from anywhere on the disk. The vendor itself makes new pictures,
+# searches the web and has plugins and the tools of other services (`apps`). What the program was started with does not
+# count here: these replace all of it.
+_FEATURES = dict.fromkeys("unified_exec_tty goals multi_agent view_image image_generation plugins apps".split(), False)
 _NO_HELPERS = {"enabled": False}  # The feature alone does not count for the newest models.
 _NO_WEB_SEARCH = "disabled"
 _COMMAND = "item/commandExecution/requestApproval"
