@@ -16,8 +16,9 @@ export type Asked = components['schemas']['StoredRequest'];
 export type Agent = Thread['agent'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
-// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived.
-export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean};
+// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. `stopped`: the owner
+// stopped the work while it was on its way. `kind` is empty as long as the server cannot have it.
+export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean, stopped?:boolean};
 export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
 export type Answer = {allow:boolean, thread:string, state:'sending'|'done'|'failed', error:string, unsure?:boolean};
 type History = {page:Page|null, at:number, older:Entry[], before:number|null, stale:boolean, loading:boolean};
@@ -35,6 +36,7 @@ const unknown = 'Panestria did not answer, so nobody knows whether this arrived.
 const reason = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted ? error.message : unknown;
 const lost = (error: unknown) => !(error instanceof Refused || error instanceof Busy);  // Then it may have arrived.
 const code = (error: unknown) => error instanceof Refused ? error.code : '';
+const STOPPED = 'This was not sent, because you stopped the work first.';
 export const live = (thread: Thread) => ['IDLE','WORKING','NEEDS_YOU','STILL_RUNNING'].includes(thread.state) && !thread.can_start;
 export const inTurn = (thread: Thread) => live(thread) && ['WORKING','NEEDS_YOU'].includes(thread.state);
 // Work is named after the first line of its first message. The server takes no control characters in a name.
@@ -49,6 +51,7 @@ export class Fleet {
   readonly answers: Map<string,Answer>; readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
+  private readonly halts = new Map<string,Promise<boolean>>();  // Stops on their way. True: nobody knows whether it arrived.
   private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
   private readonly end = new AbortController(); private readonly listeners = new Set<() => void>(); private version = 0;
   constructor(readonly csrf: string|null, private readonly scopes: string, private readonly denied: (reason: Denied) => void, private readonly kept: Kept) {
@@ -180,10 +183,17 @@ export class Fleet {
   private async deliver(id: string): Promise<void> {
     if(this.sending.has(id)) return; this.sending.add(id);
     try {
-      for(let next: Message|undefined; !this.over && (next = this.next(id));) {
-        next.state = 'sending'; this.tell();
+      while(!this.over && this.next(id)) {
+        // It must not overtake a stop. The turn that ends would take it, and never read it.
+        const doubtful = await this.halts.get(id), next = this.over ? undefined : this.next(id); if(!next) return;
+        if(doubtful) {Object.assign(next,{state:'failed',error:'This was not sent, because nobody knows whether your stop arrived.'}); return;}
+        Object.assign(next,{state:'sending',stopped:false}); this.tell();
         try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now()});}
-        catch(error) {if(!this.over) Object.assign(next,{state:'failed',error:reason(error),unsure:lost(error)}); if(this.refused(error)) return;}
+        catch(error) {
+          if(!this.over) Object.assign(next,{state:'failed',error:reason(error),unsure:lost(error)}); if(this.refused(error)) return;
+          const {page,at} = this.history(id); if(page) this.settle(id,page,at);  // It can stand there already.
+        }
+        if(next.stopped && (next.state==='sent' || next.unsure)) this.halt(id,'INTERRUPT',true);  // It may have come after the stop, and begun a turn.
       }
     } finally {this.sending.delete(id); this.tell();}
   }
@@ -204,28 +214,40 @@ export class Fleet {
     const turning = thread && (begins || inTurn(thread));
     if(!message.kind && turning && !thread.can_add)
       throw new Refused('turn_running',`${vendor[thread.agent]} takes no message while it works. Try again when it has finished, or stop it first.`);
-    if(!thread || thread.can_start) await this.run(id);
+    const stopped = () => {if(message.stopped && !message.kind) throw new Refused('stopped',STOPPED);};
     // Once the server may have it, a repeated order has to be the same one.
-    message.kind ??= turning ? 'STEER' : 'MESSAGE';
-    const order = () => this.post(`/v1/agents/threads/${id}/orders`,{order_id:message.id,kind:message.kind,text:message.text});
-    try {await order();}
+    const order = (kind: 'MESSAGE'|'STEER') => {stopped(); message.kind ??= kind; return this.post(`/v1/agents/threads/${id}/orders`,{order_id:message.id,kind:message.kind,text:message.text});};
+    stopped(); if(!thread || thread.can_start) await this.run(id);
+    try {await order(turning ? 'STEER' : 'MESSAGE');}
     catch(error) {
       if(code(error)!=='thread_not_running') throw error;
-      message.kind = 'MESSAGE';  // The server does not have it. Its program ended in the meantime.
-      await this.run(id); await order();
+      message.kind = undefined; stopped();  // The server does not have it. Its program ended in the meantime.
+      await this.run(id); await order('MESSAGE');
     }
     this.turning.set(id,performance.now());  // The agent works now, also before the next read says so.
   }
-  // A stop does not wait for a message that is on its way, and what comes after that message is not sent any more.
+  // A stop does not wait for a message that is on its way, and what comes after that message is not sent any more. What
+  // the owner writes after the stop is for the time after it, so that waits until the stop has its reply.
   stop(id: string, kind: 'INTERRUPT'|'CLOSE'): void {
     if(this.stops.get(id)==='') return;
-    for(const message of this.messages(id)) if(message.state==='waiting') Object.assign(message,{state:'failed',error:'This was not sent, because you stopped the work first.'});
-    this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.tell();
-    void (async () => {
+    for(const message of this.messages(id)) {
+      if(message.state==='waiting') Object.assign(message,{state:'failed',error:STOPPED});
+      if(message.state==='sending') message.stopped = true;
+    }
+    this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.halt(id,kind); this.tell();
+  }
+  // `again`: for a message that may have come after the stop. Then it is fine if nothing runs any more.
+  private halt(id: string, kind: 'INTERRUPT'|'CLOSE', again = false): void {
+    const before = this.halts.get(id), done = (async () => {
+      let doubtful = false;
       try {await this.post(`/v1/agents/threads/${id}/orders`,{order_id:crypto.randomUUID(),kind,text:''}); this.stopped.set(id,performance.now()); noticeChange();}  // Until the next read, it stops.
-      catch(error) {if(this.refused(error)) return; this.closedAt = -Infinity; this.stops.set(id,error instanceof Refused || error instanceof Busy ? error.message : 'Panestria did not answer, so nobody knows whether this arrived. Look again before you repeat it.');}
-      this.tell();
+      catch(error) {
+        if(this.refused(error)) return false;
+        doubtful = lost(error); if(!again || !code(error)) {this.closedAt = -Infinity; this.stopped.delete(id); this.stops.set(id,doubtful ? 'Panestria did not answer, so nobody knows whether this arrived. Look again before you repeat it.' : reason(error));}
+      }
+      this.tell(); return await before || doubtful;
     })();
+    this.halts.set(id,done); void done.then(()=>{if(this.halts.get(id)===done) this.halts.delete(id);});
   }
 
   // Work that gave its place back may need some seconds until its program is gone.

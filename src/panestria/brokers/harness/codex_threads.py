@@ -90,7 +90,9 @@ class CodexThread(AgentThread):
         self._sent_turn: str | None = None  # Set by the answer to our message, which can come before its notice.
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
-        self._without_yes: set[str] = set()  # What the owner was asked about in this turn and has not allowed.
+        self._without_yes: set[str] = set()  # What Codex asked about in this turn and was not allowed.
+        # Commands with a yes, or left from an earlier turn. A later no does not end them.
+        self._may_run: set[str] = set()
         self._allowed_changes: dict[str, tuple[str, ...]] = {}  # The files of each one without a result.
         super().__init__(launch, answer_seconds=answer_seconds)
 
@@ -148,7 +150,9 @@ class CodexThread(AgentThread):
             request = waiting.request
             if allow:
                 self._without_yes.discard(request.item_id)
-                if request.kind == "FILES":
+                if request.kind == "COMMAND":
+                    self._may_run.add(request.item_id)
+                else:
                     self._allowed_changes[request.item_id] = tuple(change.path for change in request.files)
         self._write({"id": waiting.number, "result": {"decision": "accept" if allow else "decline"}})
 
@@ -287,6 +291,7 @@ class CodexThread(AgentThread):
             # script has ended, it does not even list them (`thread/backgroundTerminals/list`), and still they can run.
             # That was seen with 0.163.0.
             self._commands -= self._without_yes
+            self._may_run = set(self._commands)
             self._without_yes.clear()
             self._changes.clear()
             for files in self._allowed_changes.values():  # Codex does not say whether they were still written.
@@ -343,6 +348,13 @@ class CodexThread(AgentThread):
                 if _name(item.get("id")) in self._commands:  # One notice could then not tell the end of both.
                     raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
+                if turn_id != self._turn_id:  # Its turn has ended before Codex told of it. It can run.
+                    self._may_run.add(_name(item.get("id")))
+                    if self._state == "IDLE":
+                        self._rest()  # The state is stored with the next event.
+                        self._add(
+                            kind="NOTICE", turn_id=turn_id, text="A command of a turn that has ended may still run."
+                        )
         elif done and kind == "agentMessage":
             text, shortened = _prose(item.get("text"))
             with self._changed:
@@ -353,7 +365,8 @@ class CodexThread(AgentThread):
             if code is not None and (isinstance(code, bool) or not isinstance(code, int)):
                 raise ThreadProtocolError("exit_code_invalid")
             with self._changed:
-                self._commands.discard(_name(item.get("id")))
+                for known in (self._commands, self._without_yes, self._may_run):
+                    known.discard(_name(item.get("id")))
                 if self._state == "STILL_RUNNING":
                     self._rest()
                 self._add(kind="COMMAND", turn_id=turn_id, text=text, shortened=shortened, exit_code=code)
@@ -378,10 +391,14 @@ class CodexThread(AgentThread):
                     return
                 if request is not None and len(self._waiting) < WAITING:
                     self._waiting[request.request_id] = _Waiting(number, request)
-                    self._without_yes.add(request.item_id)
+                    if request.kind == "COMMAND":
+                        self._was_not_allowed(request.item_id)
                     self._become("NEEDS_YOU")
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return
+                item_id = str(params.get("itemId"))
+                if known and method == _COMMAND and _not_begun(params) and item_id in self._commands:
+                    self._was_not_allowed(item_id)
             # Not something the owner can see completely, so it is not something the owner can allow.
             self._write({"id": number, "result": {"decision": "decline"}})
         else:
@@ -389,6 +406,10 @@ class CodexThread(AgentThread):
             self._write({"id": number, "error": {"code": -32601, "message": "not supported"}})
         with self._changed:
             self._add(kind="NOTICE", turn_id=self._turn_id, text=f"refused: {method}"[:256])
+
+    def _was_not_allowed(self, item_id: str) -> None:
+        if item_id not in self._may_run:
+            self._without_yes.add(item_id)
 
     def _limit(self, name: str, window: dict[str, Any]) -> ThreadLimit:
         used = window.get("usedPercent")
@@ -457,6 +478,16 @@ def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
     return tuple(found)
 
 
+def _not_begun(params: dict[str, Any]) -> bool:
+    """Whether it is about a whole command. The other requests can be about one that runs already."""
+    return (
+        params.get("approvalId") is None  # One of several commands inside an allowed one.
+        and params.get("kind", "command") == "command"  # Or a text for a running one.
+        and params.get("networkApprovalContext") is None
+        and not params.keys() - _COMMAND_FIELDS
+    )
+
+
 def _read_request(
     request_id: str, method: str, params: dict[str, Any], changes: tuple[FileChange, ...] | None
 ) -> ThreadRequest | None:
@@ -485,10 +516,8 @@ def _read_request(
         or command_cut
         or not folder
         or folder_cut
-        or params.get("approvalId") is not None  # One of several commands inside an allowed one.
+        or not _not_begun(params)
         or params.get("environmentId") not in (None, "local")
-        or params.get("kind", "command") != "command"
-        or params.get("networkApprovalContext") is not None
         or params.get("additionalPermissions") is not None
     ):
         return None
