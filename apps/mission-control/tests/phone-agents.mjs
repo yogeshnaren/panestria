@@ -12,14 +12,16 @@ try {
   page.on('pageerror',error=>errors.push(error.message)); page.on('request',request=>{if(request.method()!=='GET') sent.push(new URL(request.url()).pathname);});
   const row = page.locator('.row').filter({hasText:f.title}), hidden = async () => {const text = await page.content(); for(const words of [f.title,f.command,f.folder]) assert(!text.includes(words),words);};
   // The owner runs what the page says, and pastes everything that the terminal prints.
-  await page.goto(f.origin); const printed = await step(`RUN ${(await page.locator('.command code').innerText()).replace(/\s+/g,' ')}`); await page.getByLabel('Enter the code that it prints').fill(printed);
+  await page.goto(f.origin); const printed = await step(`RUN ${(await page.locator('.command code').innerText()).replace(/\s+/g,' ')}`); const code = page.getByLabel('Enter the code that it prints');
+  // A wrong code first: only here is it certain which word the server has for that.
+  await code.fill('0'.repeat(32)); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await expect(page.getByRole('button',{name:'Try again'})).toHaveCount(0); await code.fill(printed);
   await expect(page.getByRole('heading',{name:'1 thing needs you'})).toBeVisible(); await expect(row).toContainText('Codex wants to run a command'); await expect(row.locator('code')).toHaveText(f.command);
   await row.click(); await expect(page.getByRole('heading',{name:'May Codex run this command?'})).toBeVisible(); await expect(page.locator('.part pre')).toHaveText(f.command);
   await expect(page.getByText('This phone only shows the work.')).toBeVisible(); assert.deepEqual(await page.getByRole('button').allInnerTexts(),['‹ All work']); await expect(page.getByRole('textbox')).toHaveCount(0);
   await step('ANSWER');  // The laptop answers. The phone sees that without a reload.
   await expect(page.locator('.talk h1')).toHaveText(f.title); await expect(page.getByText('You allowed it.')).toBeVisible();
   // Whatever this page would do, the server refuses it.
-  assert.deepEqual(sent,['/v1/session/pair']);
+  assert.deepEqual(sent,['/v1/session/pair','/v1/session/pair']);
   for(const path of [`/v1/agents/threads/${f.thread}/orders`,`/v1/agents/threads/${f.thread}/run`,'/v1/agents/threads','/v1/session/agents/pair'])
     assert.deepEqual(await page.evaluate(async path=>{const reply = await fetch(path,{method:'POST',body:'{}'}); return [reply.status,(await reply.json()).code];},path),[403,'phone_read_only']);
   await page.goBack(); await expect(row).toBeVisible(); assert.equal(page.url(),f.origin+'/');

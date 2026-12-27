@@ -153,7 +153,7 @@ function Enter({enter, notice, small=false}: {enter:(session:Session)=>void, not
     } catch(error) {
       // Only the server knows that a code is wrong. Without its word, the code may still be good. The long one of a phone
       // stays in any case: one letter may be wrong.
-      const refused = error instanceof Denied && error.code==='unauthorized'; if(refused && !phone) setCode(''); setBusy(false);
+      const refused = error instanceof Denied && error.code==='invalid_pairing_code'; if(refused && !phone) setCode(''); setBusy(false);
       setError({again:!refused,words:error instanceof Busy ? error.message : refused ? `That code did not work. A code works once, and for two minutes. ${phone ? 'Compare it, or get' : 'Get'} a new one.` :
         `${phone ? 'Your computer' : 'Panestria'} did not confirm the code. It is still here, so you can try again.`});
     }

@@ -44,7 +44,7 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(phone && post) {s.sent.push(path); if(!['/v1/session/pair','/v1/session/logout'].includes(path)) return refuse('phone_read_only','phone_read_only',403);}
     if(await s.hook?.({path,url,reply,refuse,route,body,post})) return;
     const about = {owner_id:owner,project_id:project};
-    if(path===(phone ? '/v1/session/pair' : '/v1/session/agents/pair')) {s.session = true; return /^0+$/.test(body.code) ? refuse('unauthorized','unauthorized',401) : reply({csrf_token:'c',expires_at:new Date(Date.now()+(s.lasts ?? 8*36e5)).toISOString()});}
+    if(path===(phone ? '/v1/session/pair' : '/v1/session/agents/pair')) {s.session = true; return /^0+$/.test(body.code) ? refuse('invalid_pairing_code','invalid_pairing_code',401) : reply({csrf_token:'c',expires_at:new Date(Date.now()+(s.lasts ?? 8*36e5)).toISOString()});}
     if(path.endsWith('/logout')) {s.session = false; return reply({});}
     if(path.startsWith('/v1/activity')) return reply({...about,view_authority:'READ_ONLY_METADATA',acceptance_authority:'NONE',entries:[],reviews:[],observed_at:now(),next_before:null});
     if(!s.session) return refuse('unauthorized','unauthorized',401);
