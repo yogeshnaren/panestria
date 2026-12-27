@@ -465,11 +465,12 @@ What the page must keep. Five reviews showed that each of these is easy to miss.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
   and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
   the memory of the page, and the owner decides about them after the next login.
-- What the owner writes after a stop is sent only when every stop on its way has its reply, also one that
-  is ordered while the words wait. If nobody knows whether a stop arrived, the words that waited for it
-  are held back, and the page says so. What the owner writes after they were told goes out at once, or
-  waits behind the words that are held back. A stop does not wait. A message that has not left yet is not sent any more. One that is on its way can
-  come after the stop, so another stop follows it, unless it certainly did not arrive.
+- What the owner writes after a stop is sent only when every stop on its way has its reply, also one
+  that is ordered while the words wait. If nobody knows whether a stop arrived, the words that
+  waited for it are held back, and the page says so. What the owner writes after they were told goes
+  out at once, or waits behind the words that are held back. A stop does not wait. A message that
+  has not left yet is not sent any more. One that is on its way can come after the stop, so another
+  stop follows it, unless it certainly did not arrive.
 - "Stop" and "Send" never take each other's place. The second click of a double click, and a key that
   is held down, press no button. There are two exceptions. "Show more" and "Show what was before" can
   be pressed quickly again. And whoever pressed a button for an answer too early and goes on
