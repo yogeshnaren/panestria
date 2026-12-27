@@ -749,6 +749,7 @@ def test_a_change_that_differs_from_what_the_owner_sees_is_withdrawn(play, again
 
 
 STRANGE = PLAIN | {"path": "b\0c"}
+HALF = PLAIN | {"path": "b\ud800c"}
 PATCHED = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", changes=[STRANGE])
 
 
@@ -757,6 +758,8 @@ PATCHED = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", cha
     [
         [item("started", type="fileChange", changes=[PLAIN, STRANGE])],
         [item("started", type="fileChange", changes=[STRANGE, PLAIN])],
+        [item("started", type="fileChange", changes=[PLAIN, HALF])],
+        [item("started", type="fileChange", changes=[HALF, PLAIN])],
         [item("started", type="fileChange", changes=[PLAIN]), PATCHED],
     ],
 )
@@ -768,12 +771,15 @@ def test_the_owner_is_never_asked_about_only_a_part_of_a_change(play, steps):
 
 def test_a_change_that_becomes_one_that_cannot_be_shown_is_withdrawn(play):
     first = item("started", type="fileChange", changes=[PLAIN])
-    thread = play.turn(first, ask(70, "item/fileChange/requestApproval"), PATCHED, ["expect", None], ended())
-    seen = until(thread, "TURN_ENDED")
-    assert [event.kind for event in seen] == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED", "TURN_ENDED"]
+    steps = [first, ask(70, "item/fileChange/requestApproval"), PATCHED, ["expect", None], ["expect", "turn/steer"]]
+    thread = play.turn(*steps, ["answer", {"turnId": TURN}], ended())
+    seen = until(thread, "REQUEST_CLOSED")
+    assert [event.kind for event in seen] == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED"]
     assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}}
-    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
+    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):  # The turn still goes on.
         thread.answer(seen[1].request.request_id, seen[1].request.sha256(), True)
+    thread.steer("Go on")
+    until(thread, "TURN_ENDED")
 
 
 def test_a_name_with_a_zero_character_behind_a_link_to_itself_is_refused(play):

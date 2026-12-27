@@ -487,7 +487,7 @@ class ClaudeThread(AgentThread):
     def _change(self, name: str, given: dict[str, Any]) -> FileChange | None:
         path = given.get("file_path")
         old, new = ("", given.get("content")) if name == "Write" else (given.get("old_string"), given.get("new_string"))
-        if not isinstance(path, str) or not 0 < len(path) <= 4096:
+        if not isinstance(path, str) or not 0 < len(path) <= 4096 or "\0" in path:
             return None
         if (
             not isinstance(old, str)

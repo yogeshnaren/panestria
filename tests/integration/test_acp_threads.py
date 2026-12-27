@@ -426,6 +426,29 @@ def test_a_file_name_with_half_a_letter_leaves_a_history_that_can_be_read(play):
     assert ThreadEvent.model_validate_json(json.dumps(change.model_dump(mode="json"))) == change
 
 
+@pytest.mark.parametrize(
+    "names,files,missing",
+    [
+        (["\U0001f600/\U0001d4b3.py"], ("\U0001f600/\U0001d4b3.py",), False),
+        (["a", "b", "a"], ("a", "b"), False),
+        (["a", "b\ud800"], ("a",), True),
+        (["b\ud800", "a"], ("a",), True),
+        ([str(number) for number in range(201)], tuple(str(number) for number in range(200)), True),
+    ],
+)
+def test_every_changed_file_is_in_the_history_or_told_as_missing(play, names, files, missing):
+    parts = [{"type": "diff", "path": name, "oldText": None, "newText": "x"} for name in names]
+    thread = play.turn(tool("edit", path="src/"), tool_ended(content=parts), ended())
+    (change,) = until(thread, "TURN_ENDED")[1:-1]
+    assert (change.files, change.shortened) == (files, missing)
+
+
+def test_a_file_name_with_a_zero_character_is_never_asked_about(play):
+    (play.folder / "loop").symlink_to("loop")
+    thread = play.turn(write("Edit `loop/a\0b`", "loop/a\0b", "x", "y"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+
+
 def test_a_change_without_a_result_is_not_called_completed(play):
     thread = play.turn(tool("edit", path="a"), tool_ended(), ended())
     (change,) = until(thread, "TURN_ENDED")[1:-1]
