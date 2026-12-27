@@ -205,14 +205,14 @@ export class Fleet {
     const turning = thread && (begins || inTurn(thread));
     if(!message.kind && turning && !thread.can_add)
       throw new Refused('turn_running',`${vendor[thread.agent]} takes no message while it works. Try again when it has finished, or stop it first.`);
-    const stopped = () => {if(message.stopped && !message.kind) throw new Refused('stopped',STOPPED);};
+    const stopped = () => {if(message.stopped) throw new Refused('stopped',STOPPED);};
     // Once the server may have it, a repeated order has to be the same one.
     const order = (kind: 'MESSAGE'|'STEER') => {stopped(); message.kind ??= kind; return this.post(`/v1/agents/threads/${id}/orders`,{order_id:message.id,kind:message.kind,text:message.text});};
     stopped(); if(!thread || thread.can_start) await this.run(id);
     try {await order(turning ? 'STEER' : 'MESSAGE');}
     catch(error) {
       if(code(error)!=='thread_not_running') throw error;
-      message.kind = undefined; stopped();  // The server does not have it. Its program ended in the meantime.
+      message.kind = undefined; message.unsure = false; stopped();  // The server does not have it. Its program ended in the meantime.
       await this.run(id); await order('MESSAGE');
     }
     this.turning.set(id,performance.now());  // The agent works now, also before the next read says so.
