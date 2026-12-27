@@ -22,7 +22,7 @@ import panestria
 from panestria import failure_log, installation
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
-from panestria.execution.agent_copies import ProjectCopies
+from panestria.execution.agent_copies import Project, ProjectCopies
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
@@ -105,7 +105,7 @@ class ContainerLauncher:
             raise KernelDenied("agent_image_missing")
         return pin.version
 
-    def project(self, folder: str) -> str:
+    def project(self, folder: str) -> Project:
         return self._copies.project(folder)
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:

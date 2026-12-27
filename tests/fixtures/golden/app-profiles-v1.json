@@ -2861,6 +2861,7 @@
           "FleetView",
           "HTTPValidationError",
           "JsonValue",
+          "LastWords",
           "Liveness",
           "MissionCapabilities",
           "ModelLoading",
@@ -2874,6 +2875,7 @@
           "StorageNotice",
           "StorageStatus",
           "StoredRequest",
+          "TakenThread",
           "ThreadEntry",
           "ThreadEvent",
           "ThreadPage",
@@ -3174,6 +3176,166 @@
         "private_phone_enabled": "True",
         "settings": "ValidatedSettings"
       }
+    },
+    "phone-agents": {
+      "browser": {
+        "cookie_name": "panestria_mission_phone_10e73f971e71",
+        "key_fingerprint": "3d1cfb6cdab416fe",
+        "namespace": "mission-phone",
+        "secure": true,
+        "session_seconds": 3600
+      },
+      "middleware": [
+        "PhoneBoundary",
+        "BrowserSecurity"
+      ],
+      "openapi": {
+        "operations": {
+          "GET /healthz": "healthz_healthz_get -> 200",
+          "GET /readyz": "readyz_readyz_get -> 200,500,503",
+          "GET /v1/activity": "activity_v1_activity_get -> 200,422",
+          "GET /v1/activity/goals/{goal_id}/build-progress": "build_progress_v1_activity_goals__goal_id__build_progress_get -> 200,422",
+          "GET /v1/activity/goals/{goal_id}/events": "timeline_v1_activity_goals__goal_id__events_get -> 200,422",
+          "GET /v1/activity/reviews": "reviews_v1_activity_reviews_get -> 200,422",
+          "GET /v1/activity/storage": "storage_status_v1_activity_storage_get -> 200",
+          "GET /v1/agents": "overview_v1_agents_get -> 200",
+          "GET /v1/agents/requests/{request_id}": "asked_v1_agents_requests__request_id__get -> 200,422",
+          "GET /v1/agents/threads/{thread_id}": "thread_v1_agents_threads__thread_id__get -> 200,422",
+          "GET /v1/mission/capabilities": "capability_v1_mission_capabilities_get -> 200",
+          "POST /v1/session/code": "issue_code_v1_session_code_post -> 200",
+          "POST /v1/session/logout": "logout_v1_session_logout_post -> 200",
+          "POST /v1/session/pair": "pair_v1_session_pair_post -> 200"
+        },
+        "schemas": [
+          "ActivityEntry",
+          "ActivityEvent",
+          "ActivityGoalSnapshot",
+          "ActivityTask",
+          "ActivityTimeline",
+          "AgentStatus",
+          "BuildCheckObservation",
+          "BuildMilestoneObservation",
+          "BuildObservation",
+          "DependencyCheck",
+          "ErrorBody",
+          "FileChange",
+          "FleetView",
+          "HTTPValidationError",
+          "LastWords",
+          "Liveness",
+          "MissionCapabilities",
+          "ProjectActivity",
+          "Readiness",
+          "ReviewInbox",
+          "ReviewInboxEntry",
+          "StorageCapacity",
+          "StorageComponentStatus",
+          "StorageNotice",
+          "StorageStatus",
+          "StoredRequest",
+          "ThreadEntry",
+          "ThreadEvent",
+          "ThreadPage",
+          "ThreadRequest",
+          "ThreadSummary",
+          "ValidationError",
+          "WaitingOrder",
+          "WaitingRequest"
+        ]
+      },
+      "probes": {
+        "GET /": {
+          "headers": {
+            "content-type": "text/html; charset=utf-8"
+          },
+          "security_headers": "standard",
+          "status": 200
+        },
+        "GET /healthz": {
+          "code": "phone_read_only",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 403
+        },
+        "GET /v1/activity (anonymous)": {
+          "code": "unauthorized",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 401
+        },
+        "GET /v1/goals/{id} (anonymous)": {
+          "code": "phone_read_only",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 403
+        },
+        "GET /v1/local/status (anonymous)": {
+          "code": "phone_read_only",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 403
+        },
+        "GET /v1/mission/capabilities (bearer)": {
+          "code": "unauthorized",
+          "headers": {
+            "content-type": "application/json"
+          },
+          "security_headers": "standard",
+          "status": 401
+        },
+        "POST /v1/session/pair (foreign origin)": {
+          "code": "origin_denied",
+          "headers": {
+            "content-type": "application/json",
+            "x-panestria-mutation": "NOT_COMMITTED"
+          },
+          "security_headers": "standard",
+          "status": 403
+        }
+      },
+      "readiness": [
+        "database",
+        "schema"
+      ],
+      "routes": [
+        "GET /healthz",
+        "GET /readyz",
+        "GET /v1/activity/reviews",
+        "GET /v1/activity",
+        "GET /v1/activity/storage",
+        "GET /v1/activity/goals/{goal_id}/events",
+        "GET /v1/activity/goals/{goal_id}/build-progress",
+        "GET /v1/mission/capabilities",
+        "GET /v1/agents",
+        "GET /v1/agents/threads/{thread_id}",
+        "GET /v1/agents/requests/{request_id}",
+        "POST /v1/session/code",
+        "POST /v1/session/pair",
+        "POST /v1/session/logout",
+        "GET / [hidden]",
+        "GET /ui/mission.js [hidden]",
+        "GET /ui/mission.css [hidden]"
+      ],
+      "state": {
+        "agents_watched": "True",
+        "browser_access": "PhoneBrowserAccess",
+        "goal_api": "GoalApi",
+        "health": "HealthService",
+        "mission_build_sha256": "str",
+        "mission_offline_ask": "False",
+        "mission_storage_mode": "False",
+        "phone_certificate_sha256": "str",
+        "private_phone_enabled": "True",
+        "settings": "ValidatedSettings"
+      }
     }
   },
   "schema_version": 1,
@@ -3207,13 +3369,14 @@
     "EventPage": "4436936129b833fb",
     "EventRow": "81485fdecb14c4a6",
     "FileChange": "9069f21c968cf259",
-    "FleetView": "2c25d25630e90540",
+    "FleetView": "05d6872ba7542626",
     "GoalStatus": "bda64fac65e1db81",
     "GoalSubmission": "4b9753276a0db6e7",
     "HTTPValidationError": "7373c21f13893123",
     "JsonValue": "44136fa355b3678a",
+    "LastWords": "87173db7b7fa1d04",
     "Liveness": "fad90796b00c2948",
-    "MissionCapabilities": "1322b1ff7637a5b5",
+    "MissionCapabilities": "bc744dcdf719781e",
     "ModelLoading": "3e9f8c99a4675268",
     "ModelManifest": "f29bc2c796e1faa4",
     "PendingApproval": "30eacef116310f5f",
@@ -3241,6 +3404,7 @@
     "StorageStatus": "28d7a7cda5b21222",
     "StoredPlan": "25be7c95afacfcdb",
     "StoredRequest": "d8e58c00279c58a0",
+    "TakenThread": "8b6408425a0cda4f",
     "ThreadEntry": "5899a79447fce708",
     "ThreadEvent": "e3cb3ea6d6a19252",
     "ThreadPage": "3bb44eded321883d",

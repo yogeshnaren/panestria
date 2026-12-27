@@ -70,7 +70,7 @@ def env(r1_task: dict[str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 def started(mode: str, env: Env) -> Iterator[tuple[FastAPI, TestClient]]:
     """The app of ``mode`` without its startup, which would begin to load a model, and a client with its token."""
     app = SERVER_MODES[mode](env)
-    peer = ("10.0.0.2" if mode == "phone" else "127.0.0.1", 50_000)
+    peer = ("10.0.0.2" if mode.startswith("phone") else "127.0.0.1", 50_000)
     client = TestClient(app, base_url=mode_origin(mode, env), client=peer, raise_server_exceptions=False)
     client.headers["authorization"] = f"Bearer {TOKEN}"
     client.follow_redirects = False

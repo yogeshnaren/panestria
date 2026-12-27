@@ -107,11 +107,12 @@ class Agents:
     scope: tuple[SessionScope, ...] = ()
 
     def mount(self, app: FastAPI) -> None:
-        from panestria.api.routes.agents import router
+        from panestria.api.routes.agents import changes, reads
 
         fleet = self.fleet
         app.state.fleet = fleet
-        app.include_router(router, dependencies=scope_dependencies(self.scope))
+        app.include_router(reads, dependencies=scope_dependencies(self.scope))
+        app.include_router(changes, dependencies=scope_dependencies(self.scope))
 
         @asynccontextmanager
         async def fleet_lifecycle(_: FastAPI) -> AsyncIterator[None]:
@@ -122,6 +123,17 @@ class Agents:
                 await asyncio.to_thread(fleet.close)
 
         app.include_router(APIRouter(lifespan=fleet_lifecycle))
+
+
+@dataclass(frozen=True)
+class WatchedAgents:
+    """What the agents do, only to look at. No fleet is here, and no address that changes something."""
+
+    def mount(self, app: FastAPI) -> None:
+        from panestria.api.routes.agents import reads
+
+        app.state.agents_watched = True
+        app.include_router(reads)
 
 
 @dataclass(frozen=True)

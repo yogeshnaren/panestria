@@ -131,6 +131,16 @@ class ThreadSummary(ThreadContract):
     changed_at: datetime
 
 
+class TakenThread(ThreadSummary):
+    """A thread that was just made, and what its agent will not see: the owner's changes without a commit.
+
+    They are of the moment when the server looked. The files that Git ignores are not in the copy either, and not here.
+    """
+
+    open_changes: tuple[str, ...] | None = Field(max_length=20)  # The first files, or folders. None: not known.
+    more_changes: StrictBool
+
+
 class ThreadEntry(ThreadContract):
     """One line of a thread's history: what the agent did, or an order of the owner."""
 
@@ -160,6 +170,14 @@ class WaitingRequest(ThreadContract):
     id: str
     thread_id: str
     expires_at: datetime
+
+
+class LastWords(ThreadContract):
+    """The beginning of what a running agent said last. `shortened` says that this is not all of it."""
+
+    thread_id: str
+    text: str
+    shortened: StrictBool
 
 
 class StoredRequest(ThreadContract):
@@ -192,6 +210,7 @@ class FleetView(ThreadContract):
     agents: tuple[AgentStatus, ...]
     threads: tuple[ThreadSummary, ...]
     more_threads: StrictBool  # There are older ones that this view leaves out.
+    said: tuple[LastWords, ...]  # Of the threads with a program. One whose program has said nothing yet is not here.
     waiting: tuple[WaitingRequest, ...]
     more_waiting: StrictBool
 

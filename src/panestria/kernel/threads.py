@@ -235,20 +235,22 @@ def order(uow: UnitOfWork, actor: Actor, thread_id: str, *, order_id: str, kind:
         raise KernelDenied("idempotency_conflict")
 
 
-def take_order(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> Order | None:
+def take_order(uow: UnitOfWork, actor: Actor, run: ThreadRun, *, stops_only: bool = False) -> Order | None:
     """The next order, now marked as handed over. Commit before the program is told.
 
     A stop goes first. It also stops what waited before it: those messages are refused, and the open requests get a no.
-    What the owner orders after the stop stays.
+    What the owner orders after the stop stays. It is for the time after it: `stops_only` leaves it where it is.
     """
+    kinds = ["INTERRUPT", "CLOSE"] if stops_only else ["MESSAGE", "STEER", "INTERRUPT", "CLOSE"]
     if not _look(uow, actor, run, "agent_thread_order w WHERE w.state='WAITING'")[0]:
         return None
     _lock_run(uow, actor, run)
     row = uow.execute(
         "UPDATE panestria.agent_thread_order SET state='TAKEN',taken_at=clock_timestamp() WHERE id=("
-        " SELECT id FROM panestria.agent_thread_order WHERE thread_id=%s AND run=%s AND state='WAITING'"
+        " SELECT id FROM panestria.agent_thread_order"
+        " WHERE thread_id=%s AND run=%s AND state='WAITING' AND kind=ANY(%s)"
         " ORDER BY kind NOT IN ('INTERRUPT','CLOSE'),place LIMIT 1) RETURNING id::text,kind,text,place",
-        (run.thread_id, run.number),
+        (run.thread_id, run.number, kinds),
     ).fetchone()
     if row is None:
         return None

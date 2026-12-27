@@ -91,7 +91,7 @@ def pair_code_command(
         if sys.stdout and sys.stdout.isatty():
             typer.echo(f"{body['code']}\n")
             if scope is Scope.agents:
-                typer.echo("The page has no part for agents yet: Panestria cannot start any.")
+                typer.echo(f"Enter this code at {settings.origin}.")
             else:
                 typer.echo(f'Enter this code at {settings.origin} under "{scope.value.capitalize()} session".')
             typer.echo("It works once, and for two minutes.")

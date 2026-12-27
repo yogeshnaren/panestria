@@ -240,6 +240,16 @@ def test_a_stop_also_stops_what_waited_before_it(fleet: Threads, stop: str) -> N
     ]
 
 
+def test_only_stops_can_be_taken_and_the_rest_stays_in_its_place(fleet: Threads) -> None:
+    run = fleet.started()
+    fleet.order(run.thread_id, order_id=str(uuid4()), kind="INTERRUPT", text="")
+    assert fleet.take_order(run, stops_only=True).kind == "INTERRUPT"
+    for text in ("1", "2"):
+        fleet.order(run.thread_id, order_id=str(uuid4()), kind="MESSAGE", text=text)
+    assert fleet.take_order(run, stops_only=True) is None
+    assert [fleet.take_order(run).text for _ in range(2)] == ["1", "2"]
+
+
 def test_a_second_stop_counts_for_what_came_between(fleet: Threads) -> None:
     run = fleet.started()
     for kind, text in (("INTERRUPT", ""), ("MESSAGE", "between"), ("INTERRUPT", ""), ("CLOSE", "")):

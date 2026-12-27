@@ -7,7 +7,7 @@ requires-python = ">=3.12"
 license = "MIT"
 license-files = ["LICENSE", "NOTICE", "third_party/*/LICENSE"]
 authors = [{ name = "Yogesh Naren Bundey" }]
-# Release 1 supports Linux x86-64 only (ADR 0016).
+# Only Linux x86-64 works today. Release 1 is planned for Mac too (ADR 0018).
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",

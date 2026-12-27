@@ -54,15 +54,24 @@ from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
-SCHEMA_HEAD = "0047_agent_thread_folder"
+SCHEMA_HEAD = "0048_phone_reads_agents"
 _LATE_SECONDS = 10.0  # A server that runs ends each question much sooner than this after its deadline.
+
+
+def _require_schema(c: psycopg.Connection[Any]) -> None:
+    if c.execute("SELECT version_num FROM alembic_version").fetchall() != [(SCHEMA_HEAD,)]:
+        raise KernelDenied("local_schema_migration_required")
+
+
+def require_schema(settings: ValidatedSettings) -> None:
+    with open_database(settings.database_url.get_secret_value()) as c:
+        _require_schema(c)
 
 
 def require_setup(settings: ValidatedSettings, actor: Actor, *, accept_successor: bool = False) -> PolicyContext:
     """The current schema and the policy Ask runs under (``local_setup.ask_policy``)."""
     with open_database(settings.database_url.get_secret_value()) as c:
-        if c.execute("SELECT version_num FROM alembic_version").fetchall() != [(SCHEMA_HEAD,)]:
-            raise KernelDenied("local_schema_migration_required")
+        _require_schema(c)
         return ask_policy(UnitOfWork(c), actor, accept_successor=accept_successor)
 
 
