@@ -407,6 +407,92 @@ stand-in for Codex, from the first message to the end.
    complete.
 3. An image with the tools that a project needs.
 
+## What the terms of OpenAI say
+
+Read on 2026-12-27. This is a reading of public pages, not legal advice and not a permission from OpenAI. The pages can
+change, so they are read again before a release.
+
+| Question | What the pages say |
+|---|---|
+| May a program of somebody else use Codex? | Yes. Its interface `codex app-server` [is made for that](https://developers.openai.com/codex/app-server) |
+| With the sign-in of Codex and the owner's ChatGPT plan? | The same page tells people who have built a local or open-source program this way that they can go on. It recommends another way, see below. It does not mention new programs |
+| In a commercial or hosted program? | "App-server authentication has never been permitted for commercial or hosted services." |
+| Under which name? | The program names itself to Codex. Panestria sends its own name. OpenAI asks the makers of programs for companies to get in touch, so that it knows the program |
+| What else counts? | The [terms of use](https://openai.com/policies/row-terms-of-use/): nobody else may use your account, and there may be no way around limits. No program may collect the answers automatically, and what that includes is not said. It could be asked whether a page that shows its owner the words of Codex does that. This is the version for private accounts outside of Europe; the European one has the same rules |
+| And training? | The [usage policies](https://openai.com/policies/usage-policies/): what a model of OpenAI writes may not become training material for a model that is meant as an alternative to OpenAI's, or to replace them. Labels, scores and corrections count too, also when somebody else does the training |
+
+**Our reading:** Panestria is local and open source, and its connection to Codex is written, but nobody has signed in
+through it yet. We read the page as covering one first test by the owner. Four rules follow:
+
+- **Whoever wants to use Panestria commercially, or to host it, cannot use this sign-in.** OpenAI has a waiting list for
+  such programs. An API key is another way with other terms, which were not checked.
+- Every person signs in with their own account. Panestria shares none, and has no way around a limit.
+- What Codex writes must stay out of [the examples for training](../testing/CURATED_EXAMPLES.md). No part of Panestria
+  brings it there. The owner can hand in any file. Panestria asks where a text comes from and refuses what a model
+  wrote, but it does not notice when the answer is wrong.
+- Panestria may learn from the owner's decisions how they work. If a model is ever trained for that, nothing that Codex
+  wrote may be part of it, and no label, score or correction of it. Uses that train nothing are not meant by this rule.
+
+**The recommended way** is [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), also
+[together with Codex](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). It would be better
+for the owner in two ways:
+
+- The container would get only a key that is valid for one hour. The one that renews it, valid for 30 days, would stay
+  outside. As it is planned now, the whole sign-in is in the container. An allowed command can read what is there, in
+  both ways.
+- The owner sees Panestria in the settings of ChatGPT, can give it a weekly limit there and can disconnect it.
+
+It also has a price:
+
+- Codex has to be started again with a new key after at most an hour. The pages do not say what happens to work that
+  takes longer at that moment.
+- The pages name only the plans Plus and Pro. With Plus, all connected programs share one limit for five hours. It is a
+  preview, and some tools of OpenAI do not work with it.
+- It has [terms of its own](https://openai.com/policies/sign-in-with-chatgpt-terms/). Among other things: it costs the
+  owner nothing extra, one person's plan never does the work of another, the owner agrees before anything runs in the
+  background, there is a notice about privacy, the keys are kept only on the owner's computer, and OpenAI is told about
+  security problems.
+
+It is not built. The proposal is to build it after the first real thread and before anybody else uses Codex in Panestria.
+
+## What the terms of Anthropic say
+
+Read on 2026-12-27, in the same way and with the same limits as above. The first page is
+[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) of Claude Code. The stricter rules are in the
+[usage policy](https://www.anthropic.com/legal/aup), the [terms for private
+accounts](https://www.anthropic.com/legal/consumer-terms) and the [commercial
+terms](https://www.anthropic.com/legal/commercial-terms).
+
+| Question | What the pages say |
+|---|---|
+| May a product of somebody else run Claude Code? | Yes, if its maker agrees to the commercial terms, Claude Code is not changed, and none of its ways to sign in is taken away |
+| May a person sign in to it with their own subscription? | Yes, to the unchanged Claude Code, in the way that Claude Code itself offers |
+| May a program use a private subscription? | The usage policy forbids services that send requests through private subscriptions. The terms for private accounts allow programs only with an API key, or where Anthropic expressly permits it. The pages of Claude Code describe scripts with a subscription, but do not mention programs of somebody else |
+| What else is forbidden? | A sign-in to Claude in the program's own pages. Collecting, keeping or passing on somebody's sign-in. Paying for or selling somebody's use of Claude. Hiding which program is used |
+| Training and competing? | Nothing that Claude writes may train any model without Anthropic's permission. Claude may not be used to build a product that competes with Anthropic's |
+| How much? | The limits of a subscription are made for the ordinary use of one person |
+| Under which name? | A program may say that it runs Claude Code. It may not use the names or logos of Claude Code or Anthropic as its own, or look as if Anthropic stood behind it |
+| And makers of programs that use Claude? | They should use an API key. The page does not say whether a program that only starts the unchanged Claude Code is meant |
+
+**Our reading:** the first page leaves room for the way that is planned here, because the owner signs in to the unchanged
+Claude Code. The other pages are stricter, so **it stays open until Anthropic has answered.** One condition is not met
+yet: every way to sign in has to stay possible. [Build](../../README.md#what-you-can-use-today) takes only a subscription
+today. The same rules and questions hold for Build, which already exists.
+
+Questions for Anthropic:
+
+1. May a program of somebody else start Claude Code with the owner's private subscription at all?
+2. Does a sign-in that Claude Code writes into a folder of Panestria on the owner's computer count as "kept" by
+   Panestria? To be careful, Panestria is not to open that file.
+3. Are several threads at once, started by a program, still ordinary use?
+4. Are the commercial terms also meant for a free program that runs on the owner's computer? The page makes no exception.
+   If they are, the owner of Panestria decides whether to agree. That brings duties, also for what users do.
+5. Does Panestria count as a product that competes with Anthropic's?
+
+What Claude writes stays out of the examples for training, as above. Here the rule is stricter: it means every model.
+
+None of this replaces the owner's yes to the first real thread with Claude Code.
+
 ## The API and the home screen
 
 `api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
