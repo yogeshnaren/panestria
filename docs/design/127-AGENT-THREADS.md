@@ -211,34 +211,47 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 
 ## What the terms of OpenAI say
 
-Read on 2026-12-27. This is a reading of public pages, not legal advice, and OpenAI can change them.
+Read on 2026-12-27. This is a reading of public pages, not legal advice and not a permission from OpenAI. The pages can
+change, so they are read again before a release.
 
-| Question | What the page says |
+| Question | What the pages say |
 |---|---|
-| May a program use Codex through `codex app-server`? | Yes, [it is made for that](https://developers.openai.com/codex/app-server): sign-in, conversation, questions and events for a product of one's own |
-| With the owner's own ChatGPT plan, and the sign-in of Codex? | For local and open-source programs that already do it, the same page says that they can go on. It recommends another way, see below |
-| In a paid or hosted program? | No: "App-server authentication has never been permitted for commercial or hosted services." |
-| Under which name? | The program names itself (`clientInfo`). Panestria sends its own name. For use in companies, OpenAI wants to be asked first |
-| What else counts? | The [terms of use](https://openai.com/policies/row-terms-of-use/): one account for one person, no way around limits, no output for models that compete with OpenAI, and no programmatic extraction of output. Whether a page that shows its owner the words of Codex could be meant by the last one is not said |
+| May a program of somebody else use Codex? | Yes. Its interface `codex app-server` [is made for that](https://developers.openai.com/codex/app-server) |
+| With the sign-in of Codex and the owner's ChatGPT plan? | The same page tells people who have built a local or open-source program this way that they can go on. It recommends another way, see below. It does not mention new programs |
+| In a commercial or hosted program? | "App-server authentication has never been permitted for commercial or hosted services." |
+| Under which name? | The program names itself to Codex. Panestria sends its own name. OpenAI asks the makers of programs for companies to get in touch, so that it knows the program |
+| What else counts? | The [terms of use](https://openai.com/policies/row-terms-of-use/): nobody else may use your account, and there may be no way around limits. No program may collect the answers automatically, and what that includes is not said. It could be asked whether a page that shows its owner the words of Codex does that. This is the version for private accounts outside of Europe; the European one has the same rules |
+| And training? | The [usage policies](https://openai.com/policies/usage-policies/): what a model of OpenAI writes may not become training material for a model that is meant to replace OpenAI's. Labels, scores and corrections count too, also when somebody else does the training |
 
-So the first real thread may use the sign-in of Codex, as `panestria agents sign-in codex` does it. Three rules follow:
+**Our reading:** Panestria is local and open source, and its connection to Codex is written, but nobody has signed in
+through it yet. We read the page as covering one first test by the owner. Four rules follow:
 
-- Panestria stays a local, open-source program there. **Anybody who wants to sell it or host it needs an agreement with
-  OpenAI first.**
-- Every person signs in with their own account. Panestria never shares one, and has no way around a limit.
-- Nothing that Codex writes is used to train a model that competes with OpenAI.
+- **Whoever wants to use Panestria commercially, or to host it, cannot use this sign-in.** OpenAI has a waiting list for
+  such programs. An API key is another way with other terms, which were not checked.
+- Every person signs in with their own account. Panestria shares none, and has no way around a limit.
+- What Codex writes must stay out of [the examples for training](../testing/CURATED_EXAMPLES.md). No part of Panestria
+  brings it there. But the owner can hand in any file, and Panestria does not know where a text comes from.
+- When Panestria learns how its owner works, the same rule holds for everything that Codex wrote.
 
 **The recommended way** is [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), also
-[with `codex app-server`](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). It has
-[terms of its own](https://openai.com/policies/sign-in-with-chatgpt-terms/), among them a notice about privacy and the
-owner's yes before anything runs in the background. It would be better for the owner in two ways:
+[together with Codex](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). It would be better
+for the owner in two ways:
 
 - The container would get only a key that is valid for one hour. The one that renews it, valid for 30 days, would stay
-  outside. With the sign-in of Codex, all of it has to be in the container, where an allowed command can read it.
+  outside. As it is planned now, the whole sign-in is in the container. An allowed command can read what is there, in
+  both ways.
 - The owner sees Panestria in the settings of ChatGPT, can give it a weekly limit there and can disconnect it.
 
-The price: Codex has to be started again with a new key after at most an hour, and what happens to a turn that takes
-longer is not known. Some tools of OpenAI do not work this way, and it is a preview.
+It also has a price:
+
+- Codex has to be started again with a new key after at most an hour. The pages do not say what happens to work that
+  takes longer at that moment.
+- The pages name only the plans Plus and Pro. With Plus, all connected programs share one limit for five hours. It is a
+  preview, and some tools of OpenAI do not work with it.
+- It has [terms of its own](https://openai.com/policies/sign-in-with-chatgpt-terms/). Among other things: it costs the
+  owner nothing extra, one person's plan never does the work of another, the owner agrees before anything runs in the
+  background, there is a notice about privacy, the keys are kept only on the owner's computer, and OpenAI is told about
+  security problems.
 
 It is not built. The proposal is to build it after the first real thread and before anybody else uses Codex in Panestria.
 

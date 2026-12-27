@@ -13,11 +13,11 @@ all agents and projects in one place, and you decide what an agent may do beyond
 
 | Part | Today |
 |---|---|
-| Threads: conversations with one agent, that you can start, message, stop and continue | Built, with a page on the laptop. The phone can show the work, and changes nothing. `panestria serve` does not start agents yet |
+| Threads: conversations with one agent, that you can start, message, stop and continue | Built, with a page for the laptop, and one for the phone that only shows the work. `panestria serve` does not show the page or start agents yet |
 | A copy of your project for each thread, so that agents work in the copy and not in your folder | Built. Only the container below makes sure of it |
 | A question before an agent changes a file or runs a command that can change something. Your yes counts for that one request | Built |
 | A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Codex on Linux is written. It is to be changed so that it can work on a Mac too. After that comes an independent security review |
-| Codex | First. [Its maker's terms](docs/design/127-AGENT-THREADS.md#what-the-terms-of-openai-say) allow it in a local, open-source program. It waits for that review, a sign-in, and then one real thread |
+| Codex | First. By [our reading of its maker's terms](docs/design/127-AGENT-THREADS.md#what-the-terms-of-openai-say), a first test is possible. It waits for that review, a sign-in, and then one real thread |
 | Claude Code | Second. It needs an answer whether its subscription may be used this way, and then a container of its own |
 | Cursor and Copilot | After these two |
 | Mac | Planned for the first release, not built yet. Windows is next |
