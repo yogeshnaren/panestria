@@ -354,7 +354,7 @@ def test_an_agent_that_takes_nothing_during_its_turn_says_so(case: Case) -> None
     case.say(thread_id)
     case.say(thread_id, text="Also this")
     soon(lambda: case.orders() == [("MESSAGE", "DONE", None), ("MESSAGE", "REFUSED", "thread_not_idle")])
-    soon(lambda: case.state(thread_id) == "IDLE")
+    soon(lambda: "TURN_ENDED" in case.kinds(thread_id))  # The state is also "IDLE" until the start of the turn is stored.
     case.say(thread_id, "STEER", "Now this")
     soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
 
