@@ -298,7 +298,8 @@ class Boundary extends Component<{children: ReactNode},{failed:boolean}> {
   static getDerivedStateFromError() {return {failed:true};}
   render() {return this.state.failed ? <main><h1>View unconfirmed</h1><p>Reload and pair again. Inspect canonical state before retrying any action.</p></main> : this.props.children;}
 }
-// With agents, the page is about their work. Everything else is as it was, in a tab of its own.
-const agentsFirst = ownerModeValid && ownerScopes.includes('agents') && location.hash !== '#more';
+// With agents, the page is about their work. Everything else is as it was, in a tab of its own. The owner's phone gets the
+// same page, only to look at.
+const agentsFirst = (phoneMode ? root?.agentsWatched === 'true' : ownerModeValid && ownerScopes.includes('agents')) && location.hash !== '#more';
 if (agentsFirst) document.documentElement.classList.add('home');
 createRoot(document.getElementById('root')!).render(<Boundary>{agentsFirst ? <Home scopes={ownerScopes.join(' ')}/> : <Dashboard/>}</Boundary>);
