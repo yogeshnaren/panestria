@@ -7,7 +7,7 @@ online. Desktop modes remain loopback-only. Nothing is enabled by installation.
 
 Use an existing migrated owner/project database and existing private
 `activity.token` from [project activity setup](PROJECT_ACTIVITY_TERMINAL.md).
-This source requires migration `0040_phone_devices`. Review your normal backup
+This source requires migration `0048_phone_reads_agents`. Review your normal backup
 procedure before explicitly migrating the selected database:
 
 ```bash
@@ -46,6 +46,18 @@ certificate/key/token files must be private owner files, without symlink paths;
 the configuration's parent directory must be private. Set `enabled` to true only
 for the selected deployment. Up to eight exact private client IPs are supported;
 private-network membership still requires application pairing.
+
+To see the work of your agents too, add this line:
+
+```json
+"agents": true
+```
+
+Then a paired phone can read titles, project folders, messages, commands, the changed lines of files
+and the exact question of an agent. It can answer none of them: the server refuses every change.
+Without the line, a phone sees none of this. Adding or removing it needs a restart of
+this server and a new code for each phone. `phone devices` shows the role that each phone was paired with.
+The page of the phone does not show this work yet. That comes with the next change.
 
 With the existing database environment and a production Mission Control build:
 

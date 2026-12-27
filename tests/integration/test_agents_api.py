@@ -12,7 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_agent_threads import FOLDER, ME, Threads, another_project, fleet, said, wish  # noqa: F401
-from test_codex_threads import TURN_STARTS, command, ended, item
+from test_codex_threads import TURN, TURN_STARTS, command, ended, item
 from test_fleet import Stage, soon
 
 from panestria import failure_log
@@ -21,9 +21,10 @@ from panestria.api.auth import GoalApi
 from panestria.api.routes import agents
 from panestria.api.sessions import SESSION_SCOPES, BrowserScopes
 from panestria.config import Settings
-from panestria.contracts.threads import AgentKind, ThreadEvent
-from panestria.execution.fleet import Fleet
+from panestria.contracts.threads import AgentKind, LastWords, ThreadEvent
+from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
+from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
@@ -117,6 +118,104 @@ def test_the_owner_works_with_an_agent_from_the_home_screen(home: Home) -> None:
     soon(lambda: home.get()["threads"][0]["can_start"] and home.get()["running"] == 0)
 
 
+def test_the_overview_says_what_each_agent_said_last(home: Home) -> None:
+    def says(text: str) -> Any:
+        return item("completed", type="agentMessage", text=text)
+
+    long = "\u00e4" * (SAID_CHARS + 1)
+    home.stage.script(*TURN_STARTS, ended())
+    home.stage.script(*TURN_STARTS, says("First."), says("Then."), command(), ["expect", None], says(long), ended())
+    second_turn = json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2")
+    home.stage.scripts[1] += json.loads(second_turn)
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    quiet, talks = home.create("Says nothing")["id"], home.create("Talks")["id"]
+    home.post(f"/threads/{quiet}/run")
+    home.say(quiet)
+    soon(lambda: "TURN_ENDED" in [(e["event"] or {}).get("kind") for e in home.get(f"/threads/{quiet}")["entries"]])
+    assert home.get()["running"] == 1 and home.get()["said"] == []
+    home.post(f"/threads/{talks}/run")
+    home.say(talks)
+    soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": "Then.", "shortened": False}])
+    (waiting,) = soon(lambda: home.get()["waiting"])
+    home.post(
+        f"/requests/{waiting['id']}/decision",
+        {"sha256": home.get(f"/requests/{waiting['id']}")["sha256"], "allow": False},
+    )
+    soon(lambda: home.get()["said"] == [{"thread_id": talks, "text": long[:-1], "shortened": True}])
+    last = home.get()["said"]
+    home.say(talks)  # This turn has no words, so the last ones stay.
+    soon(lambda: str(home.get(f"/threads/{talks}")["entries"]).count("TURN_ENDED") == 2)
+    assert home.get()["said"] == last
+    # The words of ended programs are in their threads, also while such a program is not confirmed as gone.
+    home.stage.not_gone.add(1)
+    home.say(talks, "CLOSE", "")
+    soon(lambda: home.get()["may_run"] == 1)
+    soon(lambda: home.get()["said"] == [])
+    home.stage.not_gone.clear()
+    # A new program has said nothing yet, although its thread goes on.
+    home.stage.script(method="thread/resume")
+    soon(lambda: home.get(f"/threads/{talks}")["thread"]["can_start"])
+    soon(lambda: talks not in home.app.state.fleet._workers)
+    home.post(f"/threads/{talks}/run")
+    soon(lambda: home.get()["running"] == 2)
+    assert home.get()["said"] == []
+
+
+def test_nothing_that_an_agent_does_takes_the_overview_away(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    zero = "a\x00b"
+    ran = {"command": zero, "aggregatedOutput": zero, "exitCode": 0, "status": "completed"}
+    many = [item("completed", type="commandExecution", **{**ran, "command": f"make {n}"}) for n in range(60)]
+    words = item("completed", type="agentMessage", text=zero)
+    home.stage.script(*TURN_STARTS, words, item("completed", type="commandExecution", **ran), *many, ended())
+    shown: list[Any] = []
+    record = threads.record
+
+    def watched(uow: Any, actor: Any, run: Any, events: Any, *more: Any, **options: Any) -> Any:
+        if any(event.kind == "MESSAGE" for event in events):
+            shown.extend(home.app.state.fleet.said())
+        return record(uow, actor, run, events, *more, **options)
+
+    monkeypatch.setattr(threads, "record", watched)
+    soon(lambda: home.app.state.fleet._ready.is_set())
+    thread_id = home.create()["id"]
+    home.post(f"/threads/{thread_id}/run")
+    home.say(thread_id)
+    soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["state"] == "IDLE")
+    soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["events"] > 60)
+    soon(lambda: home.get()["said"] == [{"thread_id": thread_id, "text": zero, "shortened": False}])
+    assert shown == []  # Words are shown only when they are stored.
+
+
+def test_the_overview_has_only_words_of_its_own_threads(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    old, mine, other = home.stored.started().thread_id, home.stored.started().thread_id, str(uuid4())
+    said = {name: LastWords(thread_id=name, text="Hello", shortened=False) for name in (other, old, mine)}
+    monkeypatch.setattr(home.app.state.fleet, "said", lambda: said)
+    assert [words["thread_id"] for words in home.get()["said"]] == [mine, old]
+    monkeypatch.setattr(agents, "THREADS", 1)  # Then the older one is left out, with its words.
+    assert [[one["id"] for one in home.get()["threads"]], home.get()["more_threads"]] == [[mine], True]
+    assert [words["thread_id"] for words in home.get()["said"]] == [mine]
+
+
+@pytest.mark.parametrize(
+    ("events", "words"),
+    [
+        ([], None),
+        ([("COMMAND", "make", False)], None),
+        ([("MESSAGE", "One", False), ("MESSAGE", "Two", False)], ("Two", False)),
+        ([("MESSAGE", "One", False), ("COMMAND", "make", False)], ("One", False)),
+        ([("MESSAGE", "One", False), ("MESSAGE", " \n ", False), ("MESSAGE", "", False)], ("One", False)),
+        ([("MESSAGE", "One", True)], ("One", True)),
+        ([("MESSAGE", "\U0001f600" * 300, False)], ("\U0001f600" * 300, False)),
+        ([("MESSAGE", "\U0001f600" * 301, False)], ("\U0001f600" * 300, True)),
+    ],
+)
+def test_the_last_words_are_the_newest_message_with_words(events: Any, words: Any) -> None:
+    found = _last_words(
+        "t", [ThreadEvent(seq=n, kind=kind, text=text, shortened=cut) for n, (kind, text, cut) in enumerate(events, 1)]
+    )
+    assert (found and (found.text, found.shortened)) == words
+
+
 def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
     home.stage.script()
     thread = home.create(folder="~/ledger")
@@ -124,6 +223,15 @@ def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
     soon(lambda: home.app.state.fleet._ready.is_set())
     home.post(f"/threads/{thread['id']}/run")
     assert [run.folder for run in soon(lambda: home.stage.runs)] == [FOLDER]
+
+
+def test_a_new_thread_says_what_its_agent_will_not_see(home: Home) -> None:
+    for changes in ((), None, ("src/app.py",), ("a", "b")):  # What the owner has not committed.
+        home.stage.changes = changes
+        made = home.create()
+        assert made["open_changes"] == (None if changes is None else list(changes))
+        assert made["more_changes"] == (changes == ("a", "b"))
+        assert "open_changes" not in home.get(f"/threads/{made['id']}")["thread"]  # They were true at that moment.
 
 
 def test_a_folder_that_cannot_be_copied_gets_no_thread(home: Home) -> None:
@@ -149,7 +257,7 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
     ]
     written = {
         (method, route.path)
-        for route in agents.router.routes
+        for route in (*agents.reads.routes, *agents.changes.routes)
         for method in getattr(route, "methods", ())  # So that a new address cannot be forgotten here.
     }
     assert len(doors) == len(written)

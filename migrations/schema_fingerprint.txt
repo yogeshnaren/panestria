@@ -1160,7 +1160,7 @@ constraint panestria.pairing_challenge c CHECK ((code_hash ~ '^[0-9a-f]{64}$'::t
 constraint panestria.pairing_challenge c CHECK ((scope_ref ~ '^[0-9a-f]{64}$'::text))
 constraint panestria.pairing_challenge f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
 constraint panestria.pairing_challenge p PRIMARY KEY (code_hash)
-constraint panestria.phone_device c CHECK ((role = 'READ_ONLY_METADATA'::text))
+constraint panestria.phone_device c CHECK ((role = ANY (ARRAY['READ_ONLY_METADATA'::text, 'READ_ONLY_AGENTS'::text])))
 constraint panestria.phone_device c CHECK ((scope_ref ~ '^[0-9a-f]{64}$'::text))
 constraint panestria.phone_device f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
 constraint panestria.phone_device f FOREIGN KEY (session_id, owner_id, project_id) REFERENCES panestria.browser_session(id, owner_id, project_id)

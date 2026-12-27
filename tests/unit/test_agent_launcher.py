@@ -213,7 +213,7 @@ def test_a_thread_works_in_a_copy_of_the_project_that_it_names(case: Case) -> No
         subprocess.run(["git", *args], cwd=case.project, check=True)
     copies = case.home / "copies"
     launcher = ContainerLauncher(case.root, "p", ProjectCopies(copies), agents={"codex": stand_in()})
-    folder = launcher.project("~/work/project")
+    folder = launcher.project("~/work/project").folder
     assert folder == str(case.project)
     with denied("agent_project_not_usable"):
         launcher.project("~/work")

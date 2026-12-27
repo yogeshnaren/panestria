@@ -75,6 +75,7 @@ INSTALL_DOCKER = (
     "Install Docker Engine with `curl -fsSL https://get.docker.com | sudo sh`, allow yourself to use it with"
     ' `sudo usermod -aG docker "$USER"`, then log out and in again.'
 )
+NO_ANSWER = "Docker does not answer"
 DOCKER_FIRST = "Not known, because Docker does not answer", "First repair Docker, then run `panestria doctor` again."
 # Panestria is tested with this version of Ollama. Its installer takes the newest one unless it is told which.
 OLLAMA_VERSION = "0.7.1"
@@ -91,7 +92,7 @@ class Check:
     stops_setup: bool = True  # As a problem. False: setup repairs it, or only questions have to wait for its end.
 
 
-def _run(*command: str, **environment: str) -> subprocess.CompletedProcess[str]:
+def _run(*command: str, seconds: float | None = None, **environment: str) -> subprocess.CompletedProcess[str]:
     """Run a program that only reads. TimeoutError ends it, together with everything that it has started."""
     process = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
@@ -99,7 +100,7 @@ def _run(*command: str, **environment: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
     with process:
         try:
-            out, err = process.communicate(timeout=ANSWER_SECONDS)
+            out, err = process.communicate(timeout=ANSWER_SECONDS if seconds is None else seconds)
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)
             raise TimeoutError from None
@@ -182,14 +183,15 @@ def _usual_docker() -> str:
     return "Use the Docker of this computer with `docker context use default`."
 
 
-def _docker() -> Check:
+def docker_check(seconds: float | None = None) -> Check:
+    """NO_ANSWER is found when Docker needs longer than `seconds`. Setup can give it more than a check does."""
     if shutil.which("docker") is None:
         return Check("docker", "PROBLEM", "Docker is not installed", INSTALL_DOCKER)
     restart = "Restart Docker with `sudo systemctl restart docker`."
     try:
-        answer = _run("docker", "info", "--format", "{{json .}}")
+        answer = _run("docker", "info", "--format", "{{json .}}", seconds=seconds)
     except TimeoutError:
-        return Check("docker", "PROBLEM", "Docker does not answer", _usual_docker() if _named_docker() else restart)
+        return Check("docker", "PROBLEM", NO_ANSWER, _usual_docker() if _named_docker() else restart)
     try:
         info = json.loads(answer.stdout)
         version = str(info["ServerVersion"])
@@ -224,11 +226,14 @@ def _docker() -> Check:
     return Check("docker", "OK", f"Docker {version[:40]}. Who can use Docker is as powerful as root on this computer")
 
 
-def missing_images() -> list[str]:
-    """Which of the pinned images are not on this computer. OSError or TimeoutError: Docker does not answer."""
+def missing_images(seconds: float | None = None) -> list[str]:
+    """Which of the pinned images are not on this computer. OSError or TimeoutError: Docker does not answer.
+
+    A check has to be quick. Setup can give Docker more `seconds` for each answer.
+    """
     missing = []
     for image in dict.fromkeys((runtime.IMAGE, DEFAULT_IMAGE, database.IMAGE)):
-        answer = _run("docker", "image", "inspect", "--format", "-", image)
+        answer = _run("docker", "image", "inspect", "--format", "-", image, seconds=seconds)
         if answer.returncode != 0:
             if "no such" not in answer.stderr.lower():
                 raise OSError("docker_unavailable")
@@ -314,9 +319,9 @@ def _memory() -> Check:
     return Check("memory", "PROBLEM", found, advice, stops_setup=False)
 
 
-def image_folder() -> Path:
+def image_folder(seconds: float | None = None) -> Path:
     """Where Docker keeps its images. Newer versions leave that to containerd, which has a folder of its own."""
-    info = json.loads(_run("docker", "info", "--format", "{{json .}}").stdout)
+    info = json.loads(_run("docker", "info", "--format", "{{json .}}", seconds=seconds).stdout)
     return Path("/var/lib/containerd" if "containerd" in str(info.get("DriverStatus")) else info["DockerRootDir"])
 
 
@@ -657,7 +662,7 @@ BEFORE_SETUP: tuple[tuple[str, Callable[[], Check]], ...] = (
     ("system", _system),
     ("user", _user),
     ("python", _python),
-    ("docker", _docker),
+    ("docker", docker_check),
     ("ollama", _ollama),
     ("start", _start),
     ("processor", _processor),

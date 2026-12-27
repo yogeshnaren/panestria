@@ -12,7 +12,7 @@ from panestria.brokers.harness import acp_threads
 from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
 from panestria.brokers.harness.agent_thread import AgentLaunch, ThreadProtocolError
 from panestria.brokers.harness.codex_threads import CAPABILITIES
-from panestria.contracts.threads import CAN_ADD
+from panestria.contracts.threads import CAN_ADD, ThreadEvent
 
 ID, PROMPT = "session-1", 4
 OFFER = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}, "authMethods": [{"id": "cursor_login"}]}
@@ -416,6 +416,37 @@ def test_files_that_changed(play):
     thread = play.turn(*steps, tool("read", "c", path="d"), tool_ended("c"), ended())
     found = [(e.kind, e.files, e.text, e.shortened) for e in until(thread, "TURN_ENDED")[1:-1]]
     assert found == [("FILES", ("src/a.py",), "completed", False), ("FILES", ("c",), "failed", True)]
+
+
+def test_a_file_name_with_half_a_letter_leaves_a_history_that_can_be_read(play):
+    parts = [{"type": "diff", "path": "a\ud800b", "oldText": None, "newText": "x"}]
+    thread = play.turn(tool("edit", path="src/"), tool_ended(content=parts), ended())
+    (change,) = until(thread, "TURN_ENDED")[1:-1]
+    assert (change.files, change.text, change.shortened) == ((), "completed", True)
+    assert ThreadEvent.model_validate_json(json.dumps(change.model_dump(mode="json"))) == change
+
+
+@pytest.mark.parametrize(
+    "names,files,missing",
+    [
+        (["\U0001f600/\U0001d4b3.py"], ("\U0001f600/\U0001d4b3.py",), False),
+        (["a", "b", "a"], ("a", "b"), False),
+        (["a", "b\ud800"], ("a",), True),
+        (["b\ud800", "a"], ("a",), True),
+        ([str(number) for number in range(201)], tuple(str(number) for number in range(200)), True),
+    ],
+)
+def test_every_changed_file_is_in_the_history_or_told_as_missing(play, names, files, missing):
+    parts = [{"type": "diff", "path": name, "oldText": None, "newText": "x"} for name in names]
+    thread = play.turn(tool("edit", path="src/"), tool_ended(content=parts), ended())
+    (change,) = until(thread, "TURN_ENDED")[1:-1]
+    assert (change.files, change.shortened) == (files, missing)
+
+
+def test_a_file_name_with_a_zero_character_is_never_asked_about(play):
+    (play.folder / "loop").symlink_to("loop")
+    thread = play.turn(write("Edit `loop/a\0b`", "loop/a\0b", "x", "y"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
 
 
 def test_a_change_without_a_result_is_not_called_completed(play):
