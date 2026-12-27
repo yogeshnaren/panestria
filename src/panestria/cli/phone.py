@@ -21,10 +21,19 @@ from panestria.kernel.uow import UnitOfWork
 phone_app = typer.Typer(no_args_is_help=True)
 
 
+def _from_here(config: Path) -> Path:
+    """The phone's page names the file without its folder."""
+    return Path(os.path.abspath(config))
+
+
 def _failed(exc: Exception) -> None:
-    code = (
-        exc.code if isinstance(exc, (LocalApplicationRejected, ProfileRejected, KernelDenied)) else "phone_unavailable"
-    )
+    code = "phone_unavailable"
+    if isinstance(exc, (LocalApplicationRejected, ProfileRejected, KernelDenied)):
+        code = exc.code
+    elif isinstance(exc, DatabaseUnavailable):
+        code = "database_unavailable"
+    elif isinstance(exc, psycopg.errors.UndefinedTable):  # An empty database.
+        code = "local_schema_migration_required"
     typer.echo(json.dumps({"code": code}), err=True)
     raise typer.Exit(2)
 
@@ -32,16 +41,22 @@ def _failed(exc: Exception) -> None:
 @phone_app.command("serve")
 def serve(config: Annotated[Path, typer.Option("--config")], assets: Annotated[Path, typer.Option("--assets")]) -> None:
     try:
-        serve_phone(config, assets)
-    except (LocalApplicationRejected, ProfileRejected, KernelDenied, DatabaseUnavailable, psycopg.Error) as exc:
-        _failed(exc)
-    except (OSError, ValueError) as exc:
+        serve_phone(_from_here(config), assets)
+    except (
+        LocalApplicationRejected,
+        ProfileRejected,
+        KernelDenied,
+        DatabaseUnavailable,
+        psycopg.Error,
+        OSError,
+        ValueError,
+    ) as exc:
         _failed(exc)
 
 
 def _owner_action(config: Path, action: str, identity: UUID | None = None) -> None:
     try:
-        settings, token = load_phone_settings(config)
+        settings, token = load_phone_settings(_from_here(config))
         dsn = (
             Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", ""))
             .validate_profile()

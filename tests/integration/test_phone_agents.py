@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -16,9 +17,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from test_agent_threads import FOLDER, ME, Threads, another_project, fleet  # noqa: F401
-from test_agents_api import Home, _doors, _everything, home  # noqa: F401
+from test_agents_api import TOKEN, Home, _doors, _everything, home  # noqa: F401
 from test_mission_control_browser import ASSETS
 from test_private_phone import configuration
+from typer.testing import CliRunner
 
 from migration_harness import (
     MigrationDatabase,
@@ -29,6 +31,7 @@ from migration_harness import (
 from panestria.api import phone as phone_server
 from panestria.api.phone import PhoneBoundary, _phone_service, build_phone_app, phone_service, serve_phone
 from panestria.api.routes import agents
+from panestria.cli.main import app as commands
 from panestria.config import Settings
 from panestria.config_phone import PhoneSettings
 from panestria.kernel.errors import KernelDenied
@@ -57,10 +60,10 @@ class Phone:
 
 @pytest.fixture
 def phones(fleet: Threads, tmp_path: Path) -> Iterator[Any]:  # noqa: F811
-    _, config, token = configuration({"owner": ME.owner_id, "project": ME.project_id}, tmp_path)
+    _, config, own = configuration({"owner": ME.owner_id, "project": ME.project_id}, tmp_path)
 
     @contextmanager
-    def paired(**changes: Any) -> Iterator[Phone]:
+    def paired(token: str = own, **changes: Any) -> Iterator[Phone]:
         phone = Phone(fleet, config.model_copy(update=changes), token)
         try:
             with phone.client:
@@ -126,7 +129,7 @@ def test_each_protection_refuses_every_change_without_the_others(
 ) -> None:
     doors = [(path, body) for method, path, body in _doors(home) if method == "POST"]
     before = _everything(home)
-    if left != "boundary":  # The transport is still checked, but every address and method goes through.
+    if left != "boundary":  # Every address, method and client goes through. HTTPS and the host are checked elsewhere.
         monkeypatch.setattr(PhoneBoundary, "__call__", lambda self, *request: self.app(*request))
     if left != "session":
         monkeypatch.setattr(PhoneSessionService, "authenticate", SessionService.authenticate)
@@ -177,7 +180,7 @@ def test_who_is_not_paired_sees_no_work(home: Home, phones: Any) -> None:  # noq
 
 
 def test_a_phone_is_nobody_at_the_laptops_server(home: Home, phones: Any) -> None:  # noqa: F811
-    with phones(agents=True) as phone:
+    with phones(token=TOKEN, agents=True) as phone:  # Both servers have the same secret, and still not the same keys.
         ((_, token),) = phone.client.cookies.items()
     name = home.session["Cookie"].split("=")[0]
     for method, path, body in _doors(home):
@@ -251,6 +254,17 @@ def test_the_server_says_what_a_phone_may_do_and_wants_the_current_schema(
         db.migrate("upgrade", "head")
         serve_phone(path, ASSETS)
         assert json.loads(capsys.readouterr().out)["authority"] == "READ_ONLY_AGENTS"
+
+        def refused() -> Any:
+            ended = CliRunner().invoke(commands, ["phone", "serve", "--config", str(path), "--assets", str(ASSETS)])
+            assert ended.exit_code == 2 and ended.stdout == ""
+            return json.loads(ended.stderr)
+
+        with db.connect() as c:  # As in an empty database.
+            c.execute("DROP TABLE alembic_version")
+        assert refused() == {"code": "local_schema_migration_required"}
+        monkeypatch.setenv("PANESTRIA_DATABASE_URL", re.sub(r":\d+/", ":1/", db.dsn))
+        assert refused() == {"code": "database_unavailable"}
 
 
 def _insert(c: psycopg.Connection[Any], role: str) -> None:

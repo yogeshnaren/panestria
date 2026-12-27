@@ -26,6 +26,30 @@ reports. Omit the field to leave Build evidence explicitly unconfigured. Changin
 this selection changes the profile identity: stop/restart the foreground server
 and issue a new one-use code. It does not widen an existing device grant.
 
+## The work of your agents
+
+With `"agents": true` in `phone.json` ([how to set it up](PRIVATE_PHONE_INGRESS.md)), the phone opens with
+the same list as your laptop. What needs you comes first, then every project with its work. Touch a line
+to see the conversation, or exactly what an AI asks you. You cannot answer or start anything there. For
+that, use your computer.
+
+- The code has 32 letters and digits, and works for two minutes. You can type it in groups of four, or
+  paste all that the terminal printed. If your computer does not answer, the code stays in its field, and
+  you can try again. After that the phone can look for one hour.
+- **‹ All work** at the top and the "back" of the phone itself both lead to the list.
+- When you put the phone away or lose the connection, the page is empty. It comes back by itself, with the
+  same work open. If your phone had to load the page again, it begins with the list.
+- When your computer does not answer, the work goes away after about 20 seconds, and the page says why.
+- **Settings** has the logout. After the page was loaded again, it names the two commands that end the
+  session instead. What this guide describes above and below, the project's activity and its builds, is
+  there under "Everything else".
+
+The phone does not show what each AI said last in the list, nor which AIs are ready. It also cannot know
+whether the part of Panestria that runs the AIs has crashed: until that runs again, the phone shows the
+last state. Look at how long nothing new has come.
+
+## Test the project's activity
+
 Test these behaviors with synthetic PUBLIC work before using the deployment:
 
 1. Open a known goal and **Inspect Build evidence**. Compare its required checks,

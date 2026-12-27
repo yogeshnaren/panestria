@@ -1,5 +1,5 @@
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from 'react';
-import {NEW, inTurn, live, vendor, type Asked, type Entry, type Fleet, type Thread} from './fleet';
+import {NEW, inTurn, live, phone, vendor, type Asked, type Entry, type Fleet, type Thread} from './fleet';
 import {Arrow, project, sends, useNow} from './Home';
 import {useSteady} from './steady';
 import {exact, exactName, hides, line, prose} from './visible';
@@ -79,7 +79,7 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
     {!asked ? <p role="status">{fleet.stale ? 'Panestria does not answer, so the question cannot be shown. Trying again…' : 'One moment…'}</p> : <>
       <div ref={text}>{tooLong ? <p className="part"><strong>This is too long to be shown here, so it cannot be allowed.</strong></p> : <Request asked={asked} name={name}/>}</div>
       <div className="bar" data-bar>
-        {code}
+        {code}{phone ? left<=0 && <p className="small soft">Its time is over. That counted as a no.</p> : <>
         <p className="why small soft">{!fleet.csrf ? 'Then you can answer.' : left<=0 ? 'Its time is over. That counted as a no.' :
           !whole && !tooLong && !fits ? 'You see only a part of it. Make the page smaller again, until all of it fits in the window.' :
           !whole && !tooLong ? <>There is more below. You can allow it when you have seen all of it. <button className="link" data-again onClick={goOn}>Show more</button></> :
@@ -93,7 +93,7 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
             onChange={event=>fleet.write(thread,event.target.value,id)} onKeyDown={event=>sends(event,()=>instead(event.nativeEvent))}/>
           <button className="go wide" disabled={!open || !words.trim()}>Don't allow, and send</button></div></form>}
         {stop && <p role="alert">{stop}</p>}
-        <p className="small soft">{fleet.csrf && <button className="link" aria-disabled={stop===''} onClick={()=>fleet.stop(asked.thread_id,'INTERRUPT')}>{stop==='' ? 'Stopping…' : 'Stop this work'}</button>}</p></div></>}
+        <p className="small soft">{fleet.csrf && <button className="link" aria-disabled={stop===''} onClick={()=>fleet.stop(asked.thread_id,'INTERRUPT')}>{stop==='' ? 'Stopping…' : 'Stop this work'}</button>}</p></>}</div></>}
     {before}
   </div>;
 }
@@ -140,7 +140,7 @@ function state(thread: Thread|undefined, name: string, where: string): string {
     case 'NEEDS_YOU': return `${name} waits for your permission.`;
     case 'STILL_RUNNING': return `${name} has finished its turn, but a command that it started still runs.`;
     case 'FAILED': return `${name} could not start.${gone}`;
-    case 'CLOSED': return thread.folder===null ? 'This work is from before work had a project, so it cannot go on.' : `${thread.started ? 'It is closed. Write to go on where it stopped.' : 'It has not started yet. Write to start it.'}${gone}`;
+    case 'CLOSED': return thread.folder===null ? 'This work is from before work had a project, so it cannot go on.' : `${thread.started ? `It is closed.${phone ? '' : ' Write to go on where it stopped.'}` : `It has not started yet.${phone ? '' : ' Write to start it.'}`}${gone}`;
     case 'UNKNOWN': return `Contact with ${name} was lost, and nobody knows what it finished.${gone}`;
   }
 }
@@ -185,12 +185,12 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
   };
   return <>
     <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
-        {works && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
+        {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
       {stop && <p role="alert">{stop}</p>}
       <details><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
-        {thread && live(thread) && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
+        {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
       {banner}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
@@ -198,12 +198,12 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
       <button className="btn" aria-disabled={taken} onClick={takeBack}>Change it</button></p>{taken && <p className="small soft">You are writing other new work. Start it or remove its words first, then you can change this.</p>}</div>}
     <div className="bar" data-talk>
-      {code}
+      {code}{!phone && <>
       {deaf && <p className="small soft">{name} takes no message while it works. Wait until it has finished, or stop it.</p>}
       <form onSubmit={event=>{event.preventDefault(); send();}}>
         <div className="field"><textarea ref={field} rows={1} aria-label={`Write to ${name}`} placeholder={`Write to ${name}`} value={words} maxLength={32768} disabled={folder===null}
             onChange={event=>fleet.write(id,event.target.value)} onKeyDown={event=>sends(event,send)}/>
-          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></div>
+          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></>}</div>
   </>;
 }
 

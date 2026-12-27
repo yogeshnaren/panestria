@@ -8,6 +8,11 @@ const waitsFor = (title, more, request) => {const one = thread({title,state:'NEE
 const shut = button => expect(button).toHaveAttribute('aria-disabled','true');
 const words = locator => locator.evaluate(element=>element.innerText);
 const yes = s => s.decisions.filter(([,allow])=>allow).length, button = (page, name) => page.getByRole('button',{name,exact:true});
+const onPhone = {phone:true,width:390,height:844,more:{isMobile:true,hasTouch:true}}, phoneHome = page => page.locator('button.back').click();
+// The phone puts the page away, or has no connection. Returns what is on the screen at once, before the next picture.
+const put = (page, hidden, online=true, how='visibilitychange') => page.evaluate(([hidden,online,how])=>{
+  for(const [on,name,value] of [[document,'hidden',hidden],[document,'visibilityState',hidden ? 'hidden' : 'visible'],[navigator,'onLine',online]]) Object.defineProperty(on,name,{configurable:true,value});
+  (how==='visibilitychange' ? document : window).dispatchEvent(new Event(how)); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online,how]);
 const two = [{agent:'claude-code',reason:''},{agent:'codex',reason:''}], working = more => thread({state:'WORKING',...more});
 
 const tests = {
@@ -976,7 +981,148 @@ const tests = {
     const s = {agents:[{agent:'codex',reason:'agent_unavailable'}]}, {page,close,fresh} = await open(s); await expect(page.getByRole('heading',{name:'No AI is ready yet'})).toBeVisible(); await expect(page.getByText('Not set up on this computer')).toBeVisible(); await expect(fresh).toHaveCount(0); await close();
   },
   async 'a wrong code says so, and a right one opens the page by itself'() {
-    const s = {session:false}, {page,close,enter,fresh} = await open(s,{pair:false}); await expect(page.getByText('panestria pair-code --scope agents')).toBeVisible(); await enter('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await enter('abcd-ef12'); await expect(fresh).toBeFocused(); await close();
+    const s = {session:false}, {page,close,enter,fresh} = await open(s,{pair:false}); await expect(page.getByText('panestria pair-code --scope agents')).toBeVisible(); await enter('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await expect(page.getByLabel('Enter the code that it prints:')).toBeFocused(); await expect(page.getByLabel('Enter the code that it prints:')).toHaveValue(''); await page.keyboard.type('abcd-ef12'); await expect(fresh).toBeFocused(); await close();
+  },
+  // ---- The owner's phone: the same work, and nothing to press ----
+  async 'on a phone all of it can be seen and nothing changed'() {
+    const [one,asked] = waitsFor('Add payment reminders',{},{command:'npm run migrate',reason:'For the test copy.'}), work = working({title:'Faster list'}), done = thread({title:'Tax'}), closed = thread({title:'Old',state:'CLOSED',can_start:true});
+    const s = {threads:[one,work,done,closed],waiting:[asked],entries:{[work.id]:[told(1,'Make it fast.','DONE'),said(2,'I look for the cause.')],[done.id]:[told(1,'Repair it.','REFUSED','stopped'),said(2,'Done.')]}};
+    s.session = false; const {page,close,show,enter,row} = await open(s,onPhone); await enter(); await expect(page.getByRole('heading',{name:'1 thing needs you'})).toBeVisible();  // With its code, the page could send something.
+    await expect(row('Add payment reminders')).toContainText('Codex wants to run a command'); await expect(row('Add payment reminders').locator('code')).toHaveText('npm run migrate');
+    const pressed = [], look = async () => {  // Every button and field of a page. The phone has none that changes something.
+      const shown = await page.evaluate(()=>[...document.querySelectorAll('button,input,textarea,select,[contenteditable]')].filter(one=>one.checkVisibility()).map(one=>one.matches('.row') ? 'row' : one.innerText || one.tagName));
+      pressed.push(...shown); await expect(page.getByText('This phone only shows the work.')).toBeVisible();
+      assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    };
+    await look(); await show('Add payment reminders'); await expect(page.getByRole('heading',{name:'May Codex run this command?'})).toBeVisible();
+    await expect(page.locator('.part pre')).toHaveText('npm run migrate'); await expect(page.getByText('For the test copy.')).toBeVisible(); await expect(page.getByText(/You have \d+ min to answer/)).toBeVisible(); await look();
+    await page.keyboard.press('Control+Enter'); await sleep(1300); await page.keyboard.press('Control+Enter');
+    await phoneHome(page); await row('Faster list').click(); await expect(page.getByText('I look for the cause.')).toBeVisible(); await page.getByText('About this work').click(); await look();
+    await phoneHome(page); await row('Tax').click(); await expect(page.getByText('Done.',{exact:true})).toBeVisible(); await look();
+    await phoneHome(page); await button(page,'Show earlier work (1)').click(); await row('Old').click(); await expect(page.getByText('It is closed.',{exact:true})).toBeVisible(); await look();
+    assert.deepEqual([...new Set(pressed)].sort(),['Hide earlier work','Settings','Show earlier work (1)','row','‹ All work'].filter(name=>pressed.includes(name)).sort()); assert.deepEqual(s.sent,['/v1/session/pair']); await close();
+  },
+  async 'a phone opens with its long code, and can log out'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await expect(page.getByText('panestria phone pair-code --config phone.json')).toBeVisible();
+    await enter('0'.repeat(32)); await expect(page.getByRole('alert')).toContainText('That code did not work.'); s.session = false;
+    await enter('abcd ef12-3'); await expect(page.getByText('ABCD EF12 3 · 23 to go')).toBeVisible(); assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)); assert.equal(s.sent.length,1);
+    await enter('a'.repeat(23)); await expect(row('One')).toBeVisible(); await button(page,'Settings').click(); await expect(page.getByText(/It can look until \d/)).toBeVisible(); await expect(page.getByText('AIs on this computer')).toHaveCount(0);
+    await button(page,'Log out').click(); await expect(page.getByText('You are logged out.')).toBeVisible(); await expect(row('One')).toHaveCount(0); assert.deepEqual(s.sent,['/v1/session/pair','/v1/session/pair','/v1/session/logout']); await close();
+  },
+  async 'a pasted code with spaces opens a phone too'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await page.getByLabel('Enter the code that it prints').fill('abcd ef12 '.repeat(4)); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'after a reload a phone still looks, and says how to end that'() {
+    const s = {threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await expect(row('One')).toBeVisible(); await button(page,'Settings').click();
+    await expect(page.getByText('panestria phone revoke --confirm-revocation --config phone.json SESSION_ID')).toBeVisible(); await expect(button(page,'Log out')).toHaveCount(0); await expect(page.getByRole('link',{name:'Open in a new tab'})).toHaveAttribute('href','/#more'); await close();
+  },
+  async 'a phone that is put away shows nothing, and comes back to the same place'() {
+    const work = working({title:'Private name'}), s = {threads:[work],entries:{[work.id]:[said(1,'Private words')]}}, {page,close,show} = await open(s,onPhone); await show('Private name'); await expect(page.getByText('Private words')).toBeVisible();
+    assert(!/Private/.test(await put(page,true))); await sleep(2500); assert(!/Private/.test(await page.content()));
+    s.entries[work.id].push(said(2,'Something new')); await put(page,false); await expect(page.getByText('Something new')).toBeVisible(); await expect(page.locator('.page h1')).toHaveText('Private name');
+    assert.match(await put(page,false,false),/no connection/); assert(!/Private/.test(await page.content())); await put(page,true,false); await put(page,false,false); await expect(page.getByText('no connection')).toBeVisible();
+    await put(page,false); await expect(page.getByText('Private words')).toBeVisible();
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange'));}); await expect(page.getByText('One moment…')).toBeVisible();
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false}); window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:false}));}); await expect(page.getByText('Private words')).toBeVisible();  // Some browsers say only this.
+    // Whatever was read before is over: the computer is asked once at a time.
+    let reads = 0; s.hook = ({path}) => {if(path==='/v1/agents') reads++;}; await sleep(6500); assert(reads>=2 && reads<=5,String(reads)); await close();
+  },
+  async 'a phone that comes back can still log out, and has its settings open'() {
+    const s = {session:false,threads:[working({title:'Private name'})]}, {page,close,enter} = await open(s,onPhone); await enter(); await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible();
+    await put(page,true); await put(page,false); await expect(button(page,'Log out')).toBeVisible(); s.hook = ({path,route}) => path.endsWith('/logout') && (route.abort(),true); await button(page,'Log out').click();
+    // Nobody knows whether that arrived. The page does not go back to the work by itself.
+    await expect(page.getByText('did not confirm the logout')).toBeVisible(); await put(page,true); await put(page,false); await put(page,false,false); await put(page,false); await sleep(1500); assert(!/Private/.test(await page.content())); await expect(button(page,'Log out again')).toBeVisible(); await close();
+  },
+  async 'a session of a phone that ends in the settings does not begin there again'() {
+    for(const refused of [false,true]) {  // By its time, or by the word of the server.
+      const s = {session:false,lasts:refused ? 36e5 : 3000,threads:[working({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await enter(); await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible(); if(refused) s.session = false;
+      await expect(page.getByText('Your session has ended.')).toBeVisible({timeout:9000}); s.lasts = 36e5; await enter(); await expect(row('One')).toBeVisible(); await expect(button(page,'Log out')).toHaveCount(0); await close();
+    }
+  },
+  async 'a page that a phone opens without a connection shows nothing'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}));
+    await page.reload(); await expect(page.getByText('no connection')).toBeVisible(); await sleep(1500); assert(!/Private/.test(await page.content())); await put(page,false); await expect(row('Private name')).toBeVisible(); await close();
+  },
+  async 'the way back stays in view on a phone, and its own "back" does not leave Panestria'() {
+    const long = working({title:'Long talk'}), s = {session:false,threads:[long],entries:{[long.id]:Array.from({length:45},(_,i)=>said(i+1,`Message ${i+1}. `.repeat(20)))}}, {page,close,enter,row} = await open(s,onPhone); await enter(); const list = page.getByRole('heading',{name:'Nothing needs you'});
+    await row('Long talk').click(); await expect(page.getByText('Message 45.').first()).toBeInViewport(); await expect(page.locator('button.back')).toBeInViewport({ratio:1}); await expect(page.locator('.page h1')).toBeInViewport({ratio:1});
+    const above = await page.evaluate(()=>[document.querySelector('.back').getBoundingClientRect().bottom,document.querySelector('.talk>header').getBoundingClientRect().top]); assert(above[1]>=above[0]-1,String(above));
+    await page.goBack(); await expect(list).toBeVisible(); assert.equal(page.url(),'http://127.0.0.1:47391/'); await page.goForward(); await expect(page.locator('.page h1')).toHaveText('Long talk'); assert.deepEqual(await page.evaluate(()=>history.state),{opened:true});
+    await phoneHome(page); await expect(list).toBeVisible(); assert.equal(await page.evaluate(()=>history.state),null);  // As the phone's own "back".
+    await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible(); await page.goBack(); await expect(list).toBeVisible();
+    await row('Long talk').click(); await page.reload(); await expect(list).toBeVisible(); await row('Long talk').click(); await expect(page.locator('.page h1')).toHaveText('Long talk'); await phoneHome(page); await expect(list).toBeVisible(); await close();
+  },
+  async 'a phone offers nothing in rare states either'() {
+    const late = thread({title:'Late',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(late,{command:'ls'},-1000), fresh = thread({title:'New',state:'CLOSED',started:false,can_start:true,events:0}), s = {threads:[late,fresh],waiting:[asked],more_waiting:true}, {page,close,row} = await open(s,onPhone);
+    await expect(page.getByText('Answer some of them on your computer to see the others.')).toBeVisible(); await row('Late').click(); await expect(page.getByText('Its time is over. That counted as a no.')).toBeVisible(); await expect(page.locator('.part pre')).toHaveText('ls');
+    assert.deepEqual(await page.getByRole('button').allInnerTexts(),['‹ All work']); await phoneHome(page); await button(page,'Show earlier work (1)').click(); await row('New').click(); await expect(page.getByText('It has not started yet.',{exact:true})).toBeVisible(); await expect(page.getByText(/Write to/)).toHaveCount(0); await close();
+  },
+  async 'a phone keeps a code that nobody refused, and finds it in what the terminal printed'() {
+    const good = 'ABCDEF12'.repeat(4), s = {session:false,threads:[thread({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone), field = page.getByLabel('Enter the code that it prints'), alert = page.getByRole('alert');
+    s.hook = ({path,route}) => path.endsWith('/pair') && (route.abort(),true); await enter(); await expect(alert).toContainText('Your computer did not confirm the code. It is still here'); await expect(field).toHaveValue(good);
+    s.hook = ({path,reply}) => path.endsWith('/pair') && (reply({code:'rate_limited'},429,{'retry-after':'40'}),true); await button(page,'Try again').click(); await expect(alert).toContainText('Try again in 40 seconds.'); await expect(field).toHaveValue(good);
+    s.hook = ({path,refuse}) => path.endsWith('/pair') && (refuse('phone_transport_denied','no',403),true); await button(page,'Try again').click(); await expect(alert).toContainText('did not confirm the code. It is still here'); await expect(field).toHaveValue(good);
+    // One wrong letter. It can be corrected, and whoever types a new code replaces the old one.
+    s.hook = ({path,body,refuse}) => path.endsWith('/pair') && body.code!==good && (refuse('invalid_pairing_code','invalid_pairing_code',401),true); await field.fill('ABCDEF12'.repeat(3)+'ABCDEF13'); await expect(alert).toContainText('Compare it, or get a new one.'); await expect(field).toBeFocused(); await expect(field).toHaveValue('ABCDEF12'.repeat(3)+'ABCDEF13'); await expect(button(page,'Try again')).toHaveCount(0);
+    await page.keyboard.type('0'); await expect(field).toHaveValue('0'); await page.keyboard.type('bcde12'); await page.evaluate(()=>document.activeElement.setSelectionRange(1,1)); await page.keyboard.type('a9'); await expect(field).toHaveValue('0A9BCDE12');
+    await field.fill(`{"code": "${good.toLowerCase()}", "expires_in_seconds": 120, "origin": "https://192.168.1.20:8443"}`); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'a code for a phone that is too long is cut'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await page.getByLabel('Enter the code that it prints').fill('ABCDEF12'.repeat(4)+'77'); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'a phone whose clock is wrong goes by the time of its computer'() {
+    for(const minutes of [61,-61]) {
+      const one = thread({title:'One',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(one,{command:'ls'},3*60000), s = {session:false,lasts:36e5,threads:[one],waiting:[asked]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(by=>{const real = Date.now; window.shift = by; Date.now = () => real()+window.shift;},minutes*60000); await page.reload();
+      let first = true; s.hook = async({path})=>{if(first && path==='/v1/agents') {first = false; await sleep(1500);}};  // Until the first overview, the phone does not know the time.
+      await enter(); await expect(row('One')).toContainText('3 min left'); await sleep(2500);
+      for(const by of [30,-90]) {await page.evaluate(by=>{window.shift += by*60000;},by); await sleep(2500); await expect(row('One')).toContainText('3 min left');}  // It is set while the computer answers.
+      await row('One').click(); await expect(page.getByText('You have 3 min to answer.')).toBeVisible(); await close();}
+  },
+  async 'a phone does not say that a busy computer is silent'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible();
+    s.hook = ({path,reply}) => path==='/v1/agents' && (reply({code:'rate_limited'},429,{'retry-after':'60'}),true); await expect(page.getByRole('heading',{name:'Your computer is busy'})).toBeVisible({timeout:30000}); assert(!/Private/.test(await page.content())); await close();
+  },
+  async 'a phone does not show what its computer no longer confirms'() {
+    // Its clock is right, is wrong from the beginning, or is set while the computer is silent.
+    await Promise.all([[0,0],[61,0],[-61,0],[0,-10]].map(async([wrong,later])=>{
+      const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await page.addInitScript(by=>{const real = Date.now; window.shift = by; Date.now = () => real()+window.shift*60000;},wrong); await page.reload(); await expect(row('Private name')).toBeVisible();
+      s.hook = ({path,route}) => path==='/v1/agents' && (route.abort(),true); await expect(page.getByText('What you see may be old.')).toBeVisible({timeout:10000}); await page.evaluate(by=>{window.shift += by;},later);
+      await expect(page.getByRole('heading',{name:'Your computer does not answer'})).toBeVisible({timeout:24000}); assert(!/Private/.test(await page.content()));
+      s.hook = undefined; await expect(row('Private name')).toBeVisible({timeout:20000}); await close();
+    }));
+  },
+  async 'the session of a phone ends in time, also when its clock is set back or the phone has slept'() {
+    // While it sleeps, only the clock goes on, and what the page counts does not.
+    for(const [lasts,by] of [[8000,-600000],[300000,600000]]) {
+      const s = {session:false,lasts,threads:[working({title:'Private name'})]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(()=>{const real = Date.now; window.shift = 0; Date.now = () => real()+window.shift;}); await page.reload(); await enter(); await expect(row('Private name')).toBeVisible();
+      s.hook = ({path,route}) => path==='/v1/agents' && (route.abort(),true); await expect(page.getByText('What you see may be old.')).toBeVisible({timeout:7000}); await page.evaluate(by=>{window.shift = by;},by); await expect(page.getByText('Your session has ended.')).toBeVisible({timeout:12000}); assert(!/Private/.test(await page.content())); await close();
+    }
+  },
+  async 'two steps back at once do not leave Panestria'() {
+    const s = {session:false,threads:[working({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await enter(); const list = page.getByRole('heading',{name:'Nothing needs you'});
+    for(let round = 0; round<2; round++) {
+      await row('One').click(); await expect(page.locator('.page h1')).toHaveText('One'); await page.evaluate(()=>{for(let i = 0; i<3; i++) window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}));});
+      await expect(list).toBeVisible(); await sleep(300); await expect(list).toBeVisible(); assert.equal(page.url(),'http://127.0.0.1:47391/');}
+    await close();
+  },
+  async 'the settings of a phone fit when its text is twice as large'() {
+    const s = {session:false,threads:[working({title:'One'})]}, {page,close,enter} = await open(s,onPhone); await enter(); await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible();
+    const out = () => page.evaluate(()=>[...document.querySelectorAll('.box')].flatMap(box=>[...box.querySelectorAll('button,a,span,code')].filter(part=>part.getBoundingClientRect().right>box.getBoundingClientRect().right+1).map(part=>part.textContent)));
+    const beside = await page.evaluate(()=>{const {top,bottom} = document.querySelector('.box .btn').getBoundingClientRect(), text = document.querySelector('.box li>span').getBoundingClientRect(); return text.top<bottom && text.bottom>top;}); assert(beside);
+    for(const width of [390,195]) {await page.setViewportSize({width,height:844}); assert.deepEqual(await out(),[],String(width));}
+    assert((await page.evaluate(()=>Math.min(...[...document.querySelectorAll('.box li>span')].map(text=>text.getBoundingClientRect().width))))>100);  // The text is not squeezed beside its button.
+    await page.reload(); await button(page,'Settings').click(); await expect(page.getByText('phone revoke')).toBeVisible(); assert.deepEqual(await out(),[]); await close();
+  },
+  async 'a phone whose access was ended shows nothing'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible(); s.session = false;
+    await expect(page.getByRole('heading',{name:'Open Panestria'})).toBeVisible({timeout:15000}); assert(!/Private/.test(await page.content())); await close();
+  },
+  async 'a phone and its server have to agree'() {
+    for(const said of [{},{private_phone_enabled:true},{agents_watched:true},{private_phone_enabled:true,agents_watched:true,session_scopes:['agents']}]) {
+      const s = {phone:said}, {page,close} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'Load this page again'})).toBeVisible(); await close();}
+  },
+  async 'a phone without work says where it begins'() {
+    const s = {}, {page,close} = await open(s,onPhone); await expect(page.getByRole('heading',{name:'No work yet'})).toBeVisible(); await expect(page.getByRole('textbox')).toHaveCount(0); await close();
   },
 };
 const chosen = Object.entries(tests).filter(([name])=>name.includes(process.argv[2] ?? '')), failures = [];
