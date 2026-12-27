@@ -27,6 +27,7 @@ export function useSteady(button: RefObject<HTMLElement|null>, text: RefObject<H
   }).current;
   useLayoutEffect(()=>{state.seen = 0; state.whole = false; restart(); setStill(false); setWhole(false);},[about,state,restart]);
   useEffect(()=>{
+    if(!button.current) return;  // A phone has none.
     let frame = 0;
     const look = (time: number) => {
       const place = placed(), whole = read();
@@ -39,7 +40,7 @@ export function useSteady(button: RefObject<HTMLElement|null>, text: RefObject<H
     frame = requestAnimationFrame(look);
     document.addEventListener('visibilitychange',restart);  // Nothing is painted in a hidden tab, so `look` does not run.
     return () => {cancelAnimationFrame(frame); document.removeEventListener('visibilitychange',restart);};
-  },[about,placed,read,restart,state]);
+  },[about,button,placed,read,restart,state]);
   // The time of the click is when it was made. A page that was busy handles it later, when something else can be there.
   // A no needs no text that was read to its end.
   const counts = (event: {timeStamp:number}, whole: boolean) =>

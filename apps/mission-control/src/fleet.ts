@@ -1,5 +1,13 @@
 import {Busy, Denied, Faulted, Refused, json, noticeChange, poll} from './client';
 import type {components} from './schema';
+// The owner's phone only shows the work, and its server refuses everything else. So this page has no field and no button
+// there that would change something.
+export const phone = document.getElementById('root')?.dataset.phoneObserver==='true';
+// The time of the computer, which the work and the questions go by. The clock of a phone can be ahead of it or behind, and
+// can be set back while the computer is silent. So at least as much time has passed as this page counted since the last
+// overview. The laptop's page runs on that computer.
+let ahead = 0, last = {time:-Infinity, counted:0};
+export const there = () => Math.max(Date.now()-ahead,last.time+performance.now()-last.counted);
 export type View = components['schemas']['FleetView'];
 export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
@@ -40,7 +48,7 @@ const unsettled = (entry: Entry) => entry.request_state==='WAITING' || entry.ord
 // thread and not to the view that is open, and a late reply can only change the thread that it is about.
 export class Fleet {
   view: View|null = null; stale = false; over = false; mismatch = false; note: {text:string, thread:string, request:string}|null = null;
-  heard = 0;  // When the last overview came, by the clock.
+  heard = 0;  // When the last overview came, by the time of the computer.
   readonly answers: Map<string,Answer>; readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
@@ -71,11 +79,11 @@ export class Fleet {
     void poll(async () => {
       try {
         if(!this.view) {
-          const {session_scopes} = await json<{session_scopes?:string[]}>('/v1/mission/capabilities',this.end.signal);
-          this.mismatch = (session_scopes ?? []).join(' ')!==this.scopes;
+          const found = await json<{session_scopes?:string[], private_phone_enabled?:boolean, agents_watched?:boolean}>('/v1/mission/capabilities',this.end.signal);
+          this.mismatch = (found.session_scopes ?? []).join(' ')!==this.scopes || phone!==(found.private_phone_enabled===true && found.agents_watched===true);
           if(this.mismatch) {this.tell(); return;}
         }
-        const began = performance.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
+        const began = performance.now(), from = Date.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
         if(!Array.isArray(view.threads) || !Array.isArray(view.waiting) || !Array.isArray(view.agents) || !Array.isArray(view.said) ||
            (this.view && (view.owner_id!==this.view.owner_id || view.project_id!==this.view.project_id))) throw new Error('Unconfirmed agents.');
         for(const {id,folder} of view.threads) {
@@ -96,7 +104,11 @@ export class Fleet {
         for(const [id,at] of this.stopped) if(at<began) {this.stopped.delete(id); this.stops.delete(id);}
         if(view.waiting.some(({id,thread_id})=>thread_id===this.note?.thread && id!==this.note.request)) this.note = null;
         if(view.running+view.may_run<view.running_limit) this.closedAt = -Infinity;
-        this.view = view; this.readAt = began; this.heard = Date.now(); this.stale = false;
+        const observed = Date.parse(view.observed_at);  // That was between the question and the answer.
+        if(phone && Number.isFinite(observed)) {
+          ahead = Math.min(Math.max(ahead,from-observed),Date.now()-observed); last = {time:Date.now()-ahead,counted:performance.now()};
+        }
+        this.view = view; this.readAt = began; this.heard = there(); this.stale = false;
       } catch(error) {
         if(this.refused(error)) return;
         this.stale = true;

@@ -321,8 +321,8 @@ What a phone can then see is content: titles, folders, messages, commands and th
 files. It is under the same rules as before: TLS, named clients, one hour, and `no-store`.
 
 Known limit: the phone shows what is stored, and does not know whether the server that runs the agents
-is alive. After a crash it shows work as running, and a question as waiting until its time is over,
-until that server starts again and finds out what became of it.
+is alive. After a crash it still shows work as running. A question stays there until its time is over. Both
+are corrected when that server starts again and finds out what became of them.
 
 ## Order of work
 
