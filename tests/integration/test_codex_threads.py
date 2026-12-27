@@ -665,6 +665,123 @@ def test_a_refused_command_never_ran(play):
     assert until(thread, "TURN_ENDED")[-1].still_running == 0 and thread.state == "IDLE"
 
 
+@pytest.mark.parametrize(
+    ("asked", "running"),
+    [
+        ({"command": "x" * (64 * 1024 + 1)}, 0),
+        ({"command": "rm \ud83d"}, 0),
+        ({"cwd": None}, 0),
+        ({"environmentId": "remote"}, 0),
+        ({"additionalPermissions": {"network": {"enabled": True}}}, 0),
+        # These can be about a command that runs already, or nobody knows what they are about.
+        ({"approvalId": "part"}, 1),
+        ({"networkApprovalContext": {"host": "x"}}, 1),
+        ({"kind": "writeStdin"}, 1),
+        ({"newField": 1}, 1),
+        ({"turnId": "turn-0"}, 1),
+        ({"command": None, "itemId": "item-2"}, 1),
+    ],
+    ids=["long", "strange", "no folder", "remote", "more rights", "part", "network", "stdin", "new", "turn", "id"],
+)
+def test_a_command_that_panestria_refused_by_itself_never_ran(play, asked, running):
+    thread = play.turn(begun(), command(**asked), ["expect", None], ended("interrupted"), *second_turn(begun("item-3")))
+    seen = until(thread, "TURN_ENDED")
+    assert "REQUEST" not in {event.kind for event in seen} and seen[-1].still_running == running
+    assert thread.state == ("STILL_RUNNING" if running else "IDLE")
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == running + 1
+
+
+UNSHOWABLE = {"additionalPermissions": {"network": {"enabled": True}}}  # About a whole command. Panestria refuses it.
+REFUSED = [command(71, **UNSHOWABLE), ["expect", None]]
+ALLOWED = [command(), ["expect", None]]  # The first that is shown gets a yes, and every other one a no.
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        [[begun(), *ALLOWED, *REFUSED]],
+        [[begun(), *ALLOWED, command(71), ["expect", None]]],
+        [[begun(), *REFUSED, *ALLOWED]],
+        [[begun(), *ALLOWED], REFUSED],
+        [[begun()], REFUSED],
+        [[begun(), *REFUSED, over(), begun()]],
+        [[begun(), begun("item-2"), command(71, itemId="item-2", **UNSHOWABLE), ["expect", None]]],
+        [[begun(), ask(71, "item/fileChange/requestApproval"), ["expect", None]]],
+        [[command(71, **UNSHOWABLE), ["expect", None], begun()]],
+    ],
+    ids=[
+        "allowed, then refused by itself",
+        "allowed, then refused by the owner",
+        "refused, then allowed",
+        "allowed one turn earlier",
+        "begun one turn earlier",
+        "refused, ended, and begun again",
+        "another one was refused",
+        "a request about files names it",
+        "refused before it began",
+    ],
+)
+def test_a_command_that_may_run_counts_whatever_is_refused_later(play, turns):
+    first, *later = turns
+    thread = play.turn(*first, ended(), *[step for turn in later for step in second_turn(*turn)])
+    allow = True
+    for number in range(len(turns)):
+        if number:
+            thread.send("Go on")
+        while (event := thread.next_event(5)).kind != "TURN_ENDED":
+            if event.kind == "REQUEST":
+                thread.answer(event.request.request_id, event.request.sha256(), allow)
+                allow = False
+        assert event.still_running == 1 and thread.state == "STILL_RUNNING"
+
+
+LATE = item("started", type="commandExecution", command="make test")
+
+
+@pytest.mark.parametrize("asked", [[], ALLOWED], ids=["by itself", "allowed"])
+@pytest.mark.parametrize("later", [[], REFUSED], ids=["alone", "then refused"])
+def test_a_command_that_is_told_after_its_turn_can_run(play, asked, later):
+    thread = play.turn(
+        *asked, ended(), LATE, ["expect", "account/rateLimits/read"], ["refuse", "no"], *second_turn(*later)
+    )
+    if asked:
+        request = until(thread, "REQUEST")[-1].request
+        thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 0
+    assert until(thread, "NOTICE")[-1].text == "A command of a turn that has ended may still run."
+    assert thread.state == "STILL_RUNNING"
+    thread.limits()
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1 and thread.state == "STILL_RUNNING"
+
+
+def test_a_no_for_files_does_not_end_a_command_with_the_same_id(play):
+    change = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(begun(), change, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), False)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+
+
+def test_the_yes_for_a_command_ends_with_it(play):
+    """Codex can use the same id again. Then it is another command, and that one never ran."""
+    thread = play.turn(begun(), *ALLOWED, over(), begun(), *REFUSED, ended())
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 0 and thread.state == "IDLE"
+
+
+def test_a_request_between_two_turns_does_not_end_a_command(play):
+    asked = [command(71, turnId=None, **UNSHOWABLE), ["expect", None]]
+    thread = play.turn(begun(), *ALLOWED, ended(), *asked, *second_turn())
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), True)
+    until(thread, "NOTICE")
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1 and thread.state == "STILL_RUNNING"
+
+
 @pytest.mark.parametrize("kind", ["one inside of it", "a network"])
 def test_a_refused_part_of_an_allowed_command_does_not_end_it(play, kind):
     """Panestria refuses such a request by itself, because it is about a command that runs already."""

@@ -307,13 +307,19 @@ owner just as one outside of a script does. After a no, the script goes on only 
 written for that.
 
 **What was cut off.** When a turn is stopped, or when a script ends before its commands do, Codex
-does not always report what became of them. A command without a yes never ran, so it is over. An
-allowed one counts as running until Codex reports its end, or until the program ends. Codex has a
-list of what runs, but it cannot be used: a command that was allowed up to 0.1 seconds before the
-end of its script or turn sometimes ran, and was not in that list. So a thread can say
-`STILL_RUNNING` although nothing runs any more. It never says `IDLE` while such a command runs. A
-change of files that was allowed and has no result is told as "ended without a result", because it
-can have been written.
+does not always report what became of them. A command that Codex asked about and that got no yes
+never ran, so it is over. That also holds when Panestria refused it by itself because the owner
+could not have seen all of it, unless the request can be about a command that runs already: a part
+of it, its network, a text for it, or something that Panestria does not know. An allowed one that
+Codex has announced counts as running until Codex reports its end, or until the program ends. A
+later no does not change that, and one that is left from an earlier turn counts in the same way.
+Codex has a list of what runs, but it cannot be used: a command that was allowed up to 0.1 seconds
+before the end of its script or turn sometimes ran, and was not in that list. So a thread can say
+`STILL_RUNNING` although nothing runs any more. It does not say `IDLE` while such a command runs.
+One case cannot be told apart: a command that Codex began without asking, and asks about later in
+the same turn, looks like one that waits for its first yes. After a no it counts as over. A change
+of files that was allowed and has no result is told as "ended without a result", because it can have
+been written.
 
 **Timing.** Codex answers a message about 40 ms before its turn can be stopped. Stop and
 steer wait for the notice that the turn began.
