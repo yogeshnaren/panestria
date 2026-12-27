@@ -99,9 +99,9 @@ EXPLANATIONS: dict[str, str] = {
     "`panestria agents add` with the name of the agent.",
     "agent_program_not_installed": "The program of this agent, or a part of it, was not found on this computer. "
     "Install it as its vendor says. If it is installed, name its folder with `--from`.",
-    "agent_program_not_tested": "The program that was found is another version than the tested one, or only a script that starts "
-    "it, so it was not taken over. The guide for the first steps says how to get the tested one. If you have it already, "
-    "name its folder with `--from`.",
+    "agent_program_not_tested": "The program that was found is another version than the tested one, or only a "
+    "script that starts it, so it was not taken over. The guide for the first steps says how to get the tested one. "
+    "If you have it already, name its folder with `--from`.",
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
     "prepare-image`.",
@@ -119,9 +119,9 @@ EXPLANATIONS: dict[str, str] = {
     "changed; start again to get a new code.",
     "agent_sign_in_under_way": "Somebody is signing in to this agent already. Finish that sign-in or stop it, and then "
     "try again.",
-    "agent_folder_refused": "No agent may work where this Panestria keeps its data. The path of its folder must have no comma "
-    "and no link in it, and not lie in a folder of the system or with sign-ins, such as `.codex`. PANESTRIA_HOME names "
-    "another one.",
+    "agent_folder_refused": "No agent may work where this Panestria keeps its data. The path of its folder must "
+    "have no comma and no link in it, and not lie in a folder of the system or with sign-ins, such as `.codex`. "
+    "PANESTRIA_HOME names another one.",
     "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "
     "so nothing was started. The log says why.",
     # Anything that is sent to the server.
