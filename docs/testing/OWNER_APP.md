@@ -60,6 +60,8 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
+| `agents/` | Of the agents: Panestria's copies of their programs, the sign-ins, and what each needs to go on with a thread |
+| `agent-copies/` | The copy of the project for each thread. `panestria uninstall --delete-data` leaves it |
 | `backups/` | What [`panestria backup`](../user/BACKUP-AND-RESTORE.md) writes |
 
 `panestria setup` makes these files. With them, the commands need no options and no exported address:

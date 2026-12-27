@@ -103,8 +103,19 @@ else: asking the model on your computer, its memory, and builds. That page asks 
 
 ## 6. Let Codex work for you
 
-This needs Linux, Docker, and [Codex](https://learn.chatgpt.com/docs/codex/cli) on this computer with an account of yours.
-What you write and what Codex reads goes to OpenAI, so begin with a public project. Do these steps once:
+**This is new, and no real work was done with it yet.** It is tested only with a stand-in for Codex, and nobody has
+checked independently how safe the container is. So try it with a public project that you could lose, and not for real
+work. What you write and what Codex reads goes to OpenAI.
+
+It needs Linux, Docker, an account of yours at OpenAI, and [Codex](https://learn.chatgpt.com/docs/codex/cli) on this
+computer, in the version that Panestria is tested with. That is 0.163.0 now. The installer of its maker gets it. Your own
+`codex` is this version then too, until you update it:
+
+```sh
+curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release 0.163.0
+```
+
+Do these steps once:
 
 ```sh
 panestria sandbox prepare-image
@@ -112,13 +123,22 @@ panestria agents add codex
 panestria agents sign-in codex
 ```
 
-The first gets the container in which Codex works. The second checks your Codex and keeps a copy of it. It takes only
-the version that Panestria is tested with, which is 0.163.0 now. The third shows a page and a code to sign in with.
+The first gets the container in which Codex works, if `panestria setup` has not done that already. The second checks your
+Codex and keeps a copy of it, so you can update yours afterwards. The third shows a page and a code to sign in with.
 Panestria never sees your password.
 
 Then say on the page what you would like done, and name the folder of your project. It must be a Git repository with a
 commit. Codex works in a copy, asks you before it changes a file or runs a command that can change something, and never
 changes your folder.
+
+What does not work yet:
+
+- Codex sees only what you have committed.
+- Its container has Python, but no Git, no compiler and no Node. So it cannot run the tests of most projects.
+- **Nothing brings the finished work into your project.** The page shows what Codex has changed. The files are in
+  `~/.local/share/panestria/agent-copies`, in a folder with a long number, and you can copy one from there after you have
+  read it. Do not use Git there, and do not open that folder with an editor that does. An agent can change the settings of
+  Git in its copy, and then Git starts whatever they name.
 
 ## 7. Stop it, or run it without a window
 
@@ -163,11 +183,14 @@ panestria uninstall --delete-data
 ```
 
 It lists everything that it is going to delete, shows the command for a [backup](BACKUP-AND-RESTORE.md), and asks you to
-type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals)
-and the records of your questions, the settings and the model. Backups that you have made stay in
-`~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one of them. Files of Build and
-research stay too, because your work can be in them. After it, these commands remove the program and what is left. If
-there are backups, or files of Build or research, the third one refuses:
+type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals),
+your work with agents and the records of your questions, the settings, the model, and the sign-ins and programs of your
+agents. Your own Codex stays as it is.
+
+Backups that you have made stay in `~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one
+of them. The files of Build and research and the copies in which agents worked (`agent-copies`) stay too, because your
+work can be in them. After it, these commands remove the program and what is left. If any of these files are there, the
+third one refuses:
 
 ```sh
 rm ~/.local/bin/panestria

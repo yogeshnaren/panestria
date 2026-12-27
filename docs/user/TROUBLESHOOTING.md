@@ -28,6 +28,16 @@ terminal, or as a service.
 
 `panestria doctor` names a folder. `local.json` is in the folder `local` inside it.
 
+## An agent does not work
+
+| What you see | What to do |
+|---|---|
+| "No AI can be used now", or "No AI is ready yet" | The page says below it what is missing for each one, and which command helps. Afterwards, wait a moment; the page looks again by itself. |
+| `agent_program_not_tested` after `panestria agents add codex` | Yours is another version. [Getting started](GETTING-STARTED.md#6-let-codex-work-for-you) has the command that installs the tested one. |
+| "Docker does not answer" | Start Docker. If it runs, `panestria doctor` says whether you may use it. |
+| "Codex could not start" | The page says why. For a code in brackets, `panestria explain CODE` says more. |
+| "It is not signed in" | Run `panestria agents sign-in codex` again. |
+
 ## The browser
 
 | What you see | What to do |

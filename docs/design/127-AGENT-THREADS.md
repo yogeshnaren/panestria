@@ -315,8 +315,13 @@ for this run again, so it stays until the owner removes it. It has the label
 **The folder.** It must be a folder of the owner, given without any link and without a comma in its
 path, because Docker would read an option after the comma. Refused are a home folder and everything
 above it, every hidden folder in a home, the folders of Panestria and of its program, and the places
-where the vendors keep the owner's own sign-ins, also when these were moved. So the copies for
-threads must lie somewhere else.
+where the vendors keep the owner's own sign-ins, also when these were moved. There is one exception:
+the copy of the thread itself, which lies in `agent-copies` in the folder of the installation. If that
+place breaks one of the other rules, the page says so before a thread starts
+(`agent_folder_refused`).
+
+This rule is about what a container gets. It is not about the project that the owner names. That one
+is only read, and it may lie anywhere, also in a hidden folder, except in `agent-copies`.
 
 **The sign-in.** It lies in a folder of Panestria. Nothing is copied from the owner's own Codex.
 Before every start, Panestria looks at the file and never into it: it must be a plain file of the
