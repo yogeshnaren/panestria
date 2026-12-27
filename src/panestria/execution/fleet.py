@@ -38,6 +38,8 @@ ATTEMPTS = 3  # To store events that a working database does not take.
 LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
+_IN_TURN = ("WORKING", "NEEDS_YOU")
+_NOT_TAKEN = ("thread_not_idle", "no_turn_running", "steer_refused", "steer_not_supported")  # A message, for certain.
 
 
 class AgentProgram(Protocol):
@@ -78,6 +80,7 @@ class _Worker:
         self.wake = threading.Event()
         self.ended = False  # Only its program is not confirmed as gone yet.
         self.program: AgentProgram | None = None
+        self.stopping = False  # The program has taken a stop, and its turn has not ended yet.
         self.stored: Future[None] = Future()  # Whether there is a run now.
         self.said: LastWords | None = None
 
@@ -268,6 +271,9 @@ class Fleet:
             stopped = bool(program.stop_reason)  # Before the events are read, so that none is missed.
             _read(program, left)
             state = program.state
+            if worker.stopping and state not in _IN_TURN:
+                worker.stopping = False
+                worker.wake.set()  # For what was ordered after the stop.
             if left and state in _LIVE:
                 self._do(threads.record, run, left, state)
                 worker.said = _last_words(run.thread_id, left) or worker.said
@@ -279,27 +285,29 @@ class Fleet:
             elif worker.wake.is_set() or time.monotonic() >= check:
                 worker.wake.clear()
                 check = time.monotonic() + CHECK_SECONDS
-                self._hand_over(run, program)
+                self._hand_over(run, program, worker)
 
-    def _hand_over(self, run: ThreadRun, program: AgentProgram) -> None:
-        """Orders first: a stop must not come after a yes that the owner gave before it."""
+    def _hand_over(self, run: ThreadRun, program: AgentProgram, worker: _Worker) -> None:
+        """Orders first: a stop must not come after a yes that the owner gave before it.
+
+        A message after a stop waits for the end of the turn. The turn that ends could still take it, and never read it.
+        """
         while not program.stop_reason:
-            order = self._do(threads.take_order, run)
-            if order is not None and not self._deliver(run, program, order):
+            order = self._do(threads.take_order, run, stops_only=worker.stopping)
+            if order is not None and not self._deliver(run, program, order, worker):
                 return
             _tell(program, self._do(threads.take_answers, run))
             if order is None:
                 return
 
-    def _deliver(self, run: ThreadRun, program: AgentProgram, order: Order) -> bool:
+    def _deliver(self, run: ThreadRun, program: AgentProgram, order: Order, worker: _Worker) -> bool:
         refused = None
         try:
-            if order.kind == "MESSAGE":
-                program.send(order.text)
-            elif order.kind == "STEER":
-                program.steer(order.text)
+            if order.kind in ("MESSAGE", "STEER"):
+                _say(program, order)
             elif order.kind == "INTERRUPT":
                 program.interrupt()
+                worker.stopping = True
             else:
                 _shut(program)
         except ThreadProtocolError as error:
@@ -377,6 +385,24 @@ class Fleet:
         """One transaction."""
         with self._pool.open() as connection:
             return work(UnitOfWork(connection), self._actor, *args, **kwargs)
+
+
+def _say(program: AgentProgram, order: Order) -> None:
+    """A message begins a turn, or goes to the one that runs.
+
+    The owner writes it without knowing which, because a turn can begin or end while it is on its way. So if the program
+    does not take it one way, it goes the other way.
+    """
+    begin, add = program.send, program.steer
+    refused: list[ThreadProtocolError] = []
+    for way in (add, begin, add) if order.kind == "STEER" else (begin, add, begin):
+        try:
+            return way(order.text)
+        except ThreadProtocolError as error:
+            if str(error) not in _NOT_TAKEN:
+                raise
+            refused.append(error)
+    raise refused[0]
 
 
 def _tell(program: AgentProgram, answers: Iterable[Answer]) -> None:

@@ -17,7 +17,7 @@ import threading
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -439,9 +439,18 @@ def test_a_text_from_before_the_labels_has_no_date(panestria: Installed) -> None
     assert "\nText 1 (current):\n" in panestria.run("memory", "show", item_id).stdout
 
 
+def _today() -> date:
+    """The date for a whole test. In the last minute of a day, this waits for the next one."""
+    now = datetime.now()
+    left = (datetime.combine(now.date() + timedelta(days=1), datetime.min.time()) - now).total_seconds()
+    if left < 60:
+        time.sleep(left + 0.1)
+    return datetime.now().date()
+
+
 def test_a_memory_counts_only_in_its_time(panestria: Installed) -> None:
-    tomorrow = (datetime.now() + timedelta(days=1)).date().isoformat()
-    today, yesterday = datetime.now().date().isoformat(), (datetime.now() - timedelta(days=1)).date().isoformat()
+    now = _today()
+    yesterday, today, tomorrow = ((now + timedelta(days=days)).isoformat() for days in (-1, 0, 1))
     later = panestria.run("memory", "add", "My holiday is in Rome.", "--from", tomorrow).stdout
     assert f"It counts from {tomorrow} 00:00 on." in later
     panestria.saved("My holiday bag is green.", "--until", today)  # The whole day.
@@ -580,7 +589,7 @@ def test_a_text_that_no_question_can_find_is_told(panestria: Installed) -> None:
     assert 'But it has only words like "this" and "is", which a search ignores' in result
     assert panestria.ask("This is it.")[1]["sources"] == []
     # Whatever is not used anyway has no such warning.
-    tomorrow = (datetime.now() + timedelta(days=1)).date().isoformat()
+    tomorrow = (_today() + timedelta(days=1)).isoformat()
     for options in (["--pin"], ["--from", tomorrow]):
         assert "But" not in panestria.run("memory", "add", "This is it.", *options).stdout
     now = datetime.now(UTC)
