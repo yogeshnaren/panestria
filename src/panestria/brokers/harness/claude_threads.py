@@ -22,6 +22,7 @@ from panestria.brokers.harness.agent_thread import (
     AgentLaunch,
     AgentThread,
     ThreadProtocolError,
+    _file,
     _name,
     _object,
     _prose,
@@ -358,9 +359,8 @@ class ClaudeThread(AgentThread):
                 self._add_files(tool, "failed" if failed else "completed")
 
     def _add_files(self, tool: _Tool, result: str) -> None:
-        named = 0 < len(tool.text) <= 4096
-        files = (tool.text,) if named else ()
-        self._add(kind="FILES", turn_id=self._turn_id, files=files, text=result, shortened=not named)
+        files = _file(tool.text)
+        self._add(kind="FILES", turn_id=self._turn_id, files=files, text=result, shortened=not files)
 
     def _allow(self, request: ThreadRequest) -> None:
         """What the owner allows can happen now, also when it was refused before."""
@@ -487,7 +487,7 @@ class ClaudeThread(AgentThread):
     def _change(self, name: str, given: dict[str, Any]) -> FileChange | None:
         path = given.get("file_path")
         old, new = ("", given.get("content")) if name == "Write" else (given.get("old_string"), given.get("new_string"))
-        if not isinstance(path, str) or not 0 < len(path) <= 4096:
+        if not isinstance(path, str) or not 0 < len(path) <= 4096 or "\0" in path:
             return None
         if (
             not isinstance(old, str)
