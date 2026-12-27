@@ -117,7 +117,6 @@ export function Home({scopes}: {scopes:string}) {
   // something was open, not what.
   useEffect(()=>{
     if(!phone) return;
-    if(history.state) history.replaceState(null,'');  // From before a reload.
     const moved = ({state}: PopStateEvent) => go(state ? last.current : LIST);
     window.addEventListener('popstate',moved); return () => window.removeEventListener('popstate',moved);
   },[go]);
