@@ -28,7 +28,11 @@ message during its turn. What the program did take is never repeated.
 
 A message after a stop waits until the stopped turn has ended, and then begins a new one. The turn that
 ends could still take it and never read it. If the program takes the stop but goes on all the same, the
-message goes on waiting, and the owner can stop again or close the thread.
+message goes on waiting, and the owner can stop again or close the thread. It also waits longer when
+Claude Code begins a turn by itself right after the stop: until that turn has ended too.
+
+"Before" and "after" a stop mean the order in which the server stored them. A client has to see to it
+that this is the order of the owner, because requests can overtake each other.
 
 A vendor that cannot do something says so in its capabilities. Nothing is imitated. If a
 vendor cannot hold an action until it is answered, its threads get no write and no shell
@@ -224,7 +228,7 @@ this server is needed for all of it. The page is `Home.tsx`, `Work.tsx` and `fle
   program started. The server that runs the agent remembers it, so an overview reads no history for
   it. An agent wrote it, so a page shows it as the words of that agent.
 
-What the page must keep. Four reviews showed that each of these is easy to miss. The tests are in
+What the page must keep. Five reviews showed that each of these is easy to miss. The tests are in
 `apps/mission-control/tests/agents-page.mjs`; only the choice of words has none:
 
 - With the scope `agents`, the address shows this page, and `/#more` shows the older one. Without the
@@ -262,6 +266,10 @@ What the page must keep. Four reviews showed that each of these is easy to miss.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
   and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
   the memory of the page, and the owner decides about them after the next login.
+- What the owner writes after a stop is sent only when the stop has its reply. If nobody knows whether
+  it arrived, the words are held back, and the page says so. A stop does not wait. A message that has
+  not left yet is not sent any more. One that is on its way can come after the stop, so another stop
+  follows it, unless it certainly did not arrive.
 - "Stop" and "Send" never take each other's place. The second click of a double click, and a key that
   is held down, press no button. There are two exceptions. "Show more" and "Show what was before" can
   be pressed quickly again. And whoever pressed a button for an answer too early and goes on
@@ -286,7 +294,9 @@ question can be refused but not always allowed. An agent that takes no message w
 field under its question. A second message for it, right after the first, is shown as not sent, with
 the reason. In the moment before the server has stored that the turn began, it can be refused there
 instead, and then only the conversation says so. If the owner has unsent words for it, Ctrl+Enter does not allow there, and
-the page does not say why. "Allow this" does. Codex and Claude Code take messages.
+the page does not say why. "Allow this" does. Codex and Claude Code take messages. When a message was
+on its way at a stop, the turn that it begins can run for a moment before the second stop ends it. When
+there was nothing left to stop, the conversation has a line that says so.
 
 ## The phone only reads
 

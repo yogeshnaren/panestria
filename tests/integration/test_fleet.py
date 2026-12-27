@@ -302,6 +302,50 @@ def test_a_second_stop_and_the_end_do_not_wait_for_the_first(case: Case) -> None
     assert case.orders()[-1] == ("CLOSE", "DONE", None)
 
 
+def test_after_a_refused_stop_a_message_joins_the_turn(case: Case) -> None:
+    refused = [["expect", "turn/interrupt"], ["refuse", "no"]]
+    thread_id = case.running(*TURN_STARTS, *refused, *STEERED, ["sleep", 30])
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.orders()[1:] == [("INTERRUPT", "REFUSED", "interrupt_refused")])
+    case.say(thread_id, "STEER", "Also this")
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
+
+
+def test_a_question_is_not_the_end_of_a_stopped_turn(case: Case) -> None:
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    stop = [["expect", "turn/interrupt"], ["answer", {}], command(), ["sleep", 1], ended("interrupted")]
+    thread_id = case.running(*TURN_STARTS, *stop, *again)
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.state(thread_id) == "NEEDS_YOU")
+    case.say(thread_id, "STEER", "Do this instead")
+    time.sleep(0.4)
+    assert case.orders()[2:] == [("STEER", "WAITING", None)] and case.state(thread_id) == "NEEDS_YOU"
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
+    assert texts(case) == [("turn/start", "Go"), ("turn/start", "Do this instead")]
+
+
+@pytest.mark.parametrize("kind,ways", [("STEER", ["steer", "send"] * 2), ("MESSAGE", ["send", "steer"] * 2)])
+def test_a_message_is_tried_three_times(kind: str, ways: list[str]) -> None:
+    """A turn can end after the first try, and another one can begin by itself before the second."""
+    tried: list[str] = []
+
+    class Moving:
+        def __getattr__(self, way: str) -> object:
+            def take(text: str) -> None:
+                tried.append(way)
+                if len(tried) < 3:
+                    raise ThreadProtocolError("steer_refused" if way == "steer" else "thread_not_idle")
+
+            return take
+
+    fleet_module._say(Moving(), threads.Order("1", kind, "Go"))
+    assert tried == ways[:3]
+
+
 def test_an_agent_that_takes_nothing_during_its_turn_says_so(case: Case) -> None:
     case.stage.agents.add("cursor")
     case.stage.scripts.append([*acp.NEW, acp.GO, ["sleep", 0.5], acp.ended(), acp.GO])
