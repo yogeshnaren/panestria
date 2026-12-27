@@ -21,6 +21,15 @@ to it.
 | `events` | What happened, in one common form |
 | `close` | End the program and its container, also when the vendor ignores `interrupt` |
 
+Whether a message begins a turn or joins the one that runs, only the program knows at that moment: a
+turn can begin or end while the message is on its way. So a message that the program did not take one
+way goes the other way. It is refused only if neither works, for example with an agent that takes no
+message during its turn. What the program did take is never repeated.
+
+A message after a stop waits until the stopped turn has ended, and then begins a new one. The turn that
+ends could still take it and never read it. If the program takes the stop but goes on all the same, the
+message goes on waiting, and the owner can stop again or close the thread.
+
 A vendor that cannot do something says so in its capabilities. Nothing is imitated. If a
 vendor cannot hold an action until it is answered, its threads get no write and no shell
 tools, or the vendor stays unavailable. Modes that allow everything (`--force`, `--yolo`,
@@ -244,7 +253,8 @@ What the page must keep. Four reviews showed that each of these is easy to miss.
   start is slow or refused, and when two threads begin at the same time. When no answer came, the page
   says that nobody knows whether it arrived, and looks in the history. What waited behind it is sent as
   soon as the history has it. To change a message takes back everything that waited behind it, too,
-  except the words of a refusal that is on its way.
+  and what stands in the field of new work that goes back. Only the words of a refusal that is on its
+  way stay, with what is behind them.
 - New work goes only to the AI and the project that stand below the field. Once the owner has chosen
   one of them, typed a folder or begun to write, they do not change by themselves, also when that AI
   cannot be used now. New work that failed goes back into the field only when no other new work is
@@ -272,8 +282,10 @@ session ends because of a logout in another tab, unsent words stay in the memory
 the page cannot tell this end from another one. The time that is left comes from the clock of the
 browser. One that is half an hour or more ahead takes every question as over: the page says so, which is
 not true then, and nothing can be answered there. In a window that is lower than about 300 pixels, a
-question can be refused but not always allowed. An agent that takes no message while it works has no
-field under its question. If the owner has unsent words for it, Ctrl+Enter does not allow there, and
+question can be refused but not always allowed. An agent that takes no message while it works, such as Cursor, has no
+field under its question. A second message for it, right after the first, is shown as not sent, with
+the reason. In the moment before the server has stored that the turn began, it can be refused there
+instead, and then only the conversation says so. If the owner has unsent words for it, Ctrl+Enter does not allow there, and
 the page does not say why. "Allow this" does. Codex and Claude Code take messages.
 
 ## Order of work

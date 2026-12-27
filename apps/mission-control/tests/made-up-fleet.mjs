@@ -70,9 +70,10 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
       const list = s.entries[id] ??= [];
       if(!list.some(({order_id})=>order_id===body.order_id)) {
         if(found.can_start || found.state==='CLOSED') return refuse('thread_not_running');
-        const busy = ['WORKING','NEEDS_YOU'].includes(found.state), refused = body.kind==='MESSAGE' && busy ? 'thread_not_idle' : body.kind==='STEER' && !busy ? 'steer_refused' : null;
+        // A message begins a turn, or goes to the one that runs, whichever the page thought. Not every agent takes the second.
+        const words = ['MESSAGE','STEER'].includes(body.kind), refused = words && ['WORKING','NEEDS_YOU'].includes(found.state) && !found.can_add ? 'thread_not_idle' : null;
         list.push(told((list.at(-1)?.seq ?? 0)+1,body.text,refused ? 'REFUSED' : 'DONE',refused,{order:body.kind,order_id:body.order_id}));
-        if(body.kind==='MESSAGE' && !refused) found.state = 'WORKING'; if(body.kind==='INTERRUPT') found.state = 'IDLE';
+        if(words && !refused && found.state==='IDLE') found.state = 'WORKING'; if(body.kind==='INTERRUPT') found.state = 'IDLE';
         if(body.kind==='CLOSE') Object.assign(found,{state:'CLOSED',can_start:true});
         found.events = list.length; found.changed_at = now();
       }

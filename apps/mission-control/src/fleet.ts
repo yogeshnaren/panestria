@@ -40,15 +40,15 @@ export class Fleet {
   heard = 0;  // When the last overview came, by the clock.
   readonly answers: Map<string,Answer>; readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
-  private readonly histories = new Map<string,History>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
+  private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
   private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
   private readonly end = new AbortController(); private readonly listeners = new Set<() => void>(); private version = 0;
   constructor(readonly csrf: string|null, private readonly scopes: string, private readonly denied: (reason: Denied) => void, private readonly kept: Kept) {
     this.answers = kept.answers;
     for(const answer of this.answers.values()) if(answer.state==='sending') Object.assign(answer,{state:'failed',unsure:true,error:'Your session ended before Panestria confirmed your answer.'});
-    for(const [thread,messages] of kept.messages) for(const message of [...messages].reverse()) {
-      if(message.state==='waiting' && message.after) this.giveBack(thread,message);
-      else if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.'});
+    for(const [thread,messages] of kept.messages) {const no = messages.find(({state,after})=>state==='waiting' && after); if(no) this.giveBack(thread,no);}
+    for(const messages of kept.messages.values()) for(const message of messages) {
+      if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.'});
       else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || 'Your session ended before this was sent.'});
     }
   }
@@ -81,9 +81,10 @@ export class Fleet {
           if(this.messages(id).some(({unsure})=>unsure)) void this.check(id);
         }
         // An answer that did not count is told when its question is gone. The overview has only the first questions, so the
-        // history may still show it. An answer that counted stays, so that no late history brings its question back.
-        const waits = new Set(view.waiting.map(({id})=>id)), there = (id: string, thread: string) => waits.has(id) || (view.more_waiting && this.history(thread).page?.entries.some(entry=>entry.request_id===id && entry.request_state==='WAITING'));
-        for(const [id,{state,allow,thread,error,unsure}] of this.answers) if(state==='failed' && !there(id,thread)) {
+        // history of the open work may still show it. An answer that counted stays, so that no late history brings its
+        // question back.
+        const waits = new Set(view.waiting.map(({id})=>id)), shown = (id: string, thread: string) => waits.has(id) || (view.more_waiting && this.followed.has(thread) && this.history(thread).page?.entries.some(entry=>entry.request_id===id && entry.request_state==='WAITING'));
+        for(const [id,{state,allow,thread,error,unsure}] of this.answers) if(state==='failed' && !shown(id,thread)) {
           this.kept.wrong.set(id,{thread,unsure:Boolean(unsure),text:unsure ? `Nobody knows whether your “${allow ? 'yes' : 'no'}” to an earlier question counted. What became of it stands in the history below.` : `Your “${allow ? 'yes' : 'no'}” to an earlier question did not count. ${error}`});
           this.answers.delete(id);
         }
@@ -156,7 +157,7 @@ export class Fleet {
   // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
     if(this.sending.has(id)) return '';
-    const all = this.messages(id), no = all.findIndex(({after})=>after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
+    const all = this.messages(id), no = all.findIndex(({state,after})=>state==='waiting' && after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
     this.kept.messages.set(id,all.filter(one=>!back.includes(one)));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
@@ -184,7 +185,11 @@ export class Fleet {
       const {agent,title,folder} = begun;
       await this.post('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
     }
-    const thread = this.thread(id), turning = thread && !thread.can_start && (inTurn(thread) || (this.turning.get(id) ?? -Infinity)>this.readAt);
+    // Whether it works now, by what was read last, the list or the history. A message that was just handed over, or still
+    // waits for the program to start, begins a turn that neither of them shows yet.
+    const {page,at} = this.history(id), thread = page && at>this.readAt ? page.thread : this.thread(id);
+    const begins = (this.turning.get(id) ?? -Infinity)>Math.max(at,this.readAt) || page?.waiting_orders.some(({text})=>text) || page?.entries.some(({text,order_state})=>text && order_state==='TAKEN');
+    const turning = thread && (begins || inTurn(thread));
     if(!message.kind && turning && !thread.can_add)
       throw new Refused('turn_running',`${vendor[thread.agent]} takes no message while it works. Try again when it has finished, or stop it first.`);
     if(!thread || thread.can_start) await this.run(id);
@@ -262,9 +267,9 @@ export class Fleet {
   // What the server had is in its history, or among what waits for the program. This page shows it from there.
   private settle(id: string, page: Page, began: number): void {
     const there = new Set([...page.entries.map(entry=>entry.order_id),...page.waiting_orders.map(order=>order.id)]);
+    if(this.messages(id).some(message=>message.unsure && there.has(message.id))) this.turning.set(id,performance.now());  // It did arrive.
     const left = this.messages(id).filter(message=>message.state==='sending' || message.state==='waiting' || !there.has(message.id) && !(message.confirmed<began));
     if(left.length) this.kept.messages.set(id,left); else this.kept.messages.delete(id);
-    if(!this.messages(id).some(({state})=>state==='sending' || state==='sent')) this.turning.delete(id);
     if(this.next(id)) void this.deliver(id);  // What waited behind a message that did arrive, as the history says.
   }
   // Whether something arrived although no answer came. The history knows.
@@ -274,7 +279,7 @@ export class Fleet {
     catch(error) {this.refused(error);} finally {this.checking.delete(id);}
   }
   follow(id: string): () => void {
-    const stop = new AbortController(), signal = AbortSignal.any([stop.signal,this.end.signal]);
+    const stop = new AbortController(), signal = AbortSignal.any([stop.signal,this.end.signal]); this.followed.add(id);
     void poll(async () => {
       if(this.kept.begun.get(id)?.made===false) return;  // The server does not know it yet.
       const mine = this.history(id);
@@ -301,7 +306,7 @@ export class Fleet {
       }
       this.tell();
     },signal,()=>{const thread = this.thread(id); return !thread || live(thread) || this.messages(id).length ? 2000 : 10000;},FLOOR);
-    return () => stop.abort();
+    return () => {stop.abort(); this.followed.delete(id);};
   }
   async earlier(id: string): Promise<void> {
     const mine = this.history(id), before = mine.before;
