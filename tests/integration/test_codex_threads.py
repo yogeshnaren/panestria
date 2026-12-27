@@ -175,7 +175,39 @@ def test_the_answer_and_the_notices_arrive_in_any_order(play, order):
 
 @pytest.mark.parametrize("field", ["command", "cwd", "reason"])
 def test_a_request_with_half_a_letter_is_never_shown_as_something_else(play, field):
-    stops(play.turn(command(**{field: "/a \ud800x"})), "message_invalid", "UNKNOWN")
+    thread = play.turn(command(**{field: "/a \ud800x"}), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}} and thread.state == "IDLE"
+
+
+@pytest.mark.parametrize("strange", [{"path": "a\0b"}, {"path": "a\ud800b"}, {"diff": "+\ud800"}])
+def test_a_change_that_cannot_be_shown_is_refused_and_the_thread_goes_on(play, strange):
+    first, over = (
+        item(state, type="fileChange", changes=[PLAIN | strange], **more)
+        for state, more in (("started", {}), ("completed", {"status": "declined"}))
+    )
+    thread = play.turn(first, ask(70, "item/fileChange/requestApproval"), ["expect", None], over, ended())
+    events = until(thread, "TURN_ENDED")
+    assert [event.kind for event in events] == ["TURN_STARTED", "NOTICE", "FILES", "TURN_ENDED"]
+    assert (events[2].files, events[2].text, events[2].shortened) == (
+        (),
+        "declined",
+        True,
+    )  # That something is missing.
+    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}} and thread.state == "IDLE"
+
+
+def test_half_a_letter_in_what_codex_says_does_not_stop_the_thread(play):
+    thread = play.turn(
+        item("completed", type="agentMessage", text="a \ud800 b"),
+        item("started", type="commandExecution"),
+        item("completed", type="commandExecution", command="ls \ud800", exitCode=0),
+        note("warning", message="\ud800"),
+        ended(status="failed", error={"message": "no \ud800"}),
+    )
+    events = until(thread, "TURN_ENDED")
+    assert [event.text for event in events] == ["", "a \ufffd b", "ls \ufffd", "\ufffd", "no \ufffd"]
+    assert thread.state == "IDLE"
 
 
 @pytest.mark.parametrize("allow,decision", [(True, "accept"), (False, "decline")])

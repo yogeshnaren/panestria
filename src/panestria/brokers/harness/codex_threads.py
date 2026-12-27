@@ -28,6 +28,7 @@ from panestria.brokers.harness.agent_thread import (
     _change_chars,
     _name,
     _object,
+    _prose,
     _same,
     _text,
     _Waiting,
@@ -258,7 +259,7 @@ class CodexThread(AgentThread):
                         self._close_request(request_id)
         elif method in ("error", "warning", "guardianWarning"):
             source = _object(params.get("error")) if method == "error" else params
-            text, shortened = _text(source.get("message"))
+            text, shortened = _prose(source.get("message"))
             with self._changed:
                 self._add(kind="NOTICE", turn_id=self._turn_id, text=text, shortened=shortened)
 
@@ -279,7 +280,7 @@ class CodexThread(AgentThread):
                 raise ThreadProtocolError("unexpected_turn")
             error = turn.get("error")
             result = _result(turn.get("status"), error)
-            text, shortened = _text(_object(error).get("message")) if error is not None else ("", False)
+            text, shortened = _prose(_object(error).get("message")) if error is not None else ("", False)
             for request_id in tuple(self._waiting):
                 self._close_request(request_id)
             # These never ran, and Codex does not always report their end. All others count until it does. When their
@@ -343,11 +344,11 @@ class CodexThread(AgentThread):
                     raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
         elif done and kind == "agentMessage":
-            text, shortened = _text(item.get("text"))
+            text, shortened = _prose(item.get("text"))
             with self._changed:
                 self._add(kind="MESSAGE", turn_id=turn_id, text=text, shortened=shortened)
         elif done and kind == "commandExecution":
-            text, shortened = _text(item.get("command"))
+            text, shortened = _prose(item.get("command"))
             code = item.get("exitCode")
             if code is not None and (isinstance(code, bool) or not isinstance(code, int)):
                 raise ThreadProtocolError("exit_code_invalid")
@@ -368,7 +369,10 @@ class CodexThread(AgentThread):
                 self._asked += 1
                 request_id = str(self._asked)  # Ours, so that a second request never has the hash of the first.
             if known:
-                request = _read_request(request_id, method, params, changes)
+                try:
+                    request = _read_request(request_id, method, params, changes)
+                except ValueError:  # Half a letter, for example. It cannot be shown as it is.
+                    request = None
             with self._changed:
                 if self._stop_reason:
                     return
@@ -419,7 +423,7 @@ def _untrusted(folder: str) -> dict[str, dict[str, str]]:
 
 
 def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
-    """The announced change, or None when it is too large to show completely."""
+    """The announced change, or None when it cannot be shown completely."""
     if not isinstance(value, list):
         raise ThreadProtocolError("changes_invalid")
     if len(value) > FILES:
@@ -437,15 +441,18 @@ def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
             raise ThreadProtocolError("changes_invalid")
         # Codex names files as it sees them, so its folder must have the same path here.
         target = posixpath.join(folder, path)
-        found.append(
-            FileChange(
-                path=path,
-                change=kind["type"],
-                diff=diff,
-                replaces_a_file=kind["type"] == "add" and os.path.lexists(target),
-                outside_the_project=not Path(os.path.realpath(target)).is_relative_to(os.path.realpath(folder)),
+        try:
+            found.append(
+                FileChange(
+                    path=path,
+                    change=kind["type"],
+                    diff=diff,
+                    replaces_a_file=kind["type"] == "add" and os.path.lexists(target),
+                    outside_the_project=not Path(os.path.realpath(target)).is_relative_to(os.path.realpath(folder)),
+                )
             )
-        )
+        except ValueError:  # No file has such a name: a zero character, or half a letter.
+            return None
     return tuple(found)
 
 
