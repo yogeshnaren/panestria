@@ -255,6 +255,31 @@ It also has a price:
 
 It is not built. The proposal is to build it after the first real thread and before anybody else uses Codex in Panestria.
 
+## What the terms of Anthropic say
+
+Read on 2026-12-27, in the same way and with the same limits as above. The page is
+[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) of Claude Code.
+
+| Question | What the page says |
+|---|---|
+| May a program of somebody else run Claude Code? | Yes, if its maker agrees to the commercial terms, Claude Code is not changed, and none of its ways to sign in is taken away |
+| With a Claude subscription? | Yes, if every person signs in to the unchanged Claude Code with their own subscription, in the way that Claude Code itself offers |
+| What is forbidden? | A sign-in to Claude in the program's own pages. Sending requests with somebody's subscription for them. Collecting, keeping or passing on their sign-in. Paying for or selling somebody's use of Claude |
+| How much? | The limits of a subscription are made for the ordinary use of one person |
+| Under which name? | A program may say that it runs Claude Code. It may not use the names or logos of Claude Code or Anthropic as its own, or look as if Anthropic stood behind it |
+| For programs that are built on Claude instead? | They should use an API key |
+
+**Our reading:** the way that is planned here fits, because Panestria starts the unchanged Claude Code and the owner signs
+in to it. Three things are open. The first two can only be answered by Anthropic, and the third by the owner:
+
+1. Whether a sign-in that Claude Code writes into a folder of Panestria on the owner's computer counts as "kept" by
+   Panestria. To be careful, Panestria never opens that file.
+2. Whether several threads at once, started by a program, are still ordinary use.
+3. Whether the maker of Panestria agrees to the commercial terms. The page asks for that before a product runs Claude
+   Code.
+
+So this does not replace the owner's yes to the first real thread with Claude Code.
+
 ## The API and the home screen
 
 `api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
