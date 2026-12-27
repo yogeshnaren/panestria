@@ -10,9 +10,13 @@ const browser = await chromium.launch({headless:true});
 try {
   const context = await browser.newContext({viewport:{width:375,height:812}});
   const page = await context.newPage();
+  // It catches nothing, but it is always there. When a route with `times` was the last one, Playwright turns routes off a
+  // moment later, and with them one that was set meanwhile. Then the next request goes past the test.
+  await page.route('**/no-such-address',route => route.fallback());
   const addresses = [];
   page.on('request',request => addresses.push(request.url()));
   const memory = page.getByRole('region',{name:'Memory',exact:true}), ask = page.getByRole('region',{name:'Ask',exact:true});
+  // `maxRetries` below: the server closes a connection that nobody used for two seconds, and a request can cross that.
   // By its role: a screen reader hears what it says.
   const notice = memory.getByRole('status'), rows = memory.getByRole('listitem');
   const row = text => rows.filter({hasText:text});
@@ -57,7 +61,7 @@ try {
     let sent = 0;
     const lose = async route => {
       if (route.request().method()!=='POST') return route.fallback();
-      sent++;await route.fetch();await route.abort();
+      sent++;await route.fetch({maxRetries:2});await route.abort();
     };
     await memory.getByLabel('New memory').fill('My train leaves at eight.');
     await page.route('**/v2/memory',lose);
@@ -86,7 +90,7 @@ try {
     let refuse;const refused = new Promise(resolve => {refuse = resolve;});
     await page.route(/\/v2\/memory\?/,async route => {await refused;await route.fulfill({status:401,json:{code:'unauthorized'}}).catch(()=>{});},{times:1});
     await page.route('**/v1/session/ask/logout',async route => {
-      const response = await route.fetch();
+      const response = await route.fetch({maxRetries:2});
       refuse();await route.fulfill({response});
     },{times:1});
     await press(all);
@@ -276,7 +280,7 @@ try {
     await page.unroute(list,busy);
     // Memories of another project are not shown.
     const other = answer(async route => {
-      const response = await route.fetch();
+      const response = await route.fetch({maxRetries:2});
       await route.fulfill({response,json:{...await response.json(),project_id:crypto.randomUUID()}});
     });
     await page.route(list,other);
@@ -306,7 +310,7 @@ try {
     const there = second.getByRole('region',{name:'Memory',exact:true});
     await there.getByRole('button',{name:'Show all memories',exact:true}).click();
     await expect(there.getByRole('listitem')).toHaveCount(10);
-    const left = await context.request.post(`${f.origin}/v1/session/ask/logout`,{data:{},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
+    const left = await context.request.post(`${f.origin}/v1/session/ask/logout`,{maxRetries:2,data:{},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
     assert.equal(left.status(),200);
     // The same for text without a list: here the list could not be read.
     const third = await context.newPage();await third.goto(f.origin);
@@ -351,7 +355,7 @@ try {
       let release, count = 0;const open = new Promise(resolve => {release = resolve;});
       const wait = async route => {
         if (route.request().method()!=='POST' || ++count!==number) return route.fallback();
-        const response = await route.fetch();await open;await route.fulfill({response}).catch(()=>{});
+        const response = await route.fetch({maxRetries:2});await open;await route.fulfill({response}).catch(()=>{});
       };
       await page.route('**/purge',wait);
       return async () => {release();await page.waitForTimeout(400);await page.unroute('**/purge',wait);};
@@ -384,7 +388,7 @@ try {
     await expect(panel(soup)).not.toContainText('single word');  // No correction and no example goes with it.
     await press(first(soup));await expect(panel(soup)).toHaveCount(0);
     await page.route('**/purge',async route => {
-      const response = await route.fetch(), similar = Array.from({length:20},(_,i) => ({kind:'example',id:`${i+10}`.repeat(4)}));
+      const response = await route.fetch({maxRetries:2}), similar = Array.from({length:20},(_,i) => ({kind:'example',id:`${i+10}`.repeat(4)}));
       await route.fulfill({response,json:{...await response.json(),corrections:1,examples:2,similar,similar_count:27}});
     },{times:1});
     await press(first(soup));
@@ -394,7 +398,7 @@ try {
 
     // A correction goes with this one too, but it has more than one word.
     await page.route('**/purge',async route => {
-      const response = await route.fetch();await route.fulfill({response,json:{...await response.json(),corrections:1}});
+      const response = await route.fetch({maxRetries:2});await route.fulfill({response,json:{...await response.json(),corrections:1}});
     },{times:1});
     await press(first(cake));
     await expect(panel(cake)).toContainText('1 correction that');await expect(panel(cake)).not.toContainText('single word');
@@ -455,8 +459,7 @@ try {
     // Only the newest question opens. The reply to the one before it comes late.
     async function late(id) {
       let release;const open = new Promise(resolve => {release = resolve;});
-      // Without `times`: Playwright lets a held request go as soon as no route is left.
-      const wait = async route => {const response = await route.fetch();await open;await route.fulfill({response}).catch(()=>{});};
+      const wait = async route => {const response = await route.fetch({maxRetries:2});await open;await route.fulfill({response}).catch(()=>{});};
       await page.route(`**/${id}/purge`,wait);
       const asked = page.waitForRequest(`**/${id}/purge`);
       await press(first(id));await asked;
@@ -528,7 +531,7 @@ try {
 
     // It has begun elsewhere, while this page still offers to restore it.
     await press(entry(begun).getByRole('button',{name:/^Forget memory/}));await expect(notice).toContainText('Forgotten.');
-    const elsewhere = await context.request.post(`${f.origin}/v2/memory/${begun}/purge`,{data:{expected_version:1},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
+    const elsewhere = await context.request.post(`${f.origin}/v2/memory/${begun}/purge`,{maxRetries:2,data:{expected_version:1},headers:{Origin:f.origin,'X-Panestria-CSRF':csrf}});
     assert.equal((await elsewhere.json()).state,'PURGING');
     await press(entry(begun).getByRole('button',{name:/^Restore memory/}));
     await expect(notice).toHaveText('The deletion of this memory has begun, so it does not come back. Show the memories again to finish it.');
@@ -539,7 +542,7 @@ try {
     await page.route('**/purge',route => route.fulfill({status:429,headers:{'Retry-After':'7'},json:{code:'rate_limited'}}),{times:1});
     await confirm(begun);
     await expect(notice).toHaveText('The deletion is not finished. The server is busy. Try again in 7 seconds.');
-    await page.route('**/purge',async route => {await route.fetch();await route.abort();},{times:1});
+    await page.route('**/purge',async route => {await route.fetch({maxRetries:2});await route.abort();},{times:1});
     await confirm(begun);
     await expect(notice).toHaveText('UNCONFIRMED. The deletion may or may not be finished. Show the memories again. If this one is still there, delete it again.');
 
@@ -556,7 +559,7 @@ try {
       await press(first(id));
       const change = async route => {
         if (route.request().method()!=='POST') return route.fallback();
-        const response = await route.fetch(), answer = await response.json();
+        const response = await route.fetch({maxRetries:2}), answer = await response.json();
         if (reason==='in_use' && answer.state==='PURGED') await new Promise(done => setTimeout(done,8500));
         await route.fulfill({response,json:answer.state==='PURGED' ? {...answer,old_copies_removed:false,old_copies_reason:reason} : answer});
       };
@@ -573,7 +576,7 @@ try {
     await question('Is this fact about something?');
     const line = used.getByRole('listitem').filter({hasText:'Onionsoups are a good fact.'}), place = await line.evaluate(element => [...element.parentElement.children].indexOf(element));
     await page.route(/\/v2\/memory\?item_id=/,async route => {
-      const response = await route.fetch();await route.fulfill({response,json:{...await response.json(),memories:[],purged:[]}});},{times:1});
+      const response = await route.fetch({maxRetries:2});await route.fulfill({response,json:{...await response.json(),memories:[],purged:[]}});},{times:1});
     await press(line.getByRole('button'));
     await expect(notice).toHaveText('This memory does not exist in this project.');await expect(line).toHaveCount(1);
     cli('memory','purge',cake,'--yes');
@@ -738,7 +741,7 @@ try {
     for (let i = 0, gone = false; !gone; i++) {  // It is one of several that the answer used.
       let purged;  // Read here, because the browser may forget the content of a response at any time.
       await page.route(/\/v2\/memory\?item_id=/,async route=>{
-        const response = await route.fetch(), body = await response.json();
+        const response = await route.fetch({maxRetries:2}), body = await response.json();
         await route.fulfill({response});({purged} = body);},{times:1});
       await press(opened.nth(i));
       await expect.poll(()=>purged,{timeout:15000}).toBeDefined();
