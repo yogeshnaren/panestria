@@ -952,9 +952,12 @@ const tests = {
       s.hook = undefined; await expect(row('Private name')).toBeVisible({timeout:20000}); await close();
     }));
   },
-  async 'the session of a phone ends in time, although its clock is set back'() {
-    const s = {session:false,lasts:8000,threads:[working({title:'Private name'})]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(()=>{const real = Date.now; window.shift = 0; Date.now = () => real()+window.shift;}); await page.reload(); await enter(); await expect(row('Private name')).toBeVisible();
-    s.hook = ({path,route}) => path==='/v1/agents' && (route.abort(),true); await expect(page.getByText('What you see may be old.')).toBeVisible({timeout:7000}); await page.evaluate(()=>{window.shift = -600000;}); await expect(page.getByText('Your session has ended.')).toBeVisible({timeout:12000}); assert(!/Private/.test(await page.content())); await close();
+  async 'the session of a phone ends in time, also when its clock is set back or the phone has slept'() {
+    // While it sleeps, only the clock goes on, and what the page counts does not.
+    for(const [lasts,by] of [[8000,-600000],[300000,600000]]) {
+      const s = {session:false,lasts,threads:[working({title:'Private name'})]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(()=>{const real = Date.now; window.shift = 0; Date.now = () => real()+window.shift;}); await page.reload(); await enter(); await expect(row('Private name')).toBeVisible();
+      s.hook = ({path,route}) => path==='/v1/agents' && (route.abort(),true); await expect(page.getByText('What you see may be old.')).toBeVisible({timeout:7000}); await page.evaluate(by=>{window.shift = by;},by); await expect(page.getByText('Your session has ended.')).toBeVisible({timeout:12000}); assert(!/Private/.test(await page.content())); await close();
+    }
   },
   async 'two steps back at once do not leave Panestria'() {
     const s = {session:false,threads:[working({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone); await enter(); const list = page.getByRole('heading',{name:'Nothing needs you'});
