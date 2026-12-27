@@ -488,10 +488,10 @@ const tests = {
   },
   async 'what waited at the end of a session is not sent by itself, and after a logout never'() {
     for(const out of [false,true]) {
-      const [closed,release] = gate(), one = thread(), s = {threads:[one],hook:async({path})=>{if(path.endsWith('/orders') && s.orders.length===1) await closed;}}, {page,close,show,field,enter,home} = await open(s); await show('One');
+      const [closed,release] = gate(), one = thread(), s = {threads:[one],hook:async({path})=>{if(path.endsWith('/orders') && s.orders.length===1) await closed;}}, {page,close,show,field,enter,home,row} = await open(s); await show('One');
       for(const text of ['First','Second']) {await field.fill(text); await field.press('Enter');} await expect.poll(()=>s.orders.length).toBe(1);
       if(out) {await home(); await page.getByRole('button',{name:'Settings'}).click(); await page.getByRole('button',{name:'Log out'}).click();} else s.session = false;
-      await expect(page.getByText(out ? 'You are logged out.' : 'Your session has ended.')).toBeVisible(); await enter(); release(); if(!out) await expect(page.locator('.failed')).toContainText('Your session ended before this was sent.'); else {await show('One'); await expect(page.getByText('Second')).toHaveCount(0);}
+      await expect(page.getByText(out ? 'You are logged out.' : 'Your session has ended.')).toBeVisible(); await enter(); await expect(row('One')).toBeVisible(); release(); if(!out) await expect(page.locator('.failed')).toContainText('Your session ended before this was sent.'); else {await show('One'); await expect(page.getByText('Second')).toHaveCount(0);}
       await sleep(400); assert.equal(s.orders.length,1); await close();
     }
   },
