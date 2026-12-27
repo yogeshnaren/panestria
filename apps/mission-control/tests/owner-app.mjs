@@ -160,9 +160,9 @@ try {
     if (cookie) held.push({route,cookie:`${cookie.name}=${cookie.value}`}); else await route.continue();
   };
   const revoke = async route => {
-    const reply = await route.fetch();
+    const reply = await route.fetch({maxRetries:2});
     for (const read of held) {
-      const refusal = await read.route.fetch({headers:{...read.route.request().headers(),cookie:read.cookie}});
+      const refusal = await read.route.fetch({maxRetries:2,headers:{...read.route.request().headers(),cookie:read.cookie}});
       refused.push(refusal.status());
       await read.route.fulfill({response:refusal}).catch(()=>{});  // The page may have given this read up.
     }

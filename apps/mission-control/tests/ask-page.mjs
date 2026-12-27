@@ -102,7 +102,7 @@ try {
   await page.unroute(one);
   // Invented: another hash, as after a correction.
   await page.route(one,async route => {
-    const response = await route.fetch(), body = await response.json();
+    const response = await route.fetch({maxRetries:2}), body = await response.json();
     body.memories[0].sha256 = '0'.repeat(64);await route.fulfill({response,json:body}).catch(()=>{});
   });
   await submit('Are my roses white?','COMPLETED');
@@ -110,7 +110,7 @@ try {
   await page.unroute(one);
   // Invented: no such memory, as after its removal.
   await page.route(one,async route => {
-    const response = await route.fetch();
+    const response = await route.fetch({maxRetries:2});
     await route.fulfill({response,json:{...await response.json(),memories:[]}}).catch(()=>{});
   });
   await submit('Are my roses gone?','COMPLETED');
@@ -121,7 +121,7 @@ try {
   const font = () => answer.evaluate(element => getComputedStyle(element).fontFamily);
   assert.equal(await font(),await page.evaluate(()=>getComputedStyle(document.body).fontFamily));
   await page.route(question,async route => {
-    const response = await route.fetch();await route.fulfill({response,body:(await response.text()).replaceAll('READY','| a | b |')});
+    const response = await route.fetch({maxRetries:2});await route.fulfill({response,body:(await response.text()).replaceAll('READY','| a | b |')});
   });
   await submit('Is this a table?','COMPLETED');
   await expect(answer).toHaveText('| a | b |');assert.match(await font(),/monospace/);
@@ -130,7 +130,7 @@ try {
 
   // The reply is lost after the server has answered. The page asks what became of the question, and sends nothing again.
   let sent = posts;
-  await page.route(question,async route => {await route.fetch();await route.abort();});
+  await page.route(question,async route => {await route.fetch({maxRetries:2});await route.abort();});
   await submit('Is this lost?','COMPLETED');
   await expect(notice).toHaveText('The question was answered, but the answer did not reach this page, and Panestria does not keep it. Ask it again.');
   // The last answer is nowhere else, so it stays, with its question.
@@ -245,11 +245,11 @@ try {
 
   // The connection is gone, but the server says that it still works on the question. Invented: only that state.
   const running = async route => {
-    const response = await route.fetch();
+    const response = await route.fetch({maxRetries:2});
     await route.fulfill({response,json:{...await response.json(),state:'RUNNING',code:null}});
   };
   await page.route(receipt,running);
-  await page.route(question,async route => {await route.fetch();await route.abort();});
+  await page.route(question,async route => {await route.fetch({maxRetries:2});await route.abort();});
   const runningId = await submit('Is this running?','COMPLETED');
   await expect(notice).toHaveText('This question is not finished, but its answer cannot reach this page any more. You can stop it.');
   await expect(send).toBeDisabled();await expect(stop).toBeEnabled();
