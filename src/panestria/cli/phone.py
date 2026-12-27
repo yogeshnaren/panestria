@@ -22,9 +22,13 @@ phone_app = typer.Typer(no_args_is_help=True)
 
 
 def _failed(exc: Exception) -> None:
-    code = (
-        exc.code if isinstance(exc, (LocalApplicationRejected, ProfileRejected, KernelDenied)) else "phone_unavailable"
-    )
+    code = "phone_unavailable"
+    if isinstance(exc, (LocalApplicationRejected, ProfileRejected, KernelDenied)):
+        code = exc.code
+    elif isinstance(exc, DatabaseUnavailable):
+        code = "database_unavailable"
+    elif isinstance(exc, psycopg.errors.UndefinedTable):  # An empty database.
+        code = "local_schema_migration_required"
     typer.echo(json.dumps({"code": code}), err=True)
     raise typer.Exit(2)
 
@@ -33,9 +37,15 @@ def _failed(exc: Exception) -> None:
 def serve(config: Annotated[Path, typer.Option("--config")], assets: Annotated[Path, typer.Option("--assets")]) -> None:
     try:
         serve_phone(config, assets)
-    except (LocalApplicationRejected, ProfileRejected, KernelDenied, DatabaseUnavailable, psycopg.Error) as exc:
-        _failed(exc)
-    except (OSError, ValueError) as exc:
+    except (
+        LocalApplicationRejected,
+        ProfileRejected,
+        KernelDenied,
+        DatabaseUnavailable,
+        psycopg.Error,
+        OSError,
+        ValueError,
+    ) as exc:
         _failed(exc)
 
 

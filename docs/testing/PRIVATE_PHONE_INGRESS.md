@@ -65,6 +65,9 @@ With the existing database environment and a production Mission Control build:
 uv run --frozen panestria phone serve --config /absolute/private/phone.json --assets /absolute/panestria/apps/mission-control/dist
 ```
 
+With `"agents": true`, the database has to run and to be migrated before this starts. Otherwise it says
+`database_unavailable` or `local_schema_migration_required`.
+
 This is a foreground server. Keep that terminal running; Ctrl-C stops the
 listener. It reserves the selected port and refuses a conflict. It does not kill
 an existing service, trust forwarding headers, start models or enable paid calls.
