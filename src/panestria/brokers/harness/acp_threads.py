@@ -24,6 +24,7 @@ from panestria.brokers.harness.agent_thread import (
     AgentLaunch,
     AgentThread,
     ThreadProtocolError,
+    _file,
     _name,
     _object,
     _prose,
@@ -31,6 +32,7 @@ from panestria.brokers.harness.agent_thread import (
     _Waiting,
 )
 from panestria.contracts.threads import (
+    FILES,
     TEXT_CHARS,
     AgentKind,
     FileChange,
@@ -379,10 +381,10 @@ class AcpThread(AgentThread):
         if tool.kind in ("edit", "delete", "move"):
             parts = update.get("content")
             paths = [_object(part).get("path") for part in parts] if isinstance(parts, list) else []
-            told_path = next((path for path in paths if isinstance(path, str)), None)
-            path = tool.path if told_path is None else told_path
-            files = (path,) if 0 < len(path) <= 4096 else ()
-            sure = bool(files) and (tool.confirmed or told_path is not None)
+            told_paths = tuple(dict.fromkeys(path for path in paths if isinstance(path, str)))
+            named = told_paths or (tool.path,)
+            files = tuple(file for path in named for file in _file(path))[:FILES]
+            sure = len(files) == len(named) and (tool.confirmed or bool(told_paths))
             # Without a result, Cursor has only stopped. It also calls that completed.
             text = "ended without a result" if status == "completed" and not parts else str(status)
             self._add(kind="FILES", turn_id=self._turn_id, files=files, text=text, shortened=not sure)
@@ -518,7 +520,7 @@ class AcpThread(AgentThread):
         return ThreadRequest(**common, kind="FILES", files=(change,))
 
     def _change(self, path: str, change: str, diff: str) -> FileChange | None:
-        if not 0 < len(path) <= 4096 or len(diff) > TEXT_CHARS:
+        if not 0 < len(path) <= 4096 or "\0" in path or len(diff) > TEXT_CHARS:
             return None
         target = os.path.join(self._folder, path)
         return FileChange(
