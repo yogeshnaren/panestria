@@ -198,9 +198,10 @@ class ContainerLauncher(AgentContainers):
 
     def version(self, agent: AgentKind) -> str:
         """The owner hears what is missing before they write, and not when the thread starts."""
+        pin = self._pin(agent)
         if not self._may_be_seen(self._copies.root / "of-a-thread" / "project", copy=True):
             raise KernelDenied("agent_folder_refused")  # No thread could work where this installation lies.
-        version, pin = super().version(agent), self._pin(agent)
+        version = super().version(agent)
         if pin.sign_in:
             check_sign_in(self._root / SIGN_IN_FOLDER / agent / pin.sign_in)
         return version

@@ -181,7 +181,11 @@ def remove(name: RunName) -> bool:
 
 
 def using(folder: Path) -> dict[str, str]:
-    """The containers of agents that have something of this folder, by their ids: what a killed server has left."""
+    """The containers of agents and sign-ins that have something of this folder, by their ids.
+
+    It has to be the one for the agents of an installation. All of them also have two files of Panestria's own program,
+    and several installations can use the same one.
+    """
     found = {}
     for identity in _listed("label=panestria.purpose=agent"):
         actual = _inspect(identity)

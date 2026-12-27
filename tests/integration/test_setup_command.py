@@ -685,7 +685,7 @@ def test_uninstall_deletes_the_sign_in_of_an_agent_and_keeps_its_work(home: Path
     wrong = uninstall("--delete-data", answer="something")
     assert wrong.exit_code == 2 and sign_in.exists(), wrong.stderr
     assert f"{home / 'agents'}, with everything in it: the sign-ins, the programs and the conversations" in wrong.stderr
-    assert f"What is in {home / 'agent-copies'} stays. Agents worked there" in wrong.stderr
+    assert f"What is in {home / 'agent-copies'} stays. It belongs to your agents" in wrong.stderr
 
     removed = uninstall("--delete-data")
     assert removed.exit_code == 0 and f"but not what is in {home / 'agent-copies'}." in removed.stdout, removed.stderr
@@ -713,11 +713,16 @@ def test_uninstall_does_not_follow_a_link_to_agents(home: Path, tmp_path: Path) 
 def test_an_agent_of_a_killed_server_ends_before_its_files_are_deleted(home: Path, tmp_path: Path) -> None:
     provide()
     names = []
+    # The program can lie in the folder of the installation, as the guide has it. Another installation can use it, too.
+    program = home / "venv/relay.py"
+    program.parent.mkdir()
+    program.touch()
     try:
         for place in (home, tmp_path / "other"):
             sign_in, _ = agents_of(place)
             names.append(f"panestria-agent-{uuid4().hex}-1")
             options = ["--label", "panestria.purpose=agent", "--mount", f"type=bind,src={sign_in},dst=/sign-in"]
+            options += ["--mount", f"type=bind,src={program},dst=/relay.py"]
             docker("create", "--name", names[-1], "--pull", "never", *options, database.IMAGE)
         result = uninstall("--yes")
         assert result.exit_code == 0 and f"container {names[0]}: an agent" in result.stderr, result.stderr

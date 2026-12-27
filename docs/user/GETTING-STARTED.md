@@ -123,9 +123,12 @@ panestria agents add codex
 panestria agents sign-in codex
 ```
 
-The first gets the container in which Codex works, if `panestria setup` has not done that already. The second checks your
-Codex and keeps a copy of it, so you can update yours afterwards. The third shows a page and a code to sign in with.
-Panestria never sees your password.
+The first gets the container in which Codex works, if `panestria setup` has not done that already.
+
+The second checks your Codex and keeps a copy of it, so you can update yours afterwards. If it says
+`agent_program_not_tested`, another Codex was found first. Then add `--from ~/.local/bin`, where the installer puts it.
+
+The third shows a page and a code to sign in with. Panestria never sees your password.
 
 Then say on the page what you would like done, and name the folder of your project. It must be a Git repository with a
 commit. Codex works in a copy, asks you before it changes a file or runs a command that can change something, and never
@@ -185,7 +188,7 @@ panestria uninstall --delete-data
 It lists everything that it is going to delete, shows the command for a [backup](BACKUP-AND-RESTORE.md), and asks you to
 type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals),
 your work with agents and the records of your questions, the settings, the model, and the sign-ins and programs of your
-agents. Your own Codex stays as it is.
+agents. Your own Codex stays as it is. Panestria does not tell OpenAI that its sign-in is gone.
 
 Backups that you have made stay in `~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one
 of them. The files of Build and research and the copies in which agents worked (`agent-copies`) stay too, because your

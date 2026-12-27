@@ -559,9 +559,9 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
 
 
 def _dead_agents(folder: Folder, *, remove: bool = False) -> list[str]:
-    """The names of the agents' containers that a killed server of this installation has left. They can still work."""
+    """The names of the containers of agents that a killed server of this installation has left. They can still work."""
     try:
-        found = agent_container.using(folder.path.resolve())
+        found = agent_container.using(folder.path.resolve() / ROOT_FOLDER)
         for identity in found if remove else ():
             agent_container.end(identity)
     except SandboxRejected as error:
@@ -573,7 +573,7 @@ def _dead_agents(folder: Folder, *, remove: bool = False) -> list[str]:
 def _agents_files(folder: Folder) -> tuple[list[Path], list[Path]]:
     """What goes with the data, and what stays: the copies of projects, because the work of the owner can be in them."""
     ours, copies = folder.path / ROOT_FOLDER, folder.path / COPIES_FOLDER
-    inside = [Path(where, name) for where, names, _ in os.walk(ours) for name in names]
+    inside = [Path(where, name) for where, names, _ in os.walk(ours) for name in names if not ours.is_symlink()]
     folder.require_open(copies, *(path for path in (ours, *inside) if os.path.lexists(path) and _is_of_another(path)))
     found = [path for path in (ours, copies) if path.is_dir() and not path.is_symlink()]
     goes = [path for path in found if path == ours or not any(path.iterdir())]
@@ -604,8 +604,11 @@ def _files_to_delete(folder: Folder, left: list[Path]) -> list[str]:
 
 def _delete_whole(path: Path) -> None:
     try:
-        make_removable(path)
-        shutil.rmtree(path)
+        if path.name == COPIES_FOLDER:  # It was empty. If it is not any more, that stays.
+            path.rmdir()
+        elif not path.is_symlink():
+            make_removable(path)
+            shutil.rmtree(path)
     except OSError as error:
         why = f"{error.filename or path} cannot be deleted ({error.strerror}). The database is still there"
         raise SetupStopped("file_not_usable", why, AGAIN) from None
@@ -617,7 +620,9 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
-    doomed += [f"container {name}: an agent of a server that was killed" for name in _dead_agents(folder)]
+    doomed += [
+        f"container {name}: an agent, or the sign-in to one, that has not ended" for name in _dead_agents(folder)
+    ]
     other_database, staying = _other_database(folder, address), list[Path]()
     of_agents, agents_stay = list[Path](), list[Path]()
     copies, copies_of_others, left = list[str](), list[str](), list[Path]()
@@ -656,7 +661,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         _say(f"The files of Build and research stay: {', '.join(map(str, staying))}. Your work can be in them.")
     if agents_stay:
         where = " and ".join(map(str, agents_stay))
-        _say(f"What is in {where} stays. Agents worked there, and your work can be in it.")
+        _say(f"What is in {where} stays. It belongs to your agents, and your work can be in it.")
     for copy in copies_of_others:
         _say(f"The database {copy}, which a killed restore has left on your server, belongs to another user. It stays.")
     _say("The program stays, and so do the Docker images and ~/.local/state/panestria.")
@@ -707,11 +712,12 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
             _say("\n  ".join(["These folders stay, because there are other files in them:", *map(str, kept_folders)]))
     done = "The container was removed. The data is still here."
     if delete_data:
-        rest = ["what is in the other database"] if other_database else []
-        rest += ["the files of Build and research"] if staying else []
+        rest = ["the files of Build and research"] if staying else []
         rest += [f"what is in {path}" for path in agents_stay]
-        but = f", but not {' and '.join(rest)}." if rest else "."
-        done = "Panestria's data was deleted" + but
+        if volume or copies:
+            rest = (["what is in the other database"] if other_database else []) + rest
+        done = "Panestria's data was deleted" if volume or copies else "The files of this installation were deleted"
+        done += f", but not {' and '.join(rest)}." if rest else "."
         if not volume and not copies:
-            done = "The files of this installation were deleted" + but + " No database was."
+            done += " No database was."
     typer.echo(done)
