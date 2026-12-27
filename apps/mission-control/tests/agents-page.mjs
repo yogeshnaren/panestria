@@ -353,6 +353,15 @@ const tests = {
     await expect(page.locator('.failed')).toContainText('because you stopped the work first'); await sleep(300); assert.deepEqual(s.orders.map(({kind})=>kind),['STEER','INTERRUPT']);
     await button(page,'Try again').click(); await expect.poll(()=>s.orders.length).toBe(3); assert.equal(s.orders[2].text,'First'); assert.equal(s.orders[2].order_id,s.orders[0].order_id); await close();
   },
+  async 'a second try does not leave either when the owner stops first'() {
+    // The first reply is lost and the program has ended. "Try again" starts it, slowly, and the owner stops meanwhile.
+    const [closed,release] = gate(); let begun = false, down = false; const one = thread(), s = {threads:[one],hook:async({path,post,route})=>{
+      if(!post && down && path.endsWith(one.id)) {await route.abort(); return true;}
+      if(path.endsWith('/orders') && s.orders.length===1) {down = true; Object.assign(one,{state:'CLOSED',started:true,can_start:true}); await route.abort(); return true;} if(path.endsWith('/run')) {begun = true; await closed;}}};
+    const {page,close,show,field,stop} = await open(s), box = page.locator('.failed'); await show('One'); await field.fill('First'); await field.press('Enter'); await expect(box).toContainText('nobody knows whether this arrived'); await expect(page.getByText('Write to go on')).toBeVisible();
+    await button(page,'Try again').click(); await expect.poll(()=>begun).toBe(true); Object.assign(one,{state:'WORKING',can_start:false}); await stop.click(); await expect.poll(()=>s.orders.length).toBe(2); one.can_start = true; release();
+    await expect(box).toContainText('because you stopped the work first. Nobody knows whether it arrived the first time.'); await sleep(300); assert.equal(s.orders.filter(({text})=>text).length,1); await close();
+  },
   async 'what is written after a stop waits until every stop on its way has its reply'() {
     // The first message comes after the stop, so there are two stops. The older one is the slower one.
     const [first,sayFirst] = gate(), [slow,release] = gate(), s = {threads:[working()],hook:async({path,body})=>{
@@ -391,7 +400,7 @@ const tests = {
       const [halt,sayHalt] = gate(), one = working(), firsts = () => s.orders.filter(({text})=>text==='First').length, s = {threads:[one],hook:async({path,body,post,route,refuse})=>{
         if(!post && path.endsWith(one.id)) {await route.abort(); return true;} if(!path.endsWith('/orders')) return;
         if(body.text==='First') {if(firsts()===1) await route.abort(); else if(then==='busy') await route.fulfill({status:503,headers:{'retry-after':'1'},json:{code:'busy',message:'busy'}}); else await refuse('too_much','Too much at once.'); return true;}
-        if(++stops===1) {await halt; if(then==='the stop is lost') {await route.abort(); return true;}}}}, {page,close,show,field,stop,enter} = await open(s); let stops = 0; await show('One');
+        if(++stops===1) {await halt; if(then==='the stop is lost') {await route.abort(); return true;}}}}, {page,close,show,field,stop,enter,home,row} = await open(s); let stops = 0; await show('One');
       const box = page.locator('.failed'), again = button(page,'Try again'); await field.fill('First'); await field.press('Enter'); await expect(box).toContainText('nobody knows whether this arrived');
       if(then==='busy' || then==='refused') {await again.click(); await expect.poll(firsts).toBe(2);}
       else {
@@ -399,7 +408,7 @@ const tests = {
         if(then==='the session ends') {s.session = false; await expect(page.getByText('Your session has ended.')).toBeVisible({timeout:12000}); sayHalt(); await enter();}
         else sayHalt();
       }
-      await expect(box).toContainText(/nobody knows whether (this|it) arrived/i); await expect(box).not.toContainText('not sent'); await close();
+      await expect(box).toContainText(/nobody knows whether (this|it) arrived/i); await expect(box).not.toContainText('not sent'); await home(); await expect(row('One')).toContainText('Your message may not have arrived'); await close();
     }
   },
   async 'a message that may have arrived is not called "not sent" by another stop'() {
@@ -412,11 +421,13 @@ const tests = {
     await expect(page.locator('.failed')).toContainText('nobody knows whether this arrived'); release(); await close();
   },
   async 'a message that the server does not have has no doubt left'() {
-    // The first reply is lost. At the second try, the server says that no program runs, so it cannot have the message. Then the start is refused.
-    let tries = 0; const one = working(), s = {threads:[one],hook:async({path,post,route,refuse})=>{
-      if(!post && tries && path.endsWith(one.id)) {await route.abort(); return true;} if(path.endsWith('/run')) {await refuse('too_much','Too much at once.'); return true;}
-      if(path.endsWith('/orders')) {if(++tries===1) await route.abort(); else await refuse('thread_not_running'); return true;}}}, {page,close,show,field} = await open(s); await show('One');
-    const box = page.locator('.failed'); await field.fill('First'); await field.press('Enter'); await expect(box).toContainText('nobody knows'); await button(page,'Try again').click(); await expect(box).toContainText('Too much at once.'); await expect(box).not.toContainText(/nobody knows/i); await close();
+    // The first reply is lost. At the second try, the server says that no program runs, so it cannot have the message. Then the start is refused, or the order after it.
+    for(const starts of [false,true]) {
+      let tries = 0; const one = working(), s = {threads:[one],hook:async({path,post,route,refuse})=>{
+      if(!post && tries && path.endsWith(one.id)) {await route.abort(); return true;} if(path.endsWith('/run')) {if(starts) return; await refuse('too_much','Too much at once.'); return true;}
+      if(path.endsWith('/orders')) {if(++tries===1) await route.abort(); else await refuse(tries===2 ? 'thread_not_running' : 'too_much','Too much at once.'); return true;}}}, box = page => page.locator('.failed');
+      const {page,close,show,field} = await open(s); await show('One'); await field.fill('First'); await field.press('Enter'); await expect(box(page)).toContainText('nobody knows'); await button(page,'Try again').click(); await expect(box(page)).toContainText('Too much at once.'); await expect(box(page)).not.toContainText(/nobody knows/i); await close();
+    }
   },
   async 'what arrived stays in the history when the owner stops again and presses "Change it"'() {
     // First arrives, but its reply is lost, so the page stops once more. That stop is slow. "Try again", another message, a third stop, "Change it".
@@ -1061,9 +1072,11 @@ const tests = {
   },
   async 'a phone whose clock is wrong goes by the time of its computer'() {
     for(const minutes of [61,-61]) {
-      const one = thread({title:'One',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(one,{command:'ls'},3*60000), s = {session:false,lasts:36e5,threads:[one],waiting:[asked]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(by=>{const real = Date.now; Date.now = () => real()+by;},minutes*60000); await page.reload();
+      const one = thread({title:'One',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(one,{command:'ls'},3*60000), s = {session:false,lasts:36e5,threads:[one],waiting:[asked]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(by=>{const real = Date.now; window.shift = by; Date.now = () => real()+window.shift;},minutes*60000); await page.reload();
       let first = true; s.hook = async({path})=>{if(first && path==='/v1/agents') {first = false; await sleep(1500);}};  // Until the first overview, the phone does not know the time.
-      await enter(); await expect(row('One')).toContainText('3 min left'); await sleep(2500); await row('One').click(); await expect(page.getByText('You have 3 min to answer.')).toBeVisible(); await close();}
+      await enter(); await expect(row('One')).toContainText('3 min left'); await sleep(2500);
+      for(const by of [30,-90]) {await page.evaluate(by=>{window.shift += by*60000;},by); await sleep(2500); await expect(row('One')).toContainText('3 min left');}  // It is set while the computer answers.
+      await row('One').click(); await expect(page.getByText('You have 3 min to answer.')).toBeVisible(); await close();}
   },
   async 'a phone does not say that a busy computer is silent'() {
     const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible();
@@ -1097,6 +1110,7 @@ const tests = {
     const out = () => page.evaluate(()=>[...document.querySelectorAll('.box')].flatMap(box=>[...box.querySelectorAll('button,a,span,code')].filter(part=>part.getBoundingClientRect().right>box.getBoundingClientRect().right+1).map(part=>part.textContent)));
     const beside = await page.evaluate(()=>{const {top,bottom} = document.querySelector('.box .btn').getBoundingClientRect(), text = document.querySelector('.box li>span').getBoundingClientRect(); return text.top<bottom && text.bottom>top;}); assert(beside);
     for(const width of [390,195]) {await page.setViewportSize({width,height:844}); assert.deepEqual(await out(),[],String(width));}
+    assert((await page.evaluate(()=>Math.min(...[...document.querySelectorAll('.box li>span')].map(text=>text.getBoundingClientRect().width))))>100);  // The text is not squeezed beside its button.
     await page.reload(); await button(page,'Settings').click(); await expect(page.getByText('phone revoke')).toBeVisible(); assert.deepEqual(await out(),[]); await close();
   },
   async 'a phone whose access was ended shows nothing'() {
