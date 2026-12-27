@@ -665,6 +665,69 @@ def test_uninstall_removes_the_model_of_a_killed_server(
             subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
 
 
+def agents_of(home: Path) -> tuple[Path, Path]:
+    """What `panestria agents` and a thread leave in an installation: a sign-in, and a file in the copy of a project."""
+    sign_in, work = home / "agents/sign-in/codex/auth.json", home / f"agent-copies/{uuid4()}/project/work.txt"
+    for file in (sign_in, work, home / "agents/programs/codex"):
+        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        file.write_text("made up")
+    (home / "agents/programs").chmod(0o500)  # A folder that nothing can be deleted from as it is.
+    return sign_in, work
+
+
+@pytest.mark.parametrize("with_setup", [True, False])
+def test_uninstall_deletes_the_sign_in_of_an_agent_and_keeps_its_work(home: Path, with_setup: bool) -> None:
+    if with_setup:
+        provide()
+    sign_in, work = agents_of(home)
+    assert uninstall("--yes").exit_code == 0 and sign_in.exists() and work.exists()
+
+    wrong = uninstall("--delete-data", answer="something")
+    assert wrong.exit_code == 2 and sign_in.exists(), wrong.stderr
+    assert f"{home / 'agents'}, with everything in it: the sign-ins, the programs and the conversations" in wrong.stderr
+    assert f"What is in {home / 'agent-copies'} stays. Agents worked there" in wrong.stderr
+
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and f"but not what is in {home / 'agent-copies'}." in removed.stdout, removed.stderr
+    assert [path.name for path in home.iterdir()] == ["agent-copies"] and work.read_text() == "made up"
+
+    shutil.rmtree(work.parent.parent)
+    empty = uninstall("--delete-data")
+    assert (
+        empty.exit_code == 0
+        and "agent-copies stays" not in empty.stderr
+        and "but not" not in empty.stdout
+        and not home.exists()
+    ), empty.stderr
+
+
+def test_uninstall_does_not_follow_a_link_to_agents(home: Path, tmp_path: Path) -> None:
+    sign_in, _ = agents_of(tmp_path / "elsewhere")
+    home.mkdir(mode=0o700)
+    (home / "agents").symlink_to(tmp_path / "elsewhere/agents")
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and sign_in.exists() and (home / "agents").is_symlink()
+    assert f"What is in {home / 'agents'} stays" in removed.stderr
+
+
+def test_an_agent_of_a_killed_server_ends_before_its_files_are_deleted(home: Path, tmp_path: Path) -> None:
+    provide()
+    names = []
+    try:
+        for place in (home, tmp_path / "other"):
+            sign_in, _ = agents_of(place)
+            names.append(f"panestria-agent-{uuid4().hex}-1")
+            options = ["--label", "panestria.purpose=agent", "--mount", f"type=bind,src={sign_in},dst=/sign-in"]
+            docker("create", "--name", names[-1], "--pull", "never", *options, database.IMAGE)
+        result = uninstall("--yes")
+        assert result.exit_code == 0 and f"container {names[0]}: an agent" in result.stderr, result.stderr
+        assert not exists("container", names[0])
+        assert exists("container", names[1]) and names[1] not in result.stderr
+    finally:
+        for name in names:
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+
+
 def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Setup never changes tables that hold data. `panestria db upgrade` does, after a backup."""
     address = provide()

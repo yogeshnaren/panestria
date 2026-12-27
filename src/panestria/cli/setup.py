@@ -12,6 +12,7 @@ import errno
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -37,7 +38,8 @@ from panestria.config_local import (
     load_local_settings,
 )
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.fsutil import LocalStateUnavailable, move_away
+from panestria.execution.agent_launcher import COPIES_FOLDER, ROOT_FOLDER
+from panestria.fsutil import LocalStateUnavailable, make_removable, move_away
 from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
@@ -46,9 +48,10 @@ from panestria.ops import database, doctor, model_files, service
 from panestria.ops.folder import AGAIN, LOCK, RECORD, Folder, SetupStopped, chosen_folder, open_folder
 from panestria.ops.restore import left_in
 from panestria.resources.primary import state_directory
+from panestria.sandbox import agent_container
 from panestria.sandbox.compiled import CompiledLibraryUnavailable, prepare_compiled_library
 from panestria.sandbox.images import ImageUnavailable, prepare_worker_image
-from panestria.sandbox.profiles import DEFAULT_IMAGE
+from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxRejected
 
 MB = 1_000_000
 DOCKER_SECONDS = 60.0  # For one answer, as in ops/database.py. A busy computer can need more time than a check gives.
@@ -474,7 +477,10 @@ def model_pull_command(yes: _YES = False, json_output: _JSON = False) -> None:
 def uninstall_command(
     delete_data: Annotated[
         bool,
-        typer.Option("--delete-data", help="Delete the database, the settings and the model too. It asks first."),
+        typer.Option(
+            "--delete-data",
+            help="Delete the database, the settings, the sign-ins of agents and the model too. It asks first.",
+        ),
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", help="Remove the container without a question.")] = False,
 ) -> None:
@@ -552,6 +558,32 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
     return [str(container["Name"]).removeprefix("/") for container in found]
 
 
+def _dead_agents(folder: Folder, *, remove: bool = False) -> list[str]:
+    """The names of the agents' containers that a killed server of this installation has left. They can still work."""
+    try:
+        found = agent_container.using(folder.path.resolve())
+        for identity in found if remove else ():
+            agent_container.end(identity)
+    except SandboxRejected as error:
+        why = f"The container of an agent of a killed server cannot be looked for or removed ({error})"
+        raise SetupStopped(str(error), why, f"Run `panestria doctor`. {AGAIN}") from None
+    return list(found.values())
+
+
+def _agents_files(folder: Folder) -> tuple[list[Path], list[Path]]:
+    """What goes with the data, and what stays: the copies of projects, because the work of the owner can be in them."""
+    ours, copies = folder.path / ROOT_FOLDER, folder.path / COPIES_FOLDER
+    inside = [Path(where, name) for where, names, _ in os.walk(ours) for name in names]
+    folder.require_open(copies, *(path for path in (ours, *inside) if os.path.lexists(path) and _is_of_another(path)))
+    found = [path for path in (ours, copies) if path.is_dir() and not path.is_symlink()]
+    goes = [path for path in found if path == ours or not any(path.iterdir())]
+    return goes, [path for path in (ours, copies) if os.path.lexists(path) and path not in goes]
+
+
+def _is_of_another(path: Path) -> bool:
+    return path.lstat().st_uid != os.geteuid()
+
+
 def _files_to_delete(folder: Folder, left: list[Path]) -> list[str]:
     """Everything that ``Folder.delete_made`` deletes, and ``left``. The files of the model are one line."""
     made, models = folder.made(), folder.path / "models"
@@ -570,19 +602,30 @@ def _files_to_delete(folder: Folder, left: list[Path]) -> list[str]:
     return lines
 
 
+def _delete_whole(path: Path) -> None:
+    try:
+        make_removable(path)
+        shutil.rmtree(path)
+    except OSError as error:
+        why = f"{error.filename or path} cannot be deleted ({error.strerror}). The database is still there"
+        raise SetupStopped("file_not_usable", why, AGAIN) from None
+
+
 def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     ours, address = database.name(folder.path), _address()
     _require_unused(folder)
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
+    doomed += [f"container {name}: an agent of a server that was killed" for name in _dead_agents(folder)]
     other_database, staying = _other_database(folder, address), list[Path]()
+    of_agents, agents_stay = list[Path](), list[Path]()
     copies, copies_of_others, left = list[str](), list[str](), list[Path]()
     if delete_data:
         if other_database is not None:
             folder.leave_to_owner(folder.path / installation.database_file().name)
         # The database never holds the text of a question or an answer; see kernel/ask.py.
-        kept = "what you have saved (memory, corrections, goals), and the records of your questions"
+        kept = "what you have saved (memory, corrections, goals), your work with agents, and your questions' records"
         doomed += [f"volume    {ours}: {kept}"] if volume else []
         # One that setup has made for another installation is not touched at all.
         if address is not None and other_database is not None and database.folder_at(address) is None:
@@ -595,6 +638,10 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         closed = [path for path in folder.path.glob(".*.restoring") if not os.access(path, os.R_OK | os.X_OK)]
         folder.require_open(*closed, *(path for path in left if path.lstat().st_uid != os.geteuid()))
         doomed += _files_to_delete(folder, left)
+        of_agents, agents_stay = _agents_files(folder)
+        for path in of_agents:
+            what = "with everything in it: the sign-ins, the programs and the conversations of your agents"
+            doomed.append(f"folder    {path}, {what if any(path.iterdir()) else 'empty'}")
         # Also those that an unfinished restore has put there: the owner can have gone on with them in another way.
         of_restore = (folder.path / name for name in ("build", "build.json", "research", "research.json"))
         staying = [path for path in of_restore if os.path.lexists(path)]
@@ -607,6 +654,9 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
         _say(f"The backups in {backups} stay.")
     if staying:
         _say(f"The files of Build and research stay: {', '.join(map(str, staying))}. Your work can be in them.")
+    if agents_stay:
+        where = " and ".join(map(str, agents_stay))
+        _say(f"What is in {where} stays. Agents worked there, and your work can be in it.")
     for copy in copies_of_others:
         _say(f"The database {copy}, which a killed restore has left on your server, belongs to another user. It stays.")
     _say("The program stays, and so do the Docker images and ~/.local/state/panestria.")
@@ -640,6 +690,9 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     if address is not None and other_database is None:
         folder.note_address(address)  # Without the container, this alone says whose it is.
     _dead_model_containers(remove=True)
+    _dead_agents(folder, remove=True)
+    for path in of_agents:  # Before the database, because it can fail.
+        _delete_whole(path)
     database.remove_container(folder.path)
     if delete_data:
         # From here on, an interrupted uninstall leaves a database that setup would make anew.
@@ -656,7 +709,9 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     if delete_data:
         rest = ["what is in the other database"] if other_database else []
         rest += ["the files of Build and research"] if staying else []
-        done = "Panestria's data was deleted" + (f", but not {' and '.join(rest)}." if rest else ".")
+        rest += [f"what is in {path}" for path in agents_stay]
+        but = f", but not {' and '.join(rest)}." if rest else "."
+        done = "Panestria's data was deleted" + but
         if not volume and not copies:
-            done = "The files of this installation were deleted. No database was."
+            done = "The files of this installation were deleted" + but + " No database was."
     typer.echo(done)
