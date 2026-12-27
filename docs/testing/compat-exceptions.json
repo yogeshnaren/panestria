@@ -95,12 +95,12 @@
     },
     {
       "match": "changed schema_fingerprint_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017). Migration 0047 adds the column agent_thread.folder and its trigger rule.",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017). Migration 0047 adds the column agent_thread.folder and its trigger rule. Migration 0048 allows a second role of phone_device, READ_ONLY_AGENTS.",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
       "match": "changed schema_snapshot_sha256",
-      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017). Migration 0047 adds the column agent_thread.folder and its trigger rule.",
+      "reason": "Migration 0041 makes ix_memory_fts partial (search_document IS NOT NULL); restricted memory revisions carry no search document. Migration 0042 adds task_event (kind,goal_id,seq) and (task_id,kind,seq) indexes (plan 1.6 / ARCH-P1-4). Migration 0044 adds ask_request and goal (owner_id,project_id,created_at,id) indexes (efficiency plan E32). Migration 0045 adds memory_tombstone, indexes on memory_use_event (item_id,context_pack_id) and on the digest of the question in context_pack, a trigger on memory_item, and the response digest mode OMITTED_PURGED_MEMORY (memory purge). Migration 0046 adds the tables agent_thread, agent_thread_run, agent_thread_event, agent_thread_order and agent_thread_request (ADR 0017). Migration 0047 adds the column agent_thread.folder and its trigger rule. Migration 0048 allows a second role of phone_device, READ_ONLY_AGENTS.",
       "finding": "R3-REMEDIATION-PLAN 1.2 / F-AI2 (MVP-X07)"
     },
     {
@@ -772,6 +772,11 @@
       "match": "added denial_codes[SandboxRejected:agent_mount_unavailable]",
       "reason": "What the container of an agent is to see does not exist. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:phone_read_only]",
+      "reason": "The session of a phone is refused for every change, whatever its server mounts. The phone's boundary already answers with this code.",
+      "finding": "ADR 0017"
     }
   ]
 }

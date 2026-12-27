@@ -1,4 +1,4 @@
-"""Explicit private TLS metadata observer; no remote bearer or task mutation surface."""
+"""Explicit private TLS observer: metadata, and if selected the agents' work. No remote bearer or mutation surface."""
 
 import hashlib
 import hmac
@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from panestria.api.activity_server import activity_profile
-from panestria.api.app import AppProfile, Middleware, State, build_app
+from panestria.api.app import AppProfile, Middleware, State, WatchedAgents, build_app
 from panestria.api.auth import error_body
 from panestria.api.mission_web import MissionControl
 from panestria.api.security import _SECURITY_HEADERS, RequestLimits
@@ -27,7 +27,18 @@ from panestria.api.sessions import BrowserAccess
 from panestria.config import Settings, ValidatedSettings
 from panestria.config_local import LocalApplicationRejected, read_private
 from panestria.config_phone import PhoneSettings, load_phone_settings, private_ip
-from panestria.kernel.phone import PhoneSessionService
+from panestria.kernel.phone import PhoneRole, PhoneSessionService
+
+_READS = frozenset(
+    ("/", "/ui/mission.js", "/ui/mission.css", "/v1/activity", "/v1/activity/reviews", "/v1/mission/capabilities")
+)
+_ID = "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
+_GOAL = re.compile(r"/v1/activity/goals/[0-9a-f-]{36}/(events|build-progress)")
+_AGENTS = re.compile(rf"/v1/agents(/(threads|requests)/{_ID})?")
+
+
+def phone_role(config: PhoneSettings) -> PhoneRole:
+    return "READ_ONLY_AGENTS" if config.agents else "READ_ONLY_METADATA"
 
 
 def phone_service(config: PhoneSettings, token: str) -> PhoneSessionService:
@@ -48,7 +59,7 @@ def _phone_service(config: PhoneSettings, token: str, certificate_hash: str) -> 
         ).encode()
     ).hexdigest()
     secret = hmac.digest(token.encode(), b"panestria.phone.read-only.v1\0" + scope.encode(), "sha256")
-    return PhoneSessionService(secret, scope)
+    return PhoneSessionService(secret, scope, phone_role(config))
 
 
 class PhoneBrowserAccess(BrowserAccess):
@@ -62,8 +73,10 @@ class PhoneBrowserAccess(BrowserAccess):
 
 
 class PhoneBoundary:
-    def __init__(self, app: ASGIApp, clients: tuple[str, ...]) -> None:
-        self.app, self.clients, self.limits = app, clients, RequestLimits()
+    """The only door for a phone. What is not named here is refused, whatever the app behind it can do."""
+
+    def __init__(self, app: ASGIApp, clients: tuple[str, ...], agents: bool = False) -> None:
+        self.app, self.clients, self.agents, self.limits = app, clients, agents, RequestLimits()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] not in {"http", "websocket"}:
@@ -78,16 +91,9 @@ class PhoneBoundary:
         allowed = (
             method == "GET"
             and (
-                path
-                in {
-                    "/",
-                    "/ui/mission.js",
-                    "/ui/mission.css",
-                    "/v1/activity",
-                    "/v1/activity/reviews",
-                    "/v1/mission/capabilities",
-                }
-                or re.fullmatch(r"/v1/activity/goals/[0-9a-f-]{36}/(events|build-progress)", path) is not None
+                path in _READS
+                or _GOAL.fullmatch(path) is not None
+                or (self.agents and _AGENTS.fullmatch(path) is not None)
             )
         ) or (method == "POST" and path in {"/v1/session/pair", "/v1/session/logout"})
         code = None
@@ -110,7 +116,7 @@ class PhoneBoundary:
 
 
 def phone_profile(config: PhoneSettings, settings: ValidatedSettings, token: str, assets: Path) -> AppProfile:
-    """The read-only metadata observer for a paired phone on the private network."""
+    """The read-only observer for a paired phone on the private network."""
     certificate_hash = hashlib.sha256(read_private(config.certificate_file, 65536)).hexdigest()
     service = _phone_service(config, token, certificate_hash)
     access = PhoneBrowserAccess(
@@ -122,10 +128,11 @@ def phone_profile(config: PhoneSettings, settings: ValidatedSettings, token: str
         observer,
         features=(
             *observer.features,
+            *((WatchedAgents(),) if config.agents else ()),
             MissionControl(
                 config, token, assets, phone_access=access, build_evidence_store=config.build_evidence_store
             ),
-            Middleware(PhoneBoundary, {"clients": config.allowed_clients}),
+            Middleware(PhoneBoundary, {"clients": config.allowed_clients, "agents": bool(config.agents)}),
             State("phone_certificate_sha256", certificate_hash),
         ),
     )
@@ -173,6 +180,10 @@ def tls_server_config(app: FastAPI, config: PhoneSettings) -> uvicorn.Config:
 def serve_phone(path: Path, assets: Path) -> None:
     config, token = load_phone_settings(path)
     settings = Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", "")).validate_profile()
+    if config.agents:  # Otherwise no phone could be paired, and the reason would be hard to find.
+        from panestria.api.local_server import require_schema
+
+        require_schema(settings)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     app = build_phone_app(config, settings, token.get_secret_value(), assets)
     listener = tcp_socket(socket.AF_INET)
@@ -188,9 +199,7 @@ def serve_phone(path: Path, assets: Path) -> None:
             raise LocalApplicationRejected("phone_bind_unavailable") from None
         listener.setblocking(False)
         server = uvicorn.Server(runtime)
-        print(
-            json.dumps({"status": "STARTING", "origin": config.origin, "authority": "READ_ONLY_METADATA"}), flush=True
-        )
+        print(json.dumps({"status": "STARTING", "origin": config.origin, "authority": phone_role(config)}), flush=True)
         server.run(sockets=[listener])
         if not server.started:
             raise LocalApplicationRejected("phone_startup_failed")

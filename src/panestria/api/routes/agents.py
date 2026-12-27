@@ -1,6 +1,7 @@
 """Agent threads: the overview, what waits for the owner, and the owner's orders and answers.
 
 Only the owner's own session for the `agents` scope, or the command line's token, gets here. No agent has either.
+A phone of the owner can have `reads`, never `changes`. It reads the database, and no program runs in its server.
 """
 
 from __future__ import annotations
@@ -30,17 +31,18 @@ from panestria.contracts.threads import (
     NewThread,
     RequestDecision,
     StoredRequest,
+    TakenThread,
     ThreadEntry,
     ThreadPage,
     ThreadSummary,
 )
-from panestria.execution.fleet import Fleet
+from panestria.execution.fleet import RUNNING, Fleet
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 
-router = APIRouter()
+reads, changes = APIRouter(), APIRouter()
 Body = TypeVar("Body", bound=BaseModel)
 THREADS = 200
 WAITING = 100
@@ -63,6 +65,11 @@ def _fleet(request: Request) -> Fleet:
     if not isinstance(fleet, Fleet):
         raise KernelDenied("not_found")
     return fleet
+
+
+def _watched(request: Request) -> Fleet | None:
+    """The fleet. None where the agents can only be looked at, and an error where there are none."""
+    return None if getattr(request.app.state, "agents_watched", False) is True else _fleet(request)
 
 
 def _takes(model: type[BaseModel]) -> dict[str, Any]:
@@ -108,33 +115,35 @@ def _write(request: Request, work: Callable[[UnitOfWork, Actor], Any]) -> Any:
     return found
 
 
-@router.get("/v1/agents", responses={200: {"model": FleetView}})
+@reads.get("/v1/agents", responses={200: {"model": FleetView}})
 async def overview(request: Request) -> JSONResponse:
     return await _answer(_overview, request)
 
 
 def _overview(request: Request) -> FleetView:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
-        fleet, uow = _fleet(request), UnitOfWork(connection)
+        fleet, uow = _watched(request), UnitOfWork(connection)
         found = threads.threads(uow, actor, limit=THREADS + 1)
         waiting = threads.waiting_requests(uow, actor, limit=WAITING + 1)
         running, may_run = threads.programs(uow, actor)
+    said = {} if fleet is None else fleet.said()
     return FleetView(
         owner_id=actor.owner_id,
         project_id=actor.project_id,
         observed_at=datetime.now(UTC),
         running=running,
         may_run=may_run,
-        running_limit=fleet.limit,
-        agents=fleet.agents(),
+        running_limit=RUNNING if fleet is None else fleet.limit,
+        agents=() if fleet is None else fleet.agents(),
         threads=tuple(found[:THREADS]),
         more_threads=len(found) > THREADS,
+        said=tuple(said[thread.id] for thread in found[:THREADS] if thread.id in said),
         waiting=tuple(waiting[:WAITING]),
         more_waiting=len(waiting) > WAITING,
     )
 
 
-@router.get("/v1/agents/threads/{thread_id}", responses={200: {"model": ThreadPage}})
+@reads.get("/v1/agents/threads/{thread_id}", responses={200: {"model": ThreadPage}})
 async def thread(
     thread_id: str, request: Request, before: int | None = Query(None, ge=1, le=2**63 - 1)
 ) -> JSONResponse:
@@ -143,7 +152,7 @@ async def thread(
 
 def _thread(request: Request, thread_id: str, before: int | None = None) -> ThreadPage:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
-        _fleet(request)
+        _watched(request)
         uow = UnitOfWork(connection)
         summary = threads.thread(uow, actor, thread_id)
         end = summary.events if before is None else min(before - 1, summary.events)
@@ -167,36 +176,36 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
     )
 
 
-@router.get("/v1/agents/requests/{request_id}", responses={200: {"model": StoredRequest}})
+@reads.get("/v1/agents/requests/{request_id}", responses={200: {"model": StoredRequest}})
 async def asked(request_id: str, request: Request) -> JSONResponse:
     return await _answer(_asked, request, request_id)
 
 
 def _asked(request: Request, request_id: str) -> StoredRequest:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
-        _fleet(request)
+        _watched(request)
         return threads.request(UnitOfWork(connection), actor, request_id)
 
 
-@router.post("/v1/agents/threads", responses={200: {"model": ThreadSummary}}, openapi_extra=_takes(NewThread))
+@changes.post("/v1/agents/threads", responses={200: {"model": TakenThread}}, openapi_extra=_takes(NewThread))
 async def create(request: Request) -> JSONResponse:
     return await _change(_create, request, NewThread)
 
 
-def _create(request: Request, body: NewThread) -> ThreadSummary:
-    folder = _fleet(request).project(body.folder)  # A thread for a wrong one would stay, and never start.
+def _create(request: Request, body: NewThread) -> TakenThread:
+    project = _fleet(request).project(body.folder)  # A thread for a wrong one would stay, and never start.
 
     def work(uow: UnitOfWork, actor: Actor) -> ThreadSummary:
         thread_id = threads.create(
-            uow, actor, agent=body.agent, title=body.title, folder=folder, thread_id=body.thread_id
+            uow, actor, agent=body.agent, title=body.title, folder=project.folder, thread_id=body.thread_id
         )
         return threads.thread(uow, actor, thread_id)
 
     summary: ThreadSummary = _write(request, work)
-    return summary
+    return TakenThread(**dict(summary), open_changes=project.open_changes, more_changes=project.more_changes)
 
 
-@router.post("/v1/agents/threads/{thread_id}/run", responses={200: {"model": ThreadSummary}})
+@changes.post("/v1/agents/threads/{thread_id}/run", responses={200: {"model": ThreadSummary}})
 async def run(thread_id: str, request: Request) -> JSONResponse:
     """Start the agent's program for this thread, or a new one that continues it."""
     try:
@@ -214,7 +223,7 @@ def _run(request: Request, thread_id: str) -> ThreadSummary:
     return _summary(request, thread_id)
 
 
-@router.post(
+@changes.post(
     "/v1/agents/threads/{thread_id}/orders", responses={200: {"model": ThreadSummary}}, openapi_extra=_takes(NewOrder)
 )
 async def order(thread_id: str, request: Request) -> JSONResponse:
@@ -231,7 +240,7 @@ def _order(request: Request, body: NewOrder, thread_id: str) -> ThreadSummary:
     return _summary(request, thread_id)
 
 
-@router.post(
+@changes.post(
     "/v1/agents/requests/{request_id}/decision",
     responses={200: {"model": ThreadSummary}},
     openapi_extra=_takes(RequestDecision),

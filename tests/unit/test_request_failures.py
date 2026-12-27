@@ -85,7 +85,7 @@ class FailingConnection:
 def answers(mode: str, env: Env) -> Iterator[tuple[str, Any]]:
     """The answer of every route of ``mode`` to a valid request."""
     app = SERVER_MODES[mode](env)
-    peer = ("10.0.0.2" if mode == "phone" else "127.0.0.1", 50_000)
+    peer = ("10.0.0.2" if mode.startswith("phone") else "127.0.0.1", 50_000)
     client = TestClient(app, base_url=mode_origin(mode, env), client=peer, raise_server_exceptions=False)
     client.headers.update({"authorization": f"Bearer {TOKEN}", "idempotency-key": str(uuid4())})
     try:
@@ -115,7 +115,7 @@ def fail_with(kind: type[Exception], monkeypatch: pytest.MonkeyPatch) -> None:
 OUTAGES = (None, "DiskFull", "QueryCanceled", "TooManyConnections", "AdminShutdown", "LockNotAvailable")
 
 
-@pytest.mark.parametrize("mode", [mode for mode in SERVER_MODES if mode != "phone"])
+@pytest.mark.parametrize("mode", [mode for mode in SERVER_MODES if not mode.startswith("phone")])
 def test_a_failing_database_gives_a_retryable_503(mode, env, monkeypatch, caplog):
     for outage in OUTAGES:
         if outage is not None:
@@ -136,7 +136,7 @@ def test_a_failing_database_gives_a_retryable_503(mode, env, monkeypatch, caplog
     assert len(lines) == len(OUTAGES) and SECRET not in caplog.text and DSN not in caplog.text
 
 
-@pytest.mark.parametrize("mode", [mode for mode in SERVER_MODES if mode != "phone"])
+@pytest.mark.parametrize("mode", [mode for mode in SERVER_MODES if not mode.startswith("phone")])
 @pytest.mark.parametrize("kind", [RuntimeError, psycopg.errors.InsufficientPrivilege])
 def test_an_unexpected_failure_gives_a_500_and_one_line_in_the_log(mode, kind, env, monkeypatch, caplog):
     fail_with(kind, monkeypatch)

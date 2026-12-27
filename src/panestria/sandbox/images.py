@@ -11,7 +11,7 @@ from typing import Literal
 
 from panestria.sandbox.profiles import DEFAULT_IMAGE
 
-INSPECT_TIMEOUT_SECONDS = 10
+INSPECT_TIMEOUT_SECONDS = 60  # As setup gives Docker for its other answers. It can be slow on a busy computer.
 PULL_TIMEOUT_SECONDS = 180
 
 ImageStatus = Literal["present", "pulled"]

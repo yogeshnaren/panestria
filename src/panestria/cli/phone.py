@@ -1,4 +1,4 @@
-"""Local owner controls; remote devices receive metadata-only sessions."""
+"""Local owner controls; remote devices receive read-only sessions."""
 
 import json
 import os
@@ -33,7 +33,9 @@ def _failed(exc: Exception) -> None:
 def serve(config: Annotated[Path, typer.Option("--config")], assets: Annotated[Path, typer.Option("--assets")]) -> None:
     try:
         serve_phone(config, assets)
-    except (LocalApplicationRejected, ProfileRejected, KernelDenied, OSError, ValueError) as exc:
+    except (LocalApplicationRejected, ProfileRejected, KernelDenied, DatabaseUnavailable, psycopg.Error) as exc:
+        _failed(exc)
+    except (OSError, ValueError) as exc:
         _failed(exc)
 
 

@@ -62,6 +62,11 @@ def _prose(value: object, limit: int = TEXT_CHARS) -> tuple[str, bool]:
     return text.encode("utf-16", "surrogatepass").decode("utf-16", "replace"), shortened
 
 
+def _file(path: str) -> tuple[str, ...]:
+    """The name of a file for the history. Nothing if it is too long, or has half a letter: that cannot be read back."""
+    return (path,) if 0 < len(path) <= 4096 and _prose(path)[0] == path else ()
+
+
 def _same(one: object, other: object) -> bool:
     return type(one) is type(other) and one == other
 

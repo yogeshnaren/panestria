@@ -89,6 +89,7 @@ question, a stored value or an address.
 | `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why. | every time |
 | `agent_sign_in_failed` | The owner could not sign in to an agent. `agent` says which one, and `cause` is a fixed word for what was wrong, such as `sign_in_place_is_a_folder`: remove the folder `auth.json` then. | every time |
 | `agent_container_ended` | The program of an agent ended with an error, or never started. `cause` has the exit code. | at most once for each run |
+| `agent_changes_unknown` | Which files of a project have changes without a commit could not be found out. This is no reason against the thread, and the answer says that it is not known. `cause` says which step ended how. An error of the operating system has its `errno` instead. | every time |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 
 A database that is older than the program gives a 500 with the `sqlstate`

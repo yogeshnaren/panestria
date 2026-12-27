@@ -1676,6 +1676,13 @@
             "title": "Running Limit",
             "type": "integer"
           },
+          "said": {
+            "items": {
+              "$ref": "#/components/schemas/LastWords"
+            },
+            "title": "Said",
+            "type": "array"
+          },
           "threads": {
             "items": {
               "$ref": "#/components/schemas/ThreadSummary"
@@ -1701,6 +1708,7 @@
           "agents",
           "threads",
           "more_threads",
+          "said",
           "waiting",
           "more_waiting"
         ],
@@ -1778,6 +1786,31 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LastWords": {
+        "additionalProperties": false,
+        "description": "The beginning of what a running agent said last. `shortened` says that this is not all of it.",
+        "properties": {
+          "shortened": {
+            "title": "Shortened",
+            "type": "boolean"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "text",
+          "shortened"
+        ],
+        "title": "LastWords",
+        "type": "object"
+      },
       "Liveness": {
         "additionalProperties": false,
         "properties": {
@@ -1813,6 +1846,11 @@
       "MissionCapabilities": {
         "additionalProperties": false,
         "properties": {
+          "agents_watched": {
+            "default": false,
+            "title": "Agents Watched",
+            "type": "boolean"
+          },
           "build_intake_enabled": {
             "default": false,
             "title": "Build Intake Enabled",
@@ -3691,6 +3729,121 @@
         "title": "StoredRequest",
         "type": "object"
       },
+      "TakenThread": {
+        "additionalProperties": false,
+        "description": "A thread that was just made, and what its agent will not see: the owner's changes without a commit.\n\nThey are of the moment when the server looked. The files that Git ignores are not in the copy either, and not here.",
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude-code",
+              "codex",
+              "cursor",
+              "copilot"
+            ],
+            "title": "Agent",
+            "type": "string"
+          },
+          "can_add": {
+            "title": "Can Add",
+            "type": "boolean"
+          },
+          "can_start": {
+            "title": "Can Start",
+            "type": "boolean"
+          },
+          "changed_at": {
+            "format": "date-time",
+            "title": "Changed At",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "events": {
+            "title": "Events",
+            "type": "integer"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "more_changes": {
+            "title": "More Changes",
+            "type": "boolean"
+          },
+          "open_changes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 20,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Open Changes"
+          },
+          "started": {
+            "title": "Started",
+            "type": "boolean"
+          },
+          "state": {
+            "enum": [
+              "IDLE",
+              "WORKING",
+              "NEEDS_YOU",
+              "STILL_RUNNING",
+              "FAILED",
+              "CLOSED",
+              "UNKNOWN"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "waiting_requests": {
+            "title": "Waiting Requests",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "agent",
+          "title",
+          "folder",
+          "state",
+          "started",
+          "can_start",
+          "can_add",
+          "waiting_requests",
+          "events",
+          "created_at",
+          "changed_at",
+          "open_changes",
+          "more_changes"
+        ],
+        "title": "TakenThread",
+        "type": "object"
+      },
       "ThreadEntry": {
         "additionalProperties": false,
         "description": "One line of a thread's history: what the agent did, or an order of the owner.",
@@ -4834,7 +4987,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ThreadSummary"
+                  "$ref": "#/components/schemas/TakenThread"
                 }
               }
             },

@@ -59,7 +59,7 @@ def test_the_activity_and_phone_servers_send_at_once(monkeypatch: pytest.MonkeyP
     module = {"activity": activity_server, "phone": phone}[name]
     with socket.create_server(("127.0.0.1", 0)) as free:
         port = free.getsockname()[1]  # The activity server refuses port 0.
-    config = SimpleNamespace(bind_address="127.0.0.1", bind_port=port, origin="http://127.0.0.1")
+    config = SimpleNamespace(bind_address="127.0.0.1", bind_port=port, origin="http://127.0.0.1", agents=None)
     monkeypatch.setenv("PANESTRIA_DATABASE_URL", "postgresql://synthetic:synthetic@127.0.0.1:1/synthetic")
     monkeypatch.setattr(module, f"load_{name}_settings", lambda _path: (config, SecretStr("synthetic")))
     monkeypatch.setattr(module, f"build_{name}_app", app)

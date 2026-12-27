@@ -20,7 +20,8 @@ import psycopg
 
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
-from panestria.contracts.threads import AgentKind, AgentStatus, ThreadEvent, ThreadState
+from panestria.contracts.threads import AgentKind, AgentStatus, LastWords, ThreadEvent, ThreadState
+from panestria.execution.agent_copies import Project
 from panestria.failure_log import report_repeated
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
@@ -32,10 +33,13 @@ T = TypeVar("T")
 RUNNING = 6
 BATCH = 200
 BATCH_CHARS = 1024 * 1024
+SAID_CHARS = 300  # Of the last words of an agent.
 ATTEMPTS = 3  # To store events that a working database does not take.
 LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
+_IN_TURN = ("WORKING", "NEEDS_YOU")
+_NOT_TAKEN = ("thread_not_idle", "no_turn_running", "steer_refused", "steer_not_supported")  # A message, for certain.
 
 
 class AgentProgram(Protocol):
@@ -63,8 +67,8 @@ class Launcher(Protocol):
         """
         ...
 
-    def project(self, folder: str) -> str:
-        """The real path of this folder. `KernelDenied` if no thread can work on it."""
+    def project(self, folder: str) -> Project:
+        """What a thread would work on. `KernelDenied` if no thread can work on it."""
         ...
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram: ...
@@ -83,7 +87,9 @@ class _Worker:
         self.wake = threading.Event()
         self.ended = False  # Only its program is not confirmed as gone yet.
         self.program: AgentProgram | None = None
+        self.stopping = False  # The program has taken a stop, and its turn has not ended yet.
         self.stored: Future[None] = Future()  # Whether there is a run now.
+        self.said: LastWords | None = None
 
 
 class Fleet:
@@ -120,8 +126,13 @@ class Fleet:
     def agents(self) -> tuple[AgentStatus, ...]:
         return tuple(AgentStatus(agent=agent, reason=self._why_not(agent)) for agent in get_args(AgentKind))
 
-    def project(self, folder: str) -> str:
-        """The real path of this folder, if a thread can work on it. Ask before there is a thread, which would stay."""
+    def said(self) -> dict[str, LastWords]:
+        """What each running agent said last. An agent wrote this, and nobody has checked it."""
+        with self._lock:
+            return {name: one.said for name, one in self._workers.items() if one.said is not None and not one.ended}
+
+    def project(self, folder: str) -> Project:
+        """This folder, if a thread can work on it. Ask before there is a thread, which would stay."""
         return self._launcher.project(folder)
 
     def _why_not(self, agent: AgentKind) -> str:
@@ -267,8 +278,12 @@ class Fleet:
             stopped = bool(program.stop_reason)  # Before the events are read, so that none is missed.
             _read(program, left)
             state = program.state
+            if worker.stopping and state not in _IN_TURN:
+                worker.stopping = False
+                worker.wake.set()  # For what was ordered after the stop.
             if left and state in _LIVE:
                 self._do(threads.record, run, left, state)
+                worker.said = _last_words(run.thread_id, left) or worker.said
                 left.clear()
             if stopped:
                 return
@@ -277,27 +292,29 @@ class Fleet:
             elif worker.wake.is_set() or time.monotonic() >= check:
                 worker.wake.clear()
                 check = time.monotonic() + CHECK_SECONDS
-                self._hand_over(run, program)
+                self._hand_over(run, program, worker)
 
-    def _hand_over(self, run: ThreadRun, program: AgentProgram) -> None:
-        """Orders first: a stop must not come after a yes that the owner gave before it."""
+    def _hand_over(self, run: ThreadRun, program: AgentProgram, worker: _Worker) -> None:
+        """Orders first: a stop must not come after a yes that the owner gave before it.
+
+        A message after a stop waits for the end of the turn. The turn that ends could still take it, and never read it.
+        """
         while not program.stop_reason:
-            order = self._do(threads.take_order, run)
-            if order is not None and not self._deliver(run, program, order):
+            order = self._do(threads.take_order, run, stops_only=worker.stopping)
+            if order is not None and not self._deliver(run, program, order, worker):
                 return
             _tell(program, self._do(threads.take_answers, run))
             if order is None:
                 return
 
-    def _deliver(self, run: ThreadRun, program: AgentProgram, order: Order) -> bool:
+    def _deliver(self, run: ThreadRun, program: AgentProgram, order: Order, worker: _Worker) -> bool:
         refused = None
         try:
-            if order.kind == "MESSAGE":
-                program.send(order.text)
-            elif order.kind == "STEER":
-                program.steer(order.text)
+            if order.kind in ("MESSAGE", "STEER"):
+                _say(program, order)
             elif order.kind == "INTERRUPT":
                 program.interrupt()
+                worker.stopping = True
             else:
                 _shut(program)
         except ThreadProtocolError as error:
@@ -377,6 +394,24 @@ class Fleet:
             return work(UnitOfWork(connection), self._actor, *args, **kwargs)
 
 
+def _say(program: AgentProgram, order: Order) -> None:
+    """A message begins a turn, or goes to the one that runs.
+
+    The owner writes it without knowing which, because a turn can begin or end while it is on its way. So if the program
+    does not take it one way, it goes the other way.
+    """
+    begin, add = program.send, program.steer
+    refused: list[ThreadProtocolError] = []
+    for way in (add, begin, add) if order.kind == "STEER" else (begin, add, begin):
+        try:
+            return way(order.text)
+        except ThreadProtocolError as error:
+            if str(error) not in _NOT_TAKEN:
+                raise
+            refused.append(error)
+    raise refused[0]
+
+
 def _tell(program: AgentProgram, answers: Iterable[Answer]) -> None:
     for answer in answers:
         try:
@@ -392,6 +427,14 @@ def _store_rest(
         threads.record(uow, actor, run, events, "WORKING", again=True)
     if end is not None:
         threads.end_run(uow, actor, run, *end)
+
+
+def _last_words(thread_id: str, events: Sequence[ThreadEvent]) -> LastWords | None:
+    for event in reversed(events):
+        if event.kind == "MESSAGE" and event.text.strip():
+            cut = event.shortened or len(event.text) > SAID_CHARS
+            return LastWords(thread_id=thread_id, text=event.text[:SAID_CHARS], shortened=cut)
+    return None
 
 
 def _shut(program: AgentProgram) -> None:

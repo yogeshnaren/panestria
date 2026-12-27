@@ -20,6 +20,8 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from test_codex_threads import TURN_STARTS, command, ended, item
+from test_fleet import STEERED, Stage
 from test_local_provider import transport, valid_frames
 from test_owner_serve import Owner, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
@@ -27,6 +29,7 @@ from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 from browser_support import browser_node
 from panestria.api import owner
 from panestria.api.sessions import SESSION_SECONDS, SessionScope
+from panestria.kernel.threads import ThreadRun
 from slow_model_support import SlowModel, until
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -197,3 +200,65 @@ def test_browser_refuses_a_server_whose_build_features_differ_from_its_scopes(
     # reports its features: the dashboard trusts neither and shows nothing.
     monkeypatch.setattr(owner, "mounted_scopes", lambda build_run, launcher: ("activity", "ask"))
     assert _journey(owner_setup, monkeypatch, tmp_path, mismatch="build") == {"mismatch": "build"}
+
+
+@pytest.mark.requires_browser
+def test_browser_runs_two_agents_and_answers_them_on_their_page(
+    owner_setup: Owner,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "agents"
+    folder.mkdir()
+    owner_setup.launcher = stage = Stage(folder)
+    hidden = "rm -rf build\u202e # tset ekam"
+    for text, wish in (("Login fixed.", hidden), ("Tests added.", "make test")):
+        done = item("completed", type="agentMessage", text=text)
+        asked = command(command=wish, reason="It is harmless")
+        stage.script(*TURN_STARTS, asked, ["expect", None], done, ended())
+    done = item("completed", type="agentMessage", text="The old page stays.")
+    stage.script(*TURN_STARTS, *STEERED, done, ended(), method="thread/resume")
+    launch = stage.launch
+
+    def slow_the_third_time(run: ThreadRun, agent: str) -> Any:
+        if len(stage.programs) == 2:
+            time.sleep(3)  # So the owner writes a second message before the program can take the first.
+        return launch(run, agent)
+
+    monkeypatch.setattr(stage, "launch", slow_the_third_time)
+    outcome = _journey(owner_setup, monkeypatch, tmp_path, "agents.mjs")
+    assert outcome == {"allowed": 1, "refused": 1}
+    assert [stage.sent(number)[4]["result"]["decision"] for number in (0, 1)] == ["accept", "decline"]
+    assert [stage.sent(number)[3]["params"]["input"][0]["text"] for number in (0, 1)] == [
+        "Fix the login\nof the new page",
+        "Add tests",
+    ]
+    assert [(one["method"], one["params"]["input"][0]["text"]) for one in stage.sent(2)[3:]] == [
+        ("turn/start", "Go on"),
+        ("turn/steer", "But keep the old page"),
+    ]
+    with psycopg.connect(owner_setup.task["dsn"]) as db:
+        found = db.execute(
+            "SELECT t.title,t.state,r.end_reason FROM panestria.agent_thread t JOIN panestria.agent_thread_run r"
+            " ON r.thread_id=t.id ORDER BY t.created_at,r.run"
+        ).fetchall()
+    # The first was ended by the owner on the page, the others by the end of the server.
+    assert found == [(title, "CLOSED", "closed_by_owner") for title in ("Fix the login", "Fix the login", "Add tests")]
+    target = os.environ.get("PANESTRIA_AGENTS_SCREENSHOT")
+    if target:
+        import shutil
+
+        shutil.copyfile(tmp_path / "owner-app.png", target)
+
+
+@pytest.mark.requires_browser
+def test_the_agents_page_is_safe_when_replies_are_late_lost_or_hostile() -> None:
+    result = subprocess.run(
+        [browser_node(), "tests/agents-page.mjs"],
+        cwd=ROOT / "apps/mission-control",
+        capture_output=True,
+        text=True,
+        timeout=480,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads(result.stdout) == {"passed": 132, "failures": []}

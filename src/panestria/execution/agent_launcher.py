@@ -22,7 +22,7 @@ from panestria import failure_log, installation
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
-from panestria.execution.agent_copies import ProjectCopies
+from panestria.execution.agent_copies import Project, ProjectCopies
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
@@ -190,7 +190,7 @@ class ContainerLauncher(AgentContainers):
         self._project_id, self._copies = project_id, copies
         self._private = (root, *private)
 
-    def project(self, folder: str) -> str:
+    def project(self, folder: str) -> Project:
         return self._copies.project(folder)
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:
