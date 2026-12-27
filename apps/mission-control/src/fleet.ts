@@ -48,6 +48,7 @@ export class Fleet {
     for(const answer of this.answers.values()) if(answer.state==='sending') Object.assign(answer,{state:'failed',unsure:true,error:'Your session ended before Panestria confirmed your answer.'});
     for(const [thread,messages] of kept.messages) for(const message of [...messages].reverse()) {
       if(message.state==='waiting' && message.after) this.giveBack(thread,message);
+      else if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.'});
       else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || 'Your session ended before this was sent.'});
     }
   }
@@ -79,10 +80,11 @@ export class Fleet {
           this.kept.begun.delete(id);
           if(this.messages(id).some(({unsure})=>unsure)) void this.check(id);
         }
-        // A request that is gone needs its answer no longer. If the answer did not count, the owner has to know that.
-        const waits = new Set(view.waiting.map(({id})=>id));
-        for(const [id,{state,allow,thread,error,unsure}] of this.answers) if(!waits.has(id) && state!=='sending') {
-          if(state==='failed') this.kept.wrong.set(id,{thread,unsure:Boolean(unsure),text:unsure ? `Nobody knows whether your “${allow ? 'yes' : 'no'}” to an earlier question counted. What became of it stands in the history below.` : `Your “${allow ? 'yes' : 'no'}” to an earlier question did not count. ${error}`});
+        // An answer that did not count is told when its question is gone. The overview has only the first questions, so the
+        // history may still show it. An answer that counted stays, so that no late history brings its question back.
+        const waits = new Set(view.waiting.map(({id})=>id)), there = (id: string, thread: string) => waits.has(id) || (view.more_waiting && this.history(thread).page?.entries.some(entry=>entry.request_id===id && entry.request_state==='WAITING'));
+        for(const [id,{state,allow,thread,error,unsure}] of this.answers) if(state==='failed' && !there(id,thread)) {
+          this.kept.wrong.set(id,{thread,unsure:Boolean(unsure),text:unsure ? `Nobody knows whether your “${allow ? 'yes' : 'no'}” to an earlier question counted. What became of it stands in the history below.` : `Your “${allow ? 'yes' : 'no'}” to an earlier question did not count. ${error}`});
           this.answers.delete(id);
         }
         for(const id of this.asked.keys()) if(this.asked.size>KEPT_REQUESTS && !waits.has(id) && !this.wanted.get(id)) this.asked.delete(id);
@@ -119,16 +121,18 @@ export class Fleet {
     this.wroteAt.set(id,performance.now()); if(text) this.kept.drafts.set(id,text); else this.kept.drafts.delete(id);
     if(text && about) this.kept.about.set(id,about); else this.kept.about.delete(id); this.tell();
   }
-  // The words of a no that did not arrive go back into their field, before what the owner has written there since.
+  // The words of a no that did not arrive go back into their field, with what waited behind them, before what the owner
+  // has written there since. So nothing arrives without the words that came before it.
   private giveBack(id: string, message: Message) {
-    this.kept.messages.set(id,this.messages(id).filter(one=>one!==message)); const draft = this.draft(id);
-    this.write(id,draft ? `${message.text}\n\n${draft}` : message.text,message.after);
+    const all = this.messages(id), at = all.indexOf(message), back = all.filter(({state},index)=>index>=at && state==='waiting');
+    this.kept.messages.set(id,all.filter(one=>!back.includes(one))); this.write(id,[...back.map(({text})=>text),this.draft(id)].filter(Boolean).join('\n\n'),message.after);
   }
   // Whether the owner writes there now, also between two messages.
   writing = (id: string) => this.draft(id)!=='' || performance.now()-(this.wroteAt.get(id) ?? -Infinity)<WRITING;
   messages = (id: string): Message[] => this.kept.messages.get(id) ?? [];
   begun = (): Begun[] => [...this.kept.begun.values()].reverse();
   unsent = () => [...this.kept.messages.values()].flat().filter(message=>message.state!=='sent').length+this.kept.drafts.size;
+  unread = () => this.kept.wrong.size>0;
   begin(agent: Agent, folder: string, text: string): string {
     const id = crypto.randomUUID();
     this.kept.begun.set(id,{id,agent,title:named(text),folder,made:false,at:new Date().toISOString()});
@@ -148,12 +152,12 @@ export class Fleet {
   look(id: string, seq: number): void {this.kept.looked.set(id,seq);}
   choice = () => this.kept.choice;
   choose(choice: Partial<Choice>) {Object.assign(this.kept.choice,choice); this.tell();}
-  // Takes back what was not sent, with everything that waited behind it, in its order. New work that the server does not
-  // have is gone with it.
+  // Takes back what was not sent, with everything that waited behind it, in its order. Only the words of a no that is on
+  // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
     if(this.sending.has(id)) return '';
-    const words = this.messages(id).filter(({state})=>state!=='sent').map(({text})=>text).join('\n\n');
-    this.kept.messages.set(id,this.messages(id).filter(({state})=>state==='sent'));
+    const all = this.messages(id), no = all.findIndex(({after})=>after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
+    this.kept.messages.set(id,all.filter(one=>!back.includes(one)));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
   }
@@ -261,6 +265,7 @@ export class Fleet {
     const left = this.messages(id).filter(message=>message.state==='sending' || message.state==='waiting' || !there.has(message.id) && !(message.confirmed<began));
     if(left.length) this.kept.messages.set(id,left); else this.kept.messages.delete(id);
     if(!this.messages(id).some(({state})=>state==='sending' || state==='sent')) this.turning.delete(id);
+    if(this.next(id)) void this.deliver(id);  // What waited behind a message that did arrive, as the history says.
   }
   // Whether something arrived although no answer came. The history knows.
   private async check(id: string): Promise<void> {

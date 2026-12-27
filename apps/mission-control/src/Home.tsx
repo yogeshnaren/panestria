@@ -51,7 +51,7 @@ export function rows(fleet: Fleet, now: number): Row[] {
   const row = (id: string, agent: Agent, title: string, folder: string|null, at: string, state: string, group: Row['group'], news = true): Row => {
     const mine = fleet.messages(id), failed = mine.find(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending' || state==='waiting'), asked = fleet.waiting(id).map(({expires_at})=>Date.parse(expires_at));
     let brief = ['is working','has finished','is starting'].some(words=>state===`${vendor[agent]} ${words}`) || asked.length ? vendor[agent] : state;
-    const answers = fleet.wrong(id), wrong = failed ? (failed.unsure ? 'Your message may not have arrived' : 'Your message was not sent') : answers.length ? (answers.every(({unsure})=>unsure) ? 'Your answer may not have counted' : 'Your answer did not count') : '';
+    const answers = fleet.wrong(id), wrong = [failed && (failed.unsure ? 'Your message may not have arrived' : 'Your message was not sent'), answers.length>0 && (answers.every(({unsure})=>unsure) ? 'Your answer may not have counted' : 'Your answer did not count')].filter(Boolean).join('. ');
     if(wrong) [state,brief,group] = asked.length ? [`${wrong}. ${state}`,`${wrong}. ${vendor[agent]} waits`,'needs'] : [wrong,wrong,'needs'];
     else if(sending && group!=='needs') group = 'working';
     return {id,title:line(title),at,group,folder,state,brief,quiet:false,news,until:asked.length ? Math.min(...asked) : null,said:line(fleet.said(id))};
@@ -88,7 +88,7 @@ export function Home({scopes}: {scopes:string}) {
     begin(null);  // A cookie outlives a reload, so this page can read before it can act.
     const hide = () => flushSync(()=>end(''));  // Private text does not stay in a page that the browser keeps for "back".
     const show = (event: PageTransitionEvent) => {if(event.persisted) begin(null);};
-    const stay = (event: BeforeUnloadEvent) => {if(now.current?.unsent()) event.preventDefault();};
+    const stay = (event: BeforeUnloadEvent) => {if(now.current?.unsent() || now.current?.unread()) event.preventDefault();};
     const timer = setInterval(()=>{if(session.current && session.current.expires<=Date.now()) end('Your session has ended. Enter a new code to go on.');},1000);
     window.addEventListener('pagehide',hide); window.addEventListener('pageshow',show); window.addEventListener('beforeunload',stay);
     return () => {clearInterval(timer); window.removeEventListener('pagehide',hide); window.removeEventListener('pageshow',show); window.removeEventListener('beforeunload',stay);
@@ -276,7 +276,7 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
           {folders.map(folder=><option key={folder} value={folder}>{project(folder)}{folders.filter(one=>project(one)===project(folder)).length>1 ? ` (${exactName(folder)})` : ''}</option>)}
           <option value="">Another folder…</option></select>}
         {other && <input ref={path} id={folders.length ? undefined : 'project'} aria-label="Folder of your project" placeholder="Its folder on this computer, such as ~/work/my-app" value={typed} maxLength={4096} spellCheck={false} autoComplete="off" aria-invalid={missing || undefined}
-          onChange={event=>{setMissing(false); fleet.choose({folder:'',typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
+          onChange={event=>{setMissing(false); fleet.choose({agent,folder:'',typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
       <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent,folder:other ? '' : folder})}>
           {offered.map(agent=><option key={agent} value={agent}>{vendor[agent]}{!usable.includes(agent) && ' (not ready now)'}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
       <p className="soft" role={missing || refused || !ready ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : !ready ? `${vendor[agent]} cannot be used now. ${usable.length ? 'Choose another AI, or wait.' : 'Your words stay here until it can.'}` :

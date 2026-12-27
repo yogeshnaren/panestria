@@ -242,11 +242,13 @@ What the page must keep. Four reviews showed that each of these is easy to miss.
   field, Enter with or without Ctrl is a no with these words.
 - What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
   start is slow or refused, and when two threads begin at the same time. When no answer came, the page
-  says that nobody knows whether it arrived, and looks in the history. To change a message takes back
-  everything that waited behind it, too.
+  says that nobody knows whether it arrived, and looks in the history. What waited behind it is sent as
+  soon as the history has it. To change a message takes back everything that waited behind it, too,
+  except the words of a refusal that is on its way.
 - New work goes only to the AI and the project that stand below the field. Once the owner has chosen
-  one of them or has begun to write, they do not change by themselves, also when that AI cannot be used
-  now. New work that failed goes back into the field only when no other new work is written there.
+  one of them, typed a folder or begun to write, they do not change by themselves, also when that AI
+  cannot be used now. New work that failed goes back into the field only when no other new work is
+  written there.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
   and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
   the memory of the page, and the owner decides about them after the next login.
@@ -258,7 +260,8 @@ What the page must keep. Four reviews showed that each of these is easy to miss.
   question ends while the owner writes about it, they go on writing in the conversation. Words that
   were written about a question open together with it, so that they are not sent as a message.
 - Words that go with a refusal are sent only after the refusal has arrived. If it did not arrive, they
-  go back into their field, before what was written there meanwhile.
+  go back into their field with everything that waited behind them, before what was written there
+  meanwhile. So nothing arrives without the words before it.
 - When an answer did not count, the page says so until the owner has read it: also when the question
   is gone, when the same work asks again, and after the end of a session. A row shows it together with
   the question that waits.
@@ -269,7 +272,9 @@ session ends because of a logout in another tab, unsent words stay in the memory
 the page cannot tell this end from another one. The time that is left comes from the clock of the
 browser. One that is half an hour or more ahead takes every question as over: the page says so, which is
 not true then, and nothing can be answered there. In a window that is lower than about 300 pixels, a
-question can be refused but not always allowed.
+question can be refused but not always allowed. An agent that takes no message while it works has no
+field under its question. If the owner has unsent words for it, Ctrl+Enter does not allow there, and
+the page does not say why. "Allow this" does. Codex and Claude Code take messages.
 
 ## Order of work
 
