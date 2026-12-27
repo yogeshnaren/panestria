@@ -16,7 +16,7 @@ export type Asked = components['schemas']['StoredRequest'];
 export type Agent = Thread['agent'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
-// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. `stopped`: the owner
+// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. That stays until the server says more. `stopped`: the owner
 // stopped the work while it was on its way. `kind` is empty as long as the server cannot have it.
 export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean, stopped?:boolean};
 export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
@@ -33,6 +33,7 @@ export const maker: Record<Agent,string> = {'claude-code':'Anthropic', codex:'Op
 export const NEW = '';  // The draft of new work.
 const TITLE = 200, KEPT_REQUESTS = 20, FLOOR = 500, WRITING = 5000, CLOSING = 15000;
 const unknown = 'Panestria did not answer, so nobody knows whether this arrived. Try again: it is taken only once.';
+const ENDED = 'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.';
 const reason = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted ? error.message : unknown;
 const lost = (error: unknown) => !(error instanceof Refused || error instanceof Busy);  // Then it may have arrived.
 const code = (error: unknown) => error instanceof Refused ? error.code : '';
@@ -59,8 +60,8 @@ export class Fleet {
     for(const answer of this.answers.values()) if(answer.state==='sending') Object.assign(answer,{state:'failed',unsure:true,error:'Your session ended before Panestria confirmed your answer.'});
     for(const [thread,messages] of kept.messages) {const no = messages.find(({state,after})=>state==='waiting' && after); if(no) this.giveBack(thread,no);}
     for(const messages of kept.messages.values()) for(const message of messages) {
-      if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.'});
-      else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || 'Your session ended before this was sent.'});
+      if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:ENDED});
+      else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || (message.unsure ? ENDED : 'Your session ended before this was sent.')});
     }
   }
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
@@ -160,7 +161,7 @@ export class Fleet {
     this.tell(); void this.deliver(id);
   }
   retry(id: string): void {
-    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:'',unsure:false});
+    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:''});
     this.tell(); void this.deliver(id);
   }
   // How far the owner has seen the history of a thread.
@@ -187,11 +188,12 @@ export class Fleet {
         // It must not overtake a stop. The turn that ends would take it, and never read it.
         let doubtful = false; while(this.halts.has(id)) doubtful = await this.halts.get(id)!;  // The owner can stop again meanwhile.
         const next = this.over ? undefined : this.next(id); if(!next) return;
-        if(doubtful) {Object.assign(next,{state:'failed',error:'This was not sent, because nobody knows whether your stop arrived.'}); return;}
+        if(doubtful) {Object.assign(next,{state:'failed',error:next.unsure ? unknown : 'This was not sent, because nobody knows whether your stop arrived.'}); return;}
         Object.assign(next,{state:'sending',stopped:false}); this.tell();
-        try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now()});}
+        try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now(),unsure:false});}
         catch(error) {
-          if(!this.over) Object.assign(next,{state:'failed',error:reason(error),unsure:lost(error)}); if(this.refused(error)) return;
+          const earlier = !lost(error) && next.unsure && next.kind!==undefined;  // This try did not arrive. That says nothing about the one before it.
+          if(!this.over) Object.assign(next,{state:'failed',error:earlier ? `${reason(error)} Nobody knows whether it arrived the first time.` : reason(error),unsure:earlier || lost(error)}); if(this.refused(error)) return;
           const {page,at} = this.history(id); if(page) this.settle(id,page,at);  // It can stand there already.
         }
         if(next.stopped && (next.state==='sent' || next.unsure)) this.halt(id,'INTERRUPT',true);  // It may have come after the stop, and begun a turn.
@@ -232,7 +234,7 @@ export class Fleet {
   stop(id: string, kind: 'INTERRUPT'|'CLOSE'): void {
     if(this.stops.get(id)==='') return;
     for(const message of this.messages(id)) {
-      if(message.state==='waiting') Object.assign(message,{state:'failed',error:STOPPED});
+      if(message.state==='waiting') Object.assign(message,{state:'failed',error:message.unsure ? unknown : STOPPED});
       if(message.state==='sending') message.stopped = true;
     }
     this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.halt(id,kind); this.tell();
@@ -304,7 +306,7 @@ export class Fleet {
   private settle(id: string, page: Page, began: number): void {
     const there = new Set([...page.entries.map(entry=>entry.order_id),...page.waiting_orders.map(order=>order.id)]);
     if(this.messages(id).some(message=>message.unsure && there.has(message.id))) this.turning.set(id,performance.now());  // It did arrive.
-    const left = this.messages(id).filter(message=>message.state==='sending' || message.state==='waiting' || !there.has(message.id) && !(message.confirmed<began));
+    const left = this.messages(id).filter(message=>message.state==='sending' || !there.has(message.id) && !(message.confirmed<began));
     if(left.length) this.kept.messages.set(id,left); else this.kept.messages.delete(id);
     if(this.next(id)) void this.deliver(id);  // What waited behind a message that did arrive, as the history says.
   }
