@@ -13,7 +13,7 @@ from test_codex_threads import stops, until
 from panestria.brokers.harness import claude_threads
 from panestria.brokers.harness.agent_thread import AgentLaunch, ThreadProtocolError
 from panestria.brokers.harness.claude_threads import CAPABILITIES, CLAUDE_VERSION, ClaudeThread
-from panestria.contracts.threads import CAN_ADD
+from panestria.contracts.threads import CAN_ADD, ThreadEvent
 
 FAKE = Path(__file__).parents[1] / "fixtures" / "fake_claude.py"
 OPEN = [["expect", "initialize"], ["done"]]
@@ -645,6 +645,13 @@ def test_an_error_counts_for_its_own_turn_only(play):
 def test_half_a_letter_does_not_stop_the_thread(play):
     thread = play.turn(said(text("a \ud800 b")), ended())
     assert [event.text for event in until(thread, "TURN_ENDED") if event.kind == "MESSAGE"] == ["a \ufffd b"]
+
+
+def test_a_file_name_with_half_a_letter_leaves_a_history_that_can_be_read(play):
+    thread = play.turn(tool("Write", file_path="a\ud800b", content="x"), result(), ended())
+    (change,) = [event for event in until(thread, "TURN_ENDED") if event.kind == "FILES"]
+    assert (change.files, change.text, change.shortened) == ((), "completed", True)
+    assert ThreadEvent.model_validate_json(json.dumps(change.model_dump(mode="json"))) == change
 
 
 def test_a_command_that_a_stop_ended_had_run(play):

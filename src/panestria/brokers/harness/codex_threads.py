@@ -434,8 +434,9 @@ def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
         path, diff = entry.get("path"), entry.get("diff")
         if not isinstance(path, str) or not isinstance(diff, str):
             raise ThreadProtocolError("changes_invalid")
-        # A file that is also moved has a second path, which the common form cannot show.
-        if len(diff) > TEXT_CHARS or not 0 < len(path) <= 4096 or kind.get("move_path") is not None:
+        # A file that is also moved has a second path, which the common form cannot show. No file has a zero character
+        # in its name.
+        if "\0" in path or len(diff) > TEXT_CHARS or not 0 < len(path) <= 4096 or kind.get("move_path") is not None:
             return None
         if kind.get("type") not in ("add", "update", "delete"):
             raise ThreadProtocolError("changes_invalid")
@@ -451,7 +452,7 @@ def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
                     outside_the_project=not Path(os.path.realpath(target)).is_relative_to(os.path.realpath(folder)),
                 )
             )
-        except ValueError:  # No file has such a name: a zero character, or half a letter.
+        except ValueError:  # Half a letter in the name or in the change.
             return None
     return tuple(found)
 

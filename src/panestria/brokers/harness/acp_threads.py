@@ -24,6 +24,7 @@ from panestria.brokers.harness.agent_thread import (
     AgentLaunch,
     AgentThread,
     ThreadProtocolError,
+    _file,
     _name,
     _object,
     _prose,
@@ -381,7 +382,7 @@ class AcpThread(AgentThread):
             paths = [_object(part).get("path") for part in parts] if isinstance(parts, list) else []
             told_path = next((path for path in paths if isinstance(path, str)), None)
             path = tool.path if told_path is None else told_path
-            files = (path,) if 0 < len(path) <= 4096 else ()
+            files = _file(path)
             sure = bool(files) and (tool.confirmed or told_path is not None)
             # Without a result, Cursor has only stopped. It also calls that completed.
             text = "ended without a result" if status == "completed" and not parts else str(status)

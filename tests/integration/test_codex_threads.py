@@ -748,6 +748,47 @@ def test_a_change_that_differs_from_what_the_owner_sees_is_withdrawn(play, again
     assert play.sent(6)[4:] == [{"id": number, "result": {"decision": "decline"}} for number in (70, 71)]
 
 
+STRANGE = PLAIN | {"path": "b\0c"}
+PATCHED = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", changes=[STRANGE])
+
+
+@pytest.mark.parametrize(
+    "steps",
+    [
+        [item("started", type="fileChange", changes=[PLAIN, STRANGE])],
+        [item("started", type="fileChange", changes=[STRANGE, PLAIN])],
+        [item("started", type="fileChange", changes=[PLAIN]), PATCHED],
+    ],
+)
+def test_the_owner_is_never_asked_about_only_a_part_of_a_change(play, steps):
+    thread = play.turn(*steps, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}}
+
+
+def test_a_change_that_becomes_one_that_cannot_be_shown_is_withdrawn(play):
+    first = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(first, ask(70, "item/fileChange/requestApproval"), PATCHED, ["expect", None], ended())
+    seen = until(thread, "TURN_ENDED")
+    assert [event.kind for event in seen] == ["TURN_STARTED", "REQUEST", "REQUEST_CLOSED", "TURN_ENDED"]
+    assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}}
+    with pytest.raises(ThreadProtocolError, match="request_not_waiting"):
+        thread.answer(seen[1].request.request_id, seen[1].request.sha256(), True)
+
+
+def test_a_name_with_a_zero_character_behind_a_link_to_itself_is_refused(play):
+    (play.folder / "loop").symlink_to("loop")
+    change = item("started", type="fileChange", changes=[PLAIN | {"path": "loop/a\0b"}])
+    thread = play.turn(change, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    assert "REQUEST" not in [event.kind for event in until(thread, "TURN_ENDED")]
+
+
+@pytest.mark.parametrize("wrong", [{"command": 5}, {"cwd": []}, {"itemId": None}])
+def test_a_request_of_a_wrong_form_still_stops_the_thread(play, wrong):
+    thread = play.turn(command(**wrong))
+    assert "REQUEST" not in [event.kind for event in until(thread, "STOPPED")] and thread.state == "UNKNOWN"
+
+
 def test_the_latest_change_before_the_request_is_the_one_shown(play):
     later = note("item/fileChange/patchUpdated", turnId=TURN, itemId="item-1", changes=[PLAIN | {"diff": "+2"}])
     first = item("started", type="fileChange", changes=[PLAIN])
