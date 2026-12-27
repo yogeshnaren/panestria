@@ -159,8 +159,8 @@ export class Fleet {
   // Takes back what was not sent, with everything that waited behind it, in its order. Only the words of a no that is on
   // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
-    if(this.sending.has(id)) return '';
-    const all = this.messages(id), no = all.findIndex(({state,after})=>state==='waiting' && after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
+    const all = this.messages(id); if(all.some(({state})=>state==='sending')) return '';
+    const no = all.findIndex(({state,after})=>state==='waiting' && after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
     this.kept.messages.set(id,all.filter(one=>!back.includes(one)));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
@@ -173,7 +173,8 @@ export class Fleet {
     try {
       while(!this.over && this.next(id)) {
         // It must not overtake a stop. The turn that ends would take it, and never read it.
-        const doubtful = await this.halts.get(id), next = this.over ? undefined : this.next(id); if(!next) return;
+        let doubtful = false; while(this.halts.has(id)) doubtful = await this.halts.get(id)!;  // The owner can stop again meanwhile.
+        const next = this.over ? undefined : this.next(id); if(!next) return;
         if(doubtful) {Object.assign(next,{state:'failed',error:'This was not sent, because nobody knows whether your stop arrived.'}); return;}
         Object.assign(next,{state:'sending',stopped:false}); this.tell();
         try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now()});}
@@ -224,6 +225,7 @@ export class Fleet {
     }
     this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.halt(id,kind); this.tell();
   }
+  halting = (id: string) => this.halts.has(id);
   // `again`: for a message that may have come after the stop. Then it is fine if nothing runs any more.
   private halt(id: string, kind: 'INTERRUPT'|'CLOSE', again = false): void {
     const before = this.halts.get(id), done = (async () => {
