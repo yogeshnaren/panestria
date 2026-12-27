@@ -209,6 +209,39 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 - **Not decided:** how long threads are kept. Until the owner decides it, a thread cannot
   be deleted. A backup contains threads like all other tables.
 
+## What the terms of OpenAI say
+
+Read on 2026-12-27. This is a reading of public pages, not legal advice, and OpenAI can change them.
+
+| Question | What the page says |
+|---|---|
+| May a program use Codex through `codex app-server`? | Yes, [it is made for that](https://developers.openai.com/codex/app-server): sign-in, conversation, questions and events for a product of one's own |
+| With the owner's own ChatGPT plan, and the sign-in of Codex? | For local and open-source programs that already do it, the same page says that they can go on. It recommends another way, see below |
+| In a paid or hosted program? | No: "App-server authentication has never been permitted for commercial or hosted services." |
+| Under which name? | The program names itself (`clientInfo`). Panestria sends its own name. For use in companies, OpenAI wants to be asked first |
+| What else counts? | The [terms of use](https://openai.com/policies/row-terms-of-use/): one account for one person, no way around limits, no output for models that compete with OpenAI, and no programmatic extraction of output. Whether a page that shows its owner the words of Codex could be meant by the last one is not said |
+
+So the first real thread may use the sign-in of Codex, as `panestria agents sign-in codex` does it. Three rules follow:
+
+- Panestria stays a local, open-source program there. **Anybody who wants to sell it or host it needs an agreement with
+  OpenAI first.**
+- Every person signs in with their own account. Panestria never shares one, and has no way around a limit.
+- Nothing that Codex writes is used to train a model that competes with OpenAI.
+
+**The recommended way** is [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), also
+[with `codex app-server`](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). It has
+[terms of its own](https://openai.com/policies/sign-in-with-chatgpt-terms/), among them a notice about privacy and the
+owner's yes before anything runs in the background. It would be better for the owner in two ways:
+
+- The container would get only a key that is valid for one hour. The one that renews it, valid for 30 days, would stay
+  outside. With the sign-in of Codex, all of it has to be in the container, where an allowed command can read it.
+- The owner sees Panestria in the settings of ChatGPT, can give it a weekly limit there and can disconnect it.
+
+The price: Codex has to be started again with a new key after at most an hour, and what happens to a turn that takes
+longer is not known. Some tools of OpenAI do not work this way, and it is a preview.
+
+It is not built. The proposal is to build it after the first real thread and before anybody else uses Codex in Panestria.
+
 ## The API and the home screen
 
 `api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
