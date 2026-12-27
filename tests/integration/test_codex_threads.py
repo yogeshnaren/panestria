@@ -180,7 +180,7 @@ def test_a_request_with_half_a_letter_is_never_shown_as_something_else(play, fie
     assert play.sent(5)[4] == {"id": 70, "result": {"decision": "decline"}} and thread.state == "IDLE"
 
 
-@pytest.mark.parametrize("strange", [{"path": "a\0b"}, {"path": "a\ud800b"}, {"diff": "+\ud800"}])
+@pytest.mark.parametrize("strange", [{"path": "a\0b"}, {"path": "a\ud800b"}, {"path": "a\udc80b"}, {"diff": "+\ud800"}])
 def test_a_change_that_cannot_be_shown_is_refused_and_the_thread_goes_on(play, strange):
     first, over = (
         item(state, type="fileChange", changes=[PLAIN | strange], **more)
