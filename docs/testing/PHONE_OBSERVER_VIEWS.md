@@ -34,11 +34,15 @@ to see the conversation, or exactly what an AI asks you. You cannot answer or st
 that, use your computer.
 
 - The code has 32 letters and digits, and works for two minutes. You can type it in groups of four, or
-  paste it. After that the phone can look for one hour.
-- When you put the phone away or lose the connection, the page is empty. It comes back by itself.
-- When your computer does not answer, the work goes away after about 15 seconds, and the page says why.
-- **Settings** has the logout. What this guide describes above and below, the project's activity and its
-  builds, is there under "Everything else".
+  paste all that the terminal printed. If your computer does not answer, the code stays in its field, and
+  you can try again. After that the phone can look for one hour.
+- **‹ All work** at the top and the "back" of the phone itself both lead to the list.
+- When you put the phone away or lose the connection, the page is empty. It comes back by itself, with the
+  same work open.
+- When your computer does not answer, the work goes away after about 20 seconds, and the page says why.
+- **Settings** has the logout. After the page was loaded again, it names the two commands that end the
+  session instead. What this guide describes above and below, the project's activity and its builds, is
+  there under "Everything else".
 
 The phone does not show what each AI said last in the list, nor which AIs are ready. It also cannot know
 whether the part of Panestria that runs the AIs has crashed: until that runs again, the phone shows the

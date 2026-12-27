@@ -1,7 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent, type MouseEvent, type ReactNode} from 'react';
 import {flushSync} from 'react-dom';
-import {Busy, json, quietSeconds} from './client';
-import {Fleet, NEW, inTurn, live, maker, nothing, phone, vendor, type Agent, type Asked, type Begun, type Kept, type Thread} from './fleet';
+import {Busy, Denied, json, quietSeconds} from './client';
+import {Fleet, NEW, inTurn, live, maker, nothing, phone, there, vendor, type Agent, type Asked, type Begun, type Kept, type Thread} from './fleet';
 import {exactName, line, quote} from './visible';
 import {Work} from './Work';
 import './home.css';
@@ -11,7 +11,7 @@ export const useFleet = (fleet: Fleet) => useSyncExternalStore(fleet.subscribe,f
 export function useNow(every: number): number {
   const [now,setNow] = useState(Date.now());
   useEffect(()=>{const timer = setInterval(()=>setNow(Date.now()),every); return () => clearInterval(timer);},[every]);
-  return now;
+  return there(now);
 }
 export const ago = (at: string, now: number) => {
   const minutes = Math.floor((now-Date.parse(at))/60000);
@@ -67,35 +67,39 @@ export function rows(fleet: Fleet, now: number): Row[] {
 }
 
 type Session = {csrf:string, expires:number};
+type Place = {open:string|null, settings:boolean};
+const LIST: Place = {open:null,settings:false};
 export function Home({scopes}: {scopes:string}) {
-  const [fleet,setFleet] = useState<Fleet|null>(null), [notice,setNotice] = useState(''), [open,setOpen] = useState<string|null>(null);
+  const [fleet,setFleet] = useState<Fleet|null>(null), [notice,setNotice] = useState(''), [{open,settings},setPlace] = useState<Place>(LIST), last = useRef<Place>(LIST);
   const kept = useRef<Kept>(nothing()), now = useRef<Fleet|null>(null), session = useRef<Session|null>(null), leaving = useRef<string|null>(null);
   const [failed,setFailed] = useState(false), [away,setAway] = useState<string|null>(null), resting = useRef(false);
+  const go = useCallback((place: Place) => {if(place.open!==null || place.settings) last.current = place; setPlace(place);},[]);
   const begin = useCallback((paired: Session|null) => {
     if(now.current) kept.current = now.current.close();
     session.current = paired;
     const next: Fleet = new Fleet(phone ? null : paired?.csrf ?? null,scopes,()=>{
       kept.current = next.close(); if(now.current!==next) return;
-      now.current = null; setFleet(null); if(paired) setNotice('Your session has ended. Enter a new code to go on.');
+      now.current = null; setFleet(null); setPlace(({open})=>({open,settings:false})); if(paired) setNotice('Your session has ended. Enter a new code to go on.');
     },kept.current);
     now.current = next; setFleet(next); next.start();
   },[scopes]);
   const end = useCallback((words: string) => {
     if(now.current) kept.current = now.current.close();
-    now.current = null; session.current = null; setFleet(null); setNotice(words);
+    now.current = null; session.current = null; setFleet(null); setPlace(({open})=>({open,settings:false})); setNotice(words);
   },[]);
   useEffect(()=>{
     begin(null);  // A cookie outlives a reload, so this page can read before it can act.
     const hide = () => flushSync(()=>end(''));  // Private text does not stay in a page that the browser keeps for "back".
     const show = (event: PageTransitionEvent) => {if(event.persisted) begin(null);};
     const stay = (event: BeforeUnloadEvent) => {if(now.current?.unsent()) event.preventDefault();};
-    const timer = setInterval(()=>{if(session.current && session.current.expires<=Date.now()) end('Your session has ended. Enter a new code to go on.');},1000);
+    // A phone knows the computer's time from the first overview on.
+    const timer = setInterval(()=>{if(session.current && (!phone || now.current?.view) && session.current.expires<=there(Date.now())) end('Your session has ended. Enter a new code to go on.');},1000);
     window.addEventListener('pagehide',hide); window.addEventListener('pageshow',show); window.addEventListener('beforeunload',stay);
     return () => {clearInterval(timer); window.removeEventListener('pagehide',hide); window.removeEventListener('pageshow',show); window.removeEventListener('beforeunload',stay);
       now.current?.close();};
   },[begin,end]);
   // A phone lies on tables, and shows its open pages in small to whoever looks at it. So it keeps nothing on the screen
-  // while nobody uses this page, or while it has no connection. It comes back to the same place.
+  // while nobody uses this page, or while it has no connection. It comes back to the same work.
   useEffect(()=>{
     if(!phone) return;
     const look = () => {
@@ -106,60 +110,78 @@ export function Home({scopes}: {scopes:string}) {
       });
       else if(words===null && resting.current) {resting.current = false; setAway(null); begin(session.current);}
     };
-    look(); document.addEventListener('visibilitychange',look); window.addEventListener('online',look); window.addEventListener('offline',look);
-    return () => {document.removeEventListener('visibilitychange',look); window.removeEventListener('online',look); window.removeEventListener('offline',look);};
+    look(); document.addEventListener('visibilitychange',look); const events = ['online','offline','pageshow'] as const; for(const name of events) window.addEventListener(name,look);
+    return () => {document.removeEventListener('visibilitychange',look); for(const name of events) window.removeEventListener(name,look);};
   },[begin]);
+  // The phone's own "back" leads to the list, as the button does, and not out of Panestria. The browser keeps only that
+  // something was open, not what.
+  useEffect(()=>{
+    if(!phone) return;
+    if(history.state) history.replaceState(null,'');  // From before a reload.
+    const moved = ({state}: PopStateEvent) => go(state ? last.current : LIST);
+    window.addEventListener('popstate',moved); return () => window.removeEventListener('popstate',moved);
+  },[go]);
   // Everything is forgotten before the server answers, also what was still on its way.
   async function leave() {
     const csrf = session.current?.csrf ?? leaving.current; if(!csrf) return;
-    leaving.current = csrf; end('Logging out…'); kept.current = nothing(); setOpen(null); setFailed(false);
+    leaving.current = csrf; end('Logging out…'); kept.current = nothing(); go(LIST); last.current = LIST; if(phone && history.state) history.back(); setFailed(false);
     try {await json(`${sessions}/logout`,AbortSignal.timeout(5000),{},csrf); leaving.current = null; setNotice('You are logged out.');}
     catch {setNotice('Panestria did not confirm the logout. The session may still be open.'); setFailed(true);}
   }
   const enter = (paired: Session) => {leaving.current = null; setFailed(false); setNotice(''); begin(paired);};
   if(away!==null) return <Center><p role="status" className="soft">{away}</p></Center>;
   if(!fleet) return <Center><Enter enter={enter} notice={notice}/>{failed && <p className="acts"><button className="btn" onClick={()=>void leave()}>Log out again</button></p>}</Center>;
-  return <Desk key="desk" fleet={fleet} open={open} setOpen={setOpen} enter={enter} leave={()=>void leave()} until={session.current?.expires ?? null}/>;
+  return <Desk key="desk" fleet={fleet} open={open} settings={settings} go={go} enter={enter} leave={()=>void leave()} until={session.current?.expires ?? null}/>;
 }
 const Center = ({children}: {children:ReactNode}) => <div className="center" role="main"><div>{children}</div></div>;
 
 const sessions = phone ? '/v1/session' : '/v1/session/agents', DIGITS = phone ? 32 : 8;
+// Whoever pastes all that the terminal printed gets the code out of it.
+const CODE = new RegExp(`(?<![0-9A-F])[0-9A-F]{${DIGITS}}(?![0-9A-F])`), digits = (text: string) => text.toUpperCase().replace(/[^0-9A-F]/g,'');
 // The code from the terminal. Without one the page can show what its cookie still allows, but change nothing.
 function Enter({enter, notice, small=false}: {enter:(session:Session)=>void, notice:string, small?:boolean}) {
-  const [code,setCode] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState(''), field = useRef<HTMLInputElement>(null);
+  const [code,setCode] = useState(''), [busy,setBusy] = useState(false), [error,setError] = useState<{words:string, again:boolean}|null>(null), field = useRef<HTMLInputElement>(null), caret = useRef<number|null>(null);
   const command = 'panestria pair-code --scope agents', [copied,setCopied] = useState(false);
   async function send(code: string) {
-    if(busy || !/^[0-9A-F]+$/.test(code) || code.length!==DIGITS) return; setBusy(true); setError('');
+    if(busy || !/^[0-9A-F]+$/.test(code) || code.length!==DIGITS) return; setBusy(true); setError(null);
     try {
       const data = await json<{csrf_token:string,expires_at:string}>(`${sessions}/pair`,AbortSignal.timeout(5000),{code}), expires = Date.parse(data.expires_at);
       if(typeof data.csrf_token!=='string' || !data.csrf_token || !Number.isFinite(expires)) throw new Error('Unconfirmed pairing.');
       enter({csrf:data.csrf_token,expires});
     } catch(error) {
-      setCode(''); setBusy(false); field.current?.focus();
-      setError(error instanceof Busy ? error.message : 'That code did not work. A code works once, and for two minutes. Get a new one.');
+      // Only the server knows that a code is wrong. Without its word, the code may still be good. The long one of a phone
+      // stays in any case: one letter may be wrong.
+      const refused = error instanceof Denied; if(refused && !phone) setCode(''); setBusy(false);
+      setError({again:!refused,words:error instanceof Busy ? error.message : refused ? `That code did not work. A code works once, and for two minutes. ${phone ? 'Compare it, or get' : 'Get'} a new one.` :
+        `${phone ? 'Your computer' : 'Panestria'} did not confirm the code. It is still here, so you can try again.`});
     }
   }
+  useEffect(()=>{if(!busy && error) {field.current?.focus(); if(phone) field.current?.select();}},[busy,error]);
+  useLayoutEffect(()=>{if(caret.current!==null) field.current?.setSelectionRange(caret.current,caret.current); caret.current = null;});  // Also in the middle.
   const input = <input ref={field} id="code" value={code} autoFocus={!small} disabled={busy} maxLength={phone ? undefined : DIGITS} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} placeholder={`${DIGITS} letters and digits`}
-    onChange={event=>{const next = event.target.value.toUpperCase().replace(/[^0-9A-F]/g,'').slice(0,DIGITS); setCode(next); void send(next);}}/>;
+    onChange={event=>{const {value,selectionStart} = event.target, next = (CODE.exec(value.toUpperCase())?.[0] ?? digits(value)).slice(0,DIGITS); caret.current = Math.min(digits(value.slice(0,selectionStart ?? undefined)).length,next.length); setCode(next); void send(next);}}/>;
   const copy = <button type="button" className="link" onClick={()=>void navigator.clipboard.writeText(command).then(()=>setCopied(true),()=>{})}>{copied ? 'Copied' : 'Copy'}</button>;
   return <form className={small ? 'enter small' : 'enter'} aria-label="Open Panestria" onSubmit={(event: FormEvent)=>{event.preventDefault(); void send(code);}}>
     {small ? <><p>You can look, but not answer or start anything. For that, run <code>{command}</code> in a terminal ({copy}).</p><p><label htmlFor="code">Enter the code that it prints:</label> {input}</p></> :
       <><h1>Open Panestria</h1><p className="lead">Only you can open it. A code from {phone ? 'your' : 'this'} computer shows that it is you.</p>
         {notice && <p role="status">{notice}</p>}
-        {phone ? <ol><li><span>On your computer, open the program “Terminal” and run this, with the file that you made for this phone:</span><p className="command"><code>panestria phone pair-code <span>--config phone.json</span></code></p></li>
+        {phone ? <ol><li><span>On your computer, open the program “Terminal” as you did to start the phone's server. Run this in the folder with your file for this phone:</span><p className="command"><code>panestria phone pair-code <span>--config phone.json</span></code></p></li>
           <li><label htmlFor="code">Enter the code that it prints here. It works for two minutes:</label>{input}
-            <p className="groups small soft">{code ? `${code.match(/.{1,4}/g)!.join(' ')} · ${DIGITS-code.length} to go` : 'You can check it in groups of four while you type.'}</p></li></ol> : <ol><li><span>Open the program “Terminal” on this computer, paste this and press Enter:</span><p className="command"><code>{command}</code>{copy}</p></li>
+            <p className="groups small soft">{code ? `${code.match(/.{1,4}/g)!.join(' ')}${code.length<DIGITS ? ` · ${DIGITS-code.length} to go` : ''}` : 'You can check it in groups of four while you type.'}</p></li></ol> : <ol><li><span>Open the program “Terminal” on this computer, paste this and press Enter:</span><p className="command"><code>{command}</code>{copy}</p></li>
           <li><label htmlFor="code">Enter the code that it prints:</label>{input}</li></ol>}</>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{error.words}</p>}{error?.again && code.length===DIGITS && <p className="acts"><button className="btn">Try again</button></p>}
   </form>;
 }
 
-function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:string|null, setOpen:(id:string|null)=>void, enter:(session:Session)=>void, leave:()=>void, until:number|null}) {
+function Desk({fleet, open, settings, go, enter, leave, until}: {fleet:Fleet, open:string|null, settings:boolean, go:(place:Place)=>void, enter:(session:Session)=>void, leave:()=>void, until:number|null}) {
   useFleet(fleet);
-  const now = useNow(phone ? 5000 : 15000), [settings,setSettings] = useState(false), [told,setTold] = useState({words:'',time:0});
+  const now = useNow(phone ? 5000 : 15000), [told,setTold] = useState({words:'',time:0});
   const page = useRef<HTMLDivElement>(null), view = fleet.view, all = rows(fleet,now), needs = all.filter(({group})=>group==='needs');
-  const show = (id: string|null, keyboard = false) => {
-    setSettings(false); setOpen(id); fleet.noted();
+  const show = (id: string|null, keyboard = false, settings = false) => {
+    const deeper = id!==null || settings;
+    if(phone && deeper && !history.state) history.pushState({opened:true},'');
+    if(phone && !deeper && history.state) {history.back(); return;}
+    go({open:id,settings}); fleet.noted();
     // Whoever uses the keyboard, or has a narrow window, goes on where the work is.
     if(id && (keyboard || innerWidth<760)) requestAnimationFrame(()=>page.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true}));
   };
@@ -190,11 +212,12 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
   if(fleet.mismatch) return <Center><h1>Load this page again</h1><p className="lead">The page and the Panestria that runs now do not fit together.</p></Center>;
   if(!view) return <Center><p role="status" className="soft">{wait || 'One moment…'}</p></Center>;
   // Whoever looks at a phone somewhere else cannot see whether the computer still runs. What nobody confirms goes away.
-  if(phone && fleet.stale && now-fleet.heard>FRESH) return <Center><h1>Your computer does not answer</h1><p className="lead" role="status">It did at {new Date(fleet.heard).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}. The work is shown again as soon as it does.</p></Center>;
+  if(phone && fleet.stale && now-fleet.heard>FRESH) return quietSeconds()>0 ? <Center><h1>Your computer is busy</h1><p className="lead" role="status">The work is shown again in about {quietSeconds()} seconds.</p></Center> :
+    <Center><h1>Your computer does not answer</h1><p className="lead" role="status">It did at {new Date(fleet.heard).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}. The work is shown again as soon as it does.</p></Center>;
   const code = phone ? <p className="small soft">This phone only shows the work. To answer or to start something, use your computer.</p> : !fleet.csrf && <Enter enter={enter} notice="" small/>, several = new Set(all.map(({folder})=>folder)).size>1;
   const group = (name: string, found: Row[]) => found.length>0 && <><h2>{name}</h2><ul>{found.map(row=><li key={row.id}><button className="row" data-thread={row.id} data-group={row.group} data-news={row.news} data-quiet={row.quiet} aria-current={!settings && row.id===open || undefined} onClick={event=>show(row.id,event.detail===0)}>
     <b>{row.title}</b><small>{row.brief}{several && `, ${project(row.folder)}`}{row.until!==null && `, ${minutesLeft(row.until,now)}`}</small></button></li>)}</ul></>;
-  return <div className={away ? 'app' : 'app all'} role="main" onClickCapture={once} onKeyDownCapture={once}>
+  return <div className={`app${away ? '' : ' all'}${phone ? ' phone' : ''}`} role="main" onClickCapture={once} onKeyDownCapture={once}>
     {away && <nav className="side" aria-label="Your work" onKeyDown={arrows}>
       <button className="home" onClick={()=>show(null)}>‹ All work</button>
       {wait && <p role="status" className="wait">{wait}</p>}
@@ -204,7 +227,7 @@ function Desk({fleet, open, setOpen, enter, leave, until}: {fleet:Fleet, open:st
       {away && <button className="back" onClick={()=>show(null)}>‹ All work</button>}
       {settings ? phone ? <PhoneSettings leave={leave} until={until}/> : <Settings fleet={fleet} leave={leave} until={until}/> :
         open!==null ? <Work fleet={fleet} id={open} close={()=>show(null)} code={code} next={needs.find(({id})=>id!==open) ?? null} show={show}/> :
-        <Start fleet={fleet} all={all} now={now} wait={wait} code={code} show={show} settings={()=>setSettings(true)}/>}
+        <Start fleet={fleet} all={all} now={now} wait={wait} code={code} show={show} settings={()=>show(open,false,true)}/>}
     </section>
     <p className="quiet" role="status"><span key={told.time}>{told.words}</span></p>
   </div>;
@@ -246,7 +269,7 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
       <h1>{needs.length===0 ? 'Nothing needs you' : needs.length===1 ? '1 thing needs you' : `${needs.length} things need you`}</h1>
       <p className="lead">{[number(working,'being worked on'),number(finished,'finished'),stopped>0 && `${stopped} stopped early`].filter(Boolean).join('. ') || 'Nothing is being worked on'}.</p>
       {needs.length>0 && <ul className="queue">{needs.map((one,at)=>row(one,true,at))}</ul>}
-      {view.more_waiting && <p className="soft small">Only the oldest {view.waiting.length} questions are shown. Answer some of them to see the others.</p>}
+      {view.more_waiting && <p className="soft small">Only the oldest {view.waiting.length} questions are shown. Answer some of them{phone && ' on your computer'} to see the others.</p>}
       <div className="projects">{folders.map(folder=>{
         const mine = all.filter(row=>row.folder===folder && row.group!=='earlier'), rest = mine.filter(({group})=>group!=='needs'), above = mine.length-rest.length;
         return <section key={folder ?? ''} aria-label={`Project ${name(folder)}`}><h2><span>{name(folder)}</span>{above>0 && <small>{above===1 ? '1 needs you' : `${above} need you`}</small>}</h2><ul>{rest.map(one=>row(one))}</ul></section>;})}</div>
@@ -316,7 +339,8 @@ const Until = ({until}: {until:number}) => <>until {new Date(until).toLocaleTime
 function PhoneSettings({leave, until}: {leave:()=>void, until:number|null}) {
   return <div className="settings"><h1 tabIndex={-1}>Settings</h1>
     <h2>This phone</h2><ul className="box"><li>{until!==null ? <><span>It can look <Until until={until}/></span><button className="btn" onClick={leave}>Log out</button></> :
-      <span>It can look for one hour after you entered its code<small>To end that before, use your computer: <code>panestria phone devices</code> shows this phone, and <code>panestria phone revoke</code> ends it.</small></span>}</li></ul>
+      <span>It can look for one hour after you entered its code<small>To end that before, use your computer, in the folder with your file for this phone. This shows the phone and its session_id:</small>
+        <code>panestria phone devices --config phone.json</code><small>This ends it, with that id at the end:</small><code>panestria phone revoke --confirm-revocation --config phone.json SESSION_ID</code></span>}</li></ul>
     <h2>Everything else</h2><ul className="box"><li><span>What Panestria has done, and its builds</span><a href="/#more" target="_blank" rel="noopener">Open in a new tab</a></li></ul>
   </div>;
 }

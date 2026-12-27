@@ -21,6 +21,11 @@ from panestria.kernel.uow import UnitOfWork
 phone_app = typer.Typer(no_args_is_help=True)
 
 
+def _from_here(config: Path) -> Path:
+    """The phone's page names the file without its folder."""
+    return Path(os.path.abspath(config))
+
+
 def _failed(exc: Exception) -> None:
     code = "phone_unavailable"
     if isinstance(exc, (LocalApplicationRejected, ProfileRejected, KernelDenied)):
@@ -36,7 +41,7 @@ def _failed(exc: Exception) -> None:
 @phone_app.command("serve")
 def serve(config: Annotated[Path, typer.Option("--config")], assets: Annotated[Path, typer.Option("--assets")]) -> None:
     try:
-        serve_phone(config, assets)
+        serve_phone(_from_here(config), assets)
     except (
         LocalApplicationRejected,
         ProfileRejected,
@@ -51,7 +56,7 @@ def serve(config: Annotated[Path, typer.Option("--config")], assets: Annotated[P
 
 def _owner_action(config: Path, action: str, identity: UUID | None = None) -> None:
     try:
-        settings, token = load_phone_settings(config)
+        settings, token = load_phone_settings(_from_here(config))
         dsn = (
             Settings(database_url=os.environ.get("PANESTRIA_DATABASE_URL", ""))
             .validate_profile()

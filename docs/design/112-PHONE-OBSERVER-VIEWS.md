@@ -43,10 +43,14 @@ code. `/#more` still opens the views above. What the server allows is in
 - The page and the server have to agree that this phone may see the work. If they do not, the page
   shows nothing and asks to be loaded again.
 - A page that goes to the background, or a phone without a connection, shows nothing. When it comes
-  back, it reads again and opens the same work at the same place.
-- What the computer has not confirmed for 15 seconds goes away, and the page says that the computer
-  does not answer.
-- It keeps nothing on the phone except the cookie of its session, which lasts for one hour.
+  back, it reads again and opens the same work, but not at the same line.
+- What the computer has not confirmed goes away after about 20 seconds, and the page says that the
+  computer does not answer, or that it is busy.
+- It keeps nothing on the phone except the cookie of its session, which lasts for one hour. For the
+  phone's own "back", the browser also remembers that something was open, but not what.
+- The times are those of the computer. The clock of the phone may be wrong.
+- Only a code that the server has refused is called wrong. In every other case it stays, so that it can
+  be sent again. The page names its commands as they work in the folder with the phone's file.
 - It does not show which AIs are ready, nor what each one said last: the phone's server does not know it.
 
 The tests are in `apps/mission-control/tests/agents-page.mjs` (a made-up server that is late, refuses or

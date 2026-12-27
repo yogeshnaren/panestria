@@ -9,6 +9,10 @@ const shut = button => expect(button).toHaveAttribute('aria-disabled','true');
 const words = locator => locator.evaluate(element=>element.innerText);
 const yes = s => s.decisions.filter(([,allow])=>allow).length, button = (page, name) => page.getByRole('button',{name,exact:true});
 const onPhone = {phone:true,width:390,height:844,more:{isMobile:true,hasTouch:true}}, phoneHome = page => page.locator('button.back').click();
+// The phone puts the page away, or has no connection. Returns what is on the screen at once, before the next picture.
+const put = (page, hidden, online=true, how='visibilitychange') => page.evaluate(([hidden,online,how])=>{
+  for(const [on,name,value] of [[document,'hidden',hidden],[document,'visibilityState',hidden ? 'hidden' : 'visible'],[navigator,'onLine',online]]) Object.defineProperty(on,name,{configurable:true,value});
+  (how==='visibilitychange' ? document : window).dispatchEvent(new Event(how)); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online,how]);
 const two = [{agent:'claude-code',reason:''},{agent:'codex',reason:''}], working = more => thread({state:'WORKING',...more});
 
 const tests = {
@@ -720,17 +724,62 @@ const tests = {
   },
   async 'after a reload a phone still looks, and says how to end that'() {
     const s = {threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await expect(row('One')).toBeVisible(); await button(page,'Settings').click();
-    await expect(page.getByText('panestria phone revoke')).toBeVisible(); await expect(button(page,'Log out')).toHaveCount(0); await expect(page.getByRole('link',{name:'Open in a new tab'})).toHaveAttribute('href','/#more'); await close();
+    await expect(page.getByText('panestria phone revoke --confirm-revocation --config phone.json SESSION_ID')).toBeVisible(); await expect(button(page,'Log out')).toHaveCount(0); await expect(page.getByRole('link',{name:'Open in a new tab'})).toHaveAttribute('href','/#more'); await close();
   },
   async 'a phone that is put away shows nothing, and comes back to the same place'() {
     const work = working({title:'Private name'}), s = {threads:[work],entries:{[work.id]:[said(1,'Private words')]}}, {page,close,show} = await open(s,onPhone); await show('Private name'); await expect(page.getByText('Private words')).toBeVisible();
-    const put = async (hidden, online=true) => page.evaluate(([hidden,online])=>{
-      for(const [on,name,value] of [[document,'hidden',hidden],[document,'visibilityState',hidden ? 'hidden' : 'visible'],[navigator,'onLine',online]]) Object.defineProperty(on,name,{configurable:true,value});
-      document.dispatchEvent(new Event('visibilitychange')); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online]);  // At once, before the next picture.
-    assert(!/Private/.test(await put(true))); await sleep(2500); assert(!/Private/.test(await page.content()));
-    s.entries[work.id].push(said(2,'Something new')); await put(false); await expect(page.getByText('Something new')).toBeVisible(); await expect(page.locator('.page h1')).toHaveText('Private name');
-    assert.match(await put(false,false),/no connection/); assert(!/Private/.test(await page.content())); await put(true,false); await put(false,false); await expect(page.getByText('no connection')).toBeVisible();
-    await put(false); await expect(page.getByText('Private words')).toBeVisible(); await close();
+    assert(!/Private/.test(await put(page,true))); await sleep(2500); assert(!/Private/.test(await page.content()));
+    s.entries[work.id].push(said(2,'Something new')); await put(page,false); await expect(page.getByText('Something new')).toBeVisible(); await expect(page.locator('.page h1')).toHaveText('Private name');
+    assert.match(await put(page,false,false),/no connection/); assert(!/Private/.test(await page.content())); await put(page,true,false); await put(page,false,false); await expect(page.getByText('no connection')).toBeVisible();
+    await put(page,false); await expect(page.getByText('Private words')).toBeVisible();
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true}); document.dispatchEvent(new Event('visibilitychange'));}); await expect(page.getByText('One moment…')).toBeVisible();
+    await page.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:false}); window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:false}));}); await expect(page.getByText('Private words')).toBeVisible();  // Some browsers say only this.
+    // Whatever was read before is over: the computer is asked once at a time.
+    let reads = 0; s.hook = ({path}) => {if(path==='/v1/agents') reads++;}; await sleep(6500); assert(reads>=2 && reads<=5,String(reads)); await close();
+  },
+  async 'a phone that comes back can still log out, and has its settings open'() {
+    const s = {session:false,threads:[working({title:'Private name'})]}, {page,close,enter} = await open(s,onPhone); await enter(); await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible();
+    await put(page,true); await put(page,false); await expect(button(page,'Log out')).toBeVisible(); s.hook = ({path,route}) => path.endsWith('/logout') && (route.abort(),true); await button(page,'Log out').click();
+    // Nobody knows whether that arrived. The page does not go back to the work by itself.
+    await expect(page.getByText('did not confirm the logout')).toBeVisible(); await put(page,true); await put(page,false); await put(page,false,false); await put(page,false); await sleep(1500); assert(!/Private/.test(await page.content())); await expect(button(page,'Log out again')).toBeVisible(); await close();
+  },
+  async 'a page that a phone opens without a connection shows nothing'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,value:false}));
+    await page.reload(); await expect(page.getByText('no connection')).toBeVisible(); await sleep(1500); assert(!/Private/.test(await page.content())); await put(page,false); await expect(row('Private name')).toBeVisible(); await close();
+  },
+  async 'the way back stays in view on a phone, and its own "back" does not leave Panestria'() {
+    const long = working({title:'Long talk'}), s = {session:false,threads:[long],entries:{[long.id]:Array.from({length:45},(_,i)=>said(i+1,`Message ${i+1}. `.repeat(20)))}}, {page,close,enter,row} = await open(s,onPhone); await enter(); const list = page.getByRole('heading',{name:'Nothing needs you'});
+    await row('Long talk').click(); await expect(page.getByText('Message 45.').first()).toBeInViewport(); await expect(page.locator('button.back')).toBeInViewport({ratio:1}); await expect(page.locator('.page h1')).toBeInViewport({ratio:1});
+    const above = await page.evaluate(()=>[document.querySelector('.back').getBoundingClientRect().bottom,document.querySelector('.talk>header').getBoundingClientRect().top]); assert(above[1]>=above[0]-1,String(above));
+    await page.goBack(); await expect(list).toBeVisible(); assert.equal(page.url(),'http://127.0.0.1:47391/'); await page.goForward(); await expect(page.locator('.page h1')).toHaveText('Long talk'); assert.deepEqual(await page.evaluate(()=>history.state),{opened:true});
+    await phoneHome(page); await expect(list).toBeVisible(); await button(page,'Settings').click(); await expect(button(page,'Log out')).toBeVisible(); await page.goBack(); await expect(list).toBeVisible();
+    await row('Long talk').click(); await page.reload(); await expect(list).toBeVisible(); await row('Long talk').click(); await expect(page.locator('.page h1')).toHaveText('Long talk'); await phoneHome(page); await expect(list).toBeVisible(); await close();
+  },
+  async 'a phone offers nothing in rare states either'() {
+    const late = thread({title:'Late',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(late,{command:'ls'},-1000), fresh = thread({title:'New',state:'CLOSED',started:false,can_start:true,events:0}), s = {threads:[late,fresh],waiting:[asked],more_waiting:true}, {page,close,row} = await open(s,onPhone);
+    await expect(page.getByText('Answer some of them on your computer to see the others.')).toBeVisible(); await row('Late').click(); await expect(page.getByText('Its time is over. That counted as a no.')).toBeVisible(); await expect(page.locator('.part pre')).toHaveText('ls');
+    assert.deepEqual(await page.getByRole('button').allInnerTexts(),['‹ All work']); await phoneHome(page); await button(page,'Show earlier work (1)').click(); await row('New').click(); await expect(page.getByText('It has not started yet.',{exact:true})).toBeVisible(); await expect(page.getByText(/Write to/)).toHaveCount(0); await close();
+  },
+  async 'a phone keeps a code that nobody refused, and finds it in what the terminal printed'() {
+    const good = 'ABCDEF12'.repeat(4), s = {session:false,threads:[thread({title:'One'})]}, {page,close,enter,row} = await open(s,onPhone), field = page.getByLabel('Enter the code that it prints'), alert = page.getByRole('alert');
+    s.hook = ({path,route}) => path.endsWith('/pair') && (route.abort(),true); await enter(); await expect(alert).toContainText('Your computer did not confirm the code. It is still here'); await expect(field).toHaveValue(good);
+    s.hook = ({path,reply}) => path.endsWith('/pair') && (reply({code:'rate_limited'},429,{'retry-after':'40'}),true); await button(page,'Try again').click(); await expect(alert).toContainText('Try again in 40 seconds.'); await expect(field).toHaveValue(good);
+    // One wrong letter. It can be corrected, and whoever types a new code replaces the old one.
+    s.hook = ({path,body,refuse}) => path.endsWith('/pair') && body.code!==good && (refuse('unauthorized','unauthorized',401),true); await field.fill('ABCDEF12'.repeat(3)+'ABCDEF13'); await expect(alert).toContainText('Compare it, or get a new one.'); await expect(field).toBeFocused(); await expect(button(page,'Try again')).toHaveCount(0);
+    await page.keyboard.type('0'); await expect(field).toHaveValue('0'); await page.keyboard.type('bcde12'); await page.evaluate(()=>document.activeElement.setSelectionRange(1,1)); await page.keyboard.type('a9'); await expect(field).toHaveValue('0A9BCDE12');
+    await field.fill(`{"code": "${good.toLowerCase()}", "expires_in_seconds": 120, "origin": "https://192.168.1.20:8443"}`); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'a code for a phone that is too long is cut'() {
+    const s = {session:false,threads:[thread({title:'One'})]}, {page,close,row} = await open(s,onPhone); await page.getByLabel('Enter the code that it prints').fill('ABCDEF12'.repeat(4)+'77'); await expect(row('One')).toBeVisible(); await close();
+  },
+  async 'a phone whose clock is wrong goes by the time of its computer'() {
+    for(const minutes of [61,-61]) {
+      const one = thread({title:'One',state:'NEEDS_YOU',waiting_requests:1}), asked = wish(one,{command:'ls'},3*60000), s = {session:false,lasts:36e5,threads:[one],waiting:[asked]}, {page,close,enter,row} = await open(s,onPhone); await page.addInitScript(by=>{const real = Date.now; Date.now = () => real()+by;},minutes*60000); await page.reload();
+      await enter(); await expect(row('One')).toContainText('3 min left'); await sleep(2500); await row('One').click(); await expect(page.getByText('You have 3 min to answer.')).toBeVisible(); await close();}
+  },
+  async 'a phone does not say that a busy computer is silent'() {
+    const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible();
+    s.hook = ({path,reply}) => path==='/v1/agents' && (reply({code:'rate_limited'},429,{'retry-after':'60'}),true); await expect(page.getByRole('heading',{name:'Your computer is busy'})).toBeVisible({timeout:30000}); assert(!/Private/.test(await page.content())); await close();
   },
   async 'a phone does not show what its computer no longer confirms'() {
     const s = {threads:[working({title:'Private name'})]}, {page,close,row} = await open(s,onPhone); await expect(row('Private name')).toBeVisible();

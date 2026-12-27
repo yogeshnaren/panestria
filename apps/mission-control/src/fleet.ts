@@ -3,6 +3,10 @@ import type {components} from './schema';
 // The owner's phone only shows the work, and its server refuses everything else. So this page has no field and no button
 // there that would change something.
 export const phone = document.getElementById('root')?.dataset.phoneObserver==='true';
+// How far the clock of a phone is ahead of the computer's, whose times the work and the questions have. The laptop's page
+// runs on that computer.
+let ahead = 0;
+export const there = (time: number) => time-ahead;
 export type View = components['schemas']['FleetView'];
 export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
@@ -73,7 +77,7 @@ export class Fleet {
           this.mismatch = (found.session_scopes ?? []).join(' ')!==this.scopes || phone!==(found.private_phone_enabled===true && found.agents_watched===true);
           if(this.mismatch) {this.tell(); return;}
         }
-        const began = performance.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
+        const began = performance.now(), from = Date.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
         if(!Array.isArray(view.threads) || !Array.isArray(view.waiting) || !Array.isArray(view.agents) || !Array.isArray(view.said) ||
            (this.view && (view.owner_id!==this.view.owner_id || view.project_id!==this.view.project_id))) throw new Error('Unconfirmed agents.');
         for(const {id,folder} of view.threads) {
@@ -92,7 +96,9 @@ export class Fleet {
         for(const [id,at] of this.stopped) if(at<began) {this.stopped.delete(id); this.stops.delete(id);}
         if(view.waiting.some(({id,thread_id})=>thread_id===this.note?.thread && id!==this.note.request)) this.note = null;
         if(view.running+view.may_run<view.running_limit) this.closedAt = -Infinity;
-        this.view = view; this.readAt = began; this.heard = Date.now(); this.stale = false;
+        const observed = Date.parse(view.observed_at);  // That was between the question and the answer.
+        if(phone && Number.isFinite(observed)) ahead = Math.min(Math.max(ahead,from-observed),Date.now()-observed);
+        this.view = view; this.readAt = began; this.heard = there(Date.now()); this.stale = false;
       } catch(error) {
         if(this.refused(error)) return;
         this.stale = true;

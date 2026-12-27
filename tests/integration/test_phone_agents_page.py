@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import select
+import shlex
 import signal
 import ssl
 import subprocess
@@ -17,9 +18,11 @@ import httpx2 as httpx
 import pytest
 from test_agent_threads import FOLDER, ME, Threads, fleet  # noqa: F401
 from test_mission_control_browser import ASSETS, ROOT
-from test_private_phone import cli, configuration
+from test_private_phone import configuration
+from typer.testing import CliRunner
 
 from browser_support import browser_node
+from panestria.cli.main import app
 from panestria.config_phone import load_phone_settings
 
 
@@ -81,7 +84,7 @@ def test_the_phone_shows_the_work_and_ends_when_the_owner_says_so(
     browser: subprocess.Popen[str] | None = None
     try:
         assert server.start()["authority"] == "READ_ONLY_AGENTS"
-        about = {"origin": config.origin, "code": cli(path, "pair-code")["code"], "thread": run.thread_id}
+        about = {"origin": config.origin, "thread": run.thread_id}
         fixture = tmp_path / "browser.json"
         fixture.write_text(json.dumps({**about, "title": "Fix the login", "command": "make test", "folder": FOLDER}))
         fixture.chmod(0o600)
@@ -98,11 +101,24 @@ def test_the_phone_shows_the_work_and_ends_when_the_owner_says_so(
             line = browser.stdout.readline().strip()
             assert line == expected, line + browser.stderr.read()
 
-        def go_on() -> None:
+        def go_on(answer: str = "") -> None:
             assert browser is not None and browser.stdin is not None
-            browser.stdin.write("\n")
+            browser.stdin.write(answer + "\n")
             browser.stdin.flush()
 
+        def runs(expected: str) -> Any:  # What the page tells the owner to run, in the folder with the phone's file.
+            assert browser is not None and browser.stdout is not None and browser.stderr is not None
+            assert select.select([browser.stdout], [], [], 90)[0], f"the browser did not show {expected}"
+            line = browser.stdout.readline().strip()
+            program, _, words = line.removeprefix("RUN ").partition(" ")
+            assert program == "panestria" and words.startswith(expected), line + browser.stderr.read()
+            ended = CliRunner().invoke(app, shlex.split(words))
+            assert ended.exit_code == 0, ended.output
+            go_on(ended.stdout.strip())
+            return json.loads(ended.stdout)
+
+        monkeypatch.chdir(path.parent)
+        assert len(runs("phone pair-code")["code"]) == 32
         reached("ANSWER")
         fleet.decide(asked.id, sha256=asked.sha256, allow=True)
         go_on()
@@ -112,11 +128,9 @@ def test_the_phone_shows_the_work_and_ends_when_the_owner_says_so(
         reached("START")
         server.start()
         go_on()
-        reached("REVOKE")
-        (device,) = cli(path, "devices")["devices"]
+        (device,) = runs("phone devices")["devices"]
         assert (device["role"], device["state"]) == ("READ_ONLY_AGENTS", "ACTIVE")
-        assert cli(path, "revoke", device["session_id"], "--confirm-revocation")["state"] == "REVOKED"
-        go_on()
+        assert runs("phone revoke") == {"session_id": device["session_id"], "state": "REVOKED"}
         reached("PASS")
         browser.communicate(timeout=10)
         assert browser.returncode == 0 and picture.is_file()

@@ -2,7 +2,8 @@
 
 This optional mode shows existing project/task/worker metadata and the
 attention inbox in a browser. It cannot start work, approve/merge changes, change
-grants or read raw/private artifacts. The workstation runs the work and must stay
+grants or read raw/private artifacts. Only with `"agents": true` it also shows what
+the agents write and do, see below. The workstation runs the work and must stay
 online. Desktop modes remain loopback-only. Nothing is enabled by installation.
 
 Use an existing migrated owner/project database and existing private
@@ -76,6 +77,8 @@ Open the printed **https** origin on the allowed device. In another local termin
 ```bash
 uv run --frozen panestria phone pair-code --config /absolute/private/phone.json
 ```
+
+In the folder with the file, `--config phone.json` is enough.
 
 Enter its 32-character one-use code in the browser within120 seconds. It establishes
 a separate HttpOnly/Secure/SameSite cookie, with a maximum one-hour session.
