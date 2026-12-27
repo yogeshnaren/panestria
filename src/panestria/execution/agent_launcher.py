@@ -197,7 +197,9 @@ class ContainerLauncher(AgentContainers):
         return cls(home / ROOT_FOLDER, project_id, ProjectCopies(home / COPIES_FOLDER), private=private)
 
     def version(self, agent: AgentKind) -> str:
-        """The owner hears that a sign-in is missing before they write, and not when the thread starts."""
+        """The owner hears what is missing before they write, and not when the thread starts."""
+        if not self._may_be_seen(self._copies.root / "of-a-thread" / "project", copy=True):
+            raise KernelDenied("agent_folder_refused")  # No thread could work where this installation lies.
         version, pin = super().version(agent), self._pin(agent)
         if pin.sign_in:
             check_sign_in(self._root / SIGN_IN_FOLDER / agent / pin.sign_in)
@@ -230,8 +232,24 @@ class ContainerLauncher(AgentContainers):
     def _project(self, run: ThreadRun) -> Path:
         """The folder that this run may write. Refused if it could show or change anything else of the owner."""
         folder = self._copies.folder_of(run)
-        # The copies lie in the folder of the installation, which is a hidden one. Nothing else there is allowed.
-        copy = folder == self._copies.place(run)
+        try:
+            info = folder.lstat()
+            allowed = (
+                stat.S_ISDIR(info.st_mode)
+                and info.st_uid == os.getuid()
+                and self._may_be_seen(folder, copy=folder == self._copies.place(run))
+            )
+        except OSError:
+            allowed = False
+        if not allowed:
+            raise KernelDenied("agent_folder_refused")
+        return folder
+
+    def _may_be_seen(self, folder: Path, *, copy: bool) -> bool:
+        """Whether an agent may see this path. It does not have to exist yet.
+
+        The copies lie in the folder of the installation, which is a hidden one. Nothing else there is allowed.
+        """
         homes = {Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(), Path.home().resolve()}
         around = [path.resolve() for path in (*self._private, installation.folder())]
         private = [self._root, *agent_container.TAKEN]
@@ -239,24 +257,15 @@ class ContainerLauncher(AgentContainers):
         private += [home / name for home in homes for name in _OF_THE_OWNER]
         private += [Path(os.environ[name]) for name in _MOVED if os.environ.get(name)]
         private = [path.resolve() for path in private]
-        try:
-            info = folder.lstat()
-            allowed = (
-                os.path.realpath(folder) == str(folder)
-                and "," not in str(folder)  # Docker would read an option after it.
-                and stat.S_ISDIR(info.st_mode)
-                and info.st_uid == os.getuid()
-                and not any(home.is_relative_to(folder) for home in homes)
-                # Hidden folders of a home hold keys and sign-ins: .ssh, .codex, .claude, .cursor, .config and more.
-                and (copy or not any(_first_below(home, folder).startswith(".") for home in homes))
-                and not any(path.is_relative_to(folder) for path in (*private, *around))
-                and not any(folder.is_relative_to(path) for path in (private if copy else (*private, *around)))
-            )
-        except OSError:
-            allowed = False
-        if not allowed:
-            raise KernelDenied("agent_folder_refused")
-        return folder
+        return (
+            os.path.realpath(folder) == str(folder)
+            and "," not in str(folder)  # Docker would read an option after it.
+            and not any(home.is_relative_to(folder) for home in homes)
+            # Hidden folders of a home hold keys and sign-ins: .ssh, .codex, .claude, .cursor, .config and more.
+            and (copy or not any(_first_below(home, folder).startswith(".") for home in homes))
+            and not any(path.is_relative_to(folder) for path in (*private, *around))
+            and not any(folder.is_relative_to(path) for path in (private if copy else (*private, *around)))
+        )
 
 
 def check_sign_in(path: Path) -> None:

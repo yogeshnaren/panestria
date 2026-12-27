@@ -53,7 +53,9 @@ class Case:
         self.programs.keep(stand_in().files, FIXTURES)
 
     def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
-        copies: Any = SimpleNamespace(folder_of=lambda _run: self.given, place=lambda _run: None)
+        copies: Any = SimpleNamespace(
+            folder_of=lambda _run: self.given, place=lambda _run: None, root=self.home / "data" / "agent-copies"
+        )
         self.launcher = ContainerLauncher(self.root, "p", copies, agents={"codex": pin}, **kwargs)
         return self.launcher
 
@@ -231,6 +233,23 @@ def test_in_the_hidden_folder_of_the_installation_only_the_copy_of_the_thread_it
         monkeypatch.setattr(launcher, "_private", (inside,))
         case.given = own
         assert case.launch(run) == "agent_folder_refused"
+
+
+@pytest.mark.parametrize("place", ["da,ta", ".codex/data", "link"])
+def test_an_installation_where_no_agent_can_work_says_so_before_a_thread_starts(
+    case: Case, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    data = case.home / place
+    data.mkdir(parents=True, mode=0o700)
+    if place == "link":  # The copies are moved to another disk, for example.
+        (case.home / "elsewhere").mkdir(mode=0o700)
+        (data / "agent-copies").symlink_to(case.home / "elsewhere")
+    monkeypatch.setenv("PANESTRIA_HOME", str(data))
+    launcher = ContainerLauncher.of_this_installation("p")
+    monkeypatch.setattr(launcher, "_agents", {"codex": stand_in()})
+    AgentPrograms(data / "agents" / "programs").keep(stand_in().files, FIXTURES)
+    with denied("agent_folder_refused"):
+        launcher.version("codex")
 
 
 def test_a_thread_works_in_a_copy_of_the_project_that_it_names(case: Case) -> None:

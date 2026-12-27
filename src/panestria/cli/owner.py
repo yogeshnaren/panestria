@@ -63,9 +63,14 @@ def serve_command(
     raise typer.Exit(2)
 
 
-def _launcher(settings: Path, build_config: Path | None) -> ContainerLauncher:
+def _launcher(settings: Path, build_config: Path | None) -> ContainerLauncher | None:
+    """None without a place for an installation: the programs, the sign-ins and the copies would have none either."""
+    try:
+        database = installation.database_file()
+    except installation.NoFolder:
+        return None
     found, _token = load_local_settings(settings)
-    private = [settings, found.token_file, found.runtime_directory, found.model_cache, installation.database_file()]
+    private = [settings, found.token_file, found.runtime_directory, found.model_cache, database]
     if build_config is not None:
         private.append(build_config)
     return ContainerLauncher.of_this_installation(str(found.project_id), *private)

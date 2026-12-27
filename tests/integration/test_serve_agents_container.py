@@ -15,7 +15,7 @@ from uuid import uuid4
 
 import httpx2 as httpx
 import pytest
-from test_codex_threads import TURN_STARTS, Play, command, ended
+from test_codex_threads import ID, TURN_STARTS, Play, command, ended
 from test_owner_serve import Owner, _pair, owner_setup, running  # noqa: F401
 
 from agent_container_support import FIXTURES, SMALL, docker, soon, stand_in
@@ -69,7 +69,8 @@ def test_the_owner_starts_answers_and_closes_a_thread(
     project.mkdir()
     copy = home / "agent-copies" / thread_id / "project"  # Codex says where it works, and Panestria compares.
     steps = [*Play(copy).opening(), *TURN_STARTS, command(), ["expect", None], ["run", "echo done > result"]]
-    (project / "steps.json").write_text(json.dumps([*steps, ended()]))
+    # Codex gives every conversation an id of its own, and the database takes each only once.
+    (project / "steps.json").write_text(json.dumps([*steps, ended()]).replace(ID, f"of-codex-{thread_id}"))
     for args in (("init", "-q"), ("add", "."), (*WHO, "commit", "-q", "-m", "One")):
         subprocess.run(["git", *args], cwd=project, check=True)
     launcher = owner_setup.launcher = _launcher(owner_setup.path, owner_setup.build)

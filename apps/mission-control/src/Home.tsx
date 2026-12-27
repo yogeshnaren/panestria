@@ -25,10 +25,14 @@ export function sends(event: KeyboardEvent<HTMLTextAreaElement>, send: () => voi
 }
 export const Arrow = () => <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>;
 // What the owner can do about it, in the words of a terminal where that is needed. The others are for later.
-const why = (agent: string, reason: string) => ({agent_unavailable:'Not set up on this computer', agent_not_supported:'Comes later',
+export const whyNot = (agent: string, reason: string) => ({agent_unavailable:'Cannot be used now. To look for the reason: panestria doctor', agent_not_supported:'Comes later',
   agent_program_missing:`Set it up first: panestria agents add ${agent}`, agent_sign_in_missing:`Sign in first: panestria agents sign-in ${agent}`,
-  agent_sign_in_damaged:`Sign in again: panestria agents sign-in ${agent}`, agent_docker_unavailable:'Docker does not answer. Start it, then wait a moment',
-  agent_image_missing:'Get its container first: panestria sandbox prepare-image'} as Record<string,string>)[reason] ?? `Cannot be used now (${reason})`;
+  agent_sign_in_damaged:`Sign in again: panestria agents sign-in ${agent}`, agent_docker_unavailable:'Docker does not answer. Start it, then wait a moment. To look for the reason: panestria doctor',
+  agent_image_missing:'Get its container first: panestria sandbox prepare-image', agent_folder_refused:'No agent may work in the folder where Panestria keeps its data. Its path has a comma or a link, or other private files are near it',
+  // These are known only when it starts.
+  agent_project_not_usable:'Your project cannot be copied. It must be the top folder of a Git repository with a commit', agent_copy_failed:'Your project could not be copied. Perhaps the disk is full',
+  agent_copy_missing:'The copy of your project is gone. Start new work instead'} as Record<string,string>)[reason];
+const why = (agent: string, reason: string) => whyNot(agent,reason) ?? `Cannot be used now (${reason})`;
 
 // `brief` is for the list beside an open work, whose headings say the rest. `news`: the owner has not seen all of it.
 type Row = {id:string, title:string, state:string, brief:string, quiet:boolean, news:boolean, group:'needs'|'working'|'finished'|'stopped'|'earlier', at:string, folder:string|null, until:number|null, said:string};
@@ -276,6 +280,7 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
       <p className="lead">{[number(working,'being worked on'),number(finished,'finished'),stopped>0 && `${stopped} stopped early`].filter(Boolean).join('. ') || 'Nothing is being worked on'}.</p>
       {needs.length>0 && <ul className="queue">{needs.map((one,at)=>row(one,true,at))}</ul>}
       {view.more_waiting && <p className="soft small">Only the oldest {view.waiting.length} questions are shown. Answer some of them{phone && ' on your computer'} to see the others.</p>}
+      {!usable && !phone && <section className="unready" aria-label="No AI is ready"><h2>No AI can be used now</h2><Agents fleet={fleet}/></section>}
       <div className="projects">{folders.map(folder=>{
         const mine = all.filter(row=>row.folder===folder && row.group!=='earlier'), rest = mine.filter(({group})=>group!=='needs'), above = mine.length-rest.length;
         return <section key={folder ?? ''} aria-label={`Project ${name(folder)}`}><h2><span>{name(folder)}</span>{above>0 && <small>{above===1 ? '1 needs you' : `${above} need you`}</small>}</h2><ul>{rest.map(one=>row(one))}</ul></section>;})}</div>

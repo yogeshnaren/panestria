@@ -119,8 +119,9 @@ EXPLANATIONS: dict[str, str] = {
     "changed; start again to get a new code.",
     "agent_sign_in_under_way": "Somebody is signing in to this agent already. Finish that sign-in or stop it, and then "
     "try again.",
-    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, without a comma in "
-    "its path and given without any link, that does not contain your home folder, sign-ins or Panestria itself.",
+    "agent_folder_refused": "No agent may work where this installation of Panestria lies, because the copies of your "
+    "projects are in its folder. The path of that folder must have no comma, there must be no link in it, and it may "
+    "not lie in a folder of the system or in one with sign-ins, such as `.codex`. PANESTRIA_HOME can name another one.",
     "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "
     "so nothing was started. The log says why.",
     # Anything that is sent to the server.

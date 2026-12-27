@@ -64,7 +64,8 @@ class ProjectCopies:
     """`root` is a folder for copies only."""
 
     def __init__(self, root: Path, *, seconds: float = COPY_SECONDS) -> None:
-        self._root, self._seconds = root, seconds
+        self.root = self._root = root
+        self._seconds = seconds
 
     def project(self, folder: str) -> Project:
         """The owner's folder, and what is not committed there. Refuses what cannot be copied."""
