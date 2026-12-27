@@ -90,7 +90,7 @@ class CodexThread(AgentThread):
         self._sent_turn: str | None = None  # Set by the answer to our message, which can come before its notice.
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
-        self._without_yes: set[str] = set()  # What the owner was asked about in this turn and has not allowed.
+        self._without_yes: set[str] = set()  # What Codex asked about in this turn and was not allowed.
         self._allowed_changes: dict[str, tuple[str, ...]] = {}  # The files of each one without a result.
         super().__init__(launch, answer_seconds=answer_seconds)
 
@@ -382,6 +382,9 @@ class CodexThread(AgentThread):
                     self._become("NEEDS_YOU")
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return
+                item_id = str(params.get("itemId"))
+                if known and method == _COMMAND and _not_begun(params) and item_id in self._commands:
+                    self._without_yes.add(item_id)
             # Not something the owner can see completely, so it is not something the owner can allow.
             self._write({"id": number, "result": {"decision": "decline"}})
         else:
@@ -457,6 +460,16 @@ def _changes(value: object, folder: str) -> tuple[FileChange, ...] | None:
     return tuple(found)
 
 
+def _not_begun(params: dict[str, Any]) -> bool:
+    """Whether it is about a whole command. The other requests can be about one that runs already."""
+    return (
+        params.get("approvalId") is None  # One of several commands inside an allowed one.
+        and params.get("kind", "command") == "command"  # Or a text for a running one.
+        and params.get("networkApprovalContext") is None
+        and not params.keys() - _COMMAND_FIELDS
+    )
+
+
 def _read_request(
     request_id: str, method: str, params: dict[str, Any], changes: tuple[FileChange, ...] | None
 ) -> ThreadRequest | None:
@@ -485,10 +498,8 @@ def _read_request(
         or command_cut
         or not folder
         or folder_cut
-        or params.get("approvalId") is not None  # One of several commands inside an allowed one.
+        or not _not_begun(params)
         or params.get("environmentId") not in (None, "local")
-        or params.get("kind", "command") != "command"
-        or params.get("networkApprovalContext") is not None
         or params.get("additionalPermissions") is not None
     ):
         return None

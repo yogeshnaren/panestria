@@ -307,7 +307,8 @@ owner just as one outside of a script does. After a no, the script goes on only 
 written for that.
 
 **What was cut off.** When a turn is stopped, or when a script ends before its commands do, Codex
-does not always report what became of them. A command without a yes never ran, so it is over. An
+does not always report what became of them. A command without a yes never ran, so it is over,
+also when Panestria refused it by itself because the owner could not have seen all of it. An
 allowed one counts as running until Codex reports its end, or until the program ends. Codex has a
 list of what runs, but it cannot be used: a command that was allowed up to 0.1 seconds before the
 end of its script or turn sometimes ran, and was not in that list. So a thread can say

@@ -665,6 +665,33 @@ def test_a_refused_command_never_ran(play):
     assert until(thread, "TURN_ENDED")[-1].still_running == 0 and thread.state == "IDLE"
 
 
+@pytest.mark.parametrize(
+    ("asked", "running"),
+    [
+        ({"command": "x" * (64 * 1024 + 1)}, 0),
+        ({"command": "rm \ud83d"}, 0),
+        ({"cwd": None}, 0),
+        ({"environmentId": "remote"}, 0),
+        ({"additionalPermissions": {"network": {"enabled": True}}}, 0),
+        # These can be about a command that runs already, or nobody knows what they are about.
+        ({"approvalId": "part"}, 1),
+        ({"networkApprovalContext": {"host": "x"}}, 1),
+        ({"kind": "writeStdin"}, 1),
+        ({"newField": 1}, 1),
+        ({"turnId": "turn-0"}, 1),
+        ({"command": None, "itemId": "item-2"}, 1),
+    ],
+    ids=["long", "strange", "no folder", "remote", "more rights", "part", "network", "stdin", "new", "turn", "id"],
+)
+def test_a_command_that_panestria_refused_by_itself_never_ran(play, asked, running):
+    thread = play.turn(begun(), command(**asked), ["expect", None], ended("interrupted"), *second_turn(begun("item-3")))
+    seen = until(thread, "TURN_ENDED")
+    assert "REQUEST" not in {event.kind for event in seen} and seen[-1].still_running == running
+    assert thread.state == ("STILL_RUNNING" if running else "IDLE")
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == running + 1
+
+
 @pytest.mark.parametrize("kind", ["one inside of it", "a network"])
 def test_a_refused_part_of_an_allowed_command_does_not_end_it(play, kind):
     """Panestria refuses such a request by itself, because it is about a command that runs already."""
