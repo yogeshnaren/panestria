@@ -194,7 +194,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
       {banner}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
-    {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
+    {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : stop==='' && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
       <button className="btn" aria-disabled={taken} onClick={takeBack}>Change it</button></p>{taken && <p className="small soft">You are writing other new work. Start it or remove its words first, then you can change this.</p>}</div>}
     <div className="bar" data-talk>
@@ -243,7 +243,7 @@ const Steps = memo(function Steps({work, name}: {work:Entry[], name:string}) {
       event!.kind==='FILES' ? <><p className="small soft">{changed[event!.text] ?? prose(event!.text)}{event!.shortened && ' (not everything is known)'}</p><ul>{event!.files.map((file,index)=><li key={index}><Name text={file}/></li>)}</ul></> : <p className="small soft">{prose(event!.text)}{event!.shortened && ' (shortened)'}</p>}</div>)}</details>;
 });
 const changed: Record<string,string> = {completed:'Changed',failed:'Not changed, because it failed',declined:'Not changed, because it was not allowed'};
-const unsent: Record<string,string> = {stopped:'your stop came first',run_ended:'its program had ended',thread_not_idle:'it was working already',steer_refused:'it had just finished'};
+const unsent: Record<string,string> = {stopped:'your stop came first',run_ended:'its program had ended',thread_not_idle:'it was working already',steer_refused:'it could not take a message at that moment',no_turn_running:'it was not working any more',steer_not_supported:'it takes no message while it works'};
 const answered = {WAITING:'It waits for your answer.',ALLOWED:'You allowed it.',REFUSED:'You did not allow it.',WITHDRAWN:'No answer counted.'};
 const outcome = {DONE:'It has finished its turn.',INTERRUPTED:'The turn was stopped.',FAILED:'The turn ended with an error.',SIGN_IN_NEEDED:'It is not signed in.',LIMIT_REACHED:'The limit of your plan is reached.'};
 function Line({fleet, thread, entry, name}: {fleet:Fleet, thread:string, entry:Entry, name:string}) {
