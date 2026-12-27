@@ -221,7 +221,7 @@ change, so they are read again before a release.
 | In a commercial or hosted program? | "App-server authentication has never been permitted for commercial or hosted services." |
 | Under which name? | The program names itself to Codex. Panestria sends its own name. OpenAI asks the makers of programs for companies to get in touch, so that it knows the program |
 | What else counts? | The [terms of use](https://openai.com/policies/row-terms-of-use/): nobody else may use your account, and there may be no way around limits. No program may collect the answers automatically, and what that includes is not said. It could be asked whether a page that shows its owner the words of Codex does that. This is the version for private accounts outside of Europe; the European one has the same rules |
-| And training? | The [usage policies](https://openai.com/policies/usage-policies/): what a model of OpenAI writes may not become training material for a model that is meant to replace OpenAI's. Labels, scores and corrections count too, also when somebody else does the training |
+| And training? | The [usage policies](https://openai.com/policies/usage-policies/): what a model of OpenAI writes may not become training material for a model that is meant as an alternative to OpenAI's, or to replace them. Labels, scores and corrections count too, also when somebody else does the training |
 
 **Our reading:** Panestria is local and open source, and its connection to Codex is written, but nobody has signed in
 through it yet. We read the page as covering one first test by the owner. Four rules follow:
@@ -230,8 +230,10 @@ through it yet. We read the page as covering one first test by the owner. Four r
   such programs. An API key is another way with other terms, which were not checked.
 - Every person signs in with their own account. Panestria shares none, and has no way around a limit.
 - What Codex writes must stay out of [the examples for training](../testing/CURATED_EXAMPLES.md). No part of Panestria
-  brings it there. But the owner can hand in any file, and Panestria does not know where a text comes from.
-- When Panestria learns how its owner works, the same rule holds for everything that Codex wrote.
+  brings it there. The owner can hand in any file. Panestria asks where a text comes from and refuses what a model
+  wrote, but it does not notice when the answer is wrong.
+- Panestria may learn from the owner's decisions how they work. If a model is ever trained for that, nothing that Codex
+  wrote may be part of it, and no label, score or correction of it. Uses that train nothing are not meant by this rule.
 
 **The recommended way** is [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source), also
 [together with Codex](https://developers.openai.com/siwc/token-sharing-open-source/codex-app-server). It would be better
