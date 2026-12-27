@@ -205,9 +205,8 @@ def test_an_order_arrives_without_a_wake(case: Case, monkeypatch: pytest.MonkeyP
 
 
 def test_the_owner_adds_to_a_turn_and_stops_it(case: Case) -> None:
-    steer = [["expect", "turn/steer"], ["answer", {"turnId": TURN}]]
     stop = [["expect", "turn/interrupt"], ["answer", {}], ended("interrupted")]
-    thread_id = case.running(*TURN_STARTS, *steer, *stop)
+    thread_id = case.running(*TURN_STARTS, *STEERED, *stop)
     for kind, text in (("MESSAGE", "Go"), ("STEER", "Also this"), ("INTERRUPT", "")):
         identity = case.say(thread_id, kind, text)
         soon(
@@ -217,6 +216,147 @@ def test_the_owner_adds_to_a_turn_and_stops_it(case: Case) -> None:
         )
     soon(lambda: case.state(thread_id) == "IDLE")
     assert [entry.event.result for entry in case.stored.history(thread_id) if entry.event][-1] == "INTERRUPTED"
+
+
+STEERED = [["expect", "turn/steer"], ["answer", {"turnId": TURN}]]
+
+
+def texts(case: Case) -> list[tuple[str, str]]:
+    """What the program was told in words, and how."""
+    sent = [one for one in case.stage.sent() if one.get("method") in ("turn/start", "turn/steer")]
+    return [(one["method"], one["params"]["input"][0]["text"]) for one in sent]
+
+
+def test_two_messages_before_the_program_is_ready_go_to_one_turn(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The owner starts work and adds a sentence at once. Nobody could know then that a turn would run."""
+    ready, launch = threading.Event(), case.stage.launch
+    monkeypatch.setattr(case.stage, "launch", lambda run, agent: ready.wait(10) and launch(run, agent))
+    thread_id = case.running(*TURN_STARTS, *STEERED, ended())
+    case.say(thread_id, text="Move the files")
+    case.say(thread_id, text="But do not delete the old ones")
+    ready.set()
+    soon(lambda: case.orders() == [("MESSAGE", "DONE", None)] * 2)
+    assert texts(case) == [("turn/start", "Move the files"), ("turn/steer", "But do not delete the old ones")]
+
+
+def test_a_message_for_a_turn_that_has_ended_begins_another(case: Case) -> None:
+    thread_id = case.running(*TURN_STARTS, ended())
+    case.say(thread_id, "STEER", "Go")
+    soon(lambda: case.orders() == [("STEER", "DONE", None)])
+    assert texts(case) == [("turn/start", "Go")]
+
+
+def test_a_message_that_crosses_the_end_of_its_turn_begins_another(case: Case) -> None:
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    thread_id = case.running(*TURN_STARTS, ["expect", "turn/steer"], ended(), ["refuse", "no"], *again)
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "STEER", "Also this")
+    soon(lambda: case.orders() == [("MESSAGE", "DONE", None), ("STEER", "DONE", None)])
+    assert texts(case) == [("turn/start", "Go"), ("turn/steer", "Also this"), ("turn/start", "Also this")]
+
+
+@pytest.mark.parametrize("agent", ["codex", "cursor"])
+def test_a_message_after_a_stop_waits_for_the_end_of_the_turn(case: Case, agent: str) -> None:
+    """ "Stop. Do this instead." The turn that is being stopped could still take the second part, and never read it."""
+    case.stage.agents.add("cursor")
+    if agent == "codex":
+        again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+        thread_id = case.running(
+            *TURN_STARTS, ["expect", "turn/interrupt"], ["answer", {}], ["sleep", 1], ended("interrupted"), *again
+        )
+    else:
+        stop = [["expect", "session/cancel"], ["sleep", 1], acp.ended("cancelled")]
+        second = ["say", {"id": acp.PROMPT + 1, "result": {"stopReason": "end_turn"}}]
+        case.stage.scripts.append([*acp.NEW, acp.GO, *stop, acp.GO, second])
+        thread_id = str(case.stored.create(agent="cursor", title="Fix the login"))
+        case.fleet.run(thread_id)
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.orders()[1:] == [("INTERRUPT", "DONE", None)])
+    case.say(thread_id, "STEER", "Do this instead")
+    time.sleep(0.4)
+    assert case.orders()[2:] == [("STEER", "WAITING", None)] and case.state(thread_id) == "WORKING"
+    begun = time.monotonic()
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
+    assert time.monotonic() - begun < 3  # At the end of the turn, and not only when the server looks again by itself.
+    soon(lambda: case.state(thread_id) == "IDLE")
+    if agent == "codex":
+        assert texts(case) == [("turn/start", "Go"), ("turn/start", "Do this instead")]
+
+
+def test_a_second_stop_and_the_end_do_not_wait_for_the_first(case: Case) -> None:
+    """A program can take a stop and go on all the same."""
+    stop = [["expect", "turn/interrupt"], ["answer", {}]]
+    thread_id = case.running(*TURN_STARTS, *stop, *stop, ["sleep", 30])
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.orders()[1:] == [("INTERRUPT", "DONE", None)])
+    case.say(thread_id, "STEER", "Do this instead")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.orders()[2:] == [("STEER", "REFUSED", "stopped"), ("INTERRUPT", "DONE", None)])
+    case.say(thread_id, "CLOSE", "")
+    soon(lambda: case.stored.thread(thread_id).can_start)
+    assert case.orders()[-1] == ("CLOSE", "DONE", None)
+
+
+def test_after_a_refused_stop_a_message_joins_the_turn(case: Case) -> None:
+    refused = [["expect", "turn/interrupt"], ["refuse", "no"]]
+    thread_id = case.running(*TURN_STARTS, *refused, *STEERED, ["sleep", 30])
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.orders()[1:] == [("INTERRUPT", "REFUSED", "interrupt_refused")])
+    case.say(thread_id, "STEER", "Also this")
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
+
+
+def test_a_question_is_not_the_end_of_a_stopped_turn(case: Case) -> None:
+    again = json.loads(json.dumps([*TURN_STARTS, ended()]).replace(TURN, "turn-2"))
+    stop = [["expect", "turn/interrupt"], ["answer", {}], command(), ["sleep", 1], ended("interrupted")]
+    thread_id = case.running(*TURN_STARTS, *stop, *again)
+    case.say(thread_id)
+    soon(lambda: case.state(thread_id) == "WORKING")
+    case.say(thread_id, "INTERRUPT", "")
+    soon(lambda: case.state(thread_id) == "NEEDS_YOU")
+    case.say(thread_id, "STEER", "Do this instead")
+    time.sleep(0.4)
+    assert case.orders()[2:] == [("STEER", "WAITING", None)] and case.state(thread_id) == "NEEDS_YOU"
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
+    assert texts(case) == [("turn/start", "Go"), ("turn/start", "Do this instead")]
+
+
+@pytest.mark.parametrize("kind,ways", [("STEER", ["steer", "send"] * 2), ("MESSAGE", ["send", "steer"] * 2)])
+def test_a_message_is_tried_three_times(kind: str, ways: list[str]) -> None:
+    """A turn can end after the first try, and another one can begin by itself before the second."""
+    tried: list[str] = []
+
+    class Moving:
+        def __getattr__(self, way: str) -> object:
+            def take(text: str) -> None:
+                tried.append(way)
+                if len(tried) < 3:
+                    raise ThreadProtocolError("steer_refused" if way == "steer" else "thread_not_idle")
+
+            return take
+
+    fleet_module._say(Moving(), threads.Order("1", kind, "Go"))
+    assert tried == ways[:3]
+
+
+def test_an_agent_that_takes_nothing_during_its_turn_says_so(case: Case) -> None:
+    case.stage.agents.add("cursor")
+    case.stage.scripts.append([*acp.NEW, acp.GO, ["sleep", 0.5], acp.ended(), acp.GO])
+    thread_id = str(case.stored.create(agent="cursor", title="Fix the login"))
+    case.fleet.run(thread_id)
+    case.say(thread_id)
+    case.say(thread_id, text="Also this")
+    soon(lambda: case.orders() == [("MESSAGE", "DONE", None), ("MESSAGE", "REFUSED", "thread_not_idle")])
+    soon(lambda: case.state(thread_id) == "IDLE")
+    case.say(thread_id, "STEER", "Now this")
+    soon(lambda: case.orders()[2:] == [("STEER", "DONE", None)])
 
 
 def test_what_the_program_refuses_is_told(case: Case) -> None:

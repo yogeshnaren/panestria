@@ -21,6 +21,19 @@ to it.
 | `events` | What happened, in one common form |
 | `close` | End the program and its container, also when the vendor ignores `interrupt` |
 
+Whether a message begins a turn or joins the one that runs, only the program knows at that moment: a
+turn can begin or end while the message is on its way. So a message that the program did not take one
+way goes the other way. It is refused only if neither works, for example with an agent that takes no
+message during its turn. What the program did take is never repeated.
+
+A message after a stop waits until the stopped turn has ended, and then begins a new one. The turn that
+ends could still take it and never read it. If the program takes the stop but goes on all the same, the
+message goes on waiting, and the owner can stop again or close the thread. It also waits longer when
+Claude Code begins a turn by itself right after the stop: until that turn has ended too.
+
+"Before" and "after" a stop mean the order in which the server stored them. A client has to see to it
+that this is the order of the owner, because requests can overtake each other.
+
 A vendor that cannot do something says so in its capabilities. Nothing is imitated. If a
 vendor cannot hold an action until it is answered, its threads get no write and no shell
 tools, or the vendor stays unavailable. Modes that allow everything (`--force`, `--yolo`,
@@ -199,36 +212,91 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 ## The API and the home screen
 
 `api/routes/agents.py` is the server's part. A session of its own scope, `agents`, or the token of
-this server is needed for all of it. The page follows as a change of its own.
+this server is needed for all of it. The page is `Home.tsx`, `Work.tsx` and `fleet.ts` in
+`apps/mission-control/src`; [the owner app](../testing/OWNER_APP.md#agent-threads) says how it is used.
 
 - An answer carries the digest of the request that the page showed. The server refuses every
   other digest.
 - A new thread and an order have an id that the page chooses. When a reply was lost, the page sends
   the same again, and the server takes it once. One exception: if the owner moved the project in
-  between, the server refuses the same new thread again, although it is there. The overview has it. What became of an order stands under its id: among
-  the waiting orders, or in the history, which also says whether it was refused, and why.
+  between, the server refuses the same new thread again, although it is there. The overview has it.
+  What became of an order stands under its id: among the waiting orders, or in the history, which
+  also says whether it was refused, and why.
 - The history says what became of every order and request. "Nobody knows" is one of the answers.
 - The API counts the programs that run, and those that ended without being confirmed as gone.
-- The overview has the beginning of what each running agent said last (300 characters), since its
+- The overview has the beginning of what each running agent in its list said last (300 characters), since its
   program started. The server that runs the agent remembers it, so an overview reads no history for
   it. An agent wrote it, so a page shows it as the words of that agent.
 
-What the page must keep. Two reviews of a first version showed that each of these is easy to miss:
+What the page must keep. Five reviews showed that each of these is easy to miss. The tests are in
+`apps/mission-control/tests/agents-page.mjs`; only the choice of words has none:
 
-- The page that `serve` has today shows nothing at all when the server offers the scope `agents`.
-  So the new page comes before a launcher in `serve`, or together with it.
-- It has only what is needed to run agents. A new panel needs a reason that concerns the agents.
-- A request is shown complete, or it cannot be allowed. Invisible characters, stacked marks and
-  those that change the order of the text are written out, such as `⟨U+202E⟩`. What an agent says
-  stands in a marked place of its own, never in the voice of the page.
+- With the scope `agents`, the address shows this page, and `/#more` shows the older one. Without the
+  scope, everything is as before.
+- The start page has all agents and projects together, and what needs the owner first. Work and
+  projects do not change their place while agents work. One field for new work is always below.
+- A card on it shows what an agent wants to do, and not what the agent says about it. Nothing can be
+  allowed from there.
+- It has only what is needed to run agents, in words that need no knowledge of Panestria. A new part
+  needs a reason that concerns the agents.
+- A request can be allowed only after all of it was in view. A page that was made bigger with two
+  fingers shows only a part. What is too long cannot be allowed. Invisible characters, stacked marks
+  and those that change the order of the text are written out, such as `⟨U+202E⟩`, with a warning. So
+  are 40 or more spaces inside a line; tables have fewer. What an agent says stands in a marked place
+  of its own, never in the voice of the page.
+- A line that goes on below itself must not look like the next line, or the next line like a part of
+  it. So the lines of a command and of a new file have numbers when there is more than one. In a
+  change, the signs stand at the edge, and what goes on is set in.
 - A button for an answer counts only when it has been visible at one place of the window for a
   second. Everything that moves it starts the second again, scrolling too. What counts is the time
   of the click, not the time at which the page handles it. A hidden tab shows nothing.
+- The keys for yes (Ctrl+Enter) follow the same rules. They never mean yes when the focus is in a field
+  or on another button, or when the owner has begun to write what should happen instead. In that
+  field, Enter with or without Ctrl is a no with these words.
 - What the owner wrote is sent once or shown as not sent, also when they leave the thread, when a
-  start is slow or refused, and when two threads begin at the same time.
+  start is slow or refused, and when two threads begin at the same time. When no answer came, the page
+  says that nobody knows whether it arrived, and looks in the history. What waited behind it is sent as
+  soon as the history has it. To change a message takes back everything that waited behind it, too,
+  and what stands in the field of new work that goes back. Only the words of a refusal that is on its
+  way stay, with what is behind them.
+- New work goes only to the AI and the project that stand below the field. Once the owner has chosen
+  one of them, typed a folder or begun to write, they do not change by themselves, also when that AI
+  cannot be used now. New work that failed goes back into the field only when no other new work is
+  written there.
 - A late reply changes only the view that asked for it. After a logout, no text stays on the page,
-  and nothing old is sent by the next session.
-- Buttons with different effects never take each other's place.
+  and nothing old is sent by the next session. When a session ends by itself, unsent words are kept in
+  the memory of the page, and the owner decides about them after the next login.
+- What the owner writes after a stop is sent only when the stop has its reply. If nobody knows whether
+  it arrived, the words are held back, and the page says so. A stop does not wait. A message that has
+  not left yet is not sent any more. One that is on its way can come after the stop, so another stop
+  follows it, unless it certainly did not arrive.
+- "Stop" and "Send" never take each other's place. The second click of a double click, and a key that
+  is held down, press no button. There are two exceptions. "Show more" and "Show what was before" can
+  be pressed quickly again. And whoever pressed a button for an answer too early and goes on
+  clicking is heard, but only by the button on which they began, so never by the next question.
+- A question does not take the page while the owner writes, or within five seconds after that. When a
+  question ends while the owner writes about it, they go on writing in the conversation. Words that
+  were written about a question open together with it, so that they are not sent as a message.
+- Words that go with a refusal are sent only after the refusal has arrived. If it did not arrive, they
+  go back into their field with everything that waited behind them, before what was written there
+  meanwhile. So nothing arrives without the words before it.
+- When an answer did not count, the page says so until the owner has read it: also when the question
+  is gone, when the same work asks again, and after the end of a session. A row shows it together with
+  the question that waits.
+- What is answered does not come back because a history was read before the answer.
+
+Known limits: the page does not remember after a reload which finished work the owner has seen. When a
+session ends because of a logout in another tab, unsent words stay in the memory of this tab, because
+the page cannot tell this end from another one. The time that is left comes from the clock of the
+browser. One that is half an hour or more ahead takes every question as over: the page says so, which is
+not true then, and nothing can be answered there. In a window that is lower than about 300 pixels, a
+question can be refused but not always allowed. An agent that takes no message while it works, such as Cursor, has no
+field under its question. A second message for it, right after the first, is shown as not sent, with
+the reason. In the moment before the server has stored that the turn began, it can be refused there
+instead, and then only the conversation says so. If the owner has unsent words for it, Ctrl+Enter does not allow there, and
+the page does not say why. "Allow this" does. Codex and Claude Code take messages. When a message was
+on its way at a stop, the turn that it begins can run for a moment before the second stop ends it. When
+there was nothing left to stop, the conversation has a line that says so.
 
 ## The phone only reads
 

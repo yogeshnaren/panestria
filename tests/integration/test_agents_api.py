@@ -24,6 +24,7 @@ from panestria.config import Settings
 from panestria.contracts.threads import AgentKind, LastWords, ThreadEvent
 from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
+from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
@@ -160,25 +161,38 @@ def test_the_overview_says_what_each_agent_said_last(home: Home) -> None:
     assert home.get()["said"] == []
 
 
-def test_nothing_that_an_agent_does_takes_the_overview_away(home: Home) -> None:
+def test_nothing_that_an_agent_does_takes_the_overview_away(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     zero = "a\x00b"
     ran = {"command": zero, "aggregatedOutput": zero, "exitCode": 0, "status": "completed"}
     many = [item("completed", type="commandExecution", **{**ran, "command": f"make {n}"}) for n in range(60)]
     words = item("completed", type="agentMessage", text=zero)
     home.stage.script(*TURN_STARTS, words, item("completed", type="commandExecution", **ran), *many, ended())
+    shown: list[Any] = []
+    record = threads.record
+
+    def watched(uow: Any, actor: Any, run: Any, events: Any, *more: Any, **options: Any) -> Any:
+        if any(event.kind == "MESSAGE" for event in events):
+            shown.extend(home.app.state.fleet.said())
+        return record(uow, actor, run, events, *more, **options)
+
+    monkeypatch.setattr(threads, "record", watched)
     soon(lambda: home.app.state.fleet._ready.is_set())
     thread_id = home.create()["id"]
     home.post(f"/threads/{thread_id}/run")
     home.say(thread_id)
     soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["state"] == "IDLE")
     soon(lambda: home.get(f"/threads/{thread_id}")["thread"]["events"] > 60)
-    assert home.get()["said"] == [{"thread_id": thread_id, "text": zero, "shortened": False}]
+    soon(lambda: home.get()["said"] == [{"thread_id": thread_id, "text": zero, "shortened": False}])
+    assert shown == []  # Words are shown only when they are stored.
 
 
 def test_the_overview_has_only_words_of_its_own_threads(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
-    mine, other = home.stored.started().thread_id, str(uuid4())
-    said = {name: LastWords(thread_id=name, text="Hello", shortened=False) for name in (other, mine)}
+    old, mine, other = home.stored.started().thread_id, home.stored.started().thread_id, str(uuid4())
+    said = {name: LastWords(thread_id=name, text="Hello", shortened=False) for name in (other, old, mine)}
     monkeypatch.setattr(home.app.state.fleet, "said", lambda: said)
+    assert [words["thread_id"] for words in home.get()["said"]] == [mine, old]
+    monkeypatch.setattr(agents, "THREADS", 1)  # Then the older one is left out, with its words.
+    assert [[one["id"] for one in home.get()["threads"]], home.get()["more_threads"]] == [[mine], True]
     assert [words["thread_id"] for words in home.get()["said"]] == [mine]
 
 
@@ -191,8 +205,8 @@ def test_the_overview_has_only_words_of_its_own_threads(home: Home, monkeypatch:
         ([("MESSAGE", "One", False), ("COMMAND", "make", False)], ("One", False)),
         ([("MESSAGE", "One", False), ("MESSAGE", " \n ", False), ("MESSAGE", "", False)], ("One", False)),
         ([("MESSAGE", "One", True)], ("One", True)),
-        ([("MESSAGE", "\U0001f600" * SAID_CHARS, False)], ("\U0001f600" * SAID_CHARS, False)),
-        ([("MESSAGE", "\U0001f600" * (SAID_CHARS + 1), False)], ("\U0001f600" * SAID_CHARS, True)),
+        ([("MESSAGE", "\U0001f600" * 300, False)], ("\U0001f600" * 300, False)),
+        ([("MESSAGE", "\U0001f600" * 301, False)], ("\U0001f600" * 300, True)),
     ],
 )
 def test_the_last_words_are_the_newest_message_with_words(events: Any, words: Any) -> None:
