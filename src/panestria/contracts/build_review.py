@@ -71,6 +71,7 @@ class MissionCapabilities(BaseModel):
     build_run_enabled: bool = False
     storage_status_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
     private_phone_enabled: bool = Field(default=False, exclude_if=lambda value: not value)
+    agents_watched: bool = Field(default=False, exclude_if=lambda value: not value)  # The phone sees the agents' work.
     dispatch_authority: Literal["NONE", "EXPLICIT_FOREGROUND_BUILD"] = "NONE"
     # The owner app's browser session scopes, each paired separately; absent on a single-mode server.
     session_scopes: tuple[Literal["agents", "activity", "ask", "build"], ...] = Field(
