@@ -14,7 +14,8 @@ try {
   const fresh = page.getByRole('textbox',{name:'What would you like done?'}), row = title => page.locator('.row').filter({hasText:title}), title = page.locator('.page h1');
   const allow = page.getByRole('button',{name:'Allow this'}), refuse = page.getByRole('button',{name:"Don't allow",exact:true}), field = page.locator('.talk .bar textarea');
   const pair = async () => {await page.getByLabel('Enter the code that it prints:').fill(code()); await expect(fresh).toBeVisible();};
-  await page.goto(f.origin); await expect(page.getByRole('heading',{name:'Open Panestria'})).toBeVisible(); await pair();
+  await page.goto(f.origin); await expect(page.getByRole('heading',{name:'Open Panestria'})).toBeVisible();
+  const box = page.getByLabel('Enter the code that it prints:'); await box.fill('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await expect(box).toHaveValue(''); await pair();
   // The first line is the name of the work. The second work goes to the same project without asking for it again.
   await fresh.fill('Fix the login\nof the new page'); await page.getByLabel('Folder of your project').fill('~/ledger'); await fresh.press('Enter');
   await expect(row('Fix the login')).toContainText('ledger: Codex wants to run a command'); await expect(row('Fix the login').locator('code')).toHaveText('rm -rf build\u27e8U+202E\u27e9 # tset ekam'); await expect(page.getByRole('region',{name:'Project ledger'})).toContainText('1 needs you');

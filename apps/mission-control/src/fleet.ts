@@ -1,5 +1,13 @@
 import {Busy, Denied, Faulted, Refused, json, noticeChange, poll} from './client';
 import type {components} from './schema';
+// The owner's phone only shows the work, and its server refuses everything else. So this page has no field and no button
+// there that would change something.
+export const phone = document.getElementById('root')?.dataset.phoneObserver==='true';
+// The time of the computer, which the work and the questions go by. The clock of a phone can be ahead of it or behind, and
+// can be set back while the computer is silent. So at least as much time has passed as this page counted since the last
+// overview. The laptop's page runs on that computer.
+let ahead = 0, last = {time:-Infinity, counted:0};
+export const there = () => Math.max(Date.now()-ahead,last.time+performance.now()-last.counted);
 export type View = components['schemas']['FleetView'];
 export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
@@ -8,7 +16,7 @@ export type Asked = components['schemas']['StoredRequest'];
 export type Agent = Thread['agent'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
-// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. `stopped`: the owner
+// `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. That stays until the server says more. `stopped`: the owner
 // stopped the work while it was on its way. `kind` is empty as long as the server cannot have it.
 export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean, stopped?:boolean};
 export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
@@ -25,6 +33,7 @@ export const maker: Record<Agent,string> = {'claude-code':'Anthropic', codex:'Op
 export const NEW = '';  // The draft of new work.
 const TITLE = 200, KEPT_REQUESTS = 20, FLOOR = 500, WRITING = 5000, CLOSING = 15000;
 const unknown = 'Panestria did not answer, so nobody knows whether this arrived. Try again: it is taken only once.';
+const ENDED = 'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.';
 const reason = (error: unknown) => error instanceof Refused || error instanceof Busy || error instanceof Faulted ? error.message : unknown;
 const lost = (error: unknown) => !(error instanceof Refused || error instanceof Busy);  // Then it may have arrived.
 const code = (error: unknown) => error instanceof Refused ? error.code : '';
@@ -39,7 +48,7 @@ const unsettled = (entry: Entry) => entry.request_state==='WAITING' || entry.ord
 // thread and not to the view that is open, and a late reply can only change the thread that it is about.
 export class Fleet {
   view: View|null = null; stale = false; over = false; mismatch = false; note: {text:string, thread:string, request:string}|null = null;
-  heard = 0;  // When the last overview came, by the clock.
+  heard = 0;  // When the last overview came, by the time of the computer.
   readonly answers: Map<string,Answer>; readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
@@ -51,8 +60,8 @@ export class Fleet {
     for(const answer of this.answers.values()) if(answer.state==='sending') Object.assign(answer,{state:'failed',unsure:true,error:'Your session ended before Panestria confirmed your answer.'});
     for(const [thread,messages] of kept.messages) {const no = messages.find(({state,after})=>state==='waiting' && after); if(no) this.giveBack(thread,no);}
     for(const messages of kept.messages.values()) for(const message of messages) {
-      if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:'Your session ended, so nobody knows whether this arrived. Try again: it is taken only once.'});
-      else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || 'Your session ended before this was sent.'});
+      if(message.state==='sending') Object.assign(message,{state:'failed',unsure:true,error:ENDED});
+      else if(message.state!=='sent') Object.assign(message,{state:'failed',after:undefined,error:message.error || (message.unsure ? ENDED : 'Your session ended before this was sent.')});
     }
   }
   subscribe = (listener: () => void) => {this.listeners.add(listener); return () => {this.listeners.delete(listener);};};
@@ -70,11 +79,11 @@ export class Fleet {
     void poll(async () => {
       try {
         if(!this.view) {
-          const {session_scopes} = await json<{session_scopes?:string[]}>('/v1/mission/capabilities',this.end.signal);
-          this.mismatch = (session_scopes ?? []).join(' ')!==this.scopes;
+          const found = await json<{session_scopes?:string[], private_phone_enabled?:boolean, agents_watched?:boolean}>('/v1/mission/capabilities',this.end.signal);
+          this.mismatch = (found.session_scopes ?? []).join(' ')!==this.scopes || phone!==(found.private_phone_enabled===true && found.agents_watched===true);
           if(this.mismatch) {this.tell(); return;}
         }
-        const began = performance.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
+        const began = performance.now(), from = Date.now(), view = await json<View>('/v1/agents',this.end.signal,undefined,undefined,8000,1<<20);
         if(!Array.isArray(view.threads) || !Array.isArray(view.waiting) || !Array.isArray(view.agents) || !Array.isArray(view.said) ||
            (this.view && (view.owner_id!==this.view.owner_id || view.project_id!==this.view.project_id))) throw new Error('Unconfirmed agents.');
         for(const {id,folder} of view.threads) {
@@ -95,7 +104,11 @@ export class Fleet {
         for(const [id,at] of this.stopped) if(at<began) {this.stopped.delete(id); this.stops.delete(id);}
         if(view.waiting.some(({id,thread_id})=>thread_id===this.note?.thread && id!==this.note.request)) this.note = null;
         if(view.running+view.may_run<view.running_limit) this.closedAt = -Infinity;
-        this.view = view; this.readAt = began; this.heard = Date.now(); this.stale = false;
+        const observed = Date.parse(view.observed_at);  // That was between the question and the answer.
+        if(phone && Number.isFinite(observed)) {
+          ahead = Math.min(Math.max(ahead,from-observed),Date.now()-observed); last = {time:Date.now()-ahead,counted:performance.now()};
+        }
+        this.view = view; this.readAt = began; this.heard = there(); this.stale = false;
       } catch(error) {
         if(this.refused(error)) return;
         this.stale = true;
@@ -148,7 +161,7 @@ export class Fleet {
     this.tell(); void this.deliver(id);
   }
   retry(id: string): void {
-    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:'',unsure:false});
+    for(const message of this.messages(id)) if(message.state==='failed') Object.assign(message,{state:'waiting',error:''});
     this.tell(); void this.deliver(id);
   }
   // How far the owner has seen the history of a thread.
@@ -159,8 +172,8 @@ export class Fleet {
   // Takes back what was not sent, with everything that waited behind it, in its order. Only the words of a no that is on
   // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
-    if(this.sending.has(id)) return '';
-    const all = this.messages(id), no = all.findIndex(({state,after})=>state==='waiting' && after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
+    const all = this.messages(id); if(all.some(({state})=>state==='sending')) return '';
+    const no = all.findIndex(({state,after})=>state==='waiting' && after), back = all.filter(({state},index)=>state!=='sent' && (no<0 || index<no)), words = back.map(({text})=>text).join('\n\n');
     this.kept.messages.set(id,all.filter(one=>!back.includes(one)));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
@@ -173,12 +186,14 @@ export class Fleet {
     try {
       while(!this.over && this.next(id)) {
         // It must not overtake a stop. The turn that ends would take it, and never read it.
-        const doubtful = await this.halts.get(id), next = this.over ? undefined : this.next(id); if(!next) return;
-        if(doubtful) {Object.assign(next,{state:'failed',error:'This was not sent, because nobody knows whether your stop arrived.'}); return;}
+        let doubtful = false; while(this.halts.has(id)) doubtful = await this.halts.get(id)!;  // The owner can stop again meanwhile.
+        const next = this.over ? undefined : this.next(id); if(!next) return;
+        if(doubtful) {Object.assign(next,{state:'failed',error:next.unsure ? unknown : 'This was not sent, because nobody knows whether your stop arrived.'}); return;}
         Object.assign(next,{state:'sending',stopped:false}); this.tell();
-        try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now()});}
+        try {await this.send(id,next); if(!this.over) Object.assign(next,{state:'sent',confirmed:performance.now(),unsure:false});}
         catch(error) {
-          if(!this.over) Object.assign(next,{state:'failed',error:reason(error),unsure:lost(error)}); if(this.refused(error)) return;
+          const earlier = !lost(error) && next.unsure && next.kind!==undefined;  // This try did not arrive. That says nothing about the one before it.
+          if(!this.over) Object.assign(next,{state:'failed',error:earlier ? `${reason(error)} Nobody knows whether it arrived the first time.` : reason(error),unsure:earlier || lost(error)}); if(this.refused(error)) return;
           const {page,at} = this.history(id); if(page) this.settle(id,page,at);  // It can stand there already.
         }
         if(next.stopped && (next.state==='sent' || next.unsure)) this.halt(id,'INTERRUPT',true);  // It may have come after the stop, and begun a turn.
@@ -219,11 +234,12 @@ export class Fleet {
   stop(id: string, kind: 'INTERRUPT'|'CLOSE'): void {
     if(this.stops.get(id)==='') return;
     for(const message of this.messages(id)) {
-      if(message.state==='waiting') Object.assign(message,{state:'failed',error:STOPPED});
+      if(message.state==='waiting') Object.assign(message,{state:'failed',error:message.unsure ? unknown : STOPPED});
       if(message.state==='sending') message.stopped = true;
     }
     this.stops.set(id,''); this.stopped.delete(id); if(kind==='CLOSE') this.closedAt = performance.now(); this.halt(id,kind); this.tell();
   }
+  halting = (id: string) => this.halts.has(id);
   // `again`: for a message that may have come after the stop. Then it is fine if nothing runs any more.
   private halt(id: string, kind: 'INTERRUPT'|'CLOSE', again = false): void {
     const before = this.halts.get(id), done = (async () => {
@@ -290,7 +306,7 @@ export class Fleet {
   private settle(id: string, page: Page, began: number): void {
     const there = new Set([...page.entries.map(entry=>entry.order_id),...page.waiting_orders.map(order=>order.id)]);
     if(this.messages(id).some(message=>message.unsure && there.has(message.id))) this.turning.set(id,performance.now());  // It did arrive.
-    const left = this.messages(id).filter(message=>message.state==='sending' || message.state==='waiting' || !there.has(message.id) && !(message.confirmed<began));
+    const left = this.messages(id).filter(message=>message.state==='sending' || !there.has(message.id) && !(message.confirmed<began));
     if(left.length) this.kept.messages.set(id,left); else this.kept.messages.delete(id);
     if(this.next(id)) void this.deliver(id);  // What waited behind a message that did arrive, as the history says.
   }
