@@ -358,8 +358,23 @@ const tests = {
     const [first,sayFirst] = gate(), [slow,release] = gate(), s = {threads:[working()],hook:async({path,body})=>{
       if(!path.endsWith('/orders')) return; if(body.text==='First') await first; if(body.kind==='INTERRUPT' && s.orders.length===2) await slow;}}, {page,close,show,field,stop} = await open(s); await show('One');
     await field.fill('First'); await field.press('Enter'); await expect.poll(()=>s.orders.length).toBe(1); await stop.click(); await expect.poll(()=>s.orders.length).toBe(2);
-    await field.fill('Instead'); await field.press('Enter'); sayFirst(); await expect.poll(()=>s.orders.length).toBe(3); await expect(page.getByText('It is sent when your stop has arrived')).toBeVisible(); await sleep(400);
+    await field.fill('Instead'); await field.press('Enter'); sayFirst(); await expect.poll(()=>s.orders.length).toBe(3); await sleep(1500); await expect(page.getByText('It is sent when your stop has arrived')).toBeVisible();
     assert.deepEqual(s.orders.map(({kind})=>kind),['STEER','INTERRUPT','INTERRUPT']); release(); await expect.poll(()=>s.orders.length).toBe(4); assert.equal(s.orders[3].text,'Instead'); await close();
+  },
+  async 'words wait for a stop that is ordered while they wait, and can be changed meanwhile'() {
+    // First comes after the first stop, so the page stops once more. That stop is slow, and the work still runs. So the owner stops a third time.
+    for(const change of [false,true]) {
+      const [first,sayFirst] = gate(), [second,saySecond] = gate(), [third,sayThird] = gate(), one = working(), s = {threads:[one],hook:async({path,body})=>{
+        if(!path.endsWith('/orders')) return; if(body.text==='First') await first; if(body.kind==='INTERRUPT') await [,second,third][stops++];}}; let stops = 0;
+      const {page,close,show,field,stop} = await open(s); await show('One'); await field.fill('First'); await field.press('Enter'); await expect.poll(()=>s.orders.length).toBe(1); await stop.click(); await expect.poll(()=>stops).toBe(1); sayFirst(); await expect.poll(()=>stops).toBe(2);
+      one.state = 'WORKING'; await expect(stop).toBeVisible(); await field.fill('Instead'); await field.press('Enter'); await expect(page.getByText('It is sent when your stop has arrived')).toBeVisible(); await stop.click(); await expect.poll(()=>stops).toBe(3);
+      await expect(page.locator('.failed')).toContainText('because you stopped the work first');
+      if(change) {await button(page,'Change it').click(); await expect(field).toHaveValue('Instead'); saySecond(); sayThird(); await sleep(400); assert.equal(s.orders.length,4);}
+      else {
+        await button(page,'Try again').click(); saySecond(); await sleep(400); assert.equal(s.orders.length,4);
+        sayThird(); await expect.poll(()=>s.orders.length).toBe(5); assert.equal(s.orders[4].text,'Instead');
+      } await close();
+    }
   },
   async 'the reply of an older stop does not let words go before the newer one'() {
     const [first,sayFirst] = gate(), [older,sayOlder] = gate(), [newer,sayNewer] = gate(), s = {threads:[working()],hook:async({path,body})=>{
