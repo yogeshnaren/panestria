@@ -233,10 +233,10 @@ def _mission(**modes: Any) -> Callable[[Env], FastAPI]:
     return build
 
 
-def _phone(env: Env) -> FastAPI:
+def _phone(**changes: Any) -> Callable[[Env], FastAPI]:
     from panestria.api.phone import build_phone_app
 
-    return build_phone_app(env.phone, _settings(env), TOKEN, env.assets)
+    return lambda env: build_phone_app(env.phone.model_copy(update=changes), _settings(env), TOKEN, env.assets)
 
 
 def _profiles_api() -> ProfileApi:
@@ -261,7 +261,8 @@ SERVER_MODES: dict[str, Callable[[Env], FastAPI]] = {
     "mission-plan-review": _mission(build_plan_review=True),
     "mission-build-run": _mission(build_run=FIXED / "build.json"),
     "mission-storage": _mission(storage_mode=True),
-    "phone": _phone,
+    "phone": _phone(),
+    "phone-agents": _phone(agents=True),
     "owner": lambda env: build_app(
         owner_profile(env.local, _settings(env), TOKEN, env.assets, build_run=FIXED / "build.json")
     ),
@@ -272,7 +273,7 @@ SERVER_MODES: dict[str, Callable[[Env], FastAPI]] = {
 
 
 def mode_origin(name: str, env: Env) -> str:
-    if name == "phone":
+    if name.startswith("phone"):
         return env.phone.origin
     if name.startswith("ask-") or name.startswith("owner"):
         return env.local.origin
