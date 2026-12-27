@@ -88,16 +88,39 @@ Panestria does not store the text of your questions and answers. It keeps a reco
 it took, and checksums. So copy an answer that you want to keep. Text is stored only if you save it yourself, as memory or
 as a correction.
 
-## 5. Open the dashboard
+## 5. Open the page
 
 Open <http://127.0.0.1:8768> in the browser of the same computer. The page asks for a code. This command prints one, which
 is valid for two minutes:
 
 ```sh
-panestria pair-code --scope ask
+panestria pair-code --scope agents
 ```
 
-Enter it under **Ask session**.
+The page shows the work of your AIs, and what is still missing before one can work. **Settings** has a link to everything
+else: asking the model on your computer, its memory, and builds. That page asks for a code of its own, from
+`panestria pair-code --scope ask`.
+
+## 6. Let Codex work for you
+
+This needs Linux, Docker, and [Codex](https://learn.chatgpt.com/docs/codex/cli) on this computer with an account of yours.
+What you write and what Codex reads goes to OpenAI, so begin with a public project. Do these steps once:
+
+```sh
+panestria sandbox prepare-image
+panestria agents add codex
+panestria agents sign-in codex
+```
+
+The first gets the container in which Codex works. The second checks your Codex and keeps a copy of it. It takes only
+the version that Panestria is tested with, which is 0.163.0 now. The third shows a page and a code to sign in with.
+Panestria never sees your password.
+
+Then say on the page what you would like done, and name the folder of your project. It must be a Git repository with a
+commit. Codex works in a copy, asks you before it changes a file or runs a command that can change something, and never
+changes your folder.
+
+## 7. Stop it, or run it without a window
 
 Ctrl+C in the first window ends Panestria, and so does closing the window. After a restart of the computer, run only
 `panestria serve` again.

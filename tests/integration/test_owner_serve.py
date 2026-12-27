@@ -282,7 +282,7 @@ def test_pair_code_pairs_one_scope_and_a_build_session_lasts_an_hour(served: Ser
         assert re.fullmatch(r"[0-9A-F]{8}", said[0])
         assert said[1:4] == [
             "",
-            f'Enter this code at {owner_setup.config.origin} under "{scope.capitalize()} session".',
+            f'Enter this code at {owner_setup.config.origin}/#more under "{scope.capitalize()} session".',
             "It works once, and for two minutes.",
         ]
         assert (len(said) > 4) is (scope == "build")  # Then it says when the page has that part.

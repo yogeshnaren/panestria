@@ -895,7 +895,11 @@ const tests = {
     const s = {scopes:['agents']}, {page,close} = await open(s,{pair:false}); await expect(page.getByRole('heading',{name:'Load this page again'})).toBeVisible(); await close();
   },
   async 'without an AI the page says so'() {
-    const s = {agents:[{agent:'codex',reason:'agent_unavailable'}]}, {page,close,fresh} = await open(s); await expect(page.getByRole('heading',{name:'No AI is ready yet'})).toBeVisible(); await expect(page.getByText('Not set up on this computer')).toBeVisible(); await expect(fresh).toHaveCount(0); await close();
+    const s = {agents:[{agent:'codex',reason:'agent_unavailable'}]}, {page,close,fresh} = await open(s); await expect(page.getByRole('heading',{name:'No AI is ready yet'})).toBeVisible(); await expect(page.getByText('Not set up on this computer')).toBeVisible(); await expect(fresh).toHaveCount(0);
+    await close();
+    const ways = [['agent_program_missing','Set it up first: panestria agents add codex'],['agent_sign_in_missing','Sign in first: panestria agents sign-in codex'],['agent_sign_in_damaged','Sign in again: panestria agents sign-in codex'],
+      ['agent_docker_unavailable','Docker does not answer. Start it, then wait a moment'],['agent_image_missing','Get its container first: panestria sandbox prepare-image'],['agent_not_supported','Comes later'],['agent_new','Cannot be used now (agent_new)']];
+    await Promise.all(ways.map(async([reason,says])=>{const {page,close} = await open({agents:[{agent:'codex',reason}]}); await expect(page.getByText(says,{exact:true})).toBeVisible(); await close();}));
   },
   async 'a wrong code says so, and a right one opens the page by itself'() {
     const s = {session:false}, {page,close,enter,fresh} = await open(s,{pair:false}); await expect(page.getByText('panestria pair-code --scope agents')).toBeVisible(); await enter('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await enter('abcd-ef12'); await expect(fresh).toBeFocused(); await close();

@@ -9,8 +9,8 @@ splits browser authority by scope (``sessions.BrowserScopes``):
   capabilities). A session for any scope may read these.
 - ``ask``: questions, memory, corrections and ``/v1/local/status``.
 - ``agents``: all agent threads: start, message, stop and
-  answer. Mounted only with a launcher, which ``serve_owner`` does not have yet:
-  no agent runs before the isolated container of ADR 0010 is around it.
+  answer. Mounted only with a launcher. That of ``panestria serve`` puts every
+  agent in a container of its own.
 - ``build``: Build review and decisions, plan staging and acceptance, runs.
 
 Each scope is paired separately under ``/v1/session/{scope}``, and its session
@@ -104,7 +104,7 @@ def mounted_scopes(build_run: Path | None, launcher: Launcher | None = None) -> 
 def serve_owner(
     path: Path, *, build_run: Path | None = None, assets: Path | None = None, launcher: Launcher | None = None
 ) -> None:
-    """Run the owner app in the foreground on the configured port; Ctrl+C stops it and its model."""
+    """Run the owner app in the foreground on the configured port; Ctrl+C stops it, its model and its agents."""
     config, token = load_local_settings(path)
     settings = Settings(
         database_url=os.environ.get("PANESTRIA_DATABASE_URL", ""),

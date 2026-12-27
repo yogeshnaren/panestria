@@ -192,11 +192,11 @@ EXPLANATIONS: dict[str, str] = {
     "local_runtime_path_too_long": "The name of this folder is too long for the connection to the model. Choose a "
     "folder nearer to your home folder.",
     # Sessions.
-    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code from `panestria "
-    "pair-code --scope ask`. In a terminal, look whether the server of another installation is running.",
-    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code --scope ask`.",
-    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with `panestria pair-code --scope "
-    "ask`; it is valid for two minutes.",
+    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code; the page says "
+    "which command gives it. In a terminal, look whether the server of another installation is running.",
+    "csrf_denied": "This session has ended. Pair again with a new code; the page says which command gives it.",
+    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with the command that the page "
+    "names; it is valid for two minutes.",
     "session_scope_denied": "This page is paired, but not for this. Enter a code for it as well, for example from "
     "`panestria pair-code --scope ask`.",
     "invalid_host": _OTHER_ADDRESS,

@@ -27,7 +27,7 @@ class Agent(str, Enum):
 
 @agents_app.callback()
 def agents() -> None:
-    """Get agents such as Codex ready. Panestria cannot start one yet."""
+    """Get agents such as Codex ready. `panestria serve` runs them."""
 
 
 @agents_app.command("add")
@@ -54,7 +54,7 @@ def add_command(
     programs.forget_others({sha256 for one in AGENTS.values() for sha256 in one.files.values()})
     if _for_a_person():
         typer.echo(f"{agent.value.capitalize()} {pin.version} is tested with Panestria, which has its own copy now.")
-        typer.echo("Panestria cannot start it yet.")
+        typer.echo(f"Next, if you are not signed in to it here yet: panestria agents sign-in {agent.value}")
     else:
         typer.echo(json.dumps({"agent": agent.value, "version": pin.version}))
 
@@ -81,7 +81,7 @@ def sign_in_command(agent: Annotated[Agent, typer.Argument(help="To which one.")
             typer.echo(json.dumps({"code": error.code, "agent": agent.value, "log": log}), err=True)
             raise typer.Exit(1 if error.code in _TRIED else 2) from None
     if _for_a_person():
-        typer.echo(f"You are signed in to {agent.value.capitalize()} for Panestria. Panestria cannot start it yet.")
+        typer.echo(f"You are signed in to {agent.value.capitalize()} for Panestria. `panestria serve` can run it now.")
     else:
         typer.echo(json.dumps({"agent": agent.value, "signed_in": True}))
 

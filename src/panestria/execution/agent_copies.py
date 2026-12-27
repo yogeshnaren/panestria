@@ -89,11 +89,16 @@ class ProjectCopies:
             return Project(path, None)
         return Project(path, tuple(changes[:NAMED]), len(changes) > NAMED)
 
+    def place(self, run: ThreadRun) -> Path:
+        """Where the copy of its thread belongs, whether it is there or not."""
+        return self._root / str(UUID(run.thread_id)) / "project"
+
     def folder_of(self, run: ThreadRun) -> Path:
         """The folder that this run works in. The first run of a thread makes it, which can take minutes."""
         try:
-            thread = private_dir(self._root) / str(UUID(run.thread_id))
-            folder = thread / "project"
+            private_dir(self._root)
+            folder = self.place(run)
+            thread = folder.parent
             if not thread.exists() and run.vendor_thread_id is None:
                 self._make(thread, run.folder)
             if not folder.is_dir():  # The conversation is about files that are gone. New ones would not fit to it.

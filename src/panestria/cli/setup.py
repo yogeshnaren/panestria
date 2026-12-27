@@ -434,7 +434,7 @@ def setup_command(
         with open_folder() as folder:
             settings, restored = _set_up(folder, yes, port, project, saved)
     notes = _not_yet()
-    steps = ["panestria serve", 'panestria ask "What is a database?"', "panestria pair-code --scope ask"]
+    steps = ["panestria serve", 'panestria ask "What is a database?"', "panestria pair-code --scope agents"]
     if json_output:
         body = {"schema_version": 1, "status": "READY", "folder": str(folder.path), "dashboard": settings.origin}
         more = {} if restored is None else {"restored": restored}
@@ -444,11 +444,11 @@ def setup_command(
 Panestria is ready. Everything is in {folder.path}.
 
   1. {steps[0]}
-     Starts Ask and the dashboard. Leave this window open.
+     Starts the page and Ask. Leave this window open.
   2. {steps[1]}
      Asks a question, in a second window.
   3. {settings.origin}
-     The dashboard, in your browser. It asks for a code: {steps[2]}
+     The page for your agents, in your browser. It asks for a code: {steps[2]}
 
 If something does not work: panestria doctor""")
     if restored is not None:

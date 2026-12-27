@@ -32,7 +32,7 @@ terminal, or as a service.
 
 | What you see | What to do |
 |---|---|
-| The session has ended, or the page asks for a code | Run `panestria pair-code --scope ask` and enter the new code. For the page about Builds it is `--scope build`. A code is valid for two minutes and works once. |
+| The session has ended, or the page asks for a code | The page says which command gives a new code, for example `panestria pair-code --scope agents`. A code is valid for two minutes and works once. |
 | The page does not open | Is the server running? The address is the one that `panestria serve` prints, on this computer only. |
 | The old version of the page after an update | Reload the page. |
 

@@ -24,7 +24,11 @@ export function sends(event: KeyboardEvent<HTMLTextAreaElement>, send: () => voi
   event.preventDefault(); if(!event.repeat) send();
 }
 export const Arrow = () => <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M8 13V3M3.5 7.5 8 3l4.5 4.5"/></svg>;
-const why: Record<string,string> = {agent_unavailable:'Not set up on this computer'};
+// What the owner can do about it, in the words of a terminal where that is needed. The others are for later.
+const why = (agent: string, reason: string) => ({agent_unavailable:'Not set up on this computer', agent_not_supported:'Comes later',
+  agent_program_missing:`Set it up first: panestria agents add ${agent}`, agent_sign_in_missing:`Sign in first: panestria agents sign-in ${agent}`,
+  agent_sign_in_damaged:`Sign in again: panestria agents sign-in ${agent}`, agent_docker_unavailable:'Docker does not answer. Start it, then wait a moment',
+  agent_image_missing:'Get its container first: panestria sandbox prepare-image'} as Record<string,string>)[reason] ?? `Cannot be used now (${reason})`;
 
 // `brief` is for the list beside an open work, whose headings say the rest. `news`: the owner has not seen all of it.
 type Row = {id:string, title:string, state:string, brief:string, quiet:boolean, news:boolean, group:'needs'|'working'|'finished'|'stopped'|'earlier', at:string, folder:string|null, until:number|null, said:string};
@@ -289,7 +293,7 @@ const agentOf = (fleet: Fleet, id: string) => fleet.thread(id)?.agent ?? fleet.b
 
 function Agents({fleet}: {fleet:Fleet}) {
   return <ul className="box">{fleet.view!.agents.map(({agent,reason})=><li key={agent}><span>{vendor[agent]}</span>
-    <small>{reason ? why[reason] ?? `Cannot be used now (${reason})` : 'Ready'}</small></li>)}</ul>;
+    <small>{reason ? why(agent,reason) : 'Ready'}</small></li>)}</ul>;
 }
 function Settings({fleet, leave, until}: {fleet:Fleet, leave:()=>void, until:number|null}) {
   const view = fleet.view!, unsent = fleet.unsent();

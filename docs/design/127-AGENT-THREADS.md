@@ -99,7 +99,10 @@ Each program is pinned by version and by hash. A newer one is refused until its 
 
 ## The copy of the project
 
-`execution/agent_copies.py`. No command uses it yet.
+`execution/agent_copies.py`. `panestria serve` keeps the copies in `agent-copies`, in the private folder
+of the installation, and gives a container the one copy of its own thread and nothing else from there.
+They are not in a folder that the owner sees every day, because many editors and shells run Git by
+themselves in a folder that they show, and nobody may do that in a copy that an agent had.
 
 A new thread names the owner's folder. Before the thread is stored, Panestria looks whether that
 folder can be copied, because a thread stays for good, and one for a wrong folder could never
@@ -157,12 +160,12 @@ changes of submodules are not named.
 If the first run made the copy, but the program of the agent never opened, the next run works
 in that same copy, also when the owner has made commits since.
 
-Still missing: telling the owner about such an older copy, the place for the copies, and a way to
-delete them and what a killed server left.
+Still missing: telling the owner about such an older copy, and a way to delete copies and what a
+killed server left.
 
 ## What is stored
 
-Migrations 0046 and 0047 and `kernel/threads.py`. `panestria serve` does not use them yet.
+Migrations 0046 and 0047 and `kernel/threads.py`.
 
 | Table | One row is |
 |---|---|
@@ -390,16 +393,19 @@ said above about the settings and the sign-in.
 - Codex makes a new installation id in every run and sends it to its vendor. Whether the vendor
   minds is not known.
 
-**Missing before `panestria serve` can offer Codex:**
+**`panestria serve` offers the agents** with this launcher. What no container may show or change is
+the installation's folder with everything in it except the thread's own copy, and the files that its
+settings name: the settings, the token, the Build configuration, the folder of the running model and
+the models. The page says for each agent what is missing, for example a sign-in, and which command
+helps. `test_serve_agents_container.py` is a rehearsal: the real server, a real container and a
+stand-in for Codex, from the first message to the end.
 
-1. Which copy of which project a thread works on. The launcher takes it as a function. It has to be
-   a full copy: a hard link is the same file as outside, and the repository of a Git worktree is
-   not in the container.
+**Missing before the first real thread:**
+
+1. The independent security review of the container.
 2. The first real sign-in, with the owner's consent. It will show whether the list of servers is
    complete.
 3. An image with the tools that a project needs.
-4. The launcher in the start of the server, with the folders of its own settings as private.
-5. The new page, because the page of today shows nothing when the server offers agents.
 
 ## The API and the home screen
 

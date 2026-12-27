@@ -385,7 +385,7 @@ def test_a_person_is_told_what_to_do(
     agents.sign_in_command(agents.Agent.codex)
     said = capsys.readouterr().out
     assert f"1. Open this page and sign in:  {PAGE}\n" in said and f"{CODE}\n" in said and "Ctrl+C stops" in said
-    assert said.endswith("You are signed in to Codex for Panestria. Panestria cannot start it yet.\n")
+    assert said.endswith("You are signed in to Codex for Panestria. `panestria serve` can run it now.\n")
 
 
 def test_the_command_says_one_line_about_an_error(command: Case, caplog: pytest.LogCaptureFixture) -> None:

@@ -13,10 +13,12 @@ import httpx2 as httpx
 import psycopg
 import typer
 
+from panestria import installation
 from panestria.api.db import DatabaseUnavailable
 from panestria.config import ProfileRejected
 from panestria.config_local import LocalApplicationRejected, chosen_settings, load_local_settings
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.execution.agent_launcher import ContainerLauncher
 from panestria.kernel.errors import KernelDenied
 
 _CONFIG = typer.Option(
@@ -44,11 +46,13 @@ def serve_command(
         typer.Option("--assets", help="A Mission Control build directory; defaults to the packaged one."),
     ] = None,
 ) -> None:
-    """Run Ask, Mission Control and, with a Build configuration, Build on one port; Ctrl+C stops its model."""
+    """Run your agents, Ask and, with a Build configuration, Build on one port; Ctrl+C stops them and the model."""
     from panestria.api.owner import serve_owner
 
     try:
-        serve_owner(chosen_settings(config, with_database=True), build_run=build_config, assets=assets)
+        settings = chosen_settings(config, with_database=True)
+        launcher = _launcher(settings, build_config)
+        serve_owner(settings, build_run=build_config, assets=assets, launcher=launcher)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied, InferenceUnavailable) as exc:
         code = exc.code
     except (DatabaseUnavailable, psycopg.Error, OSError, ValueError):
@@ -57,6 +61,14 @@ def serve_command(
         return
     typer.echo(json.dumps({"code": code}), err=True)
     raise typer.Exit(2)
+
+
+def _launcher(settings: Path, build_config: Path | None) -> ContainerLauncher:
+    found, _token = load_local_settings(settings)
+    private = [settings, found.token_file, found.runtime_directory, found.model_cache, installation.database_file()]
+    if build_config is not None:
+        private.append(build_config)
+    return ContainerLauncher.of_this_installation(str(found.project_id), *private)
 
 
 def pair_code_command(
@@ -93,7 +105,7 @@ def pair_code_command(
             if scope is Scope.agents:
                 typer.echo(f"Enter this code at {settings.origin}.")
             else:
-                typer.echo(f'Enter this code at {settings.origin} under "{scope.value.capitalize()} session".')
+                typer.echo(f'Enter this code at {settings.origin}/#more under "{scope.value.capitalize()} session".')
             typer.echo("It works once, and for two minutes.")
             if scope is Scope.build:
                 typer.echo("The page has that part only if Panestria was started with `--build-config`.")

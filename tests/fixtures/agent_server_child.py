@@ -13,7 +13,7 @@ from panestria.execution.agent_launcher import ContainerLauncher
 from panestria.execution.fleet import Fleet
 
 dsn, root, project, project_id, thread_id = json.loads(sys.argv[1])
-copies = SimpleNamespace(folder_of=lambda _run: Path(project))
+copies = SimpleNamespace(folder_of=lambda _run: Path(project), place=lambda _run: None)
 launcher = ContainerLauncher(Path(root), project_id, copies, agents={"codex": stand_in()}, limits=SMALL)
 fleet = Fleet(dsn, ME, launcher)
 fleet.start()

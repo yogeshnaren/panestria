@@ -233,7 +233,8 @@ def test_a_person_gets_sentences(owner: pytest.MonkeyPatch, capsys: pytest.Captu
     owner.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     agents.add_command(agents.Agent.codex)
     said = capsys.readouterr().out
-    assert said.startswith("Codex 0.163.0 is tested with Panestria") and "cannot start it yet" in said
+    assert said.startswith("Codex 0.163.0 is tested with Panestria")
+    assert said.endswith("panestria agents sign-in codex\n")
 
 
 def test_every_agent_with_a_program_can_be_added() -> None:
