@@ -540,6 +540,30 @@ def test_closing_the_fleet_ends_and_stores_everything(case: Case) -> None:
         case.fleet.run(idle)
 
 
+def test_closing_waits_a_moment_for_what_it_has_ended(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Docker can need a moment to remove a container that has ended."""
+    thread_id, looks, asked = case.running(), case.stage.gone, list[float]()
+
+    def gone(run: ThreadRun) -> bool:
+        if case.stage.programs[thread_id, 1].stop_reason is not None:
+            asked.append(time.monotonic())
+        return len(asked) > 3 and looks(run)
+
+    monkeypatch.setattr(case.stage, "gone", gone)
+    case.fleet.close()
+    assert case.stored.runs_not_gone() == [] and len(asked) == 4
+
+
+def test_closing_does_not_wait_for_ever(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleet_module, "LAST_SECONDS", 0.5)
+    thread_id = case.running()
+    case.stage.not_gone.add(1)
+    began = time.monotonic()
+    case.fleet.close()
+    assert 0.5 <= time.monotonic() - began < 5 and not case.fleet._workers
+    assert [run.thread_id for run in case.stored.runs_not_gone()] == [thread_id]  # The next server asks again.
+
+
 def test_a_lost_database_ends_the_program_and_is_told_later(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fleet_module, "CHECK_SECONDS", 0.2)
     thread_id = case.running(*TURN_STARTS)
@@ -761,6 +785,7 @@ def test_a_thread_is_the_same_in_every_spelling(case: Case, monkeypatch: pytest.
     case.fleet.wake(thread_id.upper())
     soon(lambda: case.state(thread_id) == "CLOSED")
     assert soon(lambda: case.fleet._workers[thread_id].ended)  # It keeps its place.
+    case.stage.not_gone.clear()  # Else the end of the fleet waits for it.
 
 
 def test_a_thread_that_somebody_else_holds_loses_no_events(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
