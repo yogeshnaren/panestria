@@ -33,7 +33,8 @@ shares no account and buys nothing. Read more in [the design](docs/design/127-AG
 tools turned off. The only thing it can do is send a command to a container. That container has no network and no
 sign-in, and of your files only a copy of the project that you chose. The checks run in a second container. You see the
 exact difference and approve or refuse it. Nothing is merged without you. **Build sends your task and code from
-that project to Anthropic,** because Claude Code needs them.
+that project to Anthropic,** because Claude Code needs them. Whether a private Claude subscription may be used for this is
+[still open](docs/design/127-AGENT-THREADS.md#what-the-terms-of-anthropic-say). Only Anthropic can answer that.
 
 **Mission Control.** A dashboard in your browser. There are also commands and a terminal application.
 
