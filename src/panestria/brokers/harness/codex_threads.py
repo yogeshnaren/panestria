@@ -91,9 +91,8 @@ class CodexThread(AgentThread):
         self._ended_turns: deque[str] = deque(maxlen=64)
         self._changes: dict[str, tuple[FileChange, ...] | None] = {}  # None: not completely showable.
         self._without_yes: set[str] = set()  # What Codex asked about in this turn and was not allowed.
-        self._may_run: set[str] = (
-            set()
-        )  # Commands with a yes, or left from an earlier turn. A later no does not end them.
+        # Commands with a yes, or left from an earlier turn. A later no does not end them.
+        self._may_run: set[str] = set()
         self._allowed_changes: dict[str, tuple[str, ...]] = {}  # The files of each one without a result.
         super().__init__(launch, answer_seconds=answer_seconds)
 
@@ -349,6 +348,13 @@ class CodexThread(AgentThread):
                 if _name(item.get("id")) in self._commands:  # One notice could then not tell the end of both.
                     raise ThreadProtocolError("command_id_reused")
                 self._commands.add(_name(item.get("id")))
+                if turn_id != self._turn_id:  # Its turn has ended before Codex told of it. It can run.
+                    self._may_run.add(_name(item.get("id")))
+                    if self._state == "IDLE":
+                        self._rest()  # The state is stored with the next event.
+                        self._add(
+                            kind="NOTICE", turn_id=turn_id, text="A command of a turn that has ended may still run."
+                        )
         elif done and kind == "agentMessage":
             text, shortened = _prose(item.get("text"))
             with self._changed:
@@ -385,7 +391,8 @@ class CodexThread(AgentThread):
                     return
                 if request is not None and len(self._waiting) < WAITING:
                     self._waiting[request.request_id] = _Waiting(number, request)
-                    self._was_not_allowed(request.item_id)
+                    if request.kind == "COMMAND":
+                        self._was_not_allowed(request.item_id)
                     self._become("NEEDS_YOU")
                     self._add(kind="REQUEST", turn_id=self._turn_id, request=request)
                     return

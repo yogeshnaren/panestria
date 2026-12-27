@@ -736,6 +736,34 @@ def test_a_command_that_may_run_counts_whatever_is_refused_later(play, turns):
         assert event.still_running == 1 and thread.state == "STILL_RUNNING"
 
 
+LATE = item("started", type="commandExecution", command="make test")
+
+
+@pytest.mark.parametrize("asked", [[], ALLOWED], ids=["by itself", "allowed"])
+@pytest.mark.parametrize("later", [[], REFUSED], ids=["alone", "then refused"])
+def test_a_command_that_is_told_after_its_turn_can_run(play, asked, later):
+    thread = play.turn(
+        *asked, ended(), LATE, ["expect", "account/rateLimits/read"], ["refuse", "no"], *second_turn(*later)
+    )
+    if asked:
+        request = until(thread, "REQUEST")[-1].request
+        thread.answer(request.request_id, request.sha256(), True)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 0
+    assert until(thread, "NOTICE")[-1].text == "A command of a turn that has ended may still run."
+    assert thread.state == "STILL_RUNNING"
+    thread.limits()
+    thread.send("Go on")
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1 and thread.state == "STILL_RUNNING"
+
+
+def test_a_no_for_files_does_not_end_a_command_with_the_same_id(play):
+    change = item("started", type="fileChange", changes=[PLAIN])
+    thread = play.turn(begun(), change, ask(70, "item/fileChange/requestApproval"), ["expect", None], ended())
+    request = until(thread, "REQUEST")[-1].request
+    thread.answer(request.request_id, request.sha256(), False)
+    assert until(thread, "TURN_ENDED")[-1].still_running == 1
+
+
 def test_the_yes_for_a_command_ends_with_it(play):
     """Codex can use the same id again. Then it is another command, and that one never ran."""
     thread = play.turn(begun(), *ALLOWED, over(), begun(), *REFUSED, ended())
