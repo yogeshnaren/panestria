@@ -155,7 +155,7 @@ class Installation:
             except httpx.TransportError:
                 return False
 
-        until(answers, "server_not_ready")
+        until(answers, "server_not_ready", 90)  # A busy computer has needed more than 30.
         return server
 
     def refused(self, server: Server) -> str:

@@ -23,7 +23,7 @@ try{
   // Changed replies: one entry that has expired, a first and a later page without entries, and a reply that is late.
   const reviews='**/v1/activity/reviews?*',notice=inbox.getByTestId('inbox-notice'),refresh=inbox.getByRole('button',{name:'First page / refresh reviews',exact:true});
   let change=value=>({...value,next_cursor:`PLAN:${f.other}`,entries:[{...value.entries[0],expired:true},...value.entries.slice(1).map(e=>({...e,expired:false}))]}),late=Promise.resolve();
-  await page.route(reviews,async route=>{const response=await route.fetch(),value=await response.json();await late;await route.fulfill({response,json:change(value)}).catch(()=>{});});
+  await page.route(reviews,async route=>{const response=await route.fetch({maxRetries:2}),value=await response.json();await late;await route.fulfill({response,json:change(value)}).catch(()=>{});});
   await refresh.click();await expect(notice).toHaveText('These plans and approvals are pending.');
   await expect(inbox.locator('[data-review-id]').first()).toContainText('EXPIRED · inspect before deciding');await expect(inbox.getByText('EXPIRED',{exact:false})).toHaveCount(1);
   change=value=>({...value,next_cursor:null,entries:[]});
