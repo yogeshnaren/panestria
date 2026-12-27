@@ -701,13 +701,32 @@ def test_uninstall_deletes_the_sign_in_of_an_agent_and_keeps_its_work(home: Path
     ), empty.stderr
 
 
-def test_uninstall_does_not_follow_a_link_to_agents(home: Path, tmp_path: Path) -> None:
+def test_uninstall_does_not_follow_a_link_to_agents(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     sign_in, _ = agents_of(tmp_path / "elsewhere")
     home.mkdir(mode=0o700)
     (home / "agents").symlink_to(tmp_path / "elsewhere/agents")
+    # What another user has behind the link does not stop it, because nothing there is deleted.
+    (tmp_path / "elsewhere/agents/closed").mkdir(mode=0)
+    monkeypatch.setattr(setup, "_is_of_another", lambda path: path.name == "closed")
     removed = uninstall("--delete-data")
     assert removed.exit_code == 0 and sign_in.exists() and (home / "agents").is_symlink()
     assert f"What is in {home / 'agents'} stays" in removed.stderr
+
+
+def test_what_changed_during_the_question_is_not_deleted(home: Path, tmp_path: Path) -> None:
+    """After the look and before the yes, a thread can begin, or a link can come where a folder was."""
+    _, work = agents_of(home)
+    with pytest.raises(SetupStopped):
+        setup._delete_whole(home / "agent-copies")
+    assert work.exists()
+
+    sign_in, _ = agents_of(tmp_path / "elsewhere")
+    programs, link = tmp_path / "elsewhere/agents/programs", tmp_path / "agents"
+    link.symlink_to(tmp_path / "elsewhere/agents")
+    setup._delete_whole(link)
+    assert sign_in.exists() and stat.S_IMODE(programs.stat().st_mode) == 0o500
 
 
 def test_an_agent_of_a_killed_server_ends_before_its_files_are_deleted(home: Path, tmp_path: Path) -> None:
