@@ -2,7 +2,8 @@
 
 This optional mode shows existing project/task/worker metadata and the
 attention inbox in a browser. It cannot start work, approve/merge changes, change
-grants or read raw/private artifacts. The workstation runs the work and must stay
+grants or read raw/private artifacts. Only with `"agents": true` it also shows what
+the agents write and do, see below. The workstation runs the work and must stay
 online. Desktop modes remain loopback-only. Nothing is enabled by installation.
 
 Use an existing migrated owner/project database and existing private
@@ -57,13 +58,16 @@ Then a paired phone can read titles, project folders, messages, commands, the ch
 and the exact question of an agent. It can answer none of them: the server refuses every change.
 Without the line, a phone sees none of this. Adding or removing it needs a restart of
 this server and a new code for each phone. `phone devices` shows the role that each phone was paired with.
-The page of the phone does not show this work yet. That comes with the next change.
+[Using the phone](PHONE_OBSERVER_VIEWS.md#the-work-of-your-agents) says what you see then.
 
 With the existing database environment and a production Mission Control build:
 
 ```bash
 uv run --frozen panestria phone serve --config /absolute/private/phone.json --assets /absolute/panestria/apps/mission-control/dist
 ```
+
+With `"agents": true`, the database has to run and to be migrated before this starts. Otherwise it says
+`database_unavailable` or `local_schema_migration_required`.
 
 This is a foreground server. Keep that terminal running; Ctrl-C stops the
 listener. It reserves the selected port and refuses a conflict. It does not kill
@@ -73,6 +77,8 @@ Open the printed **https** origin on the allowed device. In another local termin
 ```bash
 uv run --frozen panestria phone pair-code --config /absolute/private/phone.json
 ```
+
+If Panestria is installed, `panestria phone pair-code --config phone.json` is enough in the folder with the file.
 
 Enter its 32-character one-use code in the browser within120 seconds. It establishes
 a separate HttpOnly/Secure/SameSite cookie, with a maximum one-hour session.
