@@ -3,10 +3,11 @@ import type {components} from './schema';
 // The owner's phone only shows the work, and its server refuses everything else. So this page has no field and no button
 // there that would change something.
 export const phone = document.getElementById('root')?.dataset.phoneObserver==='true';
-// How far the clock of a phone is ahead of the computer's, whose times the work and the questions have. The laptop's page
-// runs on that computer.
-let ahead = 0;
-export const there = (time: number) => time-ahead;
+// The time of the computer, which the work and the questions go by. The clock of a phone can be ahead of it or behind, and
+// can be set back while the computer is silent. So at least as much time has passed as this page counted since the last
+// overview. The laptop's page runs on that computer.
+let ahead = 0, last = {time:-Infinity, counted:0};
+export const there = () => Math.max(Date.now()-ahead,last.time+performance.now()-last.counted);
 export type View = components['schemas']['FleetView'];
 export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
@@ -44,7 +45,7 @@ const unsettled = (entry: Entry) => entry.request_state==='WAITING' || entry.ord
 // thread and not to the view that is open, and a late reply can only change the thread that it is about.
 export class Fleet {
   view: View|null = null; stale = false; over = false; mismatch = false; note: {text:string, thread:string, request:string}|null = null;
-  heard = 0;  // When the last overview came, by the clock.
+  heard = 0;  // When the last overview came, by the time of the computer.
   readonly answers: Map<string,Answer>; readonly asked = new Map<string,Asked>(); readonly stops = new Map<string,string>();
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
@@ -99,8 +100,10 @@ export class Fleet {
         if(view.waiting.some(({id,thread_id})=>thread_id===this.note?.thread && id!==this.note.request)) this.note = null;
         if(view.running+view.may_run<view.running_limit) this.closedAt = -Infinity;
         const observed = Date.parse(view.observed_at);  // That was between the question and the answer.
-        if(phone && Number.isFinite(observed)) ahead = Math.min(Math.max(ahead,from-observed),Date.now()-observed);
-        this.view = view; this.readAt = began; this.heard = there(Date.now()); this.stale = false;
+        if(phone && Number.isFinite(observed)) {
+          ahead = Math.min(Math.max(ahead,from-observed),Date.now()-observed); last = {time:Date.now()-ahead,counted:performance.now()};
+        }
+        this.view = view; this.readAt = began; this.heard = there(); this.stale = false;
       } catch(error) {
         if(this.refused(error)) return;
         this.stale = true;

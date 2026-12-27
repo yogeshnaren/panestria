@@ -78,7 +78,7 @@ Open the printed **https** origin on the allowed device. In another local termin
 uv run --frozen panestria phone pair-code --config /absolute/private/phone.json
 ```
 
-In the folder with the file, `--config phone.json` is enough.
+If Panestria is installed, `panestria phone pair-code --config phone.json` is enough in the folder with the file.
 
 Enter its 32-character one-use code in the browser within120 seconds. It establishes
 a separate HttpOnly/Secure/SameSite cookie, with a maximum one-hour session.

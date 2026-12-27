@@ -48,9 +48,11 @@ code. `/#more` still opens the views above. What the server allows is in
   computer does not answer, or that it is busy.
 - It keeps nothing on the phone except the cookie of its session, which lasts for one hour. For the
   phone's own "back", the browser also remembers that something was open, but not what.
-- The times are those of the computer. The clock of the phone may be wrong.
+- The times are those of the computer. The clock of the phone may be wrong, and may be set back while the
+  computer is silent: old work goes away all the same.
 - Only a code that the server has refused is called wrong. In every other case it stays, so that it can
-  be sent again. The page names its commands as they work in the folder with the phone's file.
+  be sent again. The page names its commands as they work with an installed Panestria, in the
+  folder with the phone's file.
 - It does not show which AIs are ready, nor what each one said last: the phone's server does not know it.
 
 The tests are in `apps/mission-control/tests/agents-page.mjs` (a made-up server that is late, refuses or

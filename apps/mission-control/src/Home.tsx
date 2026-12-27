@@ -9,9 +9,9 @@ import './home.css';
 export const project = (folder: string|null) => folder ? exactName(folder.replace(/\/+$/,'').split('/').at(-1) || folder) : 'an unknown project';
 export const useFleet = (fleet: Fleet) => useSyncExternalStore(fleet.subscribe,fleet.current);
 export function useNow(every: number): number {
-  const [now,setNow] = useState(Date.now());
-  useEffect(()=>{const timer = setInterval(()=>setNow(Date.now()),every); return () => clearInterval(timer);},[every]);
-  return there(now);
+  const [,tick] = useState(0);
+  useEffect(()=>{const timer = setInterval(()=>tick(count=>count+1),every); return () => clearInterval(timer);},[every]);
+  return there();
 }
 export const ago = (at: string, now: number) => {
   const minutes = Math.floor((now-Date.parse(at))/60000);
@@ -93,7 +93,7 @@ export function Home({scopes}: {scopes:string}) {
     const show = (event: PageTransitionEvent) => {if(event.persisted) begin(null);};
     const stay = (event: BeforeUnloadEvent) => {if(now.current?.unsent() || now.current?.unread()) event.preventDefault();};
     // A phone knows the computer's time from the first overview on.
-    const timer = setInterval(()=>{if(session.current && (!phone || now.current?.view) && session.current.expires<=there(Date.now())) end('Your session has ended. Enter a new code to go on.');},1000);
+    const timer = setInterval(()=>{if(session.current && (!phone || now.current?.view) && session.current.expires<=there()) end('Your session has ended. Enter a new code to go on.');},1000);
     window.addEventListener('pagehide',hide); window.addEventListener('pageshow',show); window.addEventListener('beforeunload',stay);
     return () => {clearInterval(timer); window.removeEventListener('pagehide',hide); window.removeEventListener('pageshow',show); window.removeEventListener('beforeunload',stay);
       now.current?.close();};
@@ -117,13 +117,13 @@ export function Home({scopes}: {scopes:string}) {
   // something was open, not what.
   useEffect(()=>{
     if(!phone) return;
-    const moved = ({state}: PopStateEvent) => go(state ? last.current : LIST);
+    const moved = ({state}: PopStateEvent) => {stepped = -Infinity; go(state ? last.current : LIST);};
     window.addEventListener('popstate',moved); return () => window.removeEventListener('popstate',moved);
   },[go]);
   // Everything is forgotten before the server answers, also what was still on its way.
   async function leave() {
     const csrf = session.current?.csrf ?? leaving.current; if(!csrf) return;
-    leaving.current = csrf; end('Logging out…'); kept.current = nothing(); go(LIST); last.current = LIST; if(phone && history.state) history.back(); setFailed(false);
+    leaving.current = csrf; end('Logging out…'); kept.current = nothing(); go(LIST); last.current = LIST; if(phone && history.state) stepBack(); setFailed(false);
     try {await json(`${sessions}/logout`,AbortSignal.timeout(5000),{},csrf); leaving.current = null; setNotice('You are logged out.');}
     catch {setNotice('Panestria did not confirm the logout. The session may still be open.'); setFailed(true);}
   }
@@ -132,6 +132,9 @@ export function Home({scopes}: {scopes:string}) {
   if(!fleet) return <Center><Enter enter={enter} notice={notice}/>{failed && <p className="acts"><button className="btn" onClick={()=>void leave()}>Log out again</button></p>}</Center>;
   return <Desk key="desk" fleet={fleet} open={open} settings={settings} go={go} enter={enter} leave={()=>void leave()} until={session.current?.expires ?? null}/>;
 }
+// The browser goes back a moment later. A second step before that would leave Panestria.
+let stepped = -Infinity;
+const stepBack = () => {if(performance.now()-stepped>1000) {stepped = performance.now(); history.back();}};
 const Center = ({children}: {children:ReactNode}) => <div className="center" role="main"><div>{children}</div></div>;
 
 const sessions = phone ? '/v1/session' : '/v1/session/agents', DIGITS = phone ? 32 : 8;
@@ -150,7 +153,7 @@ function Enter({enter, notice, small=false}: {enter:(session:Session)=>void, not
     } catch(error) {
       // Only the server knows that a code is wrong. Without its word, the code may still be good. The long one of a phone
       // stays in any case: one letter may be wrong.
-      const refused = error instanceof Denied; if(refused && !phone) setCode(''); setBusy(false);
+      const refused = error instanceof Denied && error.code==='unauthorized'; if(refused && !phone) setCode(''); setBusy(false);
       setError({again:!refused,words:error instanceof Busy ? error.message : refused ? `That code did not work. A code works once, and for two minutes. ${phone ? 'Compare it, or get' : 'Get'} a new one.` :
         `${phone ? 'Your computer' : 'Panestria'} did not confirm the code. It is still here, so you can try again.`});
     }
@@ -179,7 +182,7 @@ function Desk({fleet, open, settings, go, enter, leave, until}: {fleet:Fleet, op
   const show = (id: string|null, keyboard = false, settings = false) => {
     const deeper = id!==null || settings;
     if(phone && deeper && !history.state) history.pushState({opened:true},'');
-    if(phone && !deeper && history.state) {history.back(); return;}
+    if(phone && !deeper && history.state) {stepBack(); return;}
     go({open:id,settings}); fleet.noted();
     // Whoever uses the keyboard, or has a narrow window, goes on where the work is.
     if(id && (keyboard || innerWidth<760)) requestAnimationFrame(()=>page.current?.querySelector<HTMLElement>('h1')?.focus({preventScroll:true}));

@@ -111,6 +111,7 @@
 }}
 /* The owner's phone. It has no key and no list beside the work, so the way back stays in view. */
 :root.home .phone{.start>header .link,.before .link,.earlier .link{padding:10px 0}summary{padding:10px 0}.small .link{padding:12px 6px;margin:-12px -6px}
+  .box li{flex-wrap:wrap}.box li>span{flex:1 1 120px;min-width:0}.box a{white-space:normal}
   .settings code{display:block;margin:4px 0 10px;font:13px/20px ui-monospace,"SF Mono",Menlo,Consolas,"DejaVu Sans Mono",monospace;overflow-wrap:anywhere;user-select:all}}
 @media(max-width:759px){:root.home .phone{.back{position:sticky;top:0;z-index:2;width:100%;background:var(--bg)}.talk>header{top:48px}}}
 @media(max-height:480px){:root.home .phone .talk>header{position:static}}

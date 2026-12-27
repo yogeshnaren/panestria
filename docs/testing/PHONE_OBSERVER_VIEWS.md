@@ -38,7 +38,7 @@ that, use your computer.
   you can try again. After that the phone can look for one hour.
 - **‹ All work** at the top and the "back" of the phone itself both lead to the list.
 - When you put the phone away or lose the connection, the page is empty. It comes back by itself, with the
-  same work open.
+  same work open. If your phone had to load the page again, it begins with the list.
 - When your computer does not answer, the work goes away after about 20 seconds, and the page says why.
 - **Settings** has the logout. After the page was loaded again, it names the two commands that end the
   session instead. What this guide describes above and below, the project's activity and its builds, is
