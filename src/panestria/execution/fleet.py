@@ -37,6 +37,7 @@ SAID_CHARS = 300  # Of the last words of an agent.
 ATTEMPTS = 3  # To store events that a working database does not take.
 LOOK_SECONDS = 0.1  # So long an order waits after `wake`, unless the program still owes an answer to an earlier one.
 CHECK_SECONDS = 5.0  # Without `wake`, and for answers whose time is over.
+LAST_SECONDS = 10.0  # So long a server that stops still asks whether its programs are gone.
 _LIVE = ("IDLE", "WORKING", "NEEDS_YOU", "STILL_RUNNING")
 _IN_TURN = ("WORKING", "NEEDS_YOU")
 _NOT_TAKEN = ("thread_not_idle", "no_turn_running", "steer_refused", "steer_not_supported")  # A message, for certain.
@@ -357,14 +358,22 @@ class Fleet:
             return False
 
     def _until_gone(self, thread_id: str | None = None) -> None:
+        """Ask until it is certain. A server that stops asks for some seconds more, because an end takes a moment."""
+        last: float | None = None
         while True:
+            known = True
             try:
                 if self._confirm_gone(thread_id):
                     return
             except Exception:
-                pass
-            if self._closing.wait(CHECK_SECONDS):
-                return
+                known = False
+            if last is None:
+                if not self._closing.wait(CHECK_SECONDS):
+                    continue
+                last = time.monotonic() + LAST_SECONDS
+            if not known or time.monotonic() >= last:
+                return  # The next server asks again.
+            time.sleep(LOOK_SECONDS)
 
     def _confirm_gone(self, thread_id: str | None = None) -> bool:
         """Whether every ended program, or that of one thread, is gone."""
