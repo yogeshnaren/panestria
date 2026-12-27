@@ -259,28 +259,41 @@ It is not built. The proposal is to build it after the first real thread and bef
 
 ## What the terms of Anthropic say
 
-Read on 2026-12-27, in the same way and with the same limits as above. The page is
-[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) of Claude Code.
+Read on 2026-12-27, in the same way and with the same limits as above. The first page is
+[Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) of Claude Code. The stricter rules are in the
+[usage policy](https://www.anthropic.com/legal/aup), the [terms for private
+accounts](https://www.anthropic.com/legal/consumer-terms) and the [commercial
+terms](https://www.anthropic.com/legal/commercial-terms).
 
-| Question | What the page says |
+| Question | What the pages say |
 |---|---|
-| May a program of somebody else run Claude Code? | Yes, if its maker agrees to the commercial terms, Claude Code is not changed, and none of its ways to sign in is taken away |
-| With a Claude subscription? | Yes, if every person signs in to the unchanged Claude Code with their own subscription, in the way that Claude Code itself offers |
-| What is forbidden? | A sign-in to Claude in the program's own pages. Sending requests with somebody's subscription for them. Collecting, keeping or passing on their sign-in. Paying for or selling somebody's use of Claude |
+| May a product of somebody else run Claude Code? | Yes, if its maker agrees to the commercial terms, Claude Code is not changed, and none of its ways to sign in is taken away |
+| May a person sign in to it with their own subscription? | Yes, to the unchanged Claude Code, in the way that Claude Code itself offers |
+| May a program use a private subscription? | The usage policy forbids services that send requests through private subscriptions. The terms for private accounts allow programs only with an API key, or where Anthropic expressly permits it. The pages of Claude Code describe scripts with a subscription, but do not mention programs of somebody else |
+| What else is forbidden? | A sign-in to Claude in the program's own pages. Collecting, keeping or passing on somebody's sign-in. Paying for or selling somebody's use of Claude. Hiding which program is used |
+| Training and competing? | Nothing that Claude writes may train any model without Anthropic's permission. Claude may not be used to build a product that competes with Anthropic's |
 | How much? | The limits of a subscription are made for the ordinary use of one person |
 | Under which name? | A program may say that it runs Claude Code. It may not use the names or logos of Claude Code or Anthropic as its own, or look as if Anthropic stood behind it |
-| For programs that are built on Claude instead? | They should use an API key |
+| And makers of programs that use Claude? | They should use an API key. The page does not say whether a program that only starts the unchanged Claude Code is meant |
 
-**Our reading:** the way that is planned here fits, because Panestria starts the unchanged Claude Code and the owner signs
-in to it. Three things are open. The first two can only be answered by Anthropic, and the third by the owner:
+**Our reading:** the first page leaves room for the way that is planned here, because the owner signs in to the unchanged
+Claude Code. The other pages are stricter, so **it stays open until Anthropic has answered.** One condition is not met
+yet: every way to sign in has to stay possible. [Build](../../README.md#what-you-can-use-today) takes only a subscription
+today. The same rules and questions hold for Build, which already exists.
 
-1. Whether a sign-in that Claude Code writes into a folder of Panestria on the owner's computer counts as "kept" by
-   Panestria. To be careful, Panestria never opens that file.
-2. Whether several threads at once, started by a program, are still ordinary use.
-3. Whether the maker of Panestria agrees to the commercial terms. The page asks for that before a product runs Claude
-   Code.
+Questions for Anthropic:
 
-So this does not replace the owner's yes to the first real thread with Claude Code.
+1. May a program of somebody else start Claude Code with the owner's private subscription at all?
+2. Does a sign-in that Claude Code writes into a folder of Panestria on the owner's computer count as "kept" by
+   Panestria? To be careful, Panestria is not to open that file.
+3. Are several threads at once, started by a program, still ordinary use?
+4. Are the commercial terms also meant for a free program that runs on the owner's computer? The page makes no exception.
+   If they are, the owner of Panestria decides whether to agree. That brings duties, also for what users do.
+5. Does Panestria count as a product that competes with Anthropic's?
+
+What Claude writes stays out of the examples for training, as above. Here the rule is stricter: it means every model.
+
+None of this replaces the owner's yes to the first real thread with Claude Code.
 
 ## The API and the home screen
 
