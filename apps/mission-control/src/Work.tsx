@@ -16,7 +16,7 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
   // they open it.
   const [looking,setLooking] = useState<string|null>(null), opened = useRef(false);
   useLayoutEffect(()=>{
-    const writes = opened.current ? fleet.writing(id) : fleet.draft(id)!=='' && fleet.about(id)!==waits; opened.current = true;
+    const writes = fleet.about(id)!==waits && (opened.current ? fleet.writing(id) : fleet.draft(id)!==''); opened.current = true;
     if(looking!==waits) setLooking(waits && writes ? null : waits);
   },[fleet,id,waits,looking]);
   // What had the focus may be gone now. The next key must not start at the top of the page, and whoever wrote about a
@@ -35,13 +35,13 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
     before={<details className="part"><summary>What {name} did before</summary><History fleet={fleet} id={id} name={name}/></details>}/></div>;
   return <div ref={root} className="talk"><Talk fleet={fleet} id={id} name={name} title={line(title)} thread={thread} folder={thread ? thread.folder : begun!.folder} field={field} close={close} code={code}
     banner={<>{told}{waits ? <p className="banner" role="status">{name} waits for your permission. <button className="link" onClick={()=>setLooking(waits)}>Look at it</button></p> :
-      !told && fleet.note?.thread===id && <Answered text={fleet.note.text} next={next} show={show} close={close}/>}</>}/></div>;
+      fleet.note?.thread===id && <Answered text={fleet.note.text} rest={!next && !told} next={next} show={show} close={close}/>}</>}/></div>;
 }
 // After an answer, the next question is one key away.
-function Answered({text, next, show, close}: {text:string, next:Next|null, show:(id:string,keyboard?:boolean)=>void, close:()=>void}) {
+function Answered({text, rest, next, show, close}: {text:string, rest:boolean, next:Next|null, show:(id:string,keyboard?:boolean)=>void, close:()=>void}) {
   const button = useRef<HTMLButtonElement>(null);
   useEffect(()=>{const at = document.activeElement; if(!at || at===document.body || at.tagName==='H1') button.current?.focus({preventScroll:true});},[]);
-  return <p className="banner" role="status"><span>{text}{!next && ' Nothing else needs you.'}</span> {next ? <button ref={button} className="btn main" onClick={event=>show(next.id,event.detail===0)}>Next: {next.title}</button> :
+  return <p className="banner" role="status"><span>{text}{rest && ' Nothing else needs you.'}</span> {next ? <button ref={button} className="btn main" onClick={event=>show(next.id,event.detail===0)}>Next: {next.title}</button> :
     <button ref={button} className="btn" onClick={close}>All work</button>}</p>;
 }
 
@@ -176,12 +176,12 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
   });
   const send = () => {if(!fleet.csrf || !words.trim() || deaf) return; fleet.write(id,''); bottom.current = true; fleet.say(id,words);};
   // New work goes back into the field for new work, with its AI and its project. Not when other new work is written there.
-  const isNew = fleet.begun().find(one=>one.id===id && !one.made), taken = isNew!==undefined && fleet.draft(NEW)!=='';
+  const isNew = fleet.begun().find(one=>one.id===id && !one.made), taken = isNew!==undefined && fleet.draft(NEW).trim()!=='';
   const takeBack = () => {
     const back = taken ? '' : fleet.takeBack(id); if(!back) return;
     const to = isNew ? NEW : id, draft = fleet.draft(to);
     if(isNew) fleet.choose({agent:isNew.agent,folder:'',typed:isNew.folder});
-    fleet.write(to,draft ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
+    fleet.write(to,draft.trim() ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
   };
   return <>
     <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
