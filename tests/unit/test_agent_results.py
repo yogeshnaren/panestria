@@ -594,6 +594,11 @@ def test_long_texts_do_not_push_out_a_short_one(case: Case, monkeypatch: pytest.
     assert files["long"].unseen == "LONG" and all(
         (file.text is None) == (file.unseen is not None) for file in files.values()
     )
+    for number in range(6):
+        (case.copy / f"a{number}").write_text("x" * 700 + "\n")  # One line can be long, too.
+    (case.copy / "z.sh").write_text("curl example.invalid\n" * 5)
+    files = {file.path: file for file in case.changes().files}
+    assert files["z.sh"].text and [files[f"a{number}"].unseen for number in range(6)].count("TOGETHER") == 5
 
 
 def test_other_bytes_do_not_look_alike(case: Case) -> None:

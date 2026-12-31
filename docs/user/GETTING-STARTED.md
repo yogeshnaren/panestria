@@ -148,9 +148,9 @@ shown, and pictures are only named. The page says so, and you would get them too
 
 If you want the work, choose **Put it into my project**. Your project gets a new branch with these changes, and the page
 says its name. A branch is another version of your project, next to yours. Your own files and branches stay as they are.
-To bring the work into them, run the command that the page shows, in the folder of your project. If Git then says that
-there is a conflict, you have changed the same place, and `git merge --abort` takes it back. If you do not want the work,
-do nothing.
+To bring the work into them, run the command that the page shows, in the folder of your project. Git refuses that as long
+as you have changes of your own in the same files that are not committed. If it says that there is a conflict, you have
+changed the same place, and `git merge --abort` takes it back. If you do not want the work, do nothing.
 
 New files that your `.gitignore` names are neither shown nor taken along. What Panestria cannot take along, for example a
 repository inside of your project, is named on the page. All files of the copy are in

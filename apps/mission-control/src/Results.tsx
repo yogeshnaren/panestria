@@ -46,9 +46,10 @@ const kinds = {ADDED:'New file',CHANGED:'Change',DELETED:'Deleted file'};
 // also take others, and then an AI could make a text disappear.
 // If a file became a link or the other way round, there are two parts of Git, each with such lines at its beginning.
 const hunks = (text: string) => `\n${text}`.split(/\n(?=@@ )/).slice(1).map(part=>{const [head='',...rest] = part.split('\ndiff --git ')[0]!.split('\n'); return {line:/^@@ -\S+ \+([1-9]\d*)/.exec(head)?.[1],text:rest.join('\n')};});
-// Every line of a file from Windows ends with a sign that shows nothing. If all of them have it, it hides nothing.
+// Every line of a file from Windows ends with a sign that shows nothing. If all of them have it, it hides nothing. The
+// last line can be without an end. Then Git says so below it, and such a sign there belongs to the text.
 const windows = (text: string) => {const lines = hunks(text).flatMap(part=>parts(part.text)).filter((line,index,all)=>line[0]!=='\\' && all[index+1]?.[0]!=='\\'); return lines.length>0 && lines.every(line=>line.endsWith('\r'));};
-const plain = (text: string|null) => text!==null && windows(text) ? text.replace(/\r(?=\n|$)/g,'') : text ?? '';
+const plain = (text: string|null) => text!==null && windows(text) ? text.replace(/\r(?=\n(?!\\)|$)/g,'') : text ?? '';
 const size = (file: ChangedFile) => (file.text?.length ?? 0)+40*parts(file.text ?? '').length;
 
 function All({found, name}: {found:Changes, name:string}) {

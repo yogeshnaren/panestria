@@ -85,7 +85,7 @@
 
   /* A question */
   .warn{padding:10px 14px;border-radius:10px;background:light-dark(#fff3e0,#3a2a10)}
-  .changes{padding-top:24px!important}.changes>h1{margin-top:18px}.changes h2 small{font-weight:400;color:var(--soft)}.changes details{margin-top:6px}.changes details>div{margin-top:6px}.changes li{margin-top:4px}.changes .bar pre{margin:8px 0}
+  .changes{padding-top:24px!important}.changes>h1{margin-top:18px}.changes h2 small{font-weight:400;color:var(--soft)}.changes details{margin-top:6px}.changes details>div{margin-top:6px}.changes li{margin-top:4px}.changes .bar pre{margin:8px 0}.changes [data-taken]{border-radius:8px;outline-offset:6px}
   .question{padding-top:58px!important}.question .lead{font-size:18px;line-height:27px;margin-top:8px}.question>details{padding-bottom:40px}
   .question .bar{position:sticky;bottom:0;margin-top:24px;padding:12px 0 14px;background:var(--bg);box-shadow:0 -10px 10px var(--bg);z-index:1}.question .why{min-height:20px;padding-bottom:8px}.question .acts+.small{padding-top:8px;min-height:28px}.question .bar .btn{min-width:128px}.question .bar form{padding-top:12px}.question .bar form~.small{padding-top:10px}.go.wide{width:auto;border-radius:18px;padding:0 14px;font-size:14px;font-weight:500}.question [role=alert]{padding-bottom:8px}
 

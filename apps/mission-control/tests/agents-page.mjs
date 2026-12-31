@@ -771,6 +771,8 @@ const tests = {
     text = await again(changed({path:'sub',was:'REPOSITORY',is_now:'NONE',kind:'DELETED'})); assert.ok(text.includes('It was another repository inside of your project.'));
     text = await again(changed({path:'win.bat',text:'diff --git a/w b/w\n@@ -1,2 +1,2 @@\n one\r\n-two\r\n+2\r\n'})); assert.ok(text.includes('Its lines end as they do on Windows.') && !text.includes('U+000D') && !text.includes('Careful'));
     text = await again(changed({path:'mixed.bat',text:'diff --git a/w b/w\n@@ -1,2 +1,2 @@\n one\n-two\n+two\r\n'})); assert.ok(text.includes('+two⟨U+000D⟩') && text.includes('Careful') && !text.includes('Windows'));
+    const ends = String.raw`\ No newline at end of file`; text = await again(changed({path:'last-line',text:`diff --git a/w b/w\n@@ -1,2 +1,2 @@\n one\r\n-end\n${ends}\n+end\r\n${ends}\n`})); assert.ok(text.includes('+end⟨U+000D⟩') && !text.includes('-end⟨') && !text.includes('one⟨') && text.includes('Careful'));
+    text = await again(changed({path:'win-link',is_now:'LINK',text:`diff --git a/w b/w\n@@ -1 +0,0 @@\n-old\r\ndiff --git a/w b/w\n@@ -0,0 +1 @@\n+/etc/passwd\r\n${ends}\n`})); assert.ok(text.includes('+/etc/passwd⟨U+000D⟩') && text.includes('Careful'));
     text = await again(changed({path:'plain-name'}),changed({path:'gpj.\u202eexe'})); assert.ok(text.includes('Careful')); await close();
   },
   async 'only left-out things are no empty result, and half a copy has no button'() {

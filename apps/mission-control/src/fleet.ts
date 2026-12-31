@@ -253,7 +253,7 @@ export class Fleet {
   // What the AI changed in its copy. It is made for this question, so nobody keeps it. A text says what went wrong.
   async changes(id: string, signal: AbortSignal): Promise<Changes|string|null> {
     try {
-      const found = await json<Changes>(`/v1/agents/threads/${id}/changes`,AbortSignal.any([signal,this.end.signal]),undefined,undefined,130000,8<<20);
+      const found = await json<Changes>(`/v1/agents/threads/${id}/changes`,AbortSignal.any([signal,this.end.signal]),undefined,undefined,130000,12<<20);
       if(found.thread_id!==id || !Array.isArray(found.files)) throw new Error('Unconfirmed changes.');
       return found;
     } catch(error) {return signal.aborted || this.refused(error) ? null : lost(error) && !(error instanceof Faulted) ? 'Panestria did not answer. Look again in a moment.' : reason(error);}

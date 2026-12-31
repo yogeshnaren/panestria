@@ -275,20 +275,20 @@ class AgentResults:
                 )
             )
         # The small ones first. Otherwise an agent could use up the room with long texts, and nobody saw a short one.
-        room = ALL_CHARS
-        for number in sorted(range(len(files)), key=lambda one: (files[one].added or 0) + (files[one].removed or 0)):
-            if files[number].added is None:
-                continue
-            patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
-            where = f":(literal){pairs[number][1]}"
-            text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", where)) if room else None
-            if text is None or room < len(text) <= SHOWN_CHARS:
-                files[number] = files[number].model_copy(update={"unseen": "TOGETHER"})
-            elif len(text) > SHOWN_CHARS:
-                files[number] = files[number].model_copy(update={"unseen": "LONG"})
-            else:
-                files[number] = files[number].model_copy(update={"text": text, "unseen": None})
-                room -= len(text)
+        texts, room = {}, ALL_CHARS
+        patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
+        for number, file in enumerate(files):
+            if file.added is not None:
+                where = f":(literal){pairs[number][1]}"
+                text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", where))
+                if len(text) <= SHOWN_CHARS:
+                    texts[number] = text
+                else:
+                    files[number] = file.model_copy(update={"unseen": "LONG"})
+        for number, text in sorted(texts.items(), key=lambda one: len(one[1])):
+            room -= len(text)
+            update = {"text": text, "unseen": None} if room >= 0 else {"unseen": "TOGETHER"}
+            files[number] = files[number].model_copy(update=update)
         return tuple(files), len(pairs)
 
     def _hand_over(self, work: _Work, commit: str) -> None:
