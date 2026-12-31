@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, get_args
 from uuid import uuid4
 
@@ -227,7 +229,7 @@ def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
 
 def test_a_new_thread_says_what_its_agent_will_not_see(home: Home) -> None:
     for changes in ((), None, ("src/app.py",), ("a", "b")):  # What the owner has not committed.
-        home.stage.changes = changes
+        home.stage.open_changes = changes
         made = home.create()
         assert made["open_changes"] == (None if changes is None else list(changes))
         assert made["more_changes"] == (changes == ("a", "b"))
@@ -255,6 +257,8 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("POST", f"/v1/agents/threads/{run.thread_id}/orders", order),
         ("POST", f"/v1/agents/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True}),
         ("POST", f"/v1/agents/threads/{idle}/delete-files", {}),
+        ("GET", f"/v1/agents/threads/{idle}/changes", None),
+        ("POST", f"/v1/agents/threads/{idle}/take-changes", {"tree": "0" * 40}),
     ]
     home.stage.has.add(idle)
     written = {
@@ -270,7 +274,11 @@ def _everything(home: Home) -> list[Any]:
     return [
         home.stored.sql(f"SELECT * FROM panestria.{table} ORDER BY 1,2")
         for table in ("agent_thread", "agent_thread_run", "agent_thread_order")
-    ] + [home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"), sorted(home.stage.has)]
+    ] + [
+        home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"),
+        sorted(home.stage.has),
+        *home.stage.taken,
+    ]
 
 
 def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
@@ -299,13 +307,13 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert response.status_code in (401, 403), (name, method, path, response.text)
             assert "make test" not in response.text
     assert _everything(home) == before
-    assert home.stage.asked == []  # Nobody else makes Panestria look at a folder.
+    assert home.stage.asked == home.stage.looks == []  # Nobody else makes Panestria look at a folder.
     for method, path, _ in doors:
         if method == "GET":
             assert home.client.get(path, headers=mine).status_code == 200
 
 
-@pytest.mark.parametrize("door", [5, 6, 7])
+@pytest.mark.parametrize("door", [5, 6, 7, 9])
 def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pytest.MonkeyPatch, door: int) -> None:
     _, path, body = _doors(home)[door]
     before = _everything(home)
@@ -319,6 +327,56 @@ def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pyte
     monkeypatch.setattr(agents, "open_database", logged_out)
     assert home.client.post(path, headers=home.session, json=body).status_code in (401, 403)
     assert _everything(home) == before
+
+
+def test_the_owner_sees_what_an_agent_changed_and_takes_exactly_that(home: Home) -> None:
+    thread_id = home.create(title="Fix\n the\tlogin")["id"]
+    path = f"/threads/{thread_id}"
+    seen = home.get(f"{path}/changes")
+    assert seen["thread_id"] == thread_id and seen["count"] == 0 and home.stage.looks == [(thread_id, FOLDER)]
+    for wrong in ({}, {"tree": "x" * 40}, {"tree": "0" * 41}, {"tree": seen["tree"], "folder": "/etc"}):
+        assert home.post(f"{path}/take-changes", wrong, expect=422) == "invalid_request"
+    assert home.post(f"{path}/take-changes", {"tree": "1" * 40}, expect=409) == "agent_changes_moved"
+    assert home.stage.taken == []
+    taken = home.post(f"{path}/take-changes", {"tree": seen["tree"]})
+    assert taken == {"thread_id": thread_id, "branch": "panestria/1", "commit": "1" * 40}
+    message = "Fix the login\n\nMade by an AI agent (codex) in Panestria.\n"
+    assert home.stage.taken == [(thread_id, FOLDER, message)]
+
+
+def test_slow_looks_do_not_keep_the_owner_from_the_rest(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    thread_id, go, at_once, most = home.create()["id"], threading.Event(), [0], [0]
+    works, lock = home.stage.changes, threading.Lock()
+
+    def slow(thread_id: str, folder: str) -> Any:
+        with lock:
+            at_once[0] += 1
+            most[0] = max(most[0], at_once[0])
+        go.wait(20)
+        with lock:
+            at_once[0] -= 1
+        return works(thread_id, folder)
+
+    monkeypatch.setattr(home.stage, "changes", slow)
+    with ThreadPoolExecutor(50) as pool:
+        try:
+            looks = [pool.submit(home.get, f"/threads/{thread_id}/changes") for _ in range(40)]
+            soon(lambda: at_once[0] == 2)
+            assert pool.submit(home.get).result(10)["threads"][0]["id"] == thread_id
+            assert not go.is_set()
+        finally:
+            go.set()
+        assert all(look.result(20)["count"] == 0 for look in looks)
+    assert most == [2]
+
+
+def test_very_old_work_without_a_project_has_no_changes(home: Home) -> None:
+    thread_id = home.create()["id"]
+    with psycopg.connect(home.stored.db.dsn) as db:
+        db.execute("SET session_replication_role=replica")
+        db.execute("UPDATE panestria.agent_thread SET folder=NULL")
+    assert home.get(f"/threads/{thread_id}/changes", expect=409) == "agent_copy_missing"
+    assert home.stage.looks == []
 
 
 def test_what_does_not_exist_is_not_found(home: Home) -> None:

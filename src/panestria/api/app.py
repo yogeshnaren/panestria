@@ -111,6 +111,7 @@ class Agents:
 
         fleet = self.fleet
         app.state.fleet = fleet
+        app.state.slow_files = asyncio.Semaphore(2)
         app.include_router(reads, dependencies=scope_dependencies(self.scope))
         app.include_router(changes, dependencies=scope_dependencies(self.scope))
 

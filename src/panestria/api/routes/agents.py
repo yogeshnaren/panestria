@@ -26,11 +26,14 @@ from panestria.api.auth import (
 from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
 from panestria.contracts.threads import (
+    Changes,
     FleetView,
     NewOrder,
     NewThread,
     RequestDecision,
     StoredRequest,
+    TakeChanges,
+    TakenChanges,
     TakenThread,
     ThreadEntry,
     ThreadPage,
@@ -91,7 +94,18 @@ async def _answer(work: Callable[..., BaseModel], request: Request, *args: Any) 
         return JSONResponse(status_code=503, content=error_body("database_unavailable", retryable=True))
 
 
-async def _change(work: Callable[..., BaseModel], request: Request, model: type[Body], *args: Any) -> JSONResponse:
+async def _answer_slowly(work: Callable[..., BaseModel], request: Request, *args: Any) -> JSONResponse:
+    """Reading or deleting a big folder can take minutes, and all requests share a few threads.
+
+    So most of these wait here, without a thread. Otherwise nobody could stop an agent as long as they last.
+    """
+    async with request.app.state.slow_files:
+        return await _answer(work, request, *args)
+
+
+async def _change(
+    work: Callable[..., BaseModel], request: Request, model: type[Body], *args: Any, answer: Any = None
+) -> JSONResponse:
     try:
         await authorized(request, _api(request))  # A stranger is refused before the body arrives.
     except LoopbackDenied as exc:
@@ -103,7 +117,7 @@ async def _change(work: Callable[..., BaseModel], request: Request, model: type[
         body = model.model_validate_json(raw)
     except ValidationError:
         return JSONResponse(status_code=422, content=error_body("invalid_request"))
-    return await _answer(work, request, body, *args)
+    return await (answer or _answer)(work, request, body, *args)
 
 
 def _write(request: Request, work: Callable[[UnitOfWork, Actor], Any]) -> Any:
@@ -237,7 +251,7 @@ async def delete_files(thread_id: str, request: Request) -> JSONResponse:
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     await no_input(request)
-    return await _answer(_delete_files, request, thread_id)
+    return await _answer_slowly(_delete_files, request, thread_id)
 
 
 def _delete_files(request: Request, thread_id: str) -> ThreadSummary:
@@ -245,6 +259,35 @@ def _delete_files(request: Request, thread_id: str) -> ThreadSummary:
     _write(request, lambda uow, actor: threads.thread(uow, actor, thread_id))
     fleet.delete_files(thread_id)
     return _summary(request, thread_id)
+
+
+# With the changes, because only the server that has the copies can look at them. A phone cannot.
+@changes.get("/v1/agents/threads/{thread_id}/changes", responses={200: {"model": Changes}})
+async def look(thread_id: str, request: Request) -> JSONResponse:
+    """What this agent changed in its copy of the project. It reads the copy now, which can take some seconds."""
+    return await _answer_slowly(_look, request, thread_id)
+
+
+def _look(request: Request, thread_id: str) -> Changes:
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        thread = threads.thread(UnitOfWork(connection), actor, thread_id)
+    return _fleet(request).changes(thread.id)
+
+
+@changes.post(
+    "/v1/agents/threads/{thread_id}/take-changes",
+    responses={200: {"model": TakenChanges}},
+    openapi_extra=_takes(TakeChanges),
+)
+async def take_changes(thread_id: str, request: Request) -> JSONResponse:
+    """A new branch in the owner's project with exactly these changes. No file in the owner's folder changes."""
+    return await _change(_take_changes, request, TakeChanges, thread_id, answer=_answer_slowly)
+
+
+def _take_changes(request: Request, body: TakeChanges, thread_id: str) -> TakenChanges:
+    fleet = _fleet(request)
+    thread: ThreadSummary = _write(request, lambda uow, actor: threads.thread(uow, actor, thread_id))
+    return fleet.take_changes(thread.id, body.tree)
 
 
 @changes.post(

@@ -19,7 +19,7 @@ from test_codex_threads import FAKE, ID, TURN, TURN_STARTS, Play, command, ended
 
 from panestria.brokers.harness.acp_threads import CURSOR, AcpThread
 from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread, ThreadProtocolError
-from panestria.contracts.threads import ThreadEvent, ThreadRequest
+from panestria.contracts.threads import Changes, TakenChanges, ThreadEvent, ThreadRequest
 from panestria.execution import fleet as fleet_module
 from panestria.execution.agent_copies import Project
 from panestria.execution.fleet import Fleet
@@ -40,9 +40,11 @@ class Stage:
         self.broken = False
         self.projects = {FOLDER: FOLDER, "~/ledger": FOLDER}
         self.asked: list[str] = []
-        self.changes: tuple[str, ...] | None = ()
+        self.open_changes: tuple[str, ...] | None = ()
         self.runs: list[ThreadRun] = []
         self.has: set[str] = set()  # Of threads. A launch makes them.
+        self.looks: list[tuple[str, str]] = []
+        self.taken: list[tuple[str, str, str]] = []
         self.deleting: Callable[[], None] = lambda: None
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
@@ -57,7 +59,9 @@ class Stage:
         self.asked.append(folder)
         if folder not in self.projects:
             raise KernelDenied("agent_project_not_usable")
-        return Project(self.projects[folder], self.changes, self.changes is not None and len(self.changes) > 1)
+        return Project(
+            self.projects[folder], self.open_changes, self.open_changes is not None and len(self.open_changes) > 1
+        )
 
     def launch(self, run: ThreadRun, agent: str) -> CodexThread | AcpThread:
         self.runs.append(run)
@@ -82,6 +86,19 @@ class Stage:
     def delete_files(self, thread_id: str) -> None:
         self.deleting()
         self.has.discard(thread_id)
+
+    def changes(self, thread_id: str, folder: str) -> Changes:
+        found = Changes(
+            thread_id=thread_id, tree="0" * 40, files=(), count=0, left_out=(), more_left_out=False, branch=None
+        )
+        self.looks.append((thread_id, folder))
+        return found
+
+    def take_changes(self, thread_id: str, folder: str, tree: str, message: str) -> TakenChanges:
+        if tree != "0" * 40:
+            raise KernelDenied("agent_changes_moved")
+        self.taken.append((thread_id, folder, message))
+        return TakenChanges(thread_id=thread_id, branch="panestria/1", commit="1" * 40)
 
     def gone(self, run: ThreadRun) -> bool:
         program = self.programs.get((run.thread_id, run.number))

@@ -138,10 +138,21 @@ What does not work yet:
 
 - Codex sees only what you have committed.
 - Its container has Python, but no Git, no compiler and no Node. So it cannot run the tests of most projects.
-- **Nothing brings the finished work into your project.** The page shows what Codex has changed. The files are in
-  `~/.local/share/panestria/agent-copies`, in a folder with a long number, and you can copy one from there after you have
-  read it. Do not use Git there, and do not open that folder with an editor that does. An agent can change the settings of
-  Git in its copy, and then Git starts whatever they name.
+- Nobody checks what Codex has changed, only you.
+
+### Get the finished work
+
+When Codex is done, choose **See the changes**. The page shows every changed file and what is different in it. Read it:
+an agent can make mistakes, and text that it has read can lead it astray.
+
+If you want the work, choose **Put it into my project**. Your project gets a new branch with exactly what you saw, and
+the page says its name. Your own files and branches stay as they are. To bring the work into them, run the command that
+the page shows, in the folder of your project. If you do not want it, do nothing.
+
+New files that your `.gitignore` names are neither shown nor taken along. What Panestria cannot take along, for example a
+repository inside of your project, is named on the page. All files of the copy are in
+`~/.local/share/panestria/agent-copies`, in a folder with a long number. Do not use Git there, and do not open that folder
+with an editor that does. An agent can change the settings of Git in its copy, and then Git starts whatever they name.
 
 Each piece of work keeps its copy, and that takes space. When you do not need it any more, close the work, open "About
 this work" and choose **Delete…**. The conversation stays, but the agent cannot go on with it. Take out first what you

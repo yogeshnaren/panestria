@@ -1,7 +1,9 @@
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from 'react';
 import {NEW, inTurn, live, phone, vendor, type Asked, type Entry, type Fleet, type Thread} from './fleet';
 import {Arrow, project, sends, useNow, whyNot} from './Home';
+import {Results} from './Results';
 import {useSteady} from './steady';
+import {Diff, Exact, Name, count, parts} from './Texts';
 import {exact, exactName, hides, line, prose} from './visible';
 
 const SHOWN_CHARS = 400_000;  // Of one question. What is longer blocks the page, so nobody could read it here.
@@ -14,7 +16,7 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
   const waits = fleet.asks(id);
   // A question takes the page, but not from an owner who writes something else. Then a line says that it is there until
   // they open it.
-  const [looking,setLooking] = useState<string|null>(null), opened = useRef(false);
+  const [looking,setLooking] = useState<string|null>(null), opened = useRef(false), [results,setResults] = useState(false);
   useLayoutEffect(()=>{
     const writes = fleet.about(id)!==waits && (opened.current ? fleet.writing(id) : fleet.draft(id)!==''); opened.current = true;
     if(looking!==waits) setLooking(waits && writes ? null : waits);
@@ -33,7 +35,8 @@ export function Work({fleet, id, close, code, next, show}: {fleet:Fleet, id:stri
   const told = wrong.length>0 && <p className="banner bad" role="alert"><span>{wrong.map(({text})=>text).join(' ')}</span> <button className="btn" onClick={()=>fleet.understood(id)}>OK</button></p>;
   if(waits && looking===waits) return <div ref={root}>{told}<Question key={waits} fleet={fleet} id={waits} thread={id} name={name} title={line(title)} code={code} adds={thread?.can_add ?? false}
     before={<details className="part"><summary>What {name} did before</summary><History fleet={fleet} id={id} name={name}/></details>}/></div>;
-  return <div ref={root} className="talk"><Talk fleet={fleet} id={id} name={name} title={line(title)} thread={thread} folder={thread ? thread.folder : begun!.folder} field={field} close={close} code={code}
+  if(results && thread) return <div ref={root}>{told}<Results fleet={fleet} thread={thread} name={name} title={line(title)} code={code} close={()=>setResults(false)}/></div>;
+  return <div ref={root} className="talk"><Talk fleet={fleet} id={id} name={name} title={line(title)} thread={thread} folder={thread ? thread.folder : begun!.folder} field={field} close={close} code={code} see={()=>setResults(true)}
     banner={<>{told}{waits ? <p className="banner" role="status">{name} waits for your permission. <button className="link" onClick={()=>setLooking(waits)}>Look at it</button></p> :
       fleet.note?.thread===id && <Answered text={fleet.note.text} rest={!next && !told} next={next} show={show} close={close}/>}</>}/></div>;
 }
@@ -98,21 +101,9 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
   </div>;
 }
 const texts = ({request}: Asked) => [request.command,request.folder,request.reason,...request.files.flatMap(file=>[file.path,file.diff])];
-const parts = (text: string) => text.replace(/\n$/,'').split('\n');
 // A line costs as much as forty letters: a page with very many of them stands still, too.
 const length = (asked: Asked) => texts(asked).reduce((sum,text)=>sum+exact(text).length+40*parts(text).length,0);
 const lines = (text: string) => {const found = parts(text).length; return found>1 ? `, ${found} lines` : '';};
-// A long line goes on below itself, and must not look like the next one, nor the next one like a part of it. So the lines
-// of a command or a new file have numbers. In a change the signs do the same. What goes on is set in.
-const Exact = memo(function Exact({text}: {text:string}) {
-  const found = parts(exact(text));
-  return <pre className="exact lines" data-numbers={found.length>1 ? String(found.length).length : undefined}>{found.map((line,index)=><span key={index} data-line={index+1}>{line+'\n'}</span>)}</pre>;
-});
-// A new file has no signs, so it gets no colours.
-const Diff = memo(function Diff({text}: {text:string}) {
-  return <pre className="exact lines">{parts(exact(text)).map((line,index)=><span key={index} data-sign={/^[+-]/.exec(line)?.[0] ?? ''}>{line+'\n'}</span>)}</pre>;
-});
-const Name = ({text}: {text:string}) => <code className="exact">{exactName(text)}</code>;
 const change = {add:'New file',update:'Change',delete:'Delete'};
 const Request = memo(function Request({asked, name}: {asked:Asked, name:string}) {
   const {request} = asked;
@@ -154,8 +145,8 @@ function Files({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
     {asks ? <span className="acts"><button className="btn stop" aria-disabled={doing || !fleet.csrf} onClick={()=>void go()}>{doing ? 'Deleting…' : 'Delete them'}</button><button className="btn" autoFocus disabled={doing} onClick={()=>{setAsks(false); setKept(true); setWrong('');}}>Keep them</button></span> :
       <button className="btn" autoFocus={kept} aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) setAsks(true);}}>Delete…</button>}</li>;
 }
-function Talk({fleet, id, name, title, thread, folder, field, close, code, banner}: {fleet:Fleet, id:string, name:string, title:string, thread:Thread|undefined, folder:string|null,
-  field:RefObject<HTMLTextAreaElement|null>, close:()=>void, code:ReactNode, banner:ReactNode}) {
+function Talk({fleet, id, name, title, thread, folder, field, close, code, see, banner}: {fleet:Fleet, id:string, name:string, title:string, thread:Thread|undefined, folder:string|null,
+  field:RefObject<HTMLTextAreaElement|null>, close:()=>void, code:ReactNode, see:()=>void, banner:ReactNode}) {
   const {page,stale} = fleet.history(id), words = fleet.draft(id), stop = fleet.stops.get(id), where = project(folder), top = useRef<HTMLDivElement>(null);
   const works = thread!==undefined && inTurn(thread), deaf = works && !thread.can_add, gone = page?.files==='GONE' || page?.files==='PART';
   const there = new Set([...(page?.entries ?? []).map(({order_id})=>order_id),...(page?.waiting_orders ?? []).map(order=>order.id)]);
@@ -195,7 +186,8 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
   };
   return <>
     <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where,gone)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
-        {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
+        {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}
+        {!works && !phone && folder!==null && thread?.started && page?.files==='HERE' && <button className="btn" onClick={see}>See the changes</button>}</div>
       {stop && <p role="alert">{stop}</p>}
       <details><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
@@ -242,7 +234,6 @@ function History({fleet, id, name, since=null}: {fleet:Fleet, id:string, name:st
       {page.waiting_orders.map(order=><li key={order.id}>{order.text ? <Yours text={order.text} note={`Waits for ${name}`}/> : <p className="small soft">{order.kind==='CLOSE' ? `You close ${name}…` : 'You stop it…'}</p>}</li>)}</ol></>;
 }
 const Yours = ({text, note, children}: {text:string, note?:string, children?:ReactNode}) => <div className="yours"><b className="quiet">You: </b><p>{prose(text)}</p>{note && <small>{note}{children}</small>}</div>;
-const count = (number: number, one: string, more: string) => number===1 ? `1 ${one}` : `${number} ${more}`;
 // Commands and files in between are one line. Whoever wants to see them opens it.
 const Steps = memo(function Steps({work, name}: {work:Entry[], name:string}) {
   const commands = work.filter(({event})=>event!.kind==='COMMAND'), changes = work.filter(({event})=>event!.kind==='FILES');

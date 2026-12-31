@@ -14,6 +14,7 @@ export function wish(of, more={}, expires=30*60000) {
   return {id:randomUUID(),thread_id:of.id,request,sha256:createHash('sha256').update(JSON.stringify(request)).digest('hex'),state:'WAITING',expires_at:new Date(Date.now()+expires).toISOString()};
 }
 export const file = more => ({path:'a',change:'update',diff:'x',replaces_a_file:false,outside_the_project:false,...more});
+export const changed = more => ({path:'src/tax/refund.ts',kind:'CHANGED',link:false,runs:false,added:1,removed:1,text:'diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -12,3 +12,3 @@ function refund\n  const net = total;\n-  return round(round(net));\n+  return round(net);\n',...more});
 export const files = (...found) => ({kind:'FILES',command:'',folder:'',files:found});
 export const said = (seq, text, more={}) => ({seq,run:1,at:now(),event:{seq,kind:'MESSAGE',turn_id:'t',text,shortened:false,exit_code:null,still_running:0,files:[],request:null,result:null},
   order_id:null,order:null,order_state:null,order_reason:null,text:'',request_id:null,request_state:null,...more});
@@ -24,7 +25,7 @@ export const sleep = ms => new Promise(done=>setTimeout(done,ms));
 
 // What the server knows is in `s`. `s.hook` can answer first, and returns true when it did.
 export async function open(browser, s, {width=1280, height=820, pair=true, scopes='agents activity ask', more='', phone=false}={}) {
-  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.deleted ??= []; s.files ??= {}; s.waitingOrders ??= {}; s.said ??= {};
+  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.deleted ??= []; s.files ??= {}; s.changes ??= {}; s.taken ??= []; s.looks ??= []; s.waitingOrders ??= {}; s.said ??= {};
   s.agents ??= [{agent:'claude-code',reason:'agent_unavailable'},{agent:'codex',reason:''},{agent:'cursor',reason:'agent_unavailable'},{agent:'copilot',reason:'agent_unavailable'}];
   const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></div>',phone ? '<div id="root" data-phone-observer="true" data-agents-watched="true"></div>' : `<div id="root" data-session-scopes="${scopes}"></div>`);
   if(phone) {s.agents = []; s.said = {}; s.sent = [];}  // No program runs in the server of the phone, so it does not know these.
@@ -40,6 +41,8 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(action==='orders') s.orders.push({thread:id,...body});
     if(action==='run') s.runs.push(id);
     if(action==='delete-files') s.deleted.push(id);
+    if(action==='changes') s.looks.push(id);
+    if(action==='take-changes') s.taken.push([id,body.tree]);
     if(action==='decision') s.decisions.push([id,body.allow,body.sha256]);
     if(path==='/v1/agents/threads') s.begun.push(body);
     if(phone && post) {s.sent.push(path); if(!['/v1/session/pair','/v1/session/logout'].includes(path)) return refuse('phone_read_only','phone_read_only',403);}
@@ -70,6 +73,9 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
       Object.assign(found,{state:'IDLE',started:true,can_start:false}); return reply(found);
     }
     if(action==='delete-files') {if(!found.can_start) return refuse('thread_already_running'); s.files[id] = 'GONE'; return reply(found);}
+    const changes = () => {const files = s.changes[id] ?? []; return {thread_id:id,tree:createHash('sha1').update(JSON.stringify(files)).digest('hex'),files,count:files.length,left_out:[],more_left_out:false,branch:null,...s.about?.[id]};};
+    if(action==='changes') return reply(changes());
+    if(action==='take-changes') {if(body.tree!==changes().tree) return refuse('agent_changes_moved','The files changed after you looked at them.'); const branch = 'panestria/'+id.slice(0,8); (s.about ??= {})[id] = {...s.about[id],branch}; return reply({thread_id:id,branch,commit:'1'.repeat(40)});}
     if(action==='orders') {
       const list = s.entries[id] ??= [];
       if(!list.some(({order_id})=>order_id===body.order_id)) {

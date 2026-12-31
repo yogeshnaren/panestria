@@ -18,9 +18,10 @@ from uuid import uuid4
 
 import pytest
 
+from panestria.contracts.threads import Changes, TakenChanges
 from panestria.execution import agent_results
 from panestria.execution.agent_copies import ProjectCopies, StepFailed
-from panestria.execution.agent_results import AgentResults, Changes
+from panestria.execution.agent_results import AgentResults
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 
@@ -68,7 +69,7 @@ class Case:
     def changes(self) -> Changes:
         return self.results.changes(self.id, str(self.project))
 
-    def take(self, tree: str | None = None) -> agent_results.Taken:
+    def take(self, tree: str | None = None) -> TakenChanges:
         return self.results.take(self.id, str(self.project), tree or self.changes().tree, "Fix it\n\nMade by Codex.\n")
 
     def state(self) -> tuple[str, ...]:
@@ -148,7 +149,8 @@ def test_a_branch_gets_exactly_what_the_owner_saw(case: Case) -> None:
     (case.copy / "link").symlink_to("a.txt")
     head = git(case.project, "rev-parse", "HEAD")
     seen = case.changes()
-    files, _, status = case.state()
+    assert seen.branch is None
+    _, _, status = case.state()
     taken = case.take(seen.tree)
     assert taken.branch == f"panestria/{case.id[:8]}"
     assert git(case.project, "rev-parse", taken.branch, f"{taken.branch}^", f"{taken.branch}^{{tree}}").split() == [
@@ -165,6 +167,7 @@ def test_a_branch_gets_exactly_what_the_owner_saw(case: Case) -> None:
     )
     assert case.state()[2] == status and (case.project / "a.txt").read_text() == "one\ntwo\n"
     assert case.take(seen.tree) == taken  # Asked twice, for example after a lost answer.
+    assert case.changes().branch == taken.branch
 
     (case.copy / "a.txt").write_text("newer\n")
     second = case.take()

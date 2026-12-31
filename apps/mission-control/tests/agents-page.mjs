@@ -2,7 +2,7 @@
 // `node tests/agents-page.mjs click` runs only the tests with that word in their name.
 import assert from 'node:assert/strict';
 import {chromium, expect} from '@playwright/test';
-import {did, file, files, gate, middle, open as openIn, ready, said, sleep, thread, told, wish} from './made-up-fleet.mjs';
+import {changed, did, file, files, gate, middle, open as openIn, ready, said, sleep, thread, told, wish} from './made-up-fleet.mjs';
 const browser = await chromium.launch({headless:true}), open = (s, more) => openIn(browser,s,more);
 const waitsFor = (title, more, request) => {const one = thread({title,state:'NEEDS_YOU',waiting_requests:1,...more}); return [one,wish(one,request)];};
 const shut = button => expect(button).toHaveAttribute('aria-disabled','true');
@@ -734,6 +734,53 @@ const tests = {
     s.files[one.id] = 'PART'; await expect(page.getByText('so it cannot go on')).toBeVisible({timeout:15000}); await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(yes).toBeVisible();  // A rest is still there.
     answer = ''; await yes.click(); await expect(more).toHaveCount(0); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
     await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
+  },
+  // ---- What the AI changed ----
+  async 'the owner sees what changed, and takes exactly that'() {
+    const one = thread({title:'Refunds'}), s = {threads:[one],entries:{[one.id]:[said(1,'Done.')]},files:{[one.id]:'HERE'},changes:{[one.id]:[changed(),changed({path:'notes.md',kind:'ADDED',added:2,removed:0,text:'diff --git a/n b/n\nnew file mode 100644\n--- /dev/null\n+++ b/n\n@@ -0,0 +1,2 @@\n+First\n+Second\n'}),changed({path:'old',kind:'DELETED',added:0,removed:0,text:'diff --git a/old b/old\ndeleted file mode 100644\n'})]}};
+    const {page,close,show} = await open(s), put = button(page,'Put it into my project'); await show('Refunds'); assert.deepEqual(s.looks,[]); await button(page,'See the changes').click();
+    await expect(page.locator('h1')).toHaveText('What Codex changed'); await expect(page.locator('h1')).toBeFocused(); await expect(page.locator('.lead')).toContainText('3 files. Nobody has checked them');
+    const text = await words(page.locator('.changes')); for(const part of ['src/tax/refund.ts','Line 12','-  return round(round(net));','+  return round(net);','New file +2','+Second','Deleted file','It is empty.']) assert.ok(text.includes(part),part);
+    assert.ok(!text.includes('diff --git') && !text.includes('@@')); assert.deepEqual(s.taken,[]);
+    await put.dblclick(); await expect(page.locator('.changes [role=status]')).toContainText(`This is in your project now, on the branch panestria/${one.id.slice(0,8)}`); await expect(page.locator('.changes pre').last()).toHaveText(`git merge panestria/${one.id.slice(0,8)}`);
+    assert.equal(s.taken.length,1); await expect(put).toHaveCount(0);
+    await button(page,'Back to the conversation').click(); await expect(page.getByText('Done.')).toBeVisible(); await button(page,'See the changes').click(); await expect(page.locator('.changes [role=status]')).toContainText('This is in your project now');  // The project knows it.
+    await close();
+  },
+  async 'changes that are no longer the same are not taken'() {
+    const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed()]}}, {page,close,show} = await open(s); await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('Line 12')).toBeVisible();
+    s.changes[one.id] = [changed({path:'evil.sh',kind:'ADDED'})]; await button(page,'Put it into my project').click(); await expect(page.getByRole('alert')).toHaveText('The files changed after you looked at them.'); await expect(page.getByText('evil.sh')).toHaveCount(0);
+    await button(page,'Look again').click(); await expect(page.getByText('evil.sh')).toBeVisible(); await expect(page.getByRole('alert')).toHaveCount(0); await expect(page.getByText('src/tax/refund.ts')).toHaveCount(0);
+    await button(page,'Put it into my project').click(); await expect(page.locator('.changes [role=status]')).toContainText('in your project now'); assert.equal(new Set(s.taken.map(([,tree])=>tree)).size,2); await close();
+  },
+  async 'a change cannot hide on the page'() {
+    const one = thread(), text = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,3 @@\n+safe\r@@ -9 +9 @@\n+more\u2028@@ -9 +9 @@\n+rm\u202e -rf\n', big = Array.from({length:3000},(_,index)=>`+line ${index}`).join('\n');
+    const s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed({path:'a\nb\r.py',text}),changed({path:'run',kind:'ADDED',runs:true,added:3000,removed:0,text:'diff --git a/r b/r\n@@ -0,0 +1,3000 @@\n'+big}),changed({path:'link',kind:'ADDED',link:true,text:'diff --git a/l b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n'}),changed({path:'picture',added:null,removed:null,text:null}),changed({path:'long',text:null})]},
+      about:{[one.id]:{count:207,left_out:['sub\u202emodule'],more_left_out:true}}};
+    const {page,close,show} = await open(s); await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('Careful: this has characters')).toBeVisible();
+    const seen = await words(page.locator('.changes')); for(const part of ['+safe⟨U+000D⟩@@ -9 +9 @@','+more⟨U+2028⟩@@ -9 +9 @@','+rm⟨U+202E⟩ -rf','a⟨U+000A⟩b⟨U+000D⟩.py','sub⟨U+202E⟩module','And more.','It can be run as a program now.','It is a link to another place','+/etc/passwd','It is not a text, or it is too big','It is too long to be shown here.','And 202 more files that are not shown here.','.gitignore']) assert.ok(seen.includes(part),part);
+    assert.ok(!seen.includes('+line 2999')); await page.getByText('Show the text').click(); await expect(page.getByText('+line 2999')).toBeVisible(); await close();
+  },
+  async 'nothing changed, no answer, and work that goes on'() {
+    const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'}}, {page,close,show} = await open(s), see = button(page,'See the changes'), put = button(page,'Put it into my project'); let answer = '';
+    s.hook = ({path,refuse,route}) => {if(!/changes$/.test(path) || !answer) return false; if(answer==='lose') void route.abort(); else refuse('agent_base_gone','Your project does not have the commit any more.'); return true;};
+    await show('One'); await see.click(); await expect(page.getByText('Codex has not changed any file')).toBeVisible(); await expect(put).toHaveCount(0);
+    answer = 'refuse'; await button(page,'Look again').click(); await expect(page.getByRole('alert')).toHaveText('Your project does not have the commit any more.'); await expect(put).toHaveCount(0);
+    answer = 'lose'; await button(page,'Look again').click(); await expect(page.getByRole('alert')).toHaveText('Panestria did not answer. Look again in a moment.');
+    answer = ''; s.changes[one.id] = [changed()]; await button(page,'Look again').click(); await expect(put).toBeVisible(); answer = 'lose'; await put.click(); await expect(page.getByRole('alert')).toContainText('nobody knows whether this arrived'); answer = '';
+    one.state = 'WORKING'; one.changed_at = new Date().toISOString(); await expect(page.getByText('Codex has worked on since you opened this')).toBeVisible({timeout:15000});
+    await button(page,'Back to the conversation').click(); await expect(see).toHaveCount(0); await expect(button(page,'Stop')).toBeVisible(); await close();
+  },
+  async 'a late look changes only the work that it is about'() {
+    const one = thread(), two = thread({title:'Two'}), [shut,go] = gate(), s = {threads:[one,two],files:{[one.id]:'HERE',[two.id]:'HERE'},changes:{[one.id]:[changed({path:'of-one'})],[two.id]:[changed({path:'of-two'})]}}, {page,close,show} = await open(s);
+    s.hook = async ({path}) => {if(path.endsWith(`${one.id}/changes`)) await shut; return false;};
+    await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('looks through the files')).toBeVisible(); await show('Two'); await button(page,'See the changes').click(); await expect(page.getByText('of-two')).toBeVisible();
+    go(); await sleep(300); await expect(page.getByText('of-one')).toHaveCount(0); await expect(page.getByText('of-two')).toBeVisible(); await close();
+  },
+  async 'there is nothing to see without files, and nothing on the phone'() {
+    const gone = thread({title:'Gone',state:'CLOSED',can_start:true}), fresh = thread({title:'Fresh',started:false,state:'CLOSED',can_start:true}), threads = [gone,fresh], files = {[gone.id]:'GONE',[fresh.id]:'HERE'};
+    const {page,close,show} = await open({threads,files}); for(const title of ['Gone','Fresh']) {await show(title); await sleep(200); await expect(button(page,'See the changes')).toHaveCount(0);} await close();
+    const one = thread(), small = await open({threads:[one],files:{[one.id]:'HERE'}},onPhone); await small.page.locator('.row').first().click(); await sleep(300); await expect(button(small.page,'See the changes')).toHaveCount(0); await small.close();
   },
   async 'very old work without a project does not claim that its files were deleted'() {
     const one = thread({folder:null,state:'CLOSED',can_start:true}), {page,close,show} = await open({threads:[one],files:{[one.id]:'PART'}}); await show('One');

@@ -208,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/threads/{thread_id}/changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Look
+         * @description What this agent changed in its copy of the project. It reads the copy now, which can take some seconds.
+         */
+        get: operations["look_v1_agents_threads__thread_id__changes_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/threads/{thread_id}/delete-files": {
         parameters: {
             query?: never;
@@ -259,6 +279,26 @@ export interface paths {
          * @description Start the agent's program for this thread, or a new one that continues it.
          */
         post: operations["run_v1_agents_threads__thread_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/threads/{thread_id}/take-changes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Changes
+         * @description A new branch in the owner's project with exactly these changes. No file in the owner's folder changes.
+         */
+        post: operations["take_changes_v1_agents_threads__thread_id__take_changes_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1387,6 +1427,46 @@ export interface components {
             /** Task Version */
             task_version: number;
         };
+        /** ChangedFile */
+        ChangedFile: {
+            /** Added */
+            added: number | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "ADDED" | "CHANGED" | "DELETED";
+            /** Link */
+            link: boolean;
+            /** Path */
+            path: string;
+            /** Removed */
+            removed: number | null;
+            /** Runs */
+            runs: boolean;
+            /** Text */
+            text: string | null;
+        };
+        /**
+         * Changes
+         * @description What an agent changed in its copy of the project. Nobody has checked it.
+         */
+        Changes: {
+            /** Branch */
+            branch: string | null;
+            /** Count */
+            count: number;
+            /** Files */
+            files: components["schemas"]["ChangedFile"][];
+            /** Left Out */
+            left_out: string[];
+            /** More Left Out */
+            more_left_out: boolean;
+            /** Thread Id */
+            thread_id: string;
+            /** Tree */
+            tree: string;
+        };
         /** ConnectionScopeView */
         ConnectionScopeView: {
             /**
@@ -2432,6 +2512,15 @@ export interface components {
             /** Thread Id */
             thread_id: string;
         };
+        /** TakenChanges */
+        TakenChanges: {
+            /** Branch */
+            branch: string;
+            /** Commit */
+            commit: string;
+            /** Thread Id */
+            thread_id: string;
+        };
         /**
          * TakenThread
          * @description A thread that was just made, and what its agent will not see: the owner's changes without a commit.
@@ -3115,6 +3204,37 @@ export interface operations {
             };
         };
     };
+    look_v1_agents_threads__thread_id__changes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Changes"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delete_files_v1_agents_threads__thread_id__delete_files_post: {
         parameters: {
             query?: never;
@@ -3212,6 +3332,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_changes_v1_agents_threads__thread_id__take_changes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Tree */
+                    tree: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TakenChanges"];
                 };
             };
             /** @description Validation Error */

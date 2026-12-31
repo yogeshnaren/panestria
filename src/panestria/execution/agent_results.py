@@ -19,10 +19,11 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO
 from uuid import UUID
 
 from panestria.contracts.private_paths import folded_name
+from panestria.contracts.threads import ChangedFile, Changes, TakenChanges
 from panestria.execution.agent_copies import ProjectCopies, StepFailed
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
@@ -49,34 +50,6 @@ _MADE_BY = {
     "GIT_COMMITTER_NAME": _NAME,
     "GIT_COMMITTER_EMAIL": _MAIL,
 }
-
-type Kind = Literal["ADDED", "CHANGED", "DELETED"]
-
-
-@dataclass(frozen=True)
-class ChangedFile:
-    path: str
-    kind: Kind
-    link: bool  # It is a link now, and its text is where it leads.
-    runs: bool  # The agent made a program of it: it may be executed now, and could not before.
-    added: int | None  # Lines. None: not a text, or bigger than `TEXT_BYTES`.
-    removed: int | None
-    text: str | None  # The difference. None: too long, or not looked at.
-
-
-@dataclass(frozen=True)
-class Changes:
-    tree: str  # Names exactly these contents. Whoever takes them over says it again.
-    files: tuple[ChangedFile, ...]  # The first `SHOWN`.
-    count: int
-    left_out: tuple[str, ...]  # The first `LEFT_OUT` of what cannot be taken over.
-    more_left_out: bool
-
-
-@dataclass(frozen=True)
-class Taken:
-    branch: str
-    commit: str
 
 
 @dataclass(frozen=True)
@@ -111,10 +84,19 @@ class AgentResults:
         """It can be asked while the agent works. Then a file can be half written."""
         with self._work(thread_id, project) as work:
             left_out = self._collect(work)
-            files = self._differences(work)
-            return Changes(work.tree, *files, tuple(left_out[:LEFT_OUT]), len(left_out) > LEFT_OUT)
+            files, count = self._differences(work)
+            branch, commit = self._branch(work)
+            return Changes(
+                thread_id=work.thread,
+                tree=work.tree,
+                files=files,
+                count=count,
+                left_out=tuple(left_out[:LEFT_OUT]),
+                more_left_out=len(left_out) > LEFT_OUT,
+                branch=branch if commit else None,
+            )
 
-    def take(self, thread_id: str, project: str, tree: str, message: str) -> Taken:
+    def take(self, thread_id: str, project: str, tree: str, message: str) -> TakenChanges:
         """A new branch in the owner's repository with exactly what the owner has seen as `tree`.
 
         The same again gives the branch that is there.
@@ -127,7 +109,7 @@ class AgentResults:
                 raise KernelDenied("agent_changes_none")
             branch, commit = self._branch(work)
             if commit:
-                return Taken(branch, commit)
+                return TakenChanges(thread_id=work.thread, branch=branch, commit=commit)
             with tempfile.TemporaryFile(dir=work.stage.parent) as text:
                 text.write(message.replace("\0", "").encode("utf-8", "replace"))
                 text.seek(0)
@@ -136,7 +118,7 @@ class AgentResults:
                 self._hand_over(work, commit)
                 # Only a name that is new. The zeros say so to Git, for the case that somebody else was faster.
                 self._owners(work, "update-ref", f"refs/heads/{branch}", commit, "0" * len(commit))
-            return Taken(branch, commit)
+            return TakenChanges(thread_id=work.thread, branch=branch, commit=commit)
 
     def _branch(self, work: _Work) -> tuple[str, str]:
         """The branch that has these contents already, with its commit. Or a name that is free, with none."""
@@ -279,9 +261,17 @@ class AgentResults:
                     text = None
                 else:
                     room -= len(text)
-            kind: Kind = "ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED"
-            runs = now == "100755" and before != "100755"
-            files.append(ChangedFile(_shown(path), kind, now == "120000", runs, added, removed, text))
+            files.append(
+                ChangedFile(
+                    path=_shown(path),
+                    kind="ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED",
+                    link=now == "120000",
+                    runs=now == "100755" and before != "100755",
+                    added=added,
+                    removed=removed,
+                    text=text,
+                )
+            )
         return tuple(files), len(pairs)
 
     def _hand_over(self, work: _Work, commit: str) -> None:

@@ -13,6 +13,8 @@ export type Page = components['schemas']['ThreadPage'];
 export type Thread = components['schemas']['ThreadSummary'];
 export type Entry = components['schemas']['ThreadEntry'];
 export type Asked = components['schemas']['StoredRequest'];
+export type Changes = components['schemas']['Changes'];
+export type ChangedFile = components['schemas']['ChangedFile'];
 export type Agent = Thread['agent'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
@@ -247,6 +249,22 @@ export class Fleet {
       try {const page = await this.read(id,'',this.end.signal), mine = this.history(id); if(!this.over && page.thread.id===id && mine.page) mine.page = {...mine.page,thread:page.thread,files:page.files};} catch {/* The next read says it. */}
       this.tell(); return '';
     } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer, so nobody knows whether the files are deleted. This can take a while. Look again in a moment.' : reason(error);}
+  }
+  // What the AI changed in its copy. It is made for this question, so nobody keeps it. A text says what went wrong.
+  async changes(id: string, signal: AbortSignal): Promise<Changes|string|null> {
+    try {
+      const found = await json<Changes>(`/v1/agents/threads/${id}/changes`,AbortSignal.any([signal,this.end.signal]),undefined,undefined,130000,8<<20);
+      if(found.thread_id!==id || !Array.isArray(found.files)) throw new Error('Unconfirmed changes.');
+      return found;
+    } catch(error) {return signal.aborted || this.refused(error) ? null : lost(error) && !(error instanceof Faulted) ? 'Panestria did not answer. Look again in a moment.' : reason(error);}
+  }
+  // A new branch in the owner's project with exactly the changes that have this name.
+  async takeChanges(id: string, tree: string): Promise<{branch:string, error:string}> {
+    try {
+      const {thread_id,branch} = await json<components['schemas']['TakenChanges']>(`/v1/agents/threads/${id}/take-changes`,this.end.signal,{tree},this.csrf ?? undefined,130000);
+      if(thread_id!==id || !branch) throw new Error('Unconfirmed branch.');
+      return {branch,error:''};
+    } catch(error) {return {branch:'',error:this.refused(error) ? '' : lost(error) ? 'Panestria did not answer, so nobody knows whether this arrived. Look again: if it did, the branch is named here.' : reason(error)};}
   }
   // `again`: for a message that may have come after the stop. Then it is fine if nothing runs any more.
   private halt(id: string, kind: 'INTERRUPT'|'CLOSE', again = false): void {
