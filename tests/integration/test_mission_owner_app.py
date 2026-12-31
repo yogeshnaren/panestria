@@ -219,6 +219,8 @@ def test_browser_runs_two_agents_and_answers_them_on_their_page(
     done = item("completed", type="agentMessage", text="The old page stays.")
     stage.script(*TURN_STARTS, *STEERED, done, ended(), method="thread/resume")
     launch = stage.launch
+    with psycopg.connect(owner_setup.task["dsn"]) as db:  # Other tests leave threads in the same database.
+        (began,) = db.execute("SELECT clock_timestamp()").fetchone() or ()
 
     def slow_the_third_time(run: ThreadRun, agent: str) -> Any:
         if len(stage.programs) == 2:
@@ -240,7 +242,8 @@ def test_browser_runs_two_agents_and_answers_them_on_their_page(
     with psycopg.connect(owner_setup.task["dsn"]) as db:
         found = db.execute(
             "SELECT t.title,t.state,r.end_reason FROM panestria.agent_thread t JOIN panestria.agent_thread_run r"
-            " ON r.thread_id=t.id ORDER BY t.created_at,r.run"
+            " ON r.thread_id=t.id WHERE t.created_at>=%s ORDER BY t.created_at,r.run",
+            (began,),
         ).fetchall()
     # The first was ended by the owner on the page, the others by the end of the server.
     assert found == [(title, "CLOSED", "closed_by_owner") for title in ("Fix the login", "Fix the login", "Add tests")]
