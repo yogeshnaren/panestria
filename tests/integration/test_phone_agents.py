@@ -42,6 +42,13 @@ from panestria.kernel.uow import UnitOfWork
 BEFORE, ROLES = "0047_agent_thread_folder", "0048_phone_reads_agents"
 
 
+def _doors_for_looking(home: Home) -> list[str]:  # noqa: F811
+    """What a phone can see. The changes of an agent are read from its files, which only the laptop's server can do."""
+    seen = [path for method, path, _ in _doors(home) if method == "GET" and not path.endswith("/changes")]
+    assert len(seen) == len(agents.reads.routes)
+    return seen
+
+
 class Phone:
     def __init__(self, stored: Threads, config: PhoneSettings, token: str) -> None:
         self.stored, self.config, self.token = stored, config, token
@@ -76,7 +83,7 @@ def phones(fleet: Threads, tmp_path: Path) -> Iterator[Any]:  # noqa: F811
 
 
 def test_the_phone_sees_what_the_laptop_sees(home: Home, phones: Any) -> None:  # noqa: F811
-    seen = [path for method, path, _ in _doors(home) if method == "GET"]
+    seen = _doors_for_looking(home)
     with phones(agents=True) as phone:
         for path in seen:
             laptop, shown = home.get(path.removeprefix("/v1/agents")), phone.client.get(path)
@@ -107,6 +114,7 @@ def test_a_paired_phone_changes_nothing(home: Home, phones: Any) -> None:  # noq
                 assert tried == "HEAD" or refused.json()["code"] == "phone_read_only"
         below = [path + "/orders" for method, path, _ in doors if method == "GET"]
         other = ["/v1/agents/", "/v1/agents/threads", "/v1/agents/threads/x", "/v1/agents/../goals", "/v1/goals"]
+        assert len(below) == len(agents.reads.routes) + 1
         for path in (*below, *other, f"/v1/activity/goals/{uuid4()}/events/x"):
             assert phone.client.get(path).status_code == 403, path
     assert _everything(home) == before and home.stage.asked == []
@@ -127,7 +135,9 @@ def test_each_protection_refuses_every_change_without_the_others(
     monkeypatch: pytest.MonkeyPatch,
     left: str | None,
 ) -> None:
-    doors = [(path, body) for method, path, body in _doors(home) if method == "POST"]
+    every = _doors(home)
+    doors = [(path, body) for method, path, body in every if method == "POST"]
+    (files,) = [path for method, path, _ in every if method == "GET" and path.endswith("/changes")]
     before = _everything(home)
     if left != "boundary":  # Every address, method and client goes through. HTTPS and the host are checked elsewhere.
         monkeypatch.setattr(PhoneBoundary, "__call__", lambda self, *request: self.app(*request))
@@ -136,9 +146,13 @@ def test_each_protection_refuses_every_change_without_the_others(
     with phones(agents=True) as phone:
         if left != "not mounted":
             phone.app.include_router(agents.changes)
+            phone.app.state.slow_files = agents.SlowFiles()
         if left != "no fleet":
             phone.app.state.fleet = home.app.state.fleet
+        looked = phone.client.get(files, headers=phone.headers).status_code
         answers = {phone.client.post(path, headers=phone.headers, json=body).status_code for path, body in doors}
+    # It changes nothing, so the session of a phone alone would not refuse it. The other three do.
+    assert (looked == 200) if left in ("session", None) else (looked in (403, 404) and home.stage.looks == [])
     if left is None:  # So the test takes away what it says.
         assert answers == {200} and _everything(home) != before
     else:
@@ -162,7 +176,7 @@ def test_a_phone_sees_no_work_unless_the_owner_chose_it(
 
 
 def test_who_is_not_paired_sees_no_work(home: Home, phones: Any) -> None:  # noqa: F811
-    reads = [path for method, path, _ in _doors(home) if method == "GET"]
+    reads = _doors_for_looking(home)
     with phones(agents=True) as phone:
         cookies = dict(phone.client.cookies)
         phone.client.cookies.clear()
