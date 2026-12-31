@@ -192,12 +192,17 @@ repository. The page does not use it yet.
   whose address is an option in disguise.
 - **Exactly what the owner saw.** Every look has the name that Git gives to the contents as a whole. The
   owner's yes says that name again, and if the files are different by then, it is refused.
-- **What cannot be taken over is named:** pipes and the like, files that Panestria may not read, repositories
-  inside of the project, names that are not UTF-8, and names that another system takes for `.git`. They do
-  not count as deleted.
+- **What cannot be taken over is named:** pipes and the like, files and folders that Panestria may not read,
+  repositories inside of the project, very long paths, and names that another system takes for `.git`. They
+  do not count as deleted. Submodules are empty folders in the copy. If one has a file or is gone, it is named too.
+- **New files that Git ignores are not taken over, and not named.** Their number can be very large. The agent can
+  also change `.gitignore`, and that change can be seen.
 - **Limits.** 1,000,000 files and folders in the copy, 100 folders inside each other, 10,000 changed files
-  with 256 MB, two minutes. The answer has the differences of the first 200 files, up to 50,000 characters
-  each and 400,000 together, and says how many files there are.
+  with 256 MB, two minutes. The bytes are those in the copy, before the rules for line ends. One `.gitignore`
+  or `.gitattributes` counts up to 1 MB. The answer has the differences of the first 200 files, up to 50,000
+  characters each and 400,000 together, and says how many files there are. A text of more than 1 MB is not
+  compared, because Git would need very much memory for it.
+- **One at a time.** Looking at a copy and deleting it wait for each other, in one server.
 
 The changes of an agent are not checked. They can have a program or a link that leads somewhere else. So
 the owner has to look at them before they use the branch.

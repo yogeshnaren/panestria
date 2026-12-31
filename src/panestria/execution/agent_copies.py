@@ -15,7 +15,9 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
+from collections import defaultdict
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -68,6 +70,11 @@ class ProjectCopies:
     def __init__(self, root: Path, *, seconds: float = COPY_SECONDS) -> None:
         self.root = self._root = root
         self._seconds = seconds
+        self._busy: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
+
+    def alone(self, thread_id: str) -> threading.Lock:
+        """For whoever reads the copy of this thread or deletes it, so that nobody does both at once."""
+        return self._busy[str(UUID(thread_id))]
 
     def project(self, folder: str) -> Project:
         """The owner's folder, and what is not committed there. Refuses what cannot be copied."""
@@ -121,11 +128,12 @@ class ProjectCopies:
 
     def delete(self, thread_id: str) -> None:
         """No program of this thread may run. After a crash in the middle, no half of a copy looks like a whole one."""
-        for path in self.parts(thread_id):
-            if not path.name.startswith("."):
-                path = path.rename(self._root / f".{path.name}-{secrets.token_hex(4)}")
-                sync_folder(self._root)
-            delete_whole(path)
+        with self.alone(thread_id):
+            for path in self.parts(thread_id):
+                if not path.name.startswith("."):
+                    path = path.rename(self._root / f".{path.name}-{secrets.token_hex(4)}")
+                    sync_folder(self._root)
+                delete_whole(path)
 
     @contextmanager
     def explained(self, code: str = "agent_copy_failed", **about: str) -> Iterator[None]:
@@ -213,11 +221,12 @@ class ProjectCopies:
         before: tuple[str, ...] = (),
         env: Mapping[str, str] | None = None,
         given: IO[bytes] | None = None,
+        errors: str = "replace",
     ) -> str:
         """Runs in the folder ``at``. There, the log of Git would name the source. `before` stands before the step."""
         settings = () if at is None else ("-c", "core.logAllRefUpdates=false")
         argv = ("git", *settings, *before, step, *args)
-        return self._run(until, f"git {step}", argv, at or self._root, wrong, env=env, given=given)
+        return self._run(until, f"git {step}", argv, at or self._root, wrong, env=env, given=given, errors=errors)
 
     def _run(
         self,
@@ -230,6 +239,7 @@ class ProjectCopies:
         own: bool = False,
         env: Mapping[str, str] | None = None,
         given: IO[bytes] | None = None,
+        errors: str = "replace",
     ) -> str:
         """Without a network. With `own`, Git has the settings of the owner and the computer, and otherwise not."""
         try:
@@ -247,9 +257,7 @@ class ProjectCopies:
                 stdin=subprocess.DEVNULL if given is None else given,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                encoding="utf-8",
-                errors="replace",
-                start_new_session=True,
+                start_new_session=True,  # And no `encoding`, which would also change the line ends, also in names.
             )
         except OSError as error:
             if str(error.filename) == str(folder):
@@ -266,9 +274,9 @@ class ProjectCopies:
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
         if process.returncode != 0:
-            cause = next((cause for sign, cause in _CAUSES if sign in wrongly), "")
+            cause = next((cause for sign, cause in _CAUSES if sign in wrongly.decode("utf-8", "replace")), "")
             raise wrong(f"{step} ended with {process.returncode}" + (f", {cause}" if cause else ""))
-        return said
+        return said.decode("utf-8", errors)
 
     def _none(self) -> dict[str, str]:
         return {

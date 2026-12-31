@@ -92,8 +92,9 @@ EXPLANATIONS: dict[str, str] = {
     "the disk works and the files belong to you, and delete them again.",
     "agent_changes_not_read": "What this AI changed could not be read, so nothing was taken over. Your project is as "
     "it was. Try again. If it stays like this, the log of the server says why.",
-    "agent_changes_too_large": "This AI changed more than can be taken over at once: at most 10,000 files with 256 MB "
-    "together. Often these are files that a program made. Ask the AI to delete them, or to name them in .gitignore.",
+    "agent_changes_too_large": "There are too many files, or too big ones, to take over at once: at most 10,000 "
+    "changed files with 256 MB together, and 1,000,000 files in all. Often a program made them. Ask the AI to delete "
+    "them.",
     "agent_changes_moved": "The files changed after you looked at them, so nothing was taken over. Look at them again.",
     "agent_changes_none": "There is nothing to take over. The files are as they were when this work began.",
     "agent_base_gone": "Your project does not have the commit any more that this work began with, so its changes "

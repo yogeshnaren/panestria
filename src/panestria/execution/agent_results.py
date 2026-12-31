@@ -30,13 +30,17 @@ from panestria.kernel.errors import KernelDenied
 SECONDS = 120.0
 ENTRIES = 1_000_000  # Also what Git ignores, such as the packages of a big project.
 DEPTH = 100  # Of folders. One file is open for each.
-CHANGED = 10_000  # Files, and the bytes of all of them.
+PATH_BYTES = 3000  # The system takes 4096, and the folder for Git comes before it.
+CHANGED = 10_000  # Files, and the bytes of all of them, as they are in the copy.
 CHANGED_BYTES = 256 * 1024 * 1024
+RULES_BYTES = 1024 * 1024  # Of one `.gitignore` or `.gitattributes`. A bigger one does not count.
+TEXT_BYTES = 1024 * 1024  # Git needs up to 60 times as much memory to compare a text.
 SHOWN = 200  # Files with their text, and the characters of one and of all of them.
 SHOWN_CHARS = 50_000
 ALL_CHARS = 400_000
 LEFT_OUT = 20
 _RULES = (".gitignore", ".gitattributes")
+_ANY = "surrogateescape"  # As Python does for the names of files, so that no name is lost.
 _NAME = "Panestria"
 _MAIL = "panestria@localhost"
 _MADE_BY = {
@@ -55,7 +59,7 @@ class ChangedFile:
     kind: Kind
     link: bool  # It is a link now, and its text is where it leads.
     runs: bool  # The agent made a program of it: it may be executed now, and could not before.
-    added: int | None  # Lines. None: not text.
+    added: int | None  # Lines. None: not a text, or bigger than `TEXT_BYTES`.
     removed: int | None
     text: str | None  # The difference. None: too long, or not looked at.
 
@@ -79,6 +83,7 @@ class Taken:
 class _Entry:
     mode: str
     name: str  # Of the object.
+    size: int
 
 
 @dataclass
@@ -120,21 +125,11 @@ class AgentResults:
                 raise KernelDenied("agent_changes_moved")
             if work.tree == self._git(work, "rev-parse", f"{work.base}^{{tree}}").strip():
                 raise KernelDenied("agent_changes_none")
-            name = f"panestria/{work.thread[:8]}"
-            there = dict(
-                line.split(" ", 1)[::-1]
-                for line in self._owners(
-                    work, "for-each-ref", "--format=%(objectname) %(refname:lstrip=2)", "refs/heads/panestria"
-                ).splitlines()
-            )
-            number = 1
-            while (branch := name if number == 1 else f"{name}-{number}") in there:
-                about = self._owners(work, "rev-parse", f"{there[branch]}^{{tree}}", f"{there[branch]}^@")
-                if about.split() == [work.tree, work.base]:
-                    return Taken(branch, there[branch])
-                number += 1
+            branch, commit = self._branch(work)
+            if commit:
+                return Taken(branch, commit)
             with tempfile.TemporaryFile(dir=work.stage.parent) as text:
-                text.write(message.encode())
+                text.write(message.replace("\0", "").encode("utf-8", "replace"))
                 text.seek(0)
                 commit = self._git(work, "commit-tree", work.tree, "-p", work.base, given=text, env=_MADE_BY).strip()
             with self._copies.explained("agent_branch_not_made", thread=work.thread):
@@ -143,22 +138,39 @@ class AgentResults:
                 self._owners(work, "update-ref", f"refs/heads/{branch}", commit, "0" * len(commit))
             return Taken(branch, commit)
 
+    def _branch(self, work: _Work) -> tuple[str, str]:
+        """The branch that has these contents already, with its commit. Or a name that is free, with none."""
+        format = "--format=%(objectname) %(refname:lstrip=2)"
+        lines = self._owners(work, "for-each-ref", format, "refs/heads/panestria").splitlines()
+        there = {branch: commit for commit, branch in (line.split(" ", 1) for line in lines)}
+        name = branch = f"panestria/{work.thread[:8]}"
+        number = 1
+        while commit := there.get(branch):
+            about = self._owners(work, "rev-parse", f"{commit}^{{tree}}", f"{commit}^@")
+            if about.split() == [work.tree, work.base]:
+                return branch, commit
+            number += 1
+            branch = f"{name}-{number}"
+        return branch, ""
+
     @contextmanager
     def _work(self, thread_id: str, project: str) -> Iterator[_Work]:
-        thread, until = str(UUID(thread_id)), time.monotonic() + self._seconds
+        thread = str(UUID(thread_id))
         copy = self._copies.root / thread
         try:
             private_dir(self._copies.root)
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
-        if not (copy / "project").is_dir():
-            raise KernelDenied("agent_copy_missing")
         # The name is one that deleting the files of the thread knows, for the case that the server is killed.
         with (
+            self._copies.alone(thread),
             self._copies.explained("agent_changes_not_read", thread=thread),
             tempfile.TemporaryDirectory(prefix=f".{thread}-", dir=self._copies.root) as folder,
         ):
+            if not (copy / "project").is_dir():
+                raise KernelDenied("agent_copy_missing")
             base = (copy / "commit").read_text().strip()
+            until = time.monotonic() + self._seconds
             work = _Work(thread, Path(project), base, Path(folder, "git"), Path(folder, "stage"), until)
             self._prepare(work)
             yield work
@@ -184,7 +196,7 @@ class AgentResults:
     def _owners(self, work: _Work, step: str, *args: str, given: IO[bytes] | None = None) -> str:
         """In the owner's repository. Its settings count, but none of the programs that they name starts."""
         quiet = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=")
-        return self._copies.git(work.until, step, *args, at=work.project, before=quiet, given=given)
+        return self._copies.git(work.until, step, *args, at=work.project, before=quiet, given=given, errors=_ANY)
 
     def _git(
         self,
@@ -196,52 +208,56 @@ class AgentResults:
         files: bool = False,
     ) -> str:
         """With `files`, Git sees the folder with the changes, and also the rules in there that the agent wrote."""
-        where: tuple[str, ...] = (f"--git-dir={work.git_dir}",)
+        where: tuple[str, ...] = (f"--git-dir={work.git_dir}", "-c", f"core.bigFileThreshold={TEXT_BYTES}")
         if files:
             # A name that is `.git` for a Mac or for Windows is an error everywhere.
             names = ("-c", "core.protectHFS=true", "-c", "core.protectNTFS=true", "-c", "core.bare=false")
             where = (*where, f"--work-tree={work.stage}", *names)
-        return self._copies.git(work.until, step, *args, at=work.stage, before=where, given=given, env=env)
+        return self._copies.git(work.until, step, *args, at=work.stage, before=where, given=given, env=env, errors=_ANY)
 
     def _collect(self, work: _Work) -> list[str]:
         """Makes the tree with what the agent has now. Returns what is not in it."""
-        base = {
-            path: _Entry(about.split(" ")[0], about.split(" ")[2])
-            for about, path in (
-                line.split("\t", 1) for line in self._git(work, "ls-tree", "-r", "-z", work.base).split("\0") if line
-            )
-        }
+        base = {}
+        for line in filter(None, self._git(work, "ls-tree", "-r", "-l", "-z", work.base).split("\0")):
+            about, path = line.split("\t", 1)
+            mode, _, name, size = about.split()
+            base[path] = _Entry(mode, name, 0 if size == "-" else int(size))
         copy = _Copy(self._copies.root / work.thread / "project", base, work)
         found = copy.names()
-        new = [path for path in found if path not in base]
-        ignored = set(self._named(work, new, "check-ignore", "-z", "--stdin", "--no-index"))
+        # A folder has a slash at its end, because some rules are for folders only.
+        known = {folder for path in base for folder in (path, *_folders(path))}
+        ignored = self._ignored(work, [path for path in (*found, *copy.left_out) if path not in known])
         changed = copy.stage(found - ignored)
         # First what is gone, because a folder can be where a file was.
-        gone = [path for path, entry in base.items() if path not in found and entry.mode != "160000"]
-        gone = [path for path in gone if not copy.unclear(path)]
+        gone = [path for path in base if path not in found and path not in copy.repositories and not copy.unclear(path)]
         self._git(work, "read-tree", work.base)
         self._named(work, gone, "update-index", "-z", "--force-remove", "--stdin")
-        self._named(work, changed, "update-index", "-z", "--add", "--replace", "--stdin")
+        self._named(work, changed, "update-index", "-z", "--add", "--stdin")
         # A name that another system takes for `.git` is left out by Git, which says so only in a warning.
         there = set(self._git(work, "ls-files", "-z").split("\0"))
         work.tree = self._git(work, "write-tree").strip()
-        return sorted(copy.left_out.union(path for path in changed if path not in there))
+        left_out = (copy.left_out - ignored).union(path for path in changed if path not in there)
+        return sorted(_shown(path.rstrip("/")) for path in left_out)
+
+    def _ignored(self, work: _Work, paths: list[str]) -> set[str]:
+        """Which of them the rules ignore. Without the dot, Git would take a name such as `:!a` for a pattern."""
+        try:
+            said = self._named(work, (f"./{path}" for path in paths), "check-ignore", "-z", "--stdin")
+        except StepFailed as error:
+            if str(error).endswith("ended with 1"):  # None of them.
+                return set()
+            raise
+        return {path.removeprefix("./") for path in said}
 
     def _named(self, work: _Work, paths: Iterable[str], step: str, *args: str) -> list[str]:
         """Runs a step for these files, and returns those that it names."""
-        names = b"".join(path.encode() + b"\0" for path in paths)
+        names = b"".join(os.fsencode(path) + b"\0" for path in paths)
         if not names:
             return []
         with tempfile.TemporaryFile(dir=work.stage.parent) as file:
             file.write(names)
             file.seek(0)
-            try:
-                said = self._git(work, step, *args, given=file, files=True)
-            except StepFailed as error:
-                if step == "check-ignore" and str(error).endswith("ended with 1"):  # None of them is ignored.
-                    return []
-                raise
-        return [name for name in said.split("\0") if name]
+            return [name for name in self._git(work, step, *args, given=file, files=True).split("\0") if name]
 
     def _differences(self, work: _Work) -> tuple[tuple[ChangedFile, ...], int]:
         """Without the rules of the agent. With them, it could say that a text is none, and nobody would see it."""
@@ -250,20 +266,22 @@ class AgentResults:
         counts = {path: (one, two) for one, two, path in (line.split("\t", 2) for line in lines if line)}
         files, room = [], ALL_CHARS
         pairs = list(zip(raw[0::2], raw[1::2], strict=False))
+        if len(pairs) > CHANGED:
+            raise KernelDenied("agent_changes_too_large")
         for about, path in pairs[:SHOWN]:
             before, now, _, _, how = about.removeprefix(":").split(" ")
             added, removed = (None if count == "-" else int(count) for count in counts[path])
             text = None
             if added is not None and room:
                 patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
-                text = self._git(work, "diff-tree", *patch, work.base, work.tree, "--", f":(literal,top){path}")
+                text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", f":(literal){path}"))
                 if len(text) > min(room, SHOWN_CHARS):
                     text = None
                 else:
                     room -= len(text)
             kind: Kind = "ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED"
             runs = now == "100755" and before != "100755"
-            files.append(ChangedFile(path, kind, now == "120000", runs, added, removed, text))
+            files.append(ChangedFile(_shown(path), kind, now == "120000", runs, added, removed, text))
         return tuple(files), len(pairs)
 
     def _hand_over(self, work: _Work, commit: str) -> None:
@@ -284,55 +302,58 @@ class _Copy:
 
     def __init__(self, folder: Path, base: Mapping[str, _Entry], work: _Work) -> None:
         self._folder, self._base, self._work = folder, base, work
-        self._own = {path for path, entry in base.items() if entry.mode == "160000"}  # Repositories in the project.
-        self.left_out: set[str] = set()
+        self.repositories = {path for path, entry in base.items() if entry.mode == "160000"}  # In the project.
+        self.left_out: set[str] = set()  # A folder ends with a slash.
+        self._room = CHANGED_BYTES
 
     def names(self) -> set[str]:
         """All files and links. It also copies the rules that say what Git ignores."""
         found: set[str] = set()
-        seen = 0
+        seen, empty = 0, set()
         for inside, folders, files, at in self._walk():
             seen += len(folders) + len(files)
             if seen > ENTRIES:
                 raise KernelDenied("agent_changes_too_large")
+            for name in list(folders):
+                if (path := inside + name) in self.repositories:
+                    folders.remove(name)  # Its own files are not in the copy, and the project only names its commit.
+                    inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+                    try:
+                        if not os.listdir(inner):
+                            empty.add(path)
+                    finally:
+                        os.close(inner)
             for name in files:
                 path = inside + name
                 mode = os.stat(name, dir_fd=at, follow_symlinks=False).st_mode
-                if folded_name(name) == ".git" or not _is_text(path) or not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
-                    self._leave(path)
+                if not (stat.S_ISREG(mode) or stat.S_ISLNK(mode)) or not _usual(path):
+                    self.left_out.add(path)
                     continue
                 found.add(path)
                 if name in _RULES and stat.S_ISREG(mode):
                     with suppress(_Left):  # `stage` says so.
-                        self._copy(path, name, at)
+                        self._copy(path, name, at, RULES_BYTES)
+        self.left_out |= {f"{path}/" for path in self.repositories - empty - found}
         return found
 
     def stage(self, wanted: Collection[str]) -> list[str]:
         """Copies what is not the same as in the commit, and returns it."""
-        changed, room = [], CHANGED_BYTES
+        changed = []
         for inside, _, files, at in self._walk():
             for name in files:
                 if (path := inside + name) not in wanted:
                     continue
                 try:
-                    size = self._copy(path, name, at, compare=True)
+                    if self._differs(path, name, at):
+                        self._copy(path, name, at)
+                        changed.append(path)
                 except _Left:
-                    self._leave(path)
-                    continue
-                if size is None:
-                    continue
-                changed.append(path)
-                room -= size
-                if len(changed) > CHANGED or room < 0:
-                    raise KernelDenied("agent_changes_too_large")
+                    self.left_out.add(path)
         return changed
 
     def unclear(self, path: str) -> bool:
         """It was left out, or its folder was. Then nobody may say that the agent deleted it."""
-        return any(path == one or path.startswith(one + "/") for one in self.left_out)
-
-    def _leave(self, path: str) -> None:
-        self.left_out.add(path.encode("utf-8", "replace").decode())
+        return path in self.left_out or any(folder in self.left_out for folder in _folders(path))
 
     def _walk(self) -> Iterator[tuple[str, list[str], list[str], int]]:
         """Folders come as open ones, so that none can become a link in between."""
@@ -341,61 +362,109 @@ class _Copy:
             raise error
 
         for path, folders, files, at in os.fwalk(self._folder, onerror=fail, follow_symlinks=False):
-            if time.monotonic() > self._work.until:
-                raise StepFailed("reading the copy took too long")
+            self._in_time()
             inside = "" if path == str(self._folder) else os.path.relpath(path, self._folder) + "/"
             for name in list(folders):
                 one = inside + name
                 if stat.S_ISLNK(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode):
                     folders.remove(name)
                     files.append(name)
-                elif one in self._own or (not inside and name == ".git"):
+                elif not inside and name == ".git":
                     folders.remove(name)
-                elif folded_name(name) == ".git" or not _is_text(one) or one.count("/") >= DEPTH or _has_git(name, at):
+                elif one in self.repositories:
+                    pass
+                elif (
+                    not _usual(one)
+                    or one.count("/") >= DEPTH
+                    or not os.access(name, os.R_OK | os.X_OK, dir_fd=at, follow_symlinks=False)
+                    or _has_git(name, at)
+                ):
                     folders.remove(name)
-                    self._leave(one)
+                    self.left_out.add(f"{one}/")
             yield inside, folders, files, at
 
-    def _copy(self, path: str, name: str, at: int, *, compare: bool = False) -> int | None:
-        """Into the folder for Git. With `compare` only if it differs from the commit. Returns its size then."""
-        target, entry = self._work.stage / path, self._base.get(path)
-        if stat.S_ISLNK(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode):
-            leads = os.readlink(name, dir_fd=at)
-            if entry == _Entry("120000", self._hash(os.fsencode(leads))):
-                return None
+    def _in_time(self) -> None:
+        if time.monotonic() > self._work.until:
+            raise StepFailed("reading the copy took too long")
+
+    def _differs(self, path: str, name: str, at: int) -> bool:
+        """From the commit, byte for byte. The rules for line ends can say later that it is the same."""
+        if (entry := self._base.get(path)) is None:
+            return True
+        if (leads := _leads(name, at)) is not None:
+            return entry != _Entry("120000", self._hash([leads], len(leads)), len(leads))
+        with _opened(name, at) as (source, about):
+            mode = "100755" if about.st_mode & 0o100 else "100644"
+            return (entry.mode, entry.size) != (mode, about.st_size) or self._hash(
+                self._parts(source, about.st_size), about.st_size
+            ) != entry.name
+
+    def _copy(self, path: str, name: str, at: int, limit: int | None = None) -> None:
+        """Into the folder for Git. What is bigger than `limit` is no error then."""
+        target = self._work.stage / path
+        if (leads := _leads(name, at)) is not None:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.unlink(missing_ok=True)
-            os.symlink(leads, target)
-            return len(os.fsencode(leads))
-        try:  # It must not wait for a pipe that was put there just now.
-            file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=at)
-        except PermissionError:
-            raise _Left from None
-        with open(file, "rb") as source:
-            about = os.fstat(file)
-            if not stat.S_ISREG(about.st_mode):
+            os.symlink(leads, os.fsencode(target))
+            return
+        with _opened(name, at) as (source, about):
+            if limit is not None and about.st_size > limit:
                 raise _Left
-            if about.st_size > CHANGED_BYTES:
-                if entry is None or compare:
-                    raise KernelDenied("agent_changes_too_large")
-            content = source.read(CHANGED_BYTES + 1)
-        if len(content) > CHANGED_BYTES:
-            raise KernelDenied("agent_changes_too_large")
-        mode = "100755" if about.st_mode & 0o100 else "100644"
-        if compare and entry == _Entry(mode, self._hash(content)):
-            return None
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.unlink(missing_ok=True)
-        target.write_bytes(content)
-        target.chmod(0o700 if mode == "100755" else 0o600)
-        return len(content)
+            self._room -= about.st_size
+            if self._room < 0:
+                raise KernelDenied("agent_changes_too_large")
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.unlink(missing_ok=True)
+            with open(target, "xb") as new:
+                for part in self._parts(source, about.st_size):  # And no more, if it grows.
+                    new.write(part)
+            target.chmod(0o700 if about.st_mode & 0o100 else 0o600)
 
-    def _hash(self, content: bytes) -> str:
+    def _parts(self, source: IO[bytes], size: int) -> Iterator[bytes]:
+        while size > 0 and (part := source.read(min(size, 1024 * 1024))):
+            self._in_time()
+            size -= len(part)
+            yield part
+
+    def _hash(self, parts: Iterable[bytes], size: int) -> str:
         """The name that Git gives to these bytes."""
         made = hashlib.sha256() if len(self._work.base) == 64 else hashlib.sha1(usedforsecurity=False)
-        made.update(b"blob %d\0" % len(content))
-        made.update(content)
+        made.update(b"blob %d\0" % size)
+        for part in parts:
+            made.update(part)
         return made.hexdigest()
+
+
+def _leads(name: str, at: int) -> bytes | None:
+    """Where a link leads. None: it is none."""
+    if not stat.S_ISLNK(os.stat(name, dir_fd=at, follow_symlinks=False).st_mode):
+        return None
+    return os.fsencode(os.readlink(name, dir_fd=at))
+
+
+@contextmanager
+def _opened(name: str, at: int) -> Iterator[tuple[IO[bytes], os.stat_result]]:
+    """An ordinary file. It must not wait for a pipe that was put there just now."""
+    try:
+        file = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=at)
+    except PermissionError:
+        raise _Left from None
+    with open(file, "rb") as source:
+        about = os.fstat(file)
+        if not stat.S_ISREG(about.st_mode):
+            raise _Left
+        yield source, about
+
+
+def _folders(path: str) -> Iterator[str]:
+    """All that it is in, each with a slash at its end."""
+    parts = path.split("/")
+    return ("/".join(parts[:end]) + "/" for end in range(1, len(parts)))
+
+
+def _usual(path: str) -> bool:
+    """Not `.git` for some system, and not too long."""
+    return folded_name(path.rsplit("/", 1)[-1]) != ".git" and len(os.fsencode(path)) <= PATH_BYTES
 
 
 def _has_git(name: str, at: int) -> bool:
@@ -406,9 +475,6 @@ def _has_git(name: str, at: int) -> bool:
     return True
 
 
-def _is_text(path: str) -> bool:
-    try:
-        path.encode()
-    except UnicodeEncodeError:
-        return False
-    return True
+def _shown(text: str) -> str:
+    """For people, and for JSON, which has no place for other bytes."""
+    return text.encode("utf-8", _ANY).decode("utf-8", "replace")
