@@ -9,13 +9,15 @@
 the tests of the adapter with it. They have a stand-in for the vendor's servers: no account, no model, no network. For
 every version it writes a report, with the lines for `agent_versions.json` if all tests passed. A person adds them.
 
-The newest version that is already accepted is tested first. If that one fails, the fault is not in the new version.
+The newest version that is already accepted is tested first. If that one fails, the fault is not in the new version. A
+version that cannot be downloaded gets no report, so the next day tries it again.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -37,13 +39,17 @@ RELEASE = "https://api.github.com/repos/openai/codex/releases/tags/rust-v"
 PACKAGE = "codex-package-x86_64-unknown-linux-musl.tar.gz"
 PROGRAMS = ("codex", "codex-code-mode-host")
 TESTS = ("tests/integration/test_codex_threads_live.py", "tests/integration/test_codex_container_live.py")
-MOST = 3  # In one run, because each one is a download of about 160 MB.
+MOST = 3  # Reports of one run, because each one is a download of about 160 MB.
 MOST_BYTES = 1024**3
 _VERSION = re.compile(r"\d{1,6}\.\d{1,6}\.\d{1,6}")  # Nothing that the vendor calls a preview.
 
 
 class Problem(Exception):
-    pass
+    """The version is not as Panestria needs it."""
+
+
+class NotNow(Exception):
+    """It could not be downloaded, or not completely. That says nothing about the version."""
 
 
 def released() -> list[str]:
@@ -53,29 +59,21 @@ def released() -> list[str]:
     return [line.rpartition("/rust-v")[2] for line in said.stdout.splitlines()]
 
 
-def wanted(released: Iterable[str], accepted: Collection[str], reported: Iterable[str], most: int = MOST) -> list[str]:
+def wanted(released: Iterable[str], accepted: Collection[str], reported: Iterable[str]) -> list[str]:
     """The newest ones first. Nothing older than what is accepted, and nothing twice."""
     oldest, known = min(map(by_number, accepted)), {*accepted}
     known |= {found[1] for title in reported if (found := re.fullmatch(r"Codex (\S+): .+", title.strip()))}
     new = {version for version in released if _VERSION.fullmatch(version) and version not in known}
-    return sorted((version for version in new if by_number(version) > oldest), key=by_number, reverse=True)[:most]
+    return sorted((version for version in new if by_number(version) > oldest), key=by_number, reverse=True)
 
 
 def download(version: str, folder: Path, release: str = RELEASE) -> None:
     """The two programs that Panestria uses, from the package that the vendor's own installer takes."""
-    with _open(release + version) as answer:
-        assets = [asset for asset in json.load(answer)["assets"] if asset["name"] == PACKAGE]
-    if len(assets) != 1 or not re.fullmatch("sha256:[0-9a-f]{64}", str(assets[0].get("digest"))):
-        raise Problem("The release has no such package, or no checksum for it.")
-    package, digest, size = folder / "package", hashlib.sha256(), 0
-    with _open(assets[0]["browser_download_url"]) as answer, package.open("xb") as file:
-        while block := answer.read(1024 * 1024):
-            digest.update(block)
-            file.write(block)
-            if (size := size + len(block)) > MOST_BYTES:
-                raise Problem("The package is too big.")
-    if f"sha256:{digest.hexdigest()}" != assets[0]["digest"]:
-        raise Problem("The package has another checksum than the release says.")
+    package = folder / "package"
+    try:
+        _fetch(release + version, package)
+    except (OSError, http.client.HTTPException, ValueError, LookupError, TypeError) as error:
+        raise NotNow(f"{type(error).__name__}: {error}") from None
     with tarfile.open(package) as archive:
         for name in PROGRAMS:
             found = [one for one in archive if one.name.removeprefix("./") == f"bin/{name}"]
@@ -85,6 +83,22 @@ def download(version: str, folder: Path, release: str = RELEASE) -> None:
                 program.write(archive.extractfile(found[0]).read())  # type: ignore[union-attr]
             (folder / name).chmod(0o755)
     package.unlink()
+
+
+def _fetch(release: str, package: Path) -> None:
+    with _open(release) as answer:
+        assets = [asset for asset in json.load(answer)["assets"] if asset["name"] == PACKAGE]
+    if len(assets) != 1 or not re.fullmatch("sha256:[0-9a-f]{64}", str(assets[0].get("digest"))):
+        raise NotNow("The release has no such package, or no checksum for it.")
+    digest, size = hashlib.sha256(), 0
+    with _open(assets[0]["browser_download_url"]) as answer, package.open("xb") as file:
+        while block := answer.read(1024 * 1024):
+            digest.update(block)
+            file.write(block)
+            if (size := size + len(block)) > MOST_BYTES:
+                raise NotNow("The package is too big.")
+    if f"sha256:{digest.hexdigest()}" != assets[0]["digest"]:
+        raise NotNow("The package has another checksum than the release says.")
 
 
 def _open(address: str) -> Any:
@@ -102,7 +116,8 @@ def tests_of(folder: Path, before: Path) -> tuple[int, list[str]]:
         command = [sys.executable, "-m", "pytest", "-q", "-m", "live", f"--junitxml={results}", *TESTS]
         ended = subprocess.run(command, cwd=ROOT, env=env | named, stdin=subprocess.DEVNULL, timeout=1200).returncode
         cases = [*ElementTree.parse(results).iter("testcase")] if results.exists() else []
-    failed = [str(case.get("name")) for case in cases if len(case) and case[0].tag in ("failure", "error", "skipped")]
+    wrong = {"failure", "error", "skipped"}
+    failed = [str(case.get("name")) for case in cases if any(part.tag in wrong for part in case)]
     if ended and not failed or not cases:
         failed.append("the tests as a whole")
     return len(cases), failed
@@ -133,16 +148,19 @@ def check(versions: list[str], results: Path) -> int:
     if not versions or not all(_VERSION.fullmatch(version) for version in versions):
         raise SystemExit("Name the versions, like 1.2.3.")
     results.mkdir(parents=True, exist_ok=True)
-    known = next(iter(accepted))
+    known, not_now, reports = next(iter(accepted)), list[str](), 0
     with tempfile.TemporaryDirectory() as place:
         before = Path(place, "accepted")
         before.mkdir()
         download(known, before)
         if _files(before) != accepted[known]:
             raise SystemExit(f"Codex {known} is not the one that Panestria accepts any more.")
-        if (failed := tests_of(before, before)[1]) != []:
+        all_of_them, failed = tests_of(before, before)
+        if failed:
             raise SystemExit(f"Codex {known} is accepted and does not pass here, so this says nothing: {failed}")
         for version in versions:
+            if reports == MOST:
+                break
             with tempfile.TemporaryDirectory(dir=place) as new:
                 folder, ran, files = Path(new), 0, dict[str, str]()
                 try:
@@ -151,12 +169,20 @@ def check(versions: list[str], results: Path) -> int:
                     if (said := said_version(folder)) != version:
                         raise Problem(f"The program says that it is {said[:100]!r}.")
                     ran, problems = tests_of(folder, before)
+                    if ran != all_of_them:
+                        problems.append(f"{ran} tests ran, and not {all_of_them}")
+                except NotNow as error:
+                    not_now.append(f"{version}: {error}\n")
+                    continue
                 except (Problem, OSError, tarfile.TarError, subprocess.SubprocessError) as error:
                     problems = [str(error)]
             title, text = report(version, files, ran, problems)
             print(title, text, sep="\n")
             (results / f"{version}.title").write_text(title)
             (results / f"{version}.md").write_text(text)
+            reports += 1
+    print("Not downloaded, so not tested:", *not_now or ["none"], sep="\n")
+    (results / "not-downloaded.txt").write_text("".join(not_now))
     return 0
 
 

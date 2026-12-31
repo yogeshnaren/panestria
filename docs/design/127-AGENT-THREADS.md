@@ -307,7 +307,7 @@ the copies of other versions. That also works backwards, to an older version on 
 installed version is not on the list, a good copy that is there already stays in use, and the command says
 so. Without one, it is refused. A program that already runs goes on with its version.
 The owner's installation is not changed and not started, and its settings and sign-in are not read.
-An update of the vendor therefore changes nothing here until a newer Panestria is tested with it.
+An update of the vendor therefore changes nothing here until the owner runs that command again.
 The copies need about 350 MB (`execution/agent_programs.py`).
 
 **A new version.** Every day, `.github/workflows/agent-versions.yml` looks for versions of Codex that were
@@ -315,8 +315,9 @@ not tested yet, and tests up to three of them, the newest first. `tools/agent_ve
 package of the release, compares it with the checksum that the vendor's release names, and runs the tests of
 the adapter and of the container with it. They have a stand-in for the vendor's servers, so there is no
 account and no model. One of them starts a conversation with a version that is accepted already and continues
-it with the new one. The accepted version is tested first: if it fails, the fault is in the job. A test that
-is skipped does not count as passed.
+it with the new one. The accepted version is tested first: if it fails, the fault is in the job, and no new
+version is judged. One that cannot be downloaded gets no report, and the next day tries it again. A test that
+is skipped or missing does not count as passed.
 
 The result is one issue for each version. If all tests passed, it has the lines for the list. A person adds
 them in a pull request, so no version comes in without a review, and an owner gets it with the next

@@ -72,7 +72,6 @@ def test_what_is_new() -> None:
     released = ["0.9.0", "0.163.0", "0.164.0", "0.170.1", "0.180.0", "0.181.0-alpha.1", "", "0.99999999.0"]
     accepted = {"0.163.0": {}, "0.100.0": {}}
     assert tool.wanted(released, accepted, []) == ["0.180.0", "0.170.1", "0.164.0"]
-    assert tool.wanted(released, accepted, [], most=1) == ["0.180.0"]
     reported = ["Codex 0.180.0: passed\n", "Codex 0.164.0: not passed", "Codex 0.170.1 does not start", "Nightly"]
     assert tool.wanted(released, accepted, reported) == ["0.170.1"]
     assert tool.wanted(released, {"0.180.0": {}}, []) == []
@@ -110,7 +109,8 @@ def test_a_package_that_is_not_as_it_should_be(
         vendor.digests["0.164.0"] = None if wrong == "no digest" else "sha256:" + "0" * 64
     if wrong == "too big":
         monkeypatch.setattr(tool, "MOST_BYTES", 10)
-    with pytest.raises((tool.Problem, OSError)):
+    of_the_version = wrong in ("no host", "a link")  # The rest can be right tomorrow.
+    with pytest.raises(tool.Problem if of_the_version else tool.NotNow):
         tool.download("0.164.0", tmp_path, vendor.address)
     if "digest" in wrong or wrong in ("too big", "a link"):
         assert not (tmp_path / "codex").exists()
@@ -121,6 +121,7 @@ class Tries:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.failed: dict[str, list[str]] = {}
+        self.ran: dict[str, int] = {}
         self.says: dict[str, str] = {}
         self.tried: list[tuple[str, str]] = []
         monkeypatch.setattr(tool, "download", self.download)
@@ -134,13 +135,13 @@ class Tries:
 
     def download(self, version: str, folder: Path) -> None:
         if version == "0.404.0":
-            raise OSError("not found")
+            raise tool.NotNow("not found")
         for name in tool.PROGRAMS:
             (folder / name).write_text(f"{name} {version}")
 
     def tests_of(self, folder: Path, before: Path) -> tuple[int, list[str]]:
         self.tried.append((self.of(folder), self.of(before)))
-        return 41, self.failed.get(self.of(folder), [])
+        return self.ran.get(self.of(folder), 41), [*self.failed.get(self.of(folder), [])]
 
 
 def test_every_version_gets_a_report(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -150,12 +151,24 @@ def test_every_version_gets_a_report(monkeypatch: pytest.MonkeyPatch, tmp_path: 
     assert tool.main(["check", *versions, "--results", str(tmp_path / "results")]) == 0
     assert tries.tried == [("0.163.0", "0.163.0"), ("0.165.0", "0.163.0"), ("0.164.0", "0.163.0")]
     titles = {path.stem: path.read_text() for path in (tmp_path / "results").glob("*.title")}
-    assert titles == {version: f"Codex {version}: not passed" for version in versions[:3]} | {
-        "0.164.0": "Codex 0.164.0: passed"
+    assert titles == {
+        "0.166.0": "Codex 0.166.0: not passed",
+        "0.165.0": "Codex 0.165.0: not passed",
+        "0.164.0": "Codex 0.164.0: passed",
     }
+    assert (tmp_path / "results/not-downloaded.txt").read_text() == "0.404.0: not found\n"  # Tomorrow again.
     texts = {path.stem: path.read_text() for path in (tmp_path / "results").glob("*.md")}
-    assert "not found" in texts["0.404.0"] and "'0.999.0'" in texts["0.166.0"] and "- test_b\n" in texts["0.165.0"]
+    assert "'0.999.0'" in texts["0.166.0"] and "- test_b\n" in texts["0.165.0"]
     assert hashlib.sha256(b"codex 0.164.0").hexdigest() in texts["0.164.0"]
+
+
+def test_three_versions_at_most_and_none_with_fewer_tests(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    tries = Tries(monkeypatch)
+    tries.ran["0.168.0"] = 18
+    tool.check(["0.404.0", "0.168.0", "0.167.0", "0.166.0", "0.165.0"], tmp_path)
+    titles = sorted(path.read_text() for path in tmp_path.glob("*.title"))
+    assert titles == ["Codex 0.166.0: passed", "Codex 0.167.0: passed", "Codex 0.168.0: not passed"]
+    assert "18 tests ran, and not 41" in (tmp_path / "0.168.0.md").read_text()
 
 
 def test_a_new_version_is_not_blamed_for_a_fault_of_the_job(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -172,9 +185,15 @@ def test_a_new_version_is_not_blamed_for_a_fault_of_the_job(monkeypatch: pytest.
     assert not list(tmp_path.iterdir()) and tries.tried == [("0.163.0", "0.163.0")]
 
 
+def test_the_job_finds_its_own_reports() -> None:
+    """`gh issue list --app github-actions` finds none of them. This asks for the user that the job writes as."""
+    text = (ROOT / ".github/workflows/agent-versions.yml").read_text()
+    assert text.count("issues?creator=github-actions%5Bbot%5D&state=") == 2 and "issue list" not in text
+
+
 @pytest.mark.parametrize("result", ["passed", "failed", "skipped", "none", "broken"])
 def test_only_tests_that_ran_and_passed_count(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, result: str) -> None:
-    inside = {"failed": "<failure/>", "skipped": "<skipped/>"}.get(result, "")
+    inside = {"failed": "<failure/>", "skipped": "<properties/><skipped/>"}.get(result, "")
     case = "" if result == "none" else f'<testcase name="test_a">{inside}</testcase>'
     seen: dict[str, Any] = {}
 

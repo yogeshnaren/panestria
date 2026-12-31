@@ -65,7 +65,9 @@ def add_command(
     if _for_a_person():
         typer.echo(f"{agent.value.capitalize()} {version} is tested with Panestria, which has its own copy now.")
         if not_taken == "agent_program_not_tested":
-            typer.echo("You have installed another version, which is not tested yet. It was not taken over.")
+            typer.echo("That is the copy from before. What you have installed is not a tested version.")
+        elif not_taken:
+            typer.echo("That is the copy from before. No complete program was found to take over.")
         typer.echo(f"Next, if you are not signed in to it here yet: panestria agents sign-in {agent.value}")
     else:
         said = {"agent": agent.value, "version": version}

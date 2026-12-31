@@ -204,7 +204,7 @@ def test_the_tested_version_that_the_owner_has_is_taken(
     owner.setattr(sys.stdout, "isatty", lambda: True, raising=False)
     agents.add_command(agents.Agent.codex)
     said = capsys.readouterr().out
-    assert said.startswith("Codex 0.170.0 is tested") and "another version, which is not tested yet" in said
+    assert said.startswith("Codex 0.170.0 is tested") and "is not a tested version" in said
     owner.undo()
 
 
@@ -220,12 +220,17 @@ def test_an_older_tested_version_is_taken_too(owner: pytest.MonkeyPatch, install
     assert json.loads(done.stdout) == {"agent": "codex", "version": "0.163.0"} and kept(tmp_path) == ALL
 
 
-def test_the_copies_stay_without_an_installed_program(owner: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_the_copies_stay_without_an_installed_program(
+    owner: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
     (tmp_path / "bin/codex").unlink()
     done = CliRunner().invoke(app, ["agents", "add", "codex"])
     said = {"agent": "codex", "version": "0.163.0", "not_taken": "agent_program_not_installed"}
     assert json.loads(done.stdout) == said and kept(tmp_path) == ALL
+    owner.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    agents.add_command(agents.Agent.codex)
+    assert "No complete program was found" in capsys.readouterr().out
 
 
 def test_versions_are_in_the_order_of_their_numbers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -373,6 +373,20 @@ def test_only_the_expected_version_is_used(play, agent):
     assert len(play.sent(1)) == 1
 
 
+@pytest.mark.parametrize("version", ["0.163.0", "0.170.0"])
+def test_the_version_of_the_started_program_is_expected(play, version):
+    script = play.folder / "steps.json"
+    hello = json.loads(json.dumps(play.opening()).replace("0.163.0", "0.170.0"))
+    script.write_text(json.dumps(hello))
+    argv = (sys.executable, "-I", str(FAKE), str(script), str(play.record))
+    play.threads.append(CodexThread(AgentLaunch(argv, play.folder, {}, version)))
+    if version == "0.170.0":
+        assert play.threads[-1].open() == ID
+    else:
+        with pytest.raises(ThreadProtocolError, match="version_not_tested"):
+            play.threads[-1].open()
+
+
 def test_a_thread_is_resumed_by_its_id(play):
     thread = play.start(*play.opening("thread/resume"), *TURN_STARTS, ended())
     assert thread.resume(ID) == ID

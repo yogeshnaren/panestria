@@ -192,6 +192,15 @@ def test_the_new_sign_in_takes_the_place_of_the_old_one(case: Case) -> None:
     assert case.left() == {"auth.json": "newer"}
 
 
+def test_the_version_of_the_copy_is_expected(case: Case) -> None:
+    files = case.pin.versions["0.163.0"]
+    case.signs_in = AgentSignIn(case.root, agents={"codex": replace(case.pin, versions={"0.170.0": files})})
+    case.refused("agent_sign_in_not_offered")  # The program says that it is 0.163.0.
+    case.steps_file.write_text(case.steps_file.read_text().replace("0.163.0", "0.170.0"))
+    case.sign_in()
+    assert case.left() == {"auth.json": "new"}
+
+
 def test_the_container_gets_an_empty_folder_and_a_new_file(case: Case) -> None:
     case.sign_in()
     ((box, there),) = case.boxes

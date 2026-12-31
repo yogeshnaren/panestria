@@ -21,7 +21,7 @@ jobs:
   # It runs a program that nobody has looked at. So it may only read this public repository, and has no secrets.
   test:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 150
     permissions:
       contents: read
       issues: read
@@ -46,7 +46,8 @@ jobs:
         run: |
           uv sync --frozen
           # Only the reports of this job count. Anybody can open an issue with such a title.
-          gh issue list --app github-actions --state all --limit 1000 --json title --jq '.[].title' > "$RUNNER_TEMP/reported"
+          gh api --paginate "repos/$GH_REPO/issues?creator=github-actions%5Bbot%5D&state=all&per_page=100" \
+            --jq '.[].title' > "$RUNNER_TEMP/reported"
           versions=${VERSION:-$(uv run --frozen python tools/agent_versions.py new "$RUNNER_TEMP/reported")}
           [[ "$versions" =~ ^[0-9.\ ]*$ ]]
           echo "versions=$versions" >> "$GITHUB_OUTPUT"
@@ -72,7 +73,7 @@ jobs:
   # One issue for each version. Only this job may write issues, and it runs nothing of the vendor.
   report:
     needs: [test]
-    if: always() && (needs.test.result == 'failure' || needs.test.outputs.versions != '')
+    if: always() && (needs.test.result != 'success' || needs.test.outputs.versions != '')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -88,14 +89,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          TEST: ${{ needs.test.result }}
+          EVENT: ${{ github.event_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           shopt -s nullglob
           for title in results/*.title; do
             { cat "${title%.title}.md"; echo; echo "$RUN_URL"; } | gh issue create --title "$(cat "$title")" --body-file -
           done
-          if [ ! -d results ]; then
+          if [ "$TEST" != success ] && [ "$EVENT" = schedule ]; then
             broken="The daily test of agent versions does not work"
-            open=$(gh issue list --app github-actions --state open --limit 1000 --json title --jq '.[].title')
+            open=$(gh api --paginate "repos/$GH_REPO/issues?creator=github-actions%5Bbot%5D&state=open&per_page=100" \
+              --jq '.[].title')
             grep -Fxq "$broken" <<< "$open" || gh issue create --title "$broken" --body "$RUN_URL"
           fi
