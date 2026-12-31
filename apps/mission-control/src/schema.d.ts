@@ -1427,25 +1427,36 @@ export interface components {
             /** Task Version */
             task_version: number;
         };
-        /** ChangedFile */
+        /**
+         * ChangedFile
+         * @description `was` and `is_now`: NONE is no file. PROGRAM is one that can be run. REPOSITORY is another one in the project.
+         */
         ChangedFile: {
             /** Added */
             added: number | null;
+            /**
+             * Is Now
+             * @enum {string}
+             */
+            is_now: "NONE" | "FILE" | "PROGRAM" | "LINK" | "REPOSITORY";
             /**
              * Kind
              * @enum {string}
              */
             kind: "ADDED" | "CHANGED" | "DELETED";
-            /** Link */
-            link: boolean;
             /** Path */
             path: string;
             /** Removed */
             removed: number | null;
-            /** Runs */
-            runs: boolean;
             /** Text */
             text: string | null;
+            /** Unseen */
+            unseen: ("NO_TEXT" | "LONG" | "TOGETHER") | null;
+            /**
+             * Was
+             * @enum {string}
+             */
+            was: "NONE" | "FILE" | "PROGRAM" | "LINK" | "REPOSITORY";
         };
         /**
          * Changes

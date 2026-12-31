@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from functools import partial
 from typing import Any, get_args
 from uuid import uuid4
 
@@ -28,6 +31,7 @@ from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
+from serving_support import served
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
 
@@ -313,6 +317,18 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert home.client.get(path, headers=mine).status_code == 200
 
 
+def test_a_logout_while_it_reads_the_changes_wins(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    thread_id, works = home.create()["id"], home.stage.changes
+
+    def logged_out(*args: str) -> Any:
+        with psycopg.connect(home.stored.db.dsn) as db:
+            db.execute("UPDATE panestria.browser_session SET revoked_at=clock_timestamp()")
+        return works(*args)
+
+    monkeypatch.setattr(home.stage, "changes", logged_out)
+    assert home.get(f"/threads/{thread_id}/changes", expect=401) == "unauthorized"
+
+
 @pytest.mark.parametrize("door", [5, 6, 7, 9])
 def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pytest.MonkeyPatch, door: int) -> None:
     _, path, body = _doors(home)[door]
@@ -344,30 +360,80 @@ def test_the_owner_sees_what_an_agent_changed_and_takes_exactly_that(home: Home)
     assert home.stage.taken == [(thread_id, FOLDER, message)]
 
 
-def test_slow_looks_do_not_keep_the_owner_from_the_rest(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
-    thread_id, go, at_once, most = home.create()["id"], threading.Event(), [0], [0]
-    works, lock = home.stage.changes, threading.Lock()
+class Slowly:
+    """What the stage does with files lasts until `go`. It knows which threads it does that for."""
 
-    def slow(thread_id: str, folder: str) -> Any:
-        with lock:
-            at_once[0] += 1
-            most[0] = max(most[0], at_once[0])
-        go.wait(20)
-        with lock:
-            at_once[0] -= 1
-        return works(thread_id, folder)
+    def __init__(self, home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.go, self.now, self.most, self.all = threading.Event(), list[str](), 0, list[str]()
+        self._lock = threading.Lock()
+        for name in ("changes", "take_changes", "delete_files"):
+            monkeypatch.setattr(home.stage, name, partial(self._do, getattr(home.stage, name)))
 
-    monkeypatch.setattr(home.stage, "changes", slow)
+    def _do(self, works: Any, thread_id: str, *args: str) -> Any:
+        with self._lock:
+            assert thread_id not in self.now
+            self.now.append(thread_id)
+            self.all.append(thread_id)
+            self.most = max(self.most, len(self.now))
+        self.go.wait(20)
+        with self._lock:
+            self.now.remove(thread_id)
+        return works(thread_id, *args)
+
+
+@pytest.mark.parametrize("what", ["look", "take", "delete"])
+def test_slow_work_with_files_does_not_keep_the_owner_from_the_rest(
+    home: Home, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    ids, slowly = [home.create()["id"] for _ in range(3)], Slowly(home, monkeypatch)
+
+    def ask(number: int) -> Any:
+        path = f"/threads/{ids[number % 3]}"
+        if what == "look":
+            return home.get(f"{path}/changes")["thread_id"]
+        if what == "take":
+            return home.post(f"{path}/take-changes", {"tree": "0" * 40})["thread_id"]
+        return home.post(f"{path}/delete-files")["id"]
+
     with ThreadPoolExecutor(50) as pool:
         try:
-            looks = [pool.submit(home.get, f"/threads/{thread_id}/changes") for _ in range(40)]
-            soon(lambda: at_once[0] == 2)
-            assert pool.submit(home.get).result(10)["threads"][0]["id"] == thread_id
-            assert not go.is_set()
+            asked = [pool.submit(ask, number) for number in range(39)]
+            soon(lambda: len(slowly.now) == 2)
+            assert len(pool.submit(home.get).result(10)["threads"]) == 3
+            stranger = pool.submit(home.client.get, f"/v1/agents/threads/{ids[0]}/changes").result(10)
+            assert stranger.status_code == 401 and not slowly.go.is_set()
         finally:
-            go.set()
-        assert all(look.result(20)["count"] == 0 for look in looks)
-    assert most == [2]
+            slowly.go.set()
+        assert [one.result(20) for one in asked] == ids * 13
+    assert slowly.most == 2
+
+
+def test_a_look_that_nobody_waits_for_any_more_does_not_begin(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    one, two, slowly = home.create()["id"], home.create()["id"], Slowly(home, monkeypatch)
+    with served(home.app) as port, ThreadPoolExecutor(4) as pool:
+        try:
+
+            def look(thread_id: str, patience: float) -> int:
+                there = http.client.HTTPConnection("127.0.0.1", port, timeout=patience)
+                with closing(there):
+                    path = f"/v1/agents/threads/{thread_id}/changes"
+                    there.request("GET", path, headers={"Authorization": f"Bearer {TOKEN}", "Host": ORIGIN[7:]})
+                    answer = there.getresponse()
+                    assert answer.status == 200, answer.read()
+                    return answer.status
+
+            first = pool.submit(look, one, 20)
+            soon(lambda: slowly.now == [one])
+            for _ in range(20):  # More than the server takes at once.
+                with pytest.raises(TimeoutError):
+                    look(one, 0.2)
+            other = pool.submit(look, two, 20)
+            soon(lambda: slowly.now == [one, two])  # What waits for the first copy keeps no place.
+            last = pool.submit(look, one, 20)
+        finally:
+            slowly.go.set()
+        assert first.result(20) == other.result(20) == last.result(20) == 200
+    assert slowly.all.count(one) == 2
 
 
 def test_very_old_work_without_a_project_has_no_changes(home: Home) -> None:

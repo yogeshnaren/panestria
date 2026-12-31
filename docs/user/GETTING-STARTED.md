@@ -142,12 +142,15 @@ What does not work yet:
 
 ### Get the finished work
 
-When Codex is done, choose **See the changes**. The page shows every changed file and what is different in it. Read it:
-an agent can make mistakes, and text that it has read can lead it astray.
+When Codex is done, choose **See the changes**. The page shows the changed files and what is different in them. Read it:
+an agent can make mistakes, and text that it has read can lead it astray. Very many or very long changes are not all
+shown, and pictures are only named. The page says so, and you would get them too.
 
-If you want the work, choose **Put it into my project**. Your project gets a new branch with exactly what you saw, and
-the page says its name. Your own files and branches stay as they are. To bring the work into them, run the command that
-the page shows, in the folder of your project. If you do not want it, do nothing.
+If you want the work, choose **Put it into my project**. Your project gets a new branch with these changes, and the page
+says its name. A branch is another version of your project, next to yours. Your own files and branches stay as they are.
+To bring the work into them, run the command that the page shows, in the folder of your project. If Git then says that
+there is a conflict, you have changed the same place, and `git merge --abort` takes it back. If you do not want the work,
+do nothing.
 
 New files that your `.gitignore` names are neither shown nor taken along. What Panestria cannot take along, for example a
 repository inside of your project, is named on the page. All files of the copy are in

@@ -755,11 +755,38 @@ const tests = {
   },
   async 'a change cannot hide on the page'() {
     const one = thread(), text = 'diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,3 @@\n+safe\r@@ -9 +9 @@\n+more\u2028@@ -9 +9 @@\n+rm\u202e -rf\n', big = Array.from({length:3000},(_,index)=>`+line ${index}`).join('\n');
-    const s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed({path:'a\nb\r.py',text}),changed({path:'run',kind:'ADDED',runs:true,added:3000,removed:0,text:'diff --git a/r b/r\n@@ -0,0 +1,3000 @@\n'+big}),changed({path:'link',kind:'ADDED',link:true,text:'diff --git a/l b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n'}),changed({path:'picture',added:null,removed:null,text:null}),changed({path:'long',text:null})]},
-      about:{[one.id]:{count:207,left_out:['sub\u202emodule'],more_left_out:true}}};
+    const s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed({path:'a\nb\r.py',text}),changed({path:'run',kind:'ADDED',is_now:'PROGRAM',added:3000,removed:0,text:'diff --git a/r b/r\n@@ -0,0 +1,3000 @@\n'+big}),changed({path:'link',kind:'ADDED',is_now:'LINK',text:'diff --git a/l b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n'}),changed({path:'picture',added:null,removed:null,text:null,unseen:'NO_TEXT'}),changed({path:'long',text:null,unseen:'LONG'}),changed({path:'rest',text:null,unseen:'TOGETHER',is_now:'PROGRAM'}),changed({path:'far',text:null,unseen:'TOGETHER',is_now:'LINK'})]},
+      about:{[one.id]:{count:209,left_out:['sub\u202emodule'],more_left_out:true}}};
     const {page,close,show} = await open(s); await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('Careful: this has characters')).toBeVisible();
-    const seen = await words(page.locator('.changes')); for(const part of ['+safe⟨U+000D⟩@@ -9 +9 @@','+more⟨U+2028⟩@@ -9 +9 @@','+rm⟨U+202E⟩ -rf','a⟨U+000A⟩b⟨U+000D⟩.py','sub⟨U+202E⟩module','And more.','It can be run as a program now.','It is a link to another place','+/etc/passwd','It is not a text, or it is too big','It is too long to be shown here.','And 202 more files that are not shown here.','.gitignore']) assert.ok(seen.includes(part),part);
+    const seen = (await words(page.locator('.changes'))).replace(/\n+/g,'\n'); for(const part of ['+safe⟨U+000D⟩@@ -9 +9 @@','+more⟨U+2028⟩@@ -9 +9 @@','+rm⟨U+202E⟩ -rf','a⟨U+000A⟩b⟨U+000D⟩.py','sub⟨U+202E⟩module','And more.','It can be run as a program now.','It is a link to another place','+/etc/passwd','It is not a text, or it is too big','It is too long to be shown here.','because all the changes together are too long.','rest\nIt can be run as a program now.','far\nIt is a link to another place.\nIt is not shown here','And 202 more files that are not shown here.','.gitignore']) assert.ok(seen.includes(part),part);
     assert.ok(!seen.includes('+line 2999')); await page.getByText('Show the text').click(); await expect(page.getByText('+line 2999')).toBeVisible(); await close();
+  },
+  async 'what a file was and is now is said in words'() {
+    const link = 'diff --git a/x b/x\ndeleted file mode 100644\nindex 1..0\n--- a/x\n+++ /dev/null\n@@ -1 +0,0 @@ see +7\n-old text\ndiff --git a/x b/x\nnew file mode 120000\nindex 0..1\n--- /dev/null\n+++ b/x\n@@ -0,0 +1 @@\n+/etc/passwd\n\\ No newline at end of file\n';
+    const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed({path:'to-link',is_now:'LINK',text:link})]}}, {page,close,show} = await open(s), again = async (...files) => {s.changes[one.id] = files; await button(page,'Look again').click(); await expect(page.getByText(files[0].path)).toBeVisible(); return words(page.locator('.changes'));};
+    await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('to-link')).toBeVisible(); let text = await words(page.locator('.changes'));
+    for(const part of ['It is a link to another place. Below is where it leads.','-old text','+/etc/passwd']) assert.ok(text.includes(part),part); for(const part of ['diff --git','new file mode','/dev/null','index','Line 0','Line 7']) assert.ok(!text.includes(part),part);
+    text = await again(changed({path:'from-link',was:'LINK'})); assert.ok(text.includes('It was a link to another place before.') && !text.includes('It is a link'));
+    text = await again(changed({path:'tool.sh',was:'PROGRAM',added:0,removed:0,text:'diff --git a/t b/t\nold mode 100755\nnew mode 100644\n'})); assert.ok(text.includes('It can no longer be run as a program.') && text.includes('Its text is as it was.'));
+    text = await again(changed({path:'sub',was:'REPOSITORY',is_now:'NONE',kind:'DELETED'})); assert.ok(text.includes('It was another repository inside of your project.'));
+    text = await again(changed({path:'win.bat',text:'diff --git a/w b/w\n@@ -1,2 +1,2 @@\n one\r\n-two\r\n+2\r\n'})); assert.ok(text.includes('Its lines end as they do on Windows.') && !text.includes('U+000D') && !text.includes('Careful'));
+    text = await again(changed({path:'mixed.bat',text:'diff --git a/w b/w\n@@ -1,2 +1,2 @@\n one\n-two\n+two\r\n'})); assert.ok(text.includes('+two⟨U+000D⟩') && text.includes('Careful') && !text.includes('Windows'));
+    text = await again(changed({path:'plain-name'}),changed({path:'gpj.\u202eexe'})); assert.ok(text.includes('Careful')); await close();
+  },
+  async 'only left-out things are no empty result, and half a copy has no button'() {
+    const one = thread(), part = thread({title:'Half'}), s = {threads:[one,part],files:{[one.id]:'HERE',[part.id]:'PART'},about:{[one.id]:{left_out:['vendor/library']}}}, {page,close,show} = await open(s);
+    await show('Half'); await sleep(200); await expect(button(page,'See the changes')).toHaveCount(0); await show('One'); await button(page,'See the changes').click();
+    await expect(page.getByText('vendor/library')).toBeVisible(); await expect(page.getByText('has not changed any file')).toHaveCount(0); await expect(button(page,'Put it into my project')).toHaveCount(0); await close();
+  },
+  async 'the keyboard stays where the owner is'() {
+    const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed()]}}, {page,close,show} = await open(s), again = button(page,'Look again'), at = () => page.evaluate(()=>document.activeElement.textContent); await show('One'); await button(page,'See the changes').click();
+    await expect(page.getByText('Line 12')).toBeVisible(); await again.focus(); await page.keyboard.press('Enter'); await sleep(300); await expect(again).toBeFocused(); assert.equal(s.looks.length,2);
+    await button(page,'Put it into my project').focus(); await page.keyboard.press('Enter'); await expect(page.getByText('This is in your project now')).toBeVisible(); assert.ok((await at()).startsWith('This is in your project now')); await page.keyboard.press('Tab'); await expect(again).toBeFocused(); await close();
+  },
+  async 'work that went on is named also when it was short'() {
+    const one = thread({events:4}), s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed()]}}, {page,close,show} = await open(s), more = page.getByText('This work went on after Panestria had looked'); await show('One'); await button(page,'See the changes').click();
+    await expect(page.getByText('Line 12')).toBeVisible(); await sleep(2500); await expect(more).toHaveCount(0); one.events = 9; one.changed_at = new Date().toISOString(); await expect(more).toBeVisible({timeout:15000});
+    await button(page,'Look again').click(); await sleep(400); await expect(page.getByText('Line 12')).toBeVisible(); await expect(more).toHaveCount(0); one.state = 'STILL_RUNNING'; one.changed_at = new Date().toISOString(); await expect(more).toBeVisible({timeout:15000}); await close();
   },
   async 'nothing changed, no answer, and work that goes on'() {
     const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'}}, {page,close,show} = await open(s), see = button(page,'See the changes'), put = button(page,'Put it into my project'); let answer = '';
@@ -767,8 +794,8 @@ const tests = {
     await show('One'); await see.click(); await expect(page.getByText('Codex has not changed any file')).toBeVisible(); await expect(put).toHaveCount(0);
     answer = 'refuse'; await button(page,'Look again').click(); await expect(page.getByRole('alert')).toHaveText('Your project does not have the commit any more.'); await expect(put).toHaveCount(0);
     answer = 'lose'; await button(page,'Look again').click(); await expect(page.getByRole('alert')).toHaveText('Panestria did not answer. Look again in a moment.');
-    answer = ''; s.changes[one.id] = [changed()]; await button(page,'Look again').click(); await expect(put).toBeVisible(); answer = 'lose'; await put.click(); await expect(page.getByRole('alert')).toContainText('nobody knows whether this arrived'); answer = '';
-    one.state = 'WORKING'; one.changed_at = new Date().toISOString(); await expect(page.getByText('Codex has worked on since you opened this')).toBeVisible({timeout:15000});
+    answer = ''; s.changes[one.id] = [changed()]; await button(page,'Look again').click(); await expect(put).toBeVisible(); answer = 'lose'; await put.click(); await expect(page.getByRole('alert')).toHaveText('Panestria did not answer, so nobody knows whether this arrived. Look again: if it did, the branch is named here.'); answer = '';
+    one.state = 'WORKING'; one.changed_at = new Date().toISOString(); await expect(page.getByText('This work went on after Panestria had looked')).toBeVisible({timeout:15000});
     await button(page,'Back to the conversation').click(); await expect(see).toHaveCount(0); await expect(button(page,'Stop')).toBeVisible(); await close();
   },
   async 'a late look changes only the work that it is about'() {
@@ -776,6 +803,14 @@ const tests = {
     s.hook = async ({path}) => {if(path.endsWith(`${one.id}/changes`)) await shut; return false;};
     await show('One'); await button(page,'See the changes').click(); await expect(page.getByText('looks through the files')).toBeVisible(); await show('Two'); await button(page,'See the changes').click(); await expect(page.getByText('of-two')).toBeVisible();
     go(); await sleep(300); await expect(page.getByText('of-one')).toHaveCount(0); await expect(page.getByText('of-two')).toBeVisible(); await close();
+  },
+  async 'one yes is sent once, and a new look begins empty'() {
+    const one = thread(), s = {threads:[one],files:{[one.id]:'HERE'},changes:{[one.id]:[changed({path:'first-look'})]}}, {page,close,show} = await open(s); let [shut,go] = gate();
+    s.hook = async ({path}) => {if(path.endsWith('changes')) await shut; return false;};
+    await show('One'); await button(page,'See the changes').click(); go(); await expect(page.getByText('first-look')).toBeVisible(); [shut,go] = gate();
+    await button(page,'Put it into my project').click(); await button(page,'One moment…').click({force:true}); await page.keyboard.press('Enter'); await sleep(200); assert.equal(s.taken.length,1); go(); await expect(page.getByText('This is in your project now')).toBeVisible(); assert.equal(s.taken.length,1);
+    [shut,go] = gate(); await button(page,'Look again').click(); await expect(page.getByText('looks through the files')).toBeVisible(); const looks = s.looks.length; await button(page,'Look again').click({force:true}); await sleep(200); assert.equal(s.looks.length,looks); await expect(page.getByText('first-look')).toHaveCount(0); await expect(page.getByText('This is in your project now')).toHaveCount(0); go(); await expect(page.getByText('first-look')).toBeVisible();
+    s.about = {[one.id]:{thread_id:'other'}}; await button(page,'Look again').click(); await expect(page.getByRole('alert')).toHaveText('Panestria did not answer. Look again in a moment.'); await expect(page.getByText('first-look')).toHaveCount(0); await close();
   },
   async 'there is nothing to see without files, and nothing on the phone'() {
     const gone = thread({title:'Gone',state:'CLOSED',can_start:true}), fresh = thread({title:'Fresh',started:false,state:'CLOSED',can_start:true}), threads = [gone,fresh], files = {[gone.id]:'GONE',[fresh.id]:'HERE'};

@@ -199,14 +199,17 @@ repository. The page shows it to the owner under "See the changes". A phone has 
   also change `.gitignore`, and that change can be seen.
 - **Limits.** 1,000,000 files and folders in the copy, 100 folders inside each other, 10,000 changed files
   with 256 MB, two minutes. The bytes are those in the copy, before the rules for line ends. One `.gitignore`
-  or `.gitattributes` with more than 1 MB does not count and is left out. The answer has the differences of the first 200 files, up to 50,000
-  characters each and 400,000 together, and says how many files there are. A text of more than 1 MB is not
-  compared, because Git would need very much memory for it.
+  or `.gitattributes` with more than 1 MB does not count and is left out. The answer has the differences of the
+  first 200 files, up to 50,000 characters each and 400,000 together, and says how many files there are and why
+  a text is not shown. The short ones come first, so long ones cannot push them out. A text of more than 1 MB
+  is not compared, because Git would need very much memory for it.
 - **One at a time.** Looking at a copy and deleting it wait for each other, in one server. At most two of these
-  run at once, and the others wait without a thread. So slow ones cannot keep the owner from stopping an agent.
-- **What the page says.** Every file has its name, how it changed, and whether it is a link or a new program,
-  also when its text is not shown or not open. Characters that show nothing are written out. If the agent has
-  worked on since the look, the page says so.
+  run at once. The others wait without a thread, and give up when their page is gone. So slow ones cannot keep
+  the owner from stopping an agent.
+- **What the page says.** Every file has its name, how it changed, and whether it became a link or a program or
+  is none any more, also when its text is not shown or not open. Characters that show nothing are written out,
+  and so are bytes that are no text. Only the line ends of a file from Windows are named once instead. If
+  the work went on after the look, the page says so.
 
 The changes of an agent are not checked. They can have a program or a link that leads somewhere else. So
 the owner has to look at them before they use the branch.

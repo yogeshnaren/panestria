@@ -230,13 +230,16 @@ class ThreadPage(ThreadContract):
 
 
 class ChangedFile(ThreadContract):
+    """`was` and `is_now`: NONE is no file. PROGRAM is one that can be run. REPOSITORY is another one in the project."""
+
     path: str
     kind: Literal["ADDED", "CHANGED", "DELETED"]
-    link: StrictBool  # It is a link now, and its text is where it leads.
-    runs: StrictBool  # The agent made a program of it: it may be executed now, and could not before.
+    was: Literal["NONE", "FILE", "PROGRAM", "LINK", "REPOSITORY"]
+    is_now: Literal["NONE", "FILE", "PROGRAM", "LINK", "REPOSITORY"]  # The text of a link is where it leads.
     added: StrictInt | None  # Lines. None: not a text, or too big to be compared.
     removed: StrictInt | None
-    text: str | None  # The difference. None: too long, or none can be made.
+    text: str | None  # The difference.
+    unseen: Literal["NO_TEXT", "LONG", "TOGETHER"] | None  # Why there is no text. TOGETHER: all are too long.
 
 
 class Changes(ThreadContract):

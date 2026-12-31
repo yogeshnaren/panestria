@@ -1375,6 +1375,7 @@
       },
       "ChangedFile": {
         "additionalProperties": false,
+        "description": "`was` and `is_now`: NONE is no file. PROGRAM is one that can be run. REPOSITORY is another one in the project.",
         "properties": {
           "added": {
             "anyOf": [
@@ -1387,6 +1388,17 @@
             ],
             "title": "Added"
           },
+          "is_now": {
+            "enum": [
+              "NONE",
+              "FILE",
+              "PROGRAM",
+              "LINK",
+              "REPOSITORY"
+            ],
+            "title": "Is Now",
+            "type": "string"
+          },
           "kind": {
             "enum": [
               "ADDED",
@@ -1395,10 +1407,6 @@
             ],
             "title": "Kind",
             "type": "string"
-          },
-          "link": {
-            "title": "Link",
-            "type": "boolean"
           },
           "path": {
             "title": "Path",
@@ -1415,10 +1423,6 @@
             ],
             "title": "Removed"
           },
-          "runs": {
-            "title": "Runs",
-            "type": "boolean"
-          },
           "text": {
             "anyOf": [
               {
@@ -1429,16 +1433,44 @@
               }
             ],
             "title": "Text"
+          },
+          "unseen": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_TEXT",
+                  "LONG",
+                  "TOGETHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unseen"
+          },
+          "was": {
+            "enum": [
+              "NONE",
+              "FILE",
+              "PROGRAM",
+              "LINK",
+              "REPOSITORY"
+            ],
+            "title": "Was",
+            "type": "string"
           }
         },
         "required": [
           "path",
           "kind",
-          "link",
-          "runs",
+          "was",
+          "is_now",
           "added",
           "removed",
-          "text"
+          "text",
+          "unseen"
         ],
         "title": "ChangedFile",
         "type": "object"

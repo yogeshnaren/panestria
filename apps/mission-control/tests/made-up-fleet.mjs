@@ -14,7 +14,7 @@ export function wish(of, more={}, expires=30*60000) {
   return {id:randomUUID(),thread_id:of.id,request,sha256:createHash('sha256').update(JSON.stringify(request)).digest('hex'),state:'WAITING',expires_at:new Date(Date.now()+expires).toISOString()};
 }
 export const file = more => ({path:'a',change:'update',diff:'x',replaces_a_file:false,outside_the_project:false,...more});
-export const changed = more => ({path:'src/tax/refund.ts',kind:'CHANGED',link:false,runs:false,added:1,removed:1,text:'diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -12,3 +12,3 @@ function refund\n  const net = total;\n-  return round(round(net));\n+  return round(net);\n',...more});
+export const changed = more => ({path:'src/tax/refund.ts',kind:'CHANGED',was:more?.kind==='ADDED' ? 'NONE' : 'FILE',is_now:more?.kind==='DELETED' ? 'NONE' : 'FILE',unseen:null,added:1,removed:1,text:'diff --git a/x b/x\nindex 1..2 100644\n--- a/x\n+++ b/x\n@@ -12,3 +12,3 @@ function refund\n  const net = total;\n-  return round(round(net));\n+  return round(net);\n',...more});
 export const files = (...found) => ({kind:'FILES',command:'',folder:'',files:found});
 export const said = (seq, text, more={}) => ({seq,run:1,at:now(),event:{seq,kind:'MESSAGE',turn_id:'t',text,shortened:false,exit_code:null,still_running:0,files:[],request:null,result:null},
   order_id:null,order:null,order_state:null,order_reason:null,text:'',request_id:null,request_state:null,...more});

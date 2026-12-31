@@ -10,6 +10,7 @@ changes, and no file in the owner's folder.
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import stat
@@ -19,7 +20,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO
+from typing import IO, Literal
 from uuid import UUID
 
 from panestria.contracts.private_paths import folded_name
@@ -57,6 +58,14 @@ class _Entry:
     mode: str
     name: str  # Of the object.
     size: int
+
+
+_IS: Mapping[str, Literal["NONE", "PROGRAM", "LINK", "REPOSITORY"]] = {
+    "000000": "NONE",
+    "100755": "PROGRAM",
+    "120000": "LINK",
+    "160000": "REPOSITORY",
+}
 
 
 @dataclass
@@ -246,32 +255,40 @@ class AgentResults:
         raw = self._git(work, "diff-tree", "-r", "-z", "--no-renames", "--raw", work.base, work.tree).split("\0")
         lines = self._git(work, "diff-tree", "-r", "-z", "--no-renames", "--numstat", work.base, work.tree).split("\0")
         counts = {path: (one, two) for one, two, path in (line.split("\t", 2) for line in lines if line)}
-        files, room = [], ALL_CHARS
         pairs = list(zip(raw[0::2], raw[1::2], strict=False))
         if len(pairs) > CHANGED:
             raise KernelDenied("agent_changes_too_large")
+        files = []
         for about, path in pairs[:SHOWN]:
-            before, now, _, _, how = about.removeprefix(":").split(" ")
+            was, now, _, _, how = about.removeprefix(":").split(" ")
             added, removed = (None if count == "-" else int(count) for count in counts[path])
-            text = None
-            if added is not None and room:
-                patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
-                text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", f":(literal){path}"))
-                if len(text) > min(room, SHOWN_CHARS):
-                    text = None
-                else:
-                    room -= len(text)
             files.append(
                 ChangedFile(
                     path=_shown(path),
                     kind="ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED",
-                    link=now == "120000",
-                    runs=now == "100755" and before != "100755",
+                    was=_IS.get(was, "FILE"),
+                    is_now=_IS.get(now, "FILE"),
                     added=added,
                     removed=removed,
-                    text=text,
+                    text=None,
+                    unseen="NO_TEXT",
                 )
             )
+        # The small ones first. Otherwise an agent could use up the room with long texts, and nobody saw a short one.
+        room = ALL_CHARS
+        for number in sorted(range(len(files)), key=lambda one: (files[one].added or 0) + (files[one].removed or 0)):
+            if files[number].added is None:
+                continue
+            patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
+            where = f":(literal){pairs[number][1]}"
+            text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", where)) if room else None
+            if text is None or room < len(text) <= SHOWN_CHARS:
+                files[number] = files[number].model_copy(update={"unseen": "TOGETHER"})
+            elif len(text) > SHOWN_CHARS:
+                files[number] = files[number].model_copy(update={"unseen": "LONG"})
+            else:
+                files[number] = files[number].model_copy(update={"text": text, "unseen": None})
+                room -= len(text)
         return tuple(files), len(pairs)
 
     def _hand_over(self, work: _Work, commit: str) -> None:
@@ -477,6 +494,17 @@ def _has_git(name: str, at: int) -> bool:
     return True
 
 
+def _bytes(error: UnicodeError) -> tuple[str, int]:
+    assert isinstance(error, UnicodeDecodeError)
+    return "".join(f"\u27e80x{byte:02X}\u27e9" for byte in error.object[error.start : error.end]), error.end
+
+
+codecs.register_error("panestria-bytes", _bytes)
+
+
 def _shown(text: str) -> str:
-    """For people, and for JSON, which has no place for other bytes."""
-    return text.encode("utf-8", _ANY).decode("utf-8", "replace")
+    """For people, and for JSON, which has no place for other bytes.
+
+    They are written out. With one sign for all of them, two different lines would look the same.
+    """
+    return text.encode("utf-8", _ANY).decode("utf-8", "panestria-bytes")

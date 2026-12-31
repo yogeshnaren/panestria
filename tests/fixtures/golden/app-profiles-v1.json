@@ -3042,7 +3042,8 @@
         "mission_storage_mode": "False",
         "owner_session_scopes": "tuple",
         "private_phone_enabled": "False",
-        "settings": "ValidatedSettings"
+        "settings": "ValidatedSettings",
+        "slow_files": "SlowFiles"
       }
     },
     "phone": {
@@ -3371,7 +3372,7 @@
     "BuildReview": "877f843bce2cb62f",
     "BuildReviewReceipt": "0fb812adfdc4fc8a",
     "CancelResult": "4129924f0dc3ea21",
-    "ChangedFile": "6ec262ab9748b9b0",
+    "ChangedFile": "7534d962f0272da7",
     "Changes": "ecd5619f646fc412",
     "ConnectionScopeView": "81897d715b01df4c",
     "DecisionReceipt": "b32cb0c59f51c3a7",

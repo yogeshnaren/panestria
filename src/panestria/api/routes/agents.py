@@ -6,6 +6,7 @@ A phone of the owner can have `reads`, never `changes`. It reads the database, a
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any, Literal, TypeVar
@@ -16,6 +17,7 @@ from pydantic import BaseModel, ValidationError
 
 from panestria.api.auth import (
     LoopbackDenied,
+    authorize,
     authorized,
     authorized_snapshot,
     error_body,
@@ -94,17 +96,35 @@ async def _answer(work: Callable[..., BaseModel], request: Request, *args: Any) 
         return JSONResponse(status_code=503, content=error_body("database_unavailable", retryable=True))
 
 
-async def _answer_slowly(work: Callable[..., BaseModel], request: Request, *args: Any) -> JSONResponse:
-    """Reading or deleting a big folder can take minutes, and all requests share a few threads.
+class SlowFiles:
+    """Reading or deleting a big folder can take minutes, all requests share a few threads, and the server refuses more
+    than a few requests at once.
 
-    So most of these wait here, without a thread. Otherwise nobody could stop an agent as long as they last.
+    So at most two of these run, and one for each agent's thread. The others wait without a thread of the server, and
+    only as long as somebody waits for them. Otherwise nobody could stop an agent as long as they last.
     """
-    async with request.app.state.slow_files:
-        return await _answer(work, request, *args)
+
+    def __init__(self) -> None:
+        self._now: set[str] = set()
+
+    async def answer(
+        self, thread_id: str, request: Request, work: Callable[..., BaseModel], *args: Any
+    ) -> JSONResponse:
+        """Only for whoever is already known to be the owner."""
+        thread_id = thread_id.lower()
+        while len(self._now) == 2 or thread_id in self._now:
+            await asyncio.sleep(0.1)
+            if await request.is_disconnected():  # The page was closed, or asks again.
+                return JSONResponse(status_code=499, content=None)
+        self._now.add(thread_id)
+        try:
+            return await _answer(work, request, *args)
+        finally:
+            self._now.remove(thread_id)
 
 
 async def _change(
-    work: Callable[..., BaseModel], request: Request, model: type[Body], *args: Any, answer: Any = None
+    work: Callable[..., BaseModel], request: Request, model: type[Body], *args: Any, slowly: bool = False
 ) -> JSONResponse:
     try:
         await authorized(request, _api(request))  # A stranger is refused before the body arrives.
@@ -117,7 +137,10 @@ async def _change(
         body = model.model_validate_json(raw)
     except ValidationError:
         return JSONResponse(status_code=422, content=error_body("invalid_request"))
-    return await (answer or _answer)(work, request, body, *args)
+    if slowly:
+        slow: SlowFiles = request.app.state.slow_files
+        return await slow.answer(args[0], request, work, body, *args)
+    return await _answer(work, request, body, *args)
 
 
 def _write(request: Request, work: Callable[[UnitOfWork, Actor], Any]) -> Any:
@@ -251,7 +274,8 @@ async def delete_files(thread_id: str, request: Request) -> JSONResponse:
     except LoopbackDenied as exc:
         return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
     await no_input(request)
-    return await _answer_slowly(_delete_files, request, thread_id)
+    slow: SlowFiles = request.app.state.slow_files
+    return await slow.answer(thread_id, request, _delete_files, thread_id)
 
 
 def _delete_files(request: Request, thread_id: str) -> ThreadSummary:
@@ -265,13 +289,20 @@ def _delete_files(request: Request, thread_id: str) -> ThreadSummary:
 @changes.get("/v1/agents/threads/{thread_id}/changes", responses={200: {"model": Changes}})
 async def look(thread_id: str, request: Request) -> JSONResponse:
     """What this agent changed in its copy of the project. It reads the copy now, which can take some seconds."""
-    return await _answer_slowly(_look, request, thread_id)
+    try:
+        await authorized(request, _api(request))  # A stranger does not even wait with the others.
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    slow: SlowFiles = request.app.state.slow_files
+    return await slow.answer(thread_id, request, _look, thread_id)
 
 
 def _look(request: Request, thread_id: str) -> Changes:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
         thread = threads.thread(UnitOfWork(connection), actor, thread_id)
-    return _fleet(request).changes(thread.id)
+    found = _fleet(request).changes(thread.id)
+    authorize(request, _api(request))  # The session can have ended while it read.
+    return found
 
 
 @changes.post(
@@ -281,7 +312,7 @@ def _look(request: Request, thread_id: str) -> Changes:
 )
 async def take_changes(thread_id: str, request: Request) -> JSONResponse:
     """A new branch in the owner's project with exactly these changes. No file in the owner's folder changes."""
-    return await _change(_take_changes, request, TakeChanges, thread_id, answer=_answer_slowly)
+    return await _change(_take_changes, request, TakeChanges, thread_id, slowly=True)
 
 
 def _take_changes(request: Request, body: TakeChanges, thread_id: str) -> TakenChanges:
