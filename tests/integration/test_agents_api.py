@@ -510,3 +510,24 @@ def test_a_request_of_several_megabytes_does_not_slow_the_home_screen(home: Home
         and len(home.get(f"/requests/{response.json()['waiting'][0]['id']}")["request"]["command"]) == 65_000
     )
     assert "xxxx" not in str(home.get(f"/threads/{run.thread_id}"))
+
+
+def test_the_files_of_a_thread_can_be_deleted(home: Home) -> None:
+    home.stage.script()
+    thread_id = home.create()["id"]
+    path = f"/threads/{thread_id}"
+    assert home.get(path)["files"] is None  # No program has run yet.
+    home.post(f"{path}/run")
+    soon(lambda: home.get(path)["thread"]["state"] == "IDLE")
+    assert home.get(path)["files"] == "HERE"
+    assert home.post(f"{path}/delete-files", expect=409) == "thread_already_running"
+    home.say(thread_id, "CLOSE", "")
+    soon(lambda: home.get(path)["thread"]["can_start"])
+
+    before = home.get(path)
+    strange = home.client.post(f"/v1/agents{path}/delete-files", json={}, headers={"Origin": ORIGIN})
+    assert strange.status_code == 403 and home.get(path)["files"] == "HERE"
+    assert home.post(f"/threads/{uuid4()}/delete-files", expect=404) == "not_found"
+    home.post(f"{path}/delete-files")
+    after = home.get(path)
+    assert after["files"] == "GONE" and after["entries"] == before["entries"]

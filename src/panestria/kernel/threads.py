@@ -452,6 +452,17 @@ def thread(uow: UnitOfWork, actor: Actor, thread_id: str) -> ThreadSummary:
     return _summary(row)
 
 
+def has_begun(uow: UnitOfWork, actor: Actor, thread_id: str) -> bool:
+    """Whether the agent has a conversation for this thread. Then it needs the files that it had."""
+    row = uow.execute(
+        "SELECT vendor_thread_id IS NOT NULL FROM panestria.agent_thread WHERE id=%s AND owner_id=%s AND project_id=%s",
+        (_uuid(thread_id), actor.owner_id, actor.project_id),
+    ).fetchone()
+    if row is None:
+        raise KernelDenied("not_found")
+    return bool(row[0])
+
+
 def history(uow: UnitOfWork, actor: Actor, thread_id: str, *, after: int = 0, limit: int = 100) -> list[ThreadEntry]:
     rows = uow.execute(
         "SELECT e.seq,e.run,e.created_at,e.body::text,o.id::text,o.kind,o.state,o.reason,COALESCE(o.text,''),"

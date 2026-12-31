@@ -131,23 +131,33 @@ const Request = memo(function Request({asked, name}: {asked:Asked, name:string})
 });
 
 // ---- The conversation ----
-function state(thread: Thread|undefined, name: string, where: string): string {
+function state(thread: Thread|undefined, name: string, where: string, gone = false): string {
   if(!thread) return `Panestria copies ${where} for ${name} first. That can take some seconds.`;
-  const gone = !live(thread) && !thread.can_start && thread.started ? ` Its last program may still run. Panestria keeps looking, and it can go on after that.` : '';
+  if(gone && !live(thread)) return `The files of this work were deleted, so it cannot go on.${phone ? '' : ' Start new work instead.'}`;
+  const runs = !live(thread) && !thread.can_start && thread.started ? ` Its last program may still run. Panestria keeps looking, and it can go on after that.` : '';
   switch(thread.state) {
     case 'IDLE': return thread.events ? `${name} has finished its turn in ${where}.` : `${name} is ready in ${where}.`;
     case 'WORKING': return `${name} is working in ${where}.`;
     case 'NEEDS_YOU': return `${name} waits for your permission.`;
     case 'STILL_RUNNING': return `${name} has finished its turn, but a command that it started still runs.`;
-    case 'FAILED': return `${name} could not start.${gone}`;
-    case 'CLOSED': return thread.folder===null ? 'This work is from before work had a project, so it cannot go on.' : `${thread.started ? `It is closed.${phone ? '' : ' Write to go on where it stopped.'}` : `It has not started yet.${phone ? '' : ' Write to start it.'}`}${gone}`;
-    case 'UNKNOWN': return `Contact with ${name} was lost, and nobody knows what it finished.${gone}`;
+    case 'FAILED': return `${name} could not start.${runs}`;
+    case 'CLOSED': return thread.folder===null ? 'This work is from before work had a project, so it cannot go on.' : `${thread.started ? `It is closed.${phone ? '' : ' Write to go on where it stopped.'}` : `It has not started yet.${phone ? '' : ' Write to start it.'}`}${runs}`;
+    case 'UNKNOWN': return `Contact with ${name} was lost, and nobody knows what it finished.${runs}`;
   }
+}
+// Nothing brings them back, and finished work can be in them. So it says what goes, and asks once more.
+function Files({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
+  const [asks,setAsks] = useState(false), [doing,setDoing] = useState(false), [wrong,setWrong] = useState('');
+  const go = async () => {if(doing || !fleet.csrf) return; setDoing(true); setWrong(''); setWrong(await fleet.deleteFiles(id)); setDoing(false);};
+  return <li className={asks ? 'asks' : undefined}><span>Delete the files of this work<small>{asks ? `This deletes the copy of your project that ${name} worked in, with every change that you have not taken out of it, and what ${name} remembers. Nobody can bring it back. Your own project and this conversation stay.` : 'It frees the space of the copy. After that, this work cannot go on.'}</small>
+      {wrong && <small role="alert">{wrong}</small>}</span>
+    {asks ? <span className="acts"><button className="btn stop" aria-disabled={doing || !fleet.csrf} onClick={()=>void go()}>{doing ? 'Deleting…' : 'Delete them'}</button><button className="btn" autoFocus disabled={doing} onClick={()=>{setAsks(false); setWrong('');}}>Keep them</button></span> :
+      <button className="btn" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) setAsks(true);}}>Delete…</button>}</li>;
 }
 function Talk({fleet, id, name, title, thread, folder, field, close, code, banner}: {fleet:Fleet, id:string, name:string, title:string, thread:Thread|undefined, folder:string|null,
   field:RefObject<HTMLTextAreaElement|null>, close:()=>void, code:ReactNode, banner:ReactNode}) {
   const {page,stale} = fleet.history(id), words = fleet.draft(id), stop = fleet.stops.get(id), where = project(folder), top = useRef<HTMLDivElement>(null);
-  const works = thread!==undefined && inTurn(thread), deaf = works && !thread.can_add;
+  const works = thread!==undefined && inTurn(thread), deaf = works && !thread.can_add, gone = page?.files==='GONE';
   const there = new Set([...(page?.entries ?? []).map(({order_id})=>order_id),...(page?.waiting_orders ?? []).map(order=>order.id)]);
   const mine = fleet.messages(id).filter(message=>!there.has(message.id)), failed = mine.filter(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending');
   // The newest is at the bottom. It stays in view as long as the owner has not scrolled away from it.
@@ -174,7 +184,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     if(before.current!==undefined && first!==undefined && first<before.current && !bottom.current) scroller.scrollTop = scroller.scrollHeight-height.current;
     before.current = first; height.current = scroller.scrollHeight-scroller.scrollTop;
   });
-  const send = () => {if(!fleet.csrf || !words.trim() || deaf) return; fleet.write(id,''); bottom.current = true; fleet.say(id,words);};
+  const send = () => {if(!fleet.csrf || !words.trim() || deaf || gone) return; fleet.write(id,''); bottom.current = true; fleet.say(id,words);};
   // New work goes back into the field for new work, with its AI and its project. Not when other new work is written there.
   const isNew = fleet.begun().find(one=>one.id===id && !one.made), taken = isNew!==undefined && fleet.draft(NEW).trim()!=='';
   const takeBack = () => {
@@ -184,14 +194,15 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     fleet.write(to,draft.trim() ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
   };
   return <>
-    <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
+    <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where,gone)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
         {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
       {stop && <p role="alert">{stop}</p>}
       <details><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
-          <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
+          <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}
+        {thread?.can_start && page?.files==='HERE' && !phone && <Files fleet={fleet} id={id} name={name}/>}</ul></details>
       {banner}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : fleet.halting(id) && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
@@ -201,9 +212,9 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
       {code}{!phone && <>
       {deaf && <p className="small soft">{name} takes no message while it works. Wait until it has finished, or stop it.</p>}
       <form onSubmit={event=>{event.preventDefault(); send();}}>
-        <div className="field"><textarea ref={field} rows={1} aria-label={`Write to ${name}`} placeholder={`Write to ${name}`} value={words} maxLength={32768} disabled={folder===null}
+        <div className="field"><textarea ref={field} rows={1} aria-label={`Write to ${name}`} placeholder={`Write to ${name}`} value={words} maxLength={32768} disabled={folder===null || gone}
             onChange={event=>fleet.write(id,event.target.value)} onKeyDown={event=>sends(event,send)}/>
-          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></>}</div>
+          <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf || gone}><Arrow/></button></div></form></>}</div>
   </>;
 }
 

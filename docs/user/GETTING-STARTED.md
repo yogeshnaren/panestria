@@ -143,6 +143,10 @@ What does not work yet:
   read it. Do not use Git there, and do not open that folder with an editor that does. An agent can change the settings of
   Git in its copy, and then Git starts whatever they name.
 
+Each piece of work keeps its copy, and that takes space. When you do not need it any more, close the work, open "About
+this work" and choose **Delete…**. The conversation stays, but the work cannot go on. Take out first what you want to
+keep.
+
 ## 7. Stop it, or run it without a window
 
 Ctrl+C in the first window ends Panestria, and so does closing the window. After a restart of the computer, run only

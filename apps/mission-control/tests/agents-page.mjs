@@ -720,6 +720,20 @@ const tests = {
     await expect(page.getByRole('button',{name:'Close',exact:true})).toBeHidden(); await page.getByText('About this work').click(); await page.getByRole('button',{name:'Close',exact:true}).click(); await expect.poll(()=>s.orders.at(-1).kind).toBe('CLOSE');
     await expect(page.getByText('It is closed. Write to go on where it stopped.')).toBeVisible(); await close();
   },
+  async 'the files of closed work can be deleted, after a second question'() {
+    const one = thread(), s = {threads:[one],entries:{[one.id]:[said(1,'I found it.')]},files:{[one.id]:'HERE'}}, {page,close,show} = await open(s), more = button(page,'Delete…'), yes = button(page,'Delete them'); let answer = 'fail';
+    s.hook = ({path,refuse,route}) => {if(!path.endsWith('/delete-files') || !answer) return false; if(answer==='lose') void route.abort(); else refuse('agent_files_not_deleted','Not all files could be deleted.'); return true;};
+    await show('One'); await page.getByText('About this work').click(); await expect(button(page,'Close')).toBeVisible(); await expect(more).toHaveCount(0);  // Not while its program runs.
+    await button(page,'Close').click(); await expect(more).toBeVisible();
+    await more.dblclick(); await sleep(200); assert.deepEqual(s.deleted,[]);  // A double click is no yes.
+    await button(page,'Keep them').click(); const place = await middle(more); await more.click(); const at = await yes.boundingBox(); assert.ok(at.x+at.width+40<place[0]);  // The yes is far from there.
+    await expect(page.getByText('Nobody can bring it back.')).toBeVisible(); await expect(button(page,'Keep them')).toBeFocused();
+    await button(page,'Keep them').click(); await expect(yes).toHaveCount(0); assert.deepEqual(s.deleted,[]);
+    await more.click(); await yes.click(); await expect(page.getByRole('alert')).toHaveText('Not all files could be deleted.');
+    answer = 'lose'; await yes.click(); await expect(page.getByRole('alert')).toContainText('nobody knows whether the files are deleted'); await expect(page.getByLabel('Write to Codex')).toBeEnabled();
+    answer = ''; await yes.click(); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
+    await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(more).toHaveCount(0); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
+  },
   async 'work can be stopped while it waits for an answer'() {
     const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show} = await open(s); await show('One'); await page.getByRole('button',{name:'Stop this work'}).click(); await expect.poll(()=>s.orders.map(({kind})=>kind)).toEqual(['INTERRUPT']); assert.deepEqual(s.decisions,[]); await close();
   },

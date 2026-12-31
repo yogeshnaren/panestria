@@ -615,3 +615,29 @@ def test_the_docker_program_finds_the_same_docker_and_gets_no_secrets(
 
 def test_the_home_of_this_test_is_not_the_real_one(case: Case) -> None:
     assert Path.home() == case.home and pwd.getpwuid(os.getuid()).pw_dir == str(case.home)
+
+
+def test_the_files_of_a_thread_are_its_copy_and_its_conversation(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    launcher = ContainerLauncher(case.root, "p", ProjectCopies(case.home / "copies"), agents={"codex": stand_in()})
+    one, other = str(uuid4()), str(uuid4())
+    talk = case.root / "threads"
+    for thread in (one, other):
+        (talk / thread).mkdir(parents=True)
+        assert not launcher.has_files(thread)  # A start that failed left an empty folder.
+        (talk / thread / "session").write_text("made up")
+        assert launcher.has_files(thread.upper())
+        (case.home / "copies" / thread / "project").mkdir(parents=True)
+    (sign_in := case.root / "sign-in/codex").mkdir(parents=True, exist_ok=True)
+
+    def broken(path: Path) -> None:
+        raise PermissionError(13, "closed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_launcher, "delete_whole", broken)
+        with denied("agent_files_not_deleted"):
+            launcher.delete_files(one)
+    assert launcher.has_files(one)
+    launcher.delete_files(one.upper())
+    assert not launcher.has_files(one) and not (talk / one).exists()
+    assert (talk / other / "session").exists() and (case.home / "copies" / other / "project").exists()
+    assert sign_in.exists()

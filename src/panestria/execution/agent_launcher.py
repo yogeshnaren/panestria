@@ -22,7 +22,7 @@ from panestria import failure_log, installation
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
-from panestria.execution.agent_copies import Project, ProjectCopies
+from panestria.execution.agent_copies import Project, ProjectCopies, delete_whole
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
@@ -213,7 +213,7 @@ class ContainerLauncher(AgentContainers):
         self.version(agent)
         pin, name = self._pin(agent), self._name(run)
         try:
-            kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
+            kept = {pin.conversation: private_dir(self._conversation(run.thread_id))}
             private_dir(self._root / "gates")
             if pin.sign_in:
                 kept[pin.sign_in] = private_dir(self._root / SIGN_IN_FOLDER / agent) / pin.sign_in
@@ -226,6 +226,27 @@ class ContainerLauncher(AgentContainers):
 
     def gone(self, run: ThreadRun) -> bool:
         return self._end(self._name(run))
+
+    def has_files(self, thread_id: str) -> bool:
+        """A start that failed leaves an empty folder, which counts as nothing."""
+        kept = self._conversation(thread_id)
+        try:
+            return bool(self._copies.parts(thread_id)) or (kept.is_dir() and any(kept.iterdir()))
+        except OSError:
+            return True  # An agent can close its folder. Something is there.
+
+    def delete_files(self, thread_id: str) -> None:
+        try:
+            self._copies.delete(thread_id)
+            if os.path.lexists(conversation := self._conversation(thread_id)):
+                delete_whole(conversation)
+        except OSError as error:
+            failure_log.report("agent_files_not_deleted", error, thread=str(UUID(thread_id)))
+            raise KernelDenied("agent_files_not_deleted") from None
+
+    def _conversation(self, thread_id: str) -> Path:
+        """What the vendor's program keeps, so that it can go on with this thread."""
+        return self._root / "threads" / str(UUID(thread_id))
 
     def _name(self, run: ThreadRun) -> RunName:
         return RunName(self._project_id, run.thread_id, run.number)

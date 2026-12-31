@@ -87,6 +87,8 @@ EXPLANATIONS: dict[str, str] = {
     "log of the server says what is wrong.",
     "agent_copy_failed": "The project could not be copied for this agent, for example because the disk is full or "
     "slow. The log of the server says which step failed.",
+    "agent_files_not_deleted": "Not all files of this work could be deleted. Nothing else was touched. Look whether "
+    "the disk works and the files belong to you, and delete them again.",
     "agent_copy_missing": "The files that this agent worked on are not there, so it cannot go on. If they are on a "
     "disk that is not connected, connect it. Otherwise start a new thread.",
     "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
