@@ -16,10 +16,11 @@ import signal
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 from uuid import UUID
 
 from panestria.failure_log import report
@@ -46,7 +47,7 @@ _CAUSES = (
 )
 
 
-class _StepFailed(Exception):
+class StepFailed(Exception):
     """Says which step and why, and never a path."""
 
 
@@ -74,7 +75,7 @@ class ProjectCopies:
             private_dir(self._root)
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
-        with self._explained():
+        with self.explained():
             try:
                 path = os.path.expanduser(folder)
                 if not os.path.isabs(path):
@@ -83,10 +84,10 @@ class ProjectCopies:
             except ValueError:
                 raise _NotUsable("no file can have such a name") from None
             until = time.monotonic() + CHECK_SECONDS
-            self._head(path, until)
+            self.head(path, until)
         try:
             changes = self._changes(Path(path), until)
-        except (_StepFailed, OSError) as error:  # Not a reason against the thread.
+        except (StepFailed, OSError) as error:  # Not a reason against the thread.
             report("agent_changes_unknown", error, **({} if isinstance(error, OSError) else {"cause": str(error)}))
             return Project(path, None)
         return Project(path, tuple(changes[:NAMED]), len(changes) > NAMED)
@@ -127,36 +128,36 @@ class ProjectCopies:
             delete_whole(path)
 
     @contextmanager
-    def _explained(self, **about: str) -> Iterator[None]:
+    def explained(self, code: str = "agent_copy_failed", **about: str) -> Iterator[None]:
         """The owner gets a fixed reason, and the log says more."""
         try:
             yield
-        except (_NotUsable, _StepFailed, OSError) as error:
+        except (_NotUsable, StepFailed, OSError) as error:
             cause = {} if isinstance(error, OSError) else {"cause": str(error)}
-            report("agent_copy_failed", error, **about, **cause)
+            report(code, error, **about, **cause)
             if isinstance(error, _NotUsable):
                 raise KernelDenied("agent_project_not_usable") from None
-            raise KernelDenied("agent_copy_failed") from None
+            raise KernelDenied(code) from None
 
     def _make(self, thread: Path, project: str | None) -> None:
         for left in self._root.glob(f".{thread.name}-*"):  # Of a server that was killed.
             shutil.rmtree(left, ignore_errors=True)
-        with self._explained(thread=thread.name):
+        with self.explained(thread=thread.name):
             if project is None:
                 raise _NotUsable("the thread has no project")
             self._copy(thread, project, time.monotonic() + self._seconds)
 
-    def _head(self, project: str, until: float) -> str:
+    def head(self, project: str, until: float) -> str:
         """The commit that is checked out there. It refuses everything that cannot be copied."""
         if Path(os.path.realpath(project)).is_relative_to(os.path.realpath(self._root)):  # An agent had it.
             raise _NotUsable("it belongs to the copies of the threads")
         if project.endswith("/.git"):  # It could be copied, but then one project would have two names.
             raise _NotUsable("it is the inside of a repository")
         # First, because an older Git loads what is missing: from the network, or with a program that is named there.
-        settings = self._git(until, "config", "--list", "--name-only", at=Path(project), wrong=_NotUsable).splitlines()
+        settings = self.git(until, "config", "--list", "--name-only", at=Path(project), wrong=_NotUsable).splitlines()
         if any(name.endswith(_PARTIAL) for name in settings):
             raise _NotUsable("it is a partial clone")
-        heads = self._git(until, "ls-remote", _exactly(project), "HEAD", wrong=_NotUsable)
+        heads = self.git(until, "ls-remote", _exactly(project), "HEAD", wrong=_NotUsable)
         head = next((line.removesuffix("\tHEAD") for line in heads.splitlines() if line.endswith("\tHEAD")), "")
         if not head:
             raise _NotUsable("it has no commit")
@@ -168,10 +169,10 @@ class ProjectCopies:
         settings = ["core.fsmonitor="]
         for name in set(names.split("\0")):
             if name.endswith(_PARTIAL):  # Seen only now if the owner's home leads to it.
-                raise _StepFailed("it is a partial clone")
+                raise StepFailed("it is a partial clone")
             if name.startswith("filter.") and name.endswith((".clean", ".process", ".required")):
                 if "=" in name or "\ufffd" in name:  # The second stands for what is not UTF-8.
-                    raise _StepFailed("a filter has a name that cannot be switched off")
+                    raise StepFailed("a filter has a name that cannot be switched off")
                 settings.append(f"{name}=" + ("false" if name.endswith(".required") else ""))
         how = ("--porcelain", "-z", "--no-renames", "--untracked-files=normal", "--ignore-submodules=all")
         switched_off = (part for setting in settings for part in ("-c", setting))
@@ -183,18 +184,18 @@ class ProjectCopies:
 
     def _copy(self, thread: Path, project: str, until: float) -> None:
         """It is there as a whole or not at all."""
-        head, branch = self._head(project, until), f"panestria/{thread.name[:8]}"
+        head, branch = self.head(project, until), f"panestria/{thread.name[:8]}"
         with tempfile.TemporaryDirectory(prefix=f".{thread.name}-", dir=self._root) as new:
             folder = Path(new, "thread", "project")
             folder.parent.mkdir(mode=0o700)
             hashes = "sha256" if len(head) == 64 else "sha1"
             # Without a template, the copy has no hooks.
-            self._git(until, "init", "-q", "--template=", "-b", "new", f"--object-format={hashes}", str(folder))
+            self.git(until, "init", "-q", "--template=", "-b", "new", f"--object-format={hashes}", str(folder))
             # Not a clone, which keeps the source as its remote. The source can have a part of its history only.
             how = ("-q", "--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--update-shallow")
-            self._git(until, "fetch", *how, _exactly(project), f"HEAD:refs/heads/{branch}", at=folder)
-            self._git(until, "checkout", "-q", branch, at=folder)
-            commit = self._git(until, "rev-parse", "HEAD", at=folder)
+            self.git(until, "fetch", *how, _exactly(project), f"HEAD:refs/heads/{branch}", at=folder)
+            self.git(until, "checkout", "-q", branch, at=folder)
+            commit = self.git(until, "rev-parse", "HEAD", at=folder)
             self._run(until, "sync", ("sync", "--file-system", str(folder)), self._root)
             # What the agent begins with. HEAD can have moved since the first question. It is kept outside of the copy,
             # because the agent can change everything in there.
@@ -202,12 +203,21 @@ class ProjectCopies:
             folder.parent.rename(thread)
             sync_folder(self._root)
 
-    def _git(
-        self, until: float, step: str, *args: str, at: Path | None = None, wrong: type[Exception] = _StepFailed
+    def git(
+        self,
+        until: float,
+        step: str,
+        *args: str,
+        at: Path | None = None,
+        wrong: type[Exception] = StepFailed,
+        before: tuple[str, ...] = (),
+        env: Mapping[str, str] | None = None,
+        given: IO[bytes] | None = None,
     ) -> str:
-        """Runs in the folder ``at``. There, the log of Git would name the source."""
+        """Runs in the folder ``at``. There, the log of Git would name the source. `before` stands before the step."""
         settings = () if at is None else ("-c", "core.logAllRefUpdates=false")
-        return self._run(until, f"git {step}", ("git", *settings, step, *args), at or self._root, wrong)
+        argv = ("git", *settings, *before, step, *args)
+        return self._run(until, f"git {step}", argv, at or self._root, wrong, env=env, given=given)
 
     def _run(
         self,
@@ -215,9 +225,11 @@ class ProjectCopies:
         step: str,
         argv: tuple[str, ...],
         folder: Path,
-        wrong: type[Exception] = _StepFailed,
+        wrong: type[Exception] = StepFailed,
         *,
         own: bool = False,
+        env: Mapping[str, str] | None = None,
+        given: IO[bytes] | None = None,
     ) -> str:
         """Without a network. With `own`, Git has the settings of the owner and the computer, and otherwise not."""
         try:
@@ -230,8 +242,9 @@ class ProjectCopies:
                     "GIT_CEILING_DIRECTORIES": str(self._root.parent),  # The owner's home can be a repository too.
                     "GIT_ALLOW_PROTOCOL": "none" if own else "file",  # The question needs none.
                     **(self._own() if own else self._none()),
+                    **(env or {}),
                 },
-                stdin=subprocess.DEVNULL,
+                stdin=subprocess.DEVNULL if given is None else given,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 encoding="utf-8",
@@ -243,11 +256,11 @@ class ProjectCopies:
                 raise wrong(f"{step} cannot start, because the folder is not there or is closed") from None
             if not isinstance(error, (FileNotFoundError, NotADirectoryError, PermissionError)):
                 raise
-            raise _StepFailed(f"{step} cannot start, because {argv[0]} is not in /usr/bin or /bin") from None
+            raise StepFailed(f"{step} cannot start, because {argv[0]} is not in /usr/bin or /bin") from None
         try:
             said, wrongly = process.communicate(timeout=max(0.0, until - time.monotonic()))
         except subprocess.TimeoutExpired:
-            raise _StepFailed(f"{step} took too long") from None
+            raise StepFailed(f"{step} took too long") from None
         finally:
             if process.returncode is None:  # Its number is still its own, because nobody has waited for it.
                 os.killpg(process.pid, signal.SIGKILL)

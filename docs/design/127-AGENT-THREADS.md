@@ -138,7 +138,7 @@ about those files.
 
 An agent can change the settings and hooks in its copy. Git would start the programs named
 there. So outside of the container, nobody may run Git in a copy that an agent had. This
-includes the owner, and the later step that brings work back.
+includes the owner, and the step that brings work back.
 
 This repository, with 63 MB, took 1.5 to 3 seconds. After ten minutes the copy is given up.
 On a disk that is busy with other data it can take longer, because the copy is written out before
@@ -170,6 +170,37 @@ the rest. If Panestria cannot look, it does not say that the files are gone.
 
 Still missing: telling the owner about such an older copy, and deleting what a killed server left when
 nobody asks for it.
+
+## Bringing the work back
+
+`execution/agent_results.py`. It says what an agent changed, and makes a branch with it in the owner's
+repository. The page does not use it yet.
+
+- **Panestria reads the copy by itself.** No Git runs there. It goes from one open folder to the next, so it
+  never follows a link, also if the agent changes something at the same time. What differs from the
+  commit that the agent began with goes into a new folder.
+- **Git works next to it**, in an empty repository that has no settings of the agent or the owner, and only
+  borrows the owner's objects. The rules of the project in `.gitignore` and `.gitattributes` count, in the
+  version that the agent has now. The filters that they can name do not start. So a changed file in Git
+  LFS comes as a whole and not as its pointer.
+- **Looking changes nothing** in the owner's repository. The differences are made without
+  `.gitattributes`. Otherwise an agent could declare a text to be none, and nobody would see it.
+- **Taking over makes one commit on one new branch**, `panestria/` and the beginning of the thread's id. Its
+  parent is the commit that the agent began with. Nothing in the owner's folder changes, and no branch that
+  is there. If the name is taken, the new one gets a number. The same contents again give the same branch.
+- **Git checks what it made** before the owner's repository gets it. It refuses, for example, a `.gitmodules`
+  whose address is an option in disguise.
+- **Exactly what the owner saw.** Every look has the name that Git gives to the contents as a whole. The
+  owner's yes says that name again, and if the files are different by then, it is refused.
+- **What cannot be taken over is named:** pipes and the like, files that Panestria may not read, repositories
+  inside of the project, names that are not UTF-8, and names that another system takes for `.git`. They do
+  not count as deleted.
+- **Limits.** 1,000,000 files and folders in the copy, 100 folders inside each other, 10,000 changed files
+  with 256 MB, two minutes. The answer has the differences of the first 200 files, up to 50,000 characters
+  each and 400,000 together, and says how many files there are.
+
+The changes of an agent are not checked. They can have a program or a link that leads somewhere else. So
+the owner has to look at them before they use the branch.
 
 ## What is stored
 

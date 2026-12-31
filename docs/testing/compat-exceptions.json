@@ -614,6 +614,36 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:agent_changes_not_read]",
+      "reason": "The changes in an agent's copy could not be read. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_changes_too_large]",
+      "reason": "An agent's copy has more changes, or more files, than Panestria looks at. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_changes_moved]",
+      "reason": "The contents differ from those that the owner has seen. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_changes_none]",
+      "reason": "An agent's copy has no change that can be taken over. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_base_gone]",
+      "reason": "The owner's repository lost the commit that the copy was made from. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_branch_not_made]",
+      "reason": "Git refused the new branch in the owner's repository, or the disk is full. New with the step that brings an agent's work back; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:agent_copy_missing]",
       "reason": "The copy that a thread worked in is gone, so its conversation does not go on in a new one. New with the copies for agent threads, which no command makes yet.",
       "finding": "ADR 0017"
