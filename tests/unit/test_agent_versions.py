@@ -211,6 +211,7 @@ def test_only_tests_that_ran_and_passed_count(monkeypatch: pytest.MonkeyPatch, t
         result, ["test_a"]
     )
     assert ran == (0 if result == "none" else 1) and "secret" not in seen.values()
+    assert {Path(name).name for name in tool.TESTS} == {"test_codex_threads_live.py", "test_codex_container_live.py"}
     assert seen["PANESTRIA_TEST_CODEX"].endswith("/new") and seen["PANESTRIA_TEST_CODEX_BEFORE"].endswith("/before")
 
 

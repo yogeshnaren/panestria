@@ -36,10 +36,10 @@ class Case:
         installed.mkdir(exist_ok=True)
         shutil.copy(FIXTURES / "fake_codex.py", installed)
         (installed / "steps.json").write_text(json.dumps([*OFFERED, *steps]))
-        files = {name: sha256(installed / name) for name in ("fake_codex.py", "steps.json")}
-        AgentPrograms(self.root / "programs").keep(files, installed)
+        versions = {"0.163.0": {name: sha256(installed / name) for name in ("fake_codex.py", "steps.json")}}
+        AgentPrograms(self.root / "programs").keep(versions, installed)
         program = ("/usr/local/bin/python", "-I", f"{PROGRAMS}/fake_codex.py", f"{PROGRAMS}/steps.json", "/tmp/record")
-        return {"files": files, "argv": program}
+        return {"versions": versions, "argv": program}
 
     def sign_in(self, changed: dict[str, Any], during: Any = lambda: None) -> None:
         def show(_offer: SignInPage) -> None:
