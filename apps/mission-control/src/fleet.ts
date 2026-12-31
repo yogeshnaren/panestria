@@ -244,9 +244,9 @@ export class Fleet {
   async deleteFiles(id: string): Promise<string> {
     try {
       await this.post(`/v1/agents/threads/${id}/delete-files`,{});
-      const mine = this.history(id); if(mine.page) mine.page = {...mine.page,files:'GONE'};  // Before the next read says so.
+      try {const page = await this.read(id,'',this.end.signal), mine = this.history(id); if(!this.over && page.thread.id===id && mine.page) mine.page = {...mine.page,thread:page.thread,files:page.files};} catch {/* The next read says it. */}
       this.tell(); return '';
-    } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer, so nobody knows whether the files are deleted. Look again in a moment.' : reason(error);}
+    } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer, so nobody knows whether the files are deleted. This can take a while. Look again in a moment.' : reason(error);}
   }
   // `again`: for a message that may have come after the stop. Then it is fine if nothing runs any more.
   private halt(id: string, kind: 'INTERRUPT'|'CLOSE', again = false): void {

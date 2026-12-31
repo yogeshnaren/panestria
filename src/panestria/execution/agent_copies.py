@@ -112,7 +112,11 @@ class ProjectCopies:
     def parts(self, thread_id: str) -> list[Path]:
         """What there is of the copy of this thread, also of one that was not made or not deleted to the end."""
         name = str(UUID(thread_id))
-        return [path for path in (self._root / name, *self._root.glob(f".{name}-*")) if os.path.lexists(path)]
+        try:
+            with os.scandir(self._root) as found:  # Who cannot look gets an error, and not that nothing is there.
+                return [Path(one.path) for one in found if one.name == name or one.name.startswith(f".{name}-")]
+        except FileNotFoundError:
+            return []
 
     def delete(self, thread_id: str) -> None:
         """No program of this thread may run. After a crash in the middle, no half of a copy looks like a whole one."""

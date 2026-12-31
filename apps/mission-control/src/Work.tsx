@@ -133,7 +133,7 @@ const Request = memo(function Request({asked, name}: {asked:Asked, name:string})
 // ---- The conversation ----
 function state(thread: Thread|undefined, name: string, where: string, gone = false): string {
   if(!thread) return `Panestria copies ${where} for ${name} first. That can take some seconds.`;
-  if(gone && !live(thread)) return `The files of this work were deleted, so it cannot go on.${phone ? '' : ' Start new work instead.'}`;
+  if(gone && !live(thread)) return `The files of this work were deleted, so it cannot go on. Start new work instead.`;
   const runs = !live(thread) && !thread.can_start && thread.started ? ` Its last program may still run. Panestria keeps looking, and it can go on after that.` : '';
   switch(thread.state) {
     case 'IDLE': return thread.events ? `${name} has finished its turn in ${where}.` : `${name} is ready in ${where}.`;
@@ -147,17 +147,17 @@ function state(thread: Thread|undefined, name: string, where: string, gone = fal
 }
 // Nothing brings them back, and finished work can be in them. So it says what goes, and asks once more.
 function Files({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
-  const [asks,setAsks] = useState(false), [doing,setDoing] = useState(false), [wrong,setWrong] = useState('');
+  const [asks,setAsks] = useState(false), [kept,setKept] = useState(false), [doing,setDoing] = useState(false), [wrong,setWrong] = useState('');
   const go = async () => {if(doing || !fleet.csrf) return; setDoing(true); setWrong(''); setWrong(await fleet.deleteFiles(id)); setDoing(false);};
-  return <li className={asks ? 'asks' : undefined}><span>Delete the files of this work<small>{asks ? `This deletes the copy of your project that ${name} worked in, with every change that you have not taken out of it, and what ${name} remembers. Nobody can bring it back. Your own project and this conversation stay.` : 'It frees the space of the copy. After that, this work cannot go on.'}</small>
+  return <li className={asks ? 'asks' : undefined}><span>Delete the files of this work<small>{asks ? `This deletes the copy of your project that ${name} worked in, with every change that you have not taken out of it, and what ${name} remembers. Nobody can bring it back. Your own project and this conversation stay.` : `It frees the space of the copy. After that, ${name} cannot go on where it stopped.`}</small>
       {wrong && <small role="alert">{wrong}</small>}</span>
-    {asks ? <span className="acts"><button className="btn stop" aria-disabled={doing || !fleet.csrf} onClick={()=>void go()}>{doing ? 'Deleting…' : 'Delete them'}</button><button className="btn" autoFocus disabled={doing} onClick={()=>{setAsks(false); setWrong('');}}>Keep them</button></span> :
-      <button className="btn" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) setAsks(true);}}>Delete…</button>}</li>;
+    {asks ? <span className="acts"><button className="btn stop" aria-disabled={doing || !fleet.csrf} onClick={()=>void go()}>{doing ? 'Deleting…' : 'Delete them'}</button><button className="btn" autoFocus disabled={doing} onClick={()=>{setAsks(false); setKept(true); setWrong('');}}>Keep them</button></span> :
+      <button className="btn" autoFocus={kept} aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) setAsks(true);}}>Delete…</button>}</li>;
 }
 function Talk({fleet, id, name, title, thread, folder, field, close, code, banner}: {fleet:Fleet, id:string, name:string, title:string, thread:Thread|undefined, folder:string|null,
   field:RefObject<HTMLTextAreaElement|null>, close:()=>void, code:ReactNode, banner:ReactNode}) {
   const {page,stale} = fleet.history(id), words = fleet.draft(id), stop = fleet.stops.get(id), where = project(folder), top = useRef<HTMLDivElement>(null);
-  const works = thread!==undefined && inTurn(thread), deaf = works && !thread.can_add, gone = page?.files==='GONE';
+  const works = thread!==undefined && inTurn(thread), deaf = works && !thread.can_add, gone = page?.files==='GONE' || page?.files==='PART';
   const there = new Set([...(page?.entries ?? []).map(({order_id})=>order_id),...(page?.waiting_orders ?? []).map(order=>order.id)]);
   const mine = fleet.messages(id).filter(message=>!there.has(message.id)), failed = mine.filter(({state})=>state==='failed'), sending = mine.some(({state})=>state==='sending');
   // The newest is at the bottom. It stays in view as long as the owner has not scrolled away from it.
@@ -202,7 +202,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}
-        {thread?.can_start && page?.files==='HERE' && !phone && <Files fleet={fleet} id={id} name={name}/>}</ul></details>
+        {thread?.can_start && (page?.files==='HERE' || page?.files==='PART') && !phone && <Files fleet={fleet} id={id} name={name}/>}</ul></details>
       {banner}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : fleet.halting(id) && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}

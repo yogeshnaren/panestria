@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -166,7 +166,11 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         if kept and size > PAGE_CHARS:
             break
         kept.append(entry)
-    here = fleet is not None and fleet.has_files(summary.id)
+    files: Literal["HERE", "PART", "GONE"] | None = None if fleet is None else fleet.files(summary.id)
+    if begun and fleet is not None:
+        files = files or "GONE"
+    elif files:
+        files = "HERE"  # Without a conversation, a new start makes a new copy.
     return ThreadPage(
         owner_id=actor.owner_id,
         project_id=actor.project_id,
@@ -174,7 +178,7 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         entries=tuple(reversed(kept)),
         before=kept[-1].seq if kept and kept[-1].seq > 1 else None,
         waiting_orders=tuple(waiting),
-        files="HERE" if here else "GONE" if fleet is not None and begun else None,
+        files=files,
     )
 
 

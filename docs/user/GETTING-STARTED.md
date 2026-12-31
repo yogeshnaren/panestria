@@ -144,7 +144,7 @@ What does not work yet:
   Git in its copy, and then Git starts whatever they name.
 
 Each piece of work keeps its copy, and that takes space. When you do not need it any more, close the work, open "About
-this work" and choose **Delete…**. The conversation stays, but the work cannot go on. Take out first what you want to
+this work" and choose **Delete…**. The conversation stays, but the agent cannot go on with it. Take out first what you want to
 keep.
 
 ## 7. Stop it, or run it without a window

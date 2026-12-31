@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -784,3 +785,30 @@ def test_a_link_in_place_of_a_copy_is_not_followed(copies: Copies, tmp_path: Pat
     (copies.root / run.thread_id).symlink_to(outside)
     copies.delete(run.thread_id)
     assert copies.parts(run.thread_id) == [] and (outside / "file").exists()
+
+
+def test_a_copy_with_very_long_paths_can_be_deleted(copies: Copies) -> None:
+    """A whole path has room for 4096 bytes. An agent that goes from folder to folder can make a longer one."""
+    run = new_run()
+    make = "import os\nfor _ in range(30):\n os.mkdir('x'*200)\n os.chdir('x'*200)\nopen('file','w').close()\n"
+    make += "os.chmod('.',0o500)"
+    subprocess.run([sys.executable, "-I", "-c", make], cwd=copies.folder_of(run), check=True)
+    copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id) == []
+
+
+def test_a_file_that_stays_is_no_success(copies: Copies, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = new_run()
+    (copies.folder_of(run) / "stays").touch()
+    works = os.unlink
+
+    def unlink(path: Any, **kwargs: Any) -> None:
+        if os.fspath(path).endswith("stays"):
+            raise OSError(errno.EIO, "the disk is broken")
+        works(path, **kwargs)
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="broken"):
+        patch.setattr(os, "unlink", unlink)
+        copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id)
+    copies.delete(run.thread_id)

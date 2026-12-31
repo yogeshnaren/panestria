@@ -8,7 +8,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import psycopg
@@ -42,7 +42,7 @@ class Stage:
         self.asked: list[str] = []
         self.changes: tuple[str, ...] | None = ()
         self.runs: list[ThreadRun] = []
-        self.files: set[str] = set()  # Of threads. A launch makes them.
+        self.has: set[str] = set()  # Of threads. A launch makes them.
         self.deleting: Callable[[], None] = lambda: None
 
     def script(self, *steps: Any, method: str = "thread/start") -> None:
@@ -73,15 +73,15 @@ class Stage:
         cursor = agent == "cursor"
         program = AcpThread(CURSOR, launch, answer_seconds=5) if cursor else CodexThread(launch, answer_seconds=5)
         self.programs[run.thread_id, run.number] = program
-        self.files.add(run.thread_id)
+        self.has.add(run.thread_id)
         return program
 
-    def has_files(self, thread_id: str) -> bool:
-        return thread_id in self.files
+    def files(self, thread_id: str) -> Literal["HERE"] | None:
+        return "HERE" if thread_id in self.has else None
 
     def delete_files(self, thread_id: str) -> None:
         self.deleting()
-        self.files.discard(thread_id)
+        self.has.discard(thread_id)
 
     def gone(self, run: ThreadRun) -> bool:
         program = self.programs.get((run.thread_id, run.number))
@@ -574,7 +574,7 @@ def test_files_are_deleted_only_when_no_program_can_use_them(case: Case) -> None
     soon(lambda: case.fleet._workers[thread_id].ended)
     with denied("old_program_not_confirmed_gone"):
         case.fleet.delete_files(thread_id.upper())
-    assert case.fleet.has_files(thread_id)
+    assert case.fleet.files(thread_id)
 
     case.stage.not_gone.clear()
     case.fleet.close()
@@ -585,9 +585,9 @@ def test_files_are_deleted_only_when_no_program_can_use_them(case: Case) -> None
     assert server._ready.wait(10)
 
     def deleting() -> None:
-        with denied("thread_already_running"):
+        with denied("thread_files_being_deleted"):
             server.run(thread_id)
-        with denied("thread_already_running"):
+        with denied("thread_files_being_deleted"):
             server.delete_files(thread_id)
         raise OSError("the disk is broken")
 
@@ -596,17 +596,28 @@ def test_files_are_deleted_only_when_no_program_can_use_them(case: Case) -> None
         server.delete_files(thread_id)
     case.stage.deleting = lambda: None
     server.delete_files(thread_id.upper())  # The attempt that failed holds nothing.
-    assert not server.has_files(thread_id) and not server._workers
+    assert not server.files(thread_id) and not server._workers
+
+    with psycopg.connect(case.stored.db.dsn) as db:  # A program of a server that this one does not know.
+        db.execute("SET session_replication_role=replica")
+        db.execute("UPDATE panestria.agent_thread_run SET ended_at=NULL,end_state=NULL,end_reason=NULL,gone_at=NULL")
+    case.stage.has.add(thread_id)
+    with denied("thread_already_running"):
+        server.delete_files(thread_id)
+    assert server.files(thread_id) and not server._workers
 
 
 def test_files_can_be_deleted_while_every_place_is_taken(case: Case) -> None:
     server = case.again(running=1)
     done, works = case.thread(), case.thread()
-    case.stage.files.add(done)
+    case.stage.has.add(done)
     case.stage.script()
-    server.run(works)
+    case.stage.deleting = lambda: server.run(works)  # A deletion takes no place either.
     server.delete_files(done)
-    assert not server.has_files(done)
+    case.stage.deleting = lambda: None
+    case.stage.has.add(done)
+    server.delete_files(done)
+    assert not server.files(done)
 
 
 def test_closing_does_not_wait_for_ever(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:

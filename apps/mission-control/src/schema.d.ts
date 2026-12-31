@@ -2560,7 +2560,7 @@ export interface components {
             /** Entries */
             entries: components["schemas"]["ThreadEntry"][];
             /** Files */
-            files?: ("HERE" | "GONE") | null;
+            files?: ("HERE" | "PART" | "GONE") | null;
             /** Owner Id */
             owner_id: string;
             /** Project Id */

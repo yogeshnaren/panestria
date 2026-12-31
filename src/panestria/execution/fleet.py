@@ -13,7 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
-from typing import Any, Protocol, TypeVar, get_args
+from typing import Any, Literal, Protocol, TypeVar, get_args
 from uuid import UUID
 
 import psycopg
@@ -82,12 +82,15 @@ class Launcher(Protocol):
         """
         ...
 
-    def has_files(self, thread_id: str) -> bool:
-        """Whether there is anything on the disk that belongs to this thread only."""
+    def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
+        """What is on the disk of this thread only. PART: a deletion was cut off, and the copy is not whole any more."""
         ...
 
     def delete_files(self, thread_id: str) -> None:
-        """Delete that. No program of this thread runs then. It can be asked again, also if nothing is there."""
+        """Delete that. No program of this thread runs then. It can be asked again, also if nothing is there.
+
+        `KernelDenied` if anything is left.
+        """
         ...
 
 
@@ -95,6 +98,7 @@ class _Worker:
     def __init__(self) -> None:
         self.wake = threading.Event()
         self.ended = False  # Only its program is not confirmed as gone yet.
+        self.deletes = False  # There is no program. It holds the thread while its files are deleted.
         self.program: AgentProgram | None = None
         self.stopping = False  # The program has taken a stop, and its turn has not ended yet.
         self.stored: Future[None] = Future()  # Whether there is a run now.
@@ -179,8 +183,8 @@ class Fleet:
             raise
         worker.stored.result()
 
-    def has_files(self, thread_id: str) -> bool:
-        return self._launcher.has_files(thread_id)
+    def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
+        return self._launcher.files(thread_id)
 
     def delete_files(self, thread_id: str) -> None:
         """The copy of the project and what the agent knows of this thread. Its history stays, but it cannot go on."""
@@ -190,22 +194,28 @@ class Fleet:
         self._confirm_gone(thread_id)
         self._take(thread_id)  # As long as this lasts, nothing can start there.
         try:
+            if not self._do(threads.thread, thread_id).can_start:  # A program that this server does not know.
+                raise KernelDenied("thread_already_running")
             self._launcher.delete_files(thread_id)
         finally:
             self._free(thread_id)
 
     def _take(self, thread_id: str, limit: int | None = None) -> _Worker:
-        """This thread, for one who starts its program or deletes its files. Refused if a program can still run."""
+        """This thread, to start its program, or without `limit` to delete its files.
+
+        Refused if a program can still run.
+        """
         worker, old = _Worker(), {run.thread_id for run in self._do(threads.runs_not_gone)}
+        worker.deletes = limit is None
         with self._lock:
             if self._closing.is_set():
                 raise KernelDenied("fleet_closed")
             if (known := self._workers.get(thread_id)) is not None and not known.ended:
-                raise KernelDenied("thread_already_running")
+                raise KernelDenied("thread_files_being_deleted" if known.deletes else "thread_already_running")
             if known is not None or thread_id in old:
                 raise KernelDenied("old_program_not_confirmed_gone")
-            # Also what an earlier server left behind.
-            if limit is not None and len(old | self._workers.keys()) >= limit:
+            running = old | {name for name, one in self._workers.items() if not one.deletes}
+            if limit is not None and len(running) >= limit:  # Also what an earlier server left behind.
                 raise KernelDenied("fleet_full")
             self._workers[thread_id] = worker
         return worker

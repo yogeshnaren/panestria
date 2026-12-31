@@ -112,8 +112,8 @@ class _NoAgents:
     def gone(self, run: object) -> bool:
         return False
 
-    def has_files(self, thread_id: str) -> bool:
-        return False
+    def files(self, thread_id: str) -> None:
+        return None
 
     def delete_files(self, thread_id: str) -> None:
         raise AssertionError("no test may delete files")

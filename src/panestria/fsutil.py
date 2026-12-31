@@ -10,6 +10,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import stat
 import tempfile
 import time
 from collections.abc import Iterator
@@ -41,13 +42,15 @@ def make_private_folders(path: Path) -> None:
 
 def make_removable(folder: Path) -> None:
     """Nothing can be deleted from a read-only folder, not even by its owner. What is behind a link stays as it is."""
-    with suppress(PermissionError):  # Of another user. Whoever deletes it says so, if that fails.
+    with suppress(OSError):  # Of another user. Whoever deletes it says so, if that fails.
         folder.chmod(0o700)
-    for inside, names, _ in os.walk(folder):
+    if not folder.is_dir():
+        return
+    for _, names, _, inside in os.fwalk(folder):  # From folder to folder, because a whole path can be too long.
         for name in names:
-            if not (found := Path(inside, name)).is_symlink():
-                with suppress(PermissionError):
-                    found.chmod(0o700)  # Before ``walk`` looks into it.
+            with suppress(OSError):
+                if not stat.S_ISLNK(os.stat(name, dir_fd=inside, follow_symlinks=False).st_mode):
+                    os.chmod(name, 0o700, dir_fd=inside)  # Before ``fwalk`` looks into it.
 
 
 def private_dir(path: Path) -> Path:

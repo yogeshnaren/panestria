@@ -162,9 +162,11 @@ in that same copy, also when the owner has made commits since.
 
 The owner can delete the files of a thread on the page, under "About this work", when its program is
 gone. That deletes its copy and what the vendor's program keeps of the conversation
-(`Fleet.delete_files`). The history stays in the database, and the thread cannot go on. As long as it
-deletes, the thread is taken, so that nothing can start there. The copy gets another name first. So
-after a crash in the middle, no half of it looks like a whole one, and the owner can delete the rest.
+(`Fleet.delete_files`). The history stays in the database, and the thread cannot go on. Only a thread
+whose agent never began can start again, with a new copy. As long as it deletes, the thread is taken,
+so that nothing can start there. The copy gets another name first. So after a crash in the middle, no
+half of it looks like a whole one: the page says that the work cannot go on, and the owner can delete
+the rest. If Panestria cannot look, it does not say that the files are gone.
 
 Still missing: telling the owner about such an older copy, and deleting what a killed server left when
 nobody asks for it.

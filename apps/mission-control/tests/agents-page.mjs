@@ -728,11 +728,12 @@ const tests = {
     await more.dblclick(); await sleep(200); assert.deepEqual(s.deleted,[]);  // A double click is no yes.
     await button(page,'Keep them').click(); const place = await middle(more); await more.click(); const at = await yes.boundingBox(); assert.ok(at.x+at.width+40<place[0]);  // The yes is far from there.
     await expect(page.getByText('Nobody can bring it back.')).toBeVisible(); await expect(button(page,'Keep them')).toBeFocused();
-    await button(page,'Keep them').click(); await expect(yes).toHaveCount(0); assert.deepEqual(s.deleted,[]);
+    await button(page,'Keep them').click(); await expect(yes).toHaveCount(0); await expect(more).toBeFocused(); assert.deepEqual(s.deleted,[]);
     await more.click(); await yes.click(); await expect(page.getByRole('alert')).toHaveText('Not all files could be deleted.');
     answer = 'lose'; await yes.click(); await expect(page.getByRole('alert')).toContainText('nobody knows whether the files are deleted'); await expect(page.getByLabel('Write to Codex')).toBeEnabled();
-    answer = ''; await yes.click(); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
-    await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(more).toHaveCount(0); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
+    s.files[one.id] = 'PART'; await expect(page.getByText('so it cannot go on')).toBeVisible({timeout:15000}); await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(yes).toBeVisible();  // A rest is still there.
+    answer = ''; await yes.click(); await expect(more).toHaveCount(0); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
+    await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
   },
   async 'work can be stopped while it waits for an answer'() {
     const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show} = await open(s); await show('One'); await page.getByRole('button',{name:'Stop this work'}).click(); await expect.poll(()=>s.orders.map(({kind})=>kind)).toEqual(['INTERRUPT']); assert.deepEqual(s.decisions,[]); await close();

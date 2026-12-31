@@ -224,8 +224,9 @@ class ThreadPage(ThreadContract):
     entries: tuple[ThreadEntry, ...]
     before: StrictInt | None
     waiting_orders: tuple[WaitingOrder, ...]
-    # GONE: they were deleted, so this thread cannot go on. None: there are none yet, or nobody looked, as on a phone.
-    files: Literal["HERE", "GONE"] | None = None
+    # GONE: they were deleted, so this thread cannot go on. PART: the same, but a rest of them is still
+    # there. None: there are none, and the next start makes them, or nobody looked, as on a phone.
+    files: Literal["HERE", "PART", "GONE"] | None = None
 
 
 class SignInPage(ThreadContract):

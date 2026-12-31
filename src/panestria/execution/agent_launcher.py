@@ -13,8 +13,10 @@ import stat
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import panestria
@@ -227,19 +229,22 @@ class ContainerLauncher(AgentContainers):
     def gone(self, run: ThreadRun) -> bool:
         return self._end(self._name(run))
 
-    def has_files(self, thread_id: str) -> bool:
-        """A start that failed leaves an empty folder, which counts as nothing."""
-        kept = self._conversation(thread_id)
+    def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
+        kept, whole = self._conversation(thread_id), str(UUID(thread_id))
         try:
-            return bool(self._copies.parts(thread_id)) or (kept.is_dir() and any(kept.iterdir()))
+            parts = self._copies.parts(thread_id)
+            if any(path.name == whole for path in parts):
+                return "HERE"
+            # A start that failed leaves an empty folder, which counts as nothing.
+            return "PART" if parts or (kept.is_dir() and any(kept.iterdir())) else None
         except OSError:
-            return True  # An agent can close its folder. Something is there.
+            return "HERE"  # Who cannot look does not say that it is gone.
 
     def delete_files(self, thread_id: str) -> None:
         try:
-            self._copies.delete(thread_id)
-            if os.path.lexists(conversation := self._conversation(thread_id)):
-                delete_whole(conversation)
+            self._copies.delete(thread_id)  # First. Without its conversation, a copy could not be told from a new one.
+            with suppress(FileNotFoundError):
+                delete_whole(self._conversation(thread_id))
         except OSError as error:
             failure_log.report("agent_files_not_deleted", error, thread=str(UUID(thread_id)))
             raise KernelDenied("agent_files_not_deleted") from None

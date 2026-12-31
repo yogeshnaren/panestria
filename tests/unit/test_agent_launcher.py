@@ -22,7 +22,7 @@ import pytest
 import panestria
 from agent_container_support import FIXTURES, sha256, stand_in
 from panestria.brokers.harness.codex_threads import CODEX_VERSION
-from panestria.execution import agent_launcher, agent_programs
+from panestria.execution import agent_copies, agent_launcher, agent_programs
 from panestria.execution.agent_copies import ProjectCopies
 from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
 from panestria.execution.agent_programs import AgentPrograms
@@ -623,21 +623,30 @@ def test_the_files_of_a_thread_are_its_copy_and_its_conversation(case: Case, mon
     talk = case.root / "threads"
     for thread in (one, other):
         (talk / thread).mkdir(parents=True)
-        assert not launcher.has_files(thread)  # A start that failed left an empty folder.
+        assert launcher.files(thread) is None  # A start that failed left an empty folder.
         (talk / thread / "session").write_text("made up")
-        assert launcher.has_files(thread.upper())
+        assert launcher.files(thread.upper()) == "PART"
         (case.home / "copies" / thread / "project").mkdir(parents=True)
+        assert launcher.files(thread) == "HERE"
     (sign_in := case.root / "sign-in/codex").mkdir(parents=True, exist_ok=True)
 
     def broken(path: Path) -> None:
         raise PermissionError(13, "closed")
 
-    with monkeypatch.context() as patch:
-        patch.setattr(agent_launcher, "delete_whole", broken)
-        with denied("agent_files_not_deleted"):
+    copies = case.home / "copies"
+    copies.chmod(0)  # Who cannot look must not say that it is deleted.
+    with denied("agent_files_not_deleted"):
+        launcher.delete_files(one)
+    assert launcher.files(one) == "HERE"
+    copies.chmod(0o700)
+    for module, left in ((agent_copies, "PART"), (agent_launcher, "PART")):
+        with monkeypatch.context() as patch, denied("agent_files_not_deleted"):
+            patch.setattr(module, "delete_whole", broken)
             launcher.delete_files(one)
-    assert launcher.has_files(one)
+        assert launcher.files(one) == left and (talk / one / "session").exists()
+    (talk / one).chmod(0)
+    assert launcher.files(one) == "HERE"  # Nobody knows.
     launcher.delete_files(one.upper())
-    assert not launcher.has_files(one) and not (talk / one).exists()
+    assert launcher.files(one) is None and not (talk / one).exists()
     assert (talk / other / "session").exists() and (case.home / "copies" / other / "project").exists()
     assert sign_in.exists()
