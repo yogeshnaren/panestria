@@ -15,8 +15,8 @@ const put = (page, hidden, online=true, how='visibilitychange') => page.evaluate
   (how==='visibilitychange' ? document : window).dispatchEvent(new Event(how)); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online,how]);
 const two = [{agent:'claude-code',reason:''},{agent:'codex',reason:''}], working = more => thread({state:'WORKING',...more});
 
-// A step is one click or one text that is sent, as in section 16 of the plan. The page itself counts them, and how long
-// it takes until its words are others on the screen.
+// A step is one click or one text that is sent, as in section 16 of the plan. Each job begins at the list of all work, and
+// the way back to it (Esc) is not counted. The page itself counts, and measures how long it takes until its words change.
 const steps = page => page.evaluate(()=>{
   window.steps = 0; let before = '', from = 0;
   const look = () => {if(document.body.innerText===before) return requestAnimationFrame(look); requestAnimationFrame(()=>{window.changed = performance.now()-from;});};
@@ -50,8 +50,10 @@ const tests = {
     if(process.env.SHOW_TIMES) console.error(fastest);
   },
   async 'an answer says at once that it is on its way, and which one it is'() {
-    for(const [allows,text] of [[true,'Your yes is on its way…'],[false,'Your no is on its way…']]) {
-      const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show,allow,refuse} = await open(s), [shut_,go] = gate(); await show('One'); await ready(allow);
+    const yes = [true,'Your yes is on its way…'], no = [false,'Your no is on its way…'];
+    // The usual words take one line or two, depending on the window and on the AI. The buttons stay where they are.
+    for(const [[allows,text],width,more] of [[yes,1280],[no,1280],[yes,800,{can_add:false}],[no,800,{can_add:false}],[yes,760,{agent:'claude-code'}],[yes,400],[yes,400,{can_add:false}]]) {
+      const [one,asked] = waitsFor('One',more), s = {threads:[one],waiting:[asked]}, {page,close,show,allow,refuse} = await open(s,{width}), [shut_,go] = gate(); await show('One'); await ready(allow);
       s.hook = async ({path,refuse}) => {if(!path.endsWith('/decision')) return false; await shut_; refuse('busy','Try again.',503); return true;};
       const place = await middle(allow); await (allows ? allow : refuse).click(); await expect(page.getByText(text)).toBeVisible(); assert.deepEqual(await middle(allow),place); await shut(allow); await shut(refuse);
       go(); await expect(page.getByText(text)).toHaveCount(0); await expect(page.getByRole('alert')).toBeVisible(); await ready(allow); await close();
