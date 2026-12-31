@@ -40,7 +40,7 @@ class Play:
     def start(self, *steps: Any) -> CodexSignIn:
         (self.folder / "steps").write_text(json.dumps(steps))
         argv = (sys.executable, "-I", *(str(path) for path in (FIXTURES / "fake_codex.py", *self.files)))
-        self.programs.append(CodexSignIn(AgentLaunch(argv, self.folder, {}), answer_seconds=10))
+        self.programs.append(CodexSignIn(AgentLaunch(argv, self.folder, {}, "0.163.0"), answer_seconds=10))
         return self.programs[-1]
 
     @property
@@ -148,7 +148,7 @@ class Case:
         monkeypatch.setattr(agent_container, "create", self.create)
         monkeypatch.setattr(agent_container, "client", lambda _identity: (self.argv, {}))
         self.pin = stand_in(sign_in="auth.json", signs_in=CodexSignIn)
-        AgentPrograms(self.root / "programs").keep(self.pin.files, FIXTURES)
+        AgentPrograms(self.root / "programs").keep(self.pin.versions, FIXTURES)
         self.signs_in = AgentSignIn(self.root, agents={"codex": self.pin})
         self.folder = self.root / "sign-in/codex"
         self.steps_file = folder / "steps"
@@ -201,7 +201,7 @@ def test_the_container_gets_an_empty_folder_and_a_new_file(case: Case) -> None:
     case.sign_in()
     assert case.boxes[1][0].name == box.name  # So that it finds what a killed one has left.
     other = case.root.parent / "other"  # Another installation on the same computer.
-    AgentPrograms(other / "programs").keep(case.pin.files, FIXTURES)
+    AgentPrograms(other / "programs").keep(case.pin.versions, FIXTURES)
     case.monkeypatch.setattr(agent_container, "create", lambda box: case.boxes.append((box, [])) or "made up")
     with pytest.raises(KernelDenied):  # The stand-in writes into the first one.
         AgentSignIn(other, agents={"codex": case.pin}).sign_in("codex", case.shown.append)

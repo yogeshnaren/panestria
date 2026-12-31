@@ -73,7 +73,7 @@ class Stage:
         vendor_id, steps = run.vendor_thread_id or f"vendor-{number}", json.dumps(self.scripts.pop(0))
         script.write_text(steps.replace(ID, vendor_id).replace(acp.ID, vendor_id))
         argv = (sys.executable, "-I", str(FAKE), str(script), str(self.folder / f"record-{number}"))
-        launch = AgentLaunch(argv, self.folder, {})
+        launch = AgentLaunch(argv, self.folder, {}, "0.163.0")
         cursor = agent == "cursor"
         program = AcpThread(CURSOR, launch, answer_seconds=5) if cursor else CodexThread(launch, answer_seconds=5)
         self.programs[run.thread_id, run.number] = program

@@ -45,7 +45,7 @@ from panestria.contracts.threads import (
 
 __all__ = ["CAPABILITIES", "CODEX_VERSION", "AgentLaunch", "CodexThread", "ThreadProtocolError"]
 
-CODEX_VERSION = "0.163.0"
+CODEX_VERSION = "0.163.0"  # What is measured here was measured with this one. `agent_versions.json` says which may run.
 CAPABILITIES = ThreadCapabilities(
     agent="codex", version=CODEX_VERSION, resume=True, steer=True, interrupt=True, asks_owner=True, limits=True
 )
@@ -89,7 +89,7 @@ _NOT_WANTED = [
 
 
 def say_hello(program: AgentThread) -> None:
-    """The first words to `codex app-server`. Another version than the tested one is not used."""
+    """The first words to `codex app-server`. Another version than the expected one is not used."""
     hello = program._ask(
         "initialize",
         {
@@ -100,7 +100,7 @@ def say_hello(program: AgentThread) -> None:
     )
     with program._guard():
         agent = _object(hello.get("result")).get("userAgent")
-        if not isinstance(agent, str) or not agent.startswith(f"panestria/{CODEX_VERSION} "):
+        if not isinstance(agent, str) or not agent.startswith(f"panestria/{program._version} "):
             raise ThreadProtocolError("version_not_tested")
     program._write({"method": "initialized"})
 

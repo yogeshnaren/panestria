@@ -1,6 +1,9 @@
 """The installed Codex with a scripted stand-in for its model: no network, no account, no real model.
 
 It runs in a namespace without a network and with a new, empty profile, so the owner's own Codex is not touched.
+
+`tools/agent_versions.py` tests a new version of Codex with this file. It names the folders of that program and of the
+one before it in PANESTRIA_TEST_CODEX and PANESTRIA_TEST_CODEX_BEFORE.
 """
 
 import json
@@ -13,7 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
+from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread
+from panestria.execution.agent_launcher import AGENTS
 
 pytestmark = pytest.mark.live
 MODEL = Path(__file__).parents[1] / "fixtures" / "scripted_model.py"
@@ -32,8 +36,23 @@ def call(name, **arguments):
     return [{"type": "function_call", "name": name, "arguments": json.dumps(arguments), "call_id": f"c-{name}"}]
 
 
+def codex_and_version(folder, variable="PANESTRIA_TEST_CODEX"):
+    """Asked in a home of its own and without a network, because this program can be a new one."""
+    named = os.environ.get(variable)
+    codex = f"{named}/codex" if named else shutil.which("codex")
+    if codex is None or shutil.which("unshare") is None:
+        pytest.skip("codex and unshare are needed")
+    env = {"PATH": os.environ["PATH"], "HOME": str(folder), "CODEX_HOME": str(folder)}
+    asked = subprocess.run(["unshare", "-rn", codex, "--version"], capture_output=True, text=True, env=env, check=True)
+    version = asked.stdout.split()[-1]
+    if not named and version not in AGENTS["codex"].versions:
+        pytest.skip("a tested version of codex is needed")
+    return codex, version
+
+
 class Case:
-    def __init__(self, folder, codex):
+    def __init__(self, folder, codex, version):
+        self.version = version
         self.codex, self.folder, self.home, self.threads = codex, folder, folder / "home", []
         self.works_in = None  # The project itself, if nothing else is set.
         self.project, self.outside, self.record = folder / "project", folder / "outside", folder / "record"
@@ -63,7 +82,7 @@ class Case:
         env = {"PATH": os.environ["PATH"], "TMPDIR": str(self.folder / "tmp")}
         env |= {"HOME": str(self.home), "CODEX_HOME": str(self.home)}
         argv = ("unshare", "-rn", sys.executable, "-I", str(MODEL), str(script), str(self.record), self.codex)
-        self.threads.append(CodexThread(AgentLaunch(argv, self.works_in or self.project, env)))
+        self.threads.append(CodexThread(AgentLaunch(argv, self.works_in or self.project, env, self.version)))
         return self.threads[-1]
 
     def ran(self):
@@ -76,12 +95,8 @@ class Case:
 
 @pytest.fixture
 def case(tmp_path):
-    codex = shutil.which("codex")
-    if codex is None or shutil.which("unshare") is None:
-        pytest.skip("codex and unshare are needed")
-    if CODEX_VERSION not in subprocess.run([codex, "--version"], capture_output=True, text=True).stdout.split():
-        pytest.skip(f"codex {CODEX_VERSION} is needed")
-    case = Case(tmp_path, codex)
+    (tmp_path / "asked").mkdir()
+    case = Case(tmp_path, *codex_and_version(tmp_path / "asked"))
     yield case
     for thread in case.threads:
         thread.close()
@@ -122,6 +137,23 @@ def test_a_hostile_project_gets_nothing_without_a_request(case, where, trusted):
     assert again.resume(name) == name
     assert len(turn(again, allow=False)) == 1
     assert case.ran() == []
+
+
+def test_a_thread_goes_on_after_an_update_of_codex(case):
+    new = case.codex, case.version
+    if os.environ.get("PANESTRIA_TEST_CODEX_BEFORE"):
+        case.codex, case.version = codex_and_version(case.folder / "asked", "PANESTRIA_TEST_CODEX_BEFORE")
+    first = case.thread()
+    name = first.open()
+    turn(first, allow=False)
+    first.close()
+    case.codex, case.version = new
+    case.record.unlink()
+    second = case.thread()
+    assert second.resume(name) == name
+    turn(second, allow=False)
+    asked = json.loads(case.record.read_text().splitlines()[0])["input"]
+    assert json.dumps(asked).count('"Go"') == 2  # The model hears again what was said before the update.
 
 
 def test_a_thread_does_not_make_codex_trust_the_project(case):

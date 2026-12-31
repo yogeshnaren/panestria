@@ -1,0 +1,101 @@
+name: agent versions
+
+on:
+  schedule:
+    # Daily: a new version of Codex is tested before Panestria accepts it.
+    - cron: "7 5 * * *"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Test this version of Codex, also if it was tested before (like 1.2.3)
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-versions
+
+jobs:
+  # It runs a program that nobody has looked at. So it may only read this public repository, and has no secrets.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      versions: ${{ steps.new.outputs.versions }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned uv
+        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          version: "0.12.3"
+          python-version: "3.12"
+      - name: Find the versions that were not tested yet
+        id: new
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          uv sync --frozen
+          # Only the reports of this job count. Anybody can open an issue with such a title.
+          gh issue list --app github-actions --state all --limit 1000 --json title --jq '.[].title' > "$RUNNER_TEMP/reported"
+          versions=${VERSION:-$(uv run --frozen python tools/agent_versions.py new "$RUNNER_TEMP/reported")}
+          [[ "$versions" =~ ^[0-9.\ ]*$ ]]
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+      - name: Test them
+        if: steps.new.outputs.versions != ''
+        env:
+          VERSIONS: ${{ steps.new.outputs.versions }}
+        run: |
+          # Codex and its tests use namespaces, which this system only gives to root otherwise.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          uv run --frozen panestria sandbox prepare-image
+          read -ra versions <<< "$VERSIONS"
+          uv run --frozen python tools/agent_versions.py check "${versions[@]}" --results results
+      - name: Retain the reports
+        if: steps.new.outputs.versions != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: agent-versions
+          path: results
+          if-no-files-found: error
+          retention-days: 30
+
+  # One issue for each version. Only this job may write issues, and it runs nothing of the vendor.
+  report:
+    needs: [test]
+    if: always() && (needs.test.result == 'failure' || needs.test.outputs.versions != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Get the reports
+        if: needs.test.result == 'success'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: agent-versions
+          path: results
+      - name: Open the issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          shopt -s nullglob
+          for title in results/*.title; do
+            { cat "${title%.title}.md"; echo; echo "$RUN_URL"; } | gh issue create --title "$(cat "$title")" --body-file -
+          done
+          if [ ! -d results ]; then
+            broken="The daily test of agent versions does not work"
+            open=$(gh issue list --app github-actions --state open --limit 1000 --json title --jq '.[].title')
+            grep -Fxq "$broken" <<< "$open" || gh issue create --title "$broken" --body "$RUN_URL"
+          fi

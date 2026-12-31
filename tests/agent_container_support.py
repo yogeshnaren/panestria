@@ -79,8 +79,7 @@ def sha256(path: Path) -> str:
 
 def stand_in(**changed: Any) -> AgentPin:
     values: dict[str, Any] = {
-        "version": "0.163.0",
-        "files": {"fake_codex.py": sha256(FIXTURES / "fake_codex.py")},
+        "versions": {"0.163.0": {"fake_codex.py": sha256(FIXTURES / "fake_codex.py")}},
         "adapter": CodexThread,
         # The last two are in the project, where it starts.
         "argv": ("/usr/local/bin/python", "-I", f"{PROGRAMS}/fake_codex.py", "steps.json", "record"),
@@ -97,7 +96,7 @@ class Stand:
         self.runs: list[ThreadRun] = []
         self.pin, self.limits, self.pids, self.groups = pin, limits, set[int](), set[Path]()
         self.launcher = self.another()
-        AgentPrograms(self.root / "programs").keep(pin.files, installed)
+        AgentPrograms(self.root / "programs").keep(pin.versions, installed)
         self.sign_in = private_dir(self.root / "sign-in" / "codex") / "auth.json"
 
     def another(self) -> ContainerLauncher:

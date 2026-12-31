@@ -108,7 +108,7 @@ checked independently how safe the container is. So try it with a public project
 work. What you write and what Codex reads goes to OpenAI.
 
 It needs Linux, Docker, an account of yours at OpenAI, and [Codex](https://learn.chatgpt.com/docs/codex/cli) on this
-computer, in the version that Panestria is tested with. That is 0.163.0 now. The installer of its maker gets it. Your own
+computer, in a version that Panestria is tested with. The newest one is 0.163.0 now. The installer of its maker gets it. Your own
 `codex` is this version then too, until you update it:
 
 ```sh
@@ -125,7 +125,8 @@ panestria agents sign-in codex
 
 The first gets the container in which Codex works, if `panestria setup` has not done that already.
 
-The second checks your Codex and keeps a copy of it, so you can update yours afterwards. If it says
+The second checks your Codex and keeps a copy of it, so you can update yours afterwards. Run it again after an update.
+Panestria then takes the new version, or goes on with its copy if the new version is not tested yet. If it says
 `agent_program_not_tested`, another Codex was found first. Then add `--from ~/.local/bin`, where the installer puts it.
 
 The third shows a page and a code to sign in with. Panestria never sees your password.

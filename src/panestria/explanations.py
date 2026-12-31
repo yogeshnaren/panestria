@@ -113,8 +113,8 @@ EXPLANATIONS: dict[str, str] = {
     "`panestria agents add` with the name of the agent.",
     "agent_program_not_installed": "The program of this agent, or a part of it, was not found on this computer. "
     "Install it as its vendor says. If it is installed, name its folder with `--from`.",
-    "agent_program_not_tested": "The program that was found is another version than the tested one, or only a "
-    "script that starts it, so it was not taken over. The guide for the first steps says how to get the tested one. "
+    "agent_program_not_tested": "The program that was found is not one of the tested versions, or only a "
+    "script that starts it, so it was not taken over. The guide for the first steps says how to get a tested one. "
     "If you have it already, name its folder with `--from`.",
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "

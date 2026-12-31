@@ -39,6 +39,7 @@ class AgentLaunch:
     argv: tuple[str, ...]
     folder: Path
     env: Mapping[str, str]
+    version: str = ""  # Of the program. One that has to say its version is refused when it says another.
     ended: Callable[[], object] = lambda: None  # Called when the program was ended, for what is around it.
 
 
@@ -95,7 +96,7 @@ class AgentThread(ABC):
     def __init__(self, launch: AgentLaunch, *, answer_seconds: float = 30.0) -> None:
         if not launch.argv or not launch.folder.is_absolute() or not 0 < answer_seconds <= 120:
             raise ValueError("invalid_thread_launch")
-        self._folder, self._around_ended = str(launch.folder), launch.ended
+        self._folder, self._version, self._around_ended = str(launch.folder), launch.version, launch.ended
         self._answer_seconds = answer_seconds
         self._changed = threading.Condition()
         self._writing = threading.Lock()

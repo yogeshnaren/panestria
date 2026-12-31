@@ -9,7 +9,6 @@ from __future__ import annotations
 import base64
 import http.server
 import json
-import shutil
 import stat
 import subprocess
 import threading
@@ -21,7 +20,7 @@ from typing import Any
 from uuid import uuid4
 
 import pytest
-from test_codex_threads_live import call, turn
+from test_codex_threads_live import call, codex_and_version, turn
 
 from agent_container_support import HOST, Stand, certificates, lead_to, sha256
 from fixtures.scripted_model import Model
@@ -115,17 +114,17 @@ class Vendor(Model):
 
 
 class Case:
-    def __init__(self, folder: Path, codex: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, folder: Path, codex: Path, version: str, monkeypatch: pytest.MonkeyPatch) -> None:
         context, authority = certificates(folder, HOST, SIGN_IN_HOST)
         installed = folder / "installed"
         installed.mkdir()
-        for name in AGENTS["codex"].files:
+        for name in ("codex", "codex-code-mode-host"):
             (installed / name).symlink_to(codex.parent / name)
         (installed / "ca.pem").write_bytes(authority)
         pin = AGENTS["codex"]
         self.pin = replace(
             pin,
-            files={**pin.files, "ca.pem": sha256(installed / "ca.pem")},
+            versions={version: {path.name: sha256(path) for path in installed.iterdir()}},
             env={**pin.env, "SSL_CERT_FILE": f"{PROGRAMS}/ca.pem"},
         )
         self.stand, self.threads = Stand(folder, self.pin, installed, LIMITS), list[Any]()
@@ -169,10 +168,8 @@ class Case:
 
 @pytest.fixture
 def case(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Iterator[Case]:
-    found = shutil.which("codex")
-    if found is None or sha256(Path(found).resolve()) != AGENTS["codex"].files["codex"]:
-        pytest.skip("the pinned codex is needed")
-    case = Case(tmp_path_factory.mktemp("c"), Path(found).resolve(), monkeypatch)
+    codex, version = codex_and_version(tmp_path_factory.mktemp("asked"))
+    case = Case(tmp_path_factory.mktemp("c"), Path(codex).resolve(), version, monkeypatch)
     try:
         yield case
         for thread in case.threads:
