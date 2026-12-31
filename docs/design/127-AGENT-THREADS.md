@@ -199,7 +199,7 @@ repository. The page does not use it yet.
   also change `.gitignore`, and that change can be seen.
 - **Limits.** 1,000,000 files and folders in the copy, 100 folders inside each other, 10,000 changed files
   with 256 MB, two minutes. The bytes are those in the copy, before the rules for line ends. One `.gitignore`
-  or `.gitattributes` counts up to 1 MB. The answer has the differences of the first 200 files, up to 50,000
+  or `.gitattributes` with more than 1 MB does not count and is left out. The answer has the differences of the first 200 files, up to 50,000
   characters each and 400,000 together, and says how many files there are. A text of more than 1 MB is not
   compared, because Git would need very much memory for it.
 - **One at a time.** Looking at a copy and deleting it wait for each other, in one server.

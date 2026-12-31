@@ -33,7 +33,7 @@ DEPTH = 100  # Of folders. One file is open for each.
 PATH_BYTES = 3000  # The system takes 4096, and the folder for Git comes before it.
 CHANGED = 10_000  # Files, and the bytes of all of them, as they are in the copy.
 CHANGED_BYTES = 256 * 1024 * 1024
-RULES_BYTES = 1024 * 1024  # Of one `.gitignore` or `.gitattributes`. A bigger one does not count.
+RULES_BYTES = 1024 * 1024  # Of one `.gitignore` or `.gitattributes`. A bigger one does not count and is left out.
 TEXT_BYTES = 1024 * 1024  # Git needs up to 60 times as much memory to compare a text.
 SHOWN = 200  # Files with their text, and the characters of one and of all of them.
 SHOWN_CHARS = 50_000
@@ -141,8 +141,8 @@ class AgentResults:
     def _branch(self, work: _Work) -> tuple[str, str]:
         """The branch that has these contents already, with its commit. Or a name that is free, with none."""
         format = "--format=%(objectname) %(refname:lstrip=2)"
-        lines = self._owners(work, "for-each-ref", format, "refs/heads/panestria").splitlines()
-        there = {branch: commit for commit, branch in (line.split(" ", 1) for line in lines)}
+        lines = self._owners(work, "for-each-ref", format, "refs/heads/panestria").split("\n")
+        there = {branch: commit for commit, branch in (line.split(" ", 1) for line in lines if line)}
         name = branch = f"panestria/{work.thread[:8]}"
         number = 1
         while commit := there.get(branch):
@@ -225,11 +225,11 @@ class AgentResults:
         copy = _Copy(self._copies.root / work.thread / "project", base, work)
         found = copy.names()
         # A folder has a slash at its end, because some rules are for folders only.
-        known = {folder for path in base for folder in (path, *_folders(path))}
+        known = {folder for path in base for folder in (path, f"{path}/", *_folders(path))}
         ignored = self._ignored(work, [path for path in (*found, *copy.left_out) if path not in known])
         changed = copy.stage(found - ignored)
         # First what is gone, because a folder can be where a file was.
-        gone = [path for path in base if path not in found and path not in copy.repositories and not copy.unclear(path)]
+        gone = [path for path in base if path not in found and not copy.unclear(path)]
         self._git(work, "read-tree", work.base)
         self._named(work, gone, "update-index", "-z", "--force-remove", "--stdin")
         self._named(work, changed, "update-index", "-z", "--add", "--stdin")
@@ -237,7 +237,7 @@ class AgentResults:
         there = set(self._git(work, "ls-files", "-z").split("\0"))
         work.tree = self._git(work, "write-tree").strip()
         left_out = (copy.left_out - ignored).union(path for path in changed if path not in there)
-        return sorted(_shown(path.rstrip("/")) for path in left_out)
+        return sorted({_shown(path.rstrip("/")) for path in left_out})
 
     def _ignored(self, work: _Work, paths: list[str]) -> set[str]:
         """Which of them the rules ignore. Without the dot, Git would take a name such as `:!a` for a pattern."""
@@ -303,26 +303,18 @@ class _Copy:
     def __init__(self, folder: Path, base: Mapping[str, _Entry], work: _Work) -> None:
         self._folder, self._base, self._work = folder, base, work
         self.repositories = {path for path, entry in base.items() if entry.mode == "160000"}  # In the project.
+        self._empty: set[str] = set()  # Of these repositories, as they were in the beginning.
         self.left_out: set[str] = set()  # A folder ends with a slash.
         self._room = CHANGED_BYTES
 
     def names(self) -> set[str]:
         """All files and links. It also copies the rules that say what Git ignores."""
         found: set[str] = set()
-        seen, empty = 0, set()
+        seen = 0
         for inside, folders, files, at in self._walk():
             seen += len(folders) + len(files)
             if seen > ENTRIES:
                 raise KernelDenied("agent_changes_too_large")
-            for name in list(folders):
-                if (path := inside + name) in self.repositories:
-                    folders.remove(name)  # Its own files are not in the copy, and the project only names its commit.
-                    inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
-                    try:
-                        if not os.listdir(inner):
-                            empty.add(path)
-                    finally:
-                        os.close(inner)
             for name in files:
                 path = inside + name
                 mode = os.stat(name, dir_fd=at, follow_symlinks=False).st_mode
@@ -333,27 +325,34 @@ class _Copy:
                 if name in _RULES and stat.S_ISREG(mode):
                     with suppress(_Left):  # `stage` says so.
                         self._copy(path, name, at, RULES_BYTES)
-        self.left_out |= {f"{path}/" for path in self.repositories - empty - found}
+        for path in self.repositories - found:
+            replaced = any(folder.rstrip("/") in found for folder in _folders(path))  # By a file. Then it is deleted.
+            if path not in self._empty and not replaced:
+                self.left_out.add(f"{path}/")
         return found
 
     def stage(self, wanted: Collection[str]) -> list[str]:
         """Copies what is not the same as in the commit, and returns it."""
-        changed = []
+        changed, new = [], 0
         for inside, _, files, at in self._walk():
             for name in files:
                 if (path := inside + name) not in wanted:
                     continue
                 try:
-                    if self._differs(path, name, at):
-                        self._copy(path, name, at)
-                        changed.append(path)
+                    if not self._differs(path, name, at):
+                        continue
+                    self._copy(path, name, at, RULES_BYTES if name in _RULES else None)
+                    changed.append(path)
+                    new += path not in self._base
+                    if new > CHANGED:  # Whether the others are changes is only known when Git has seen them.
+                        raise KernelDenied("agent_changes_too_large")
                 except _Left:
                     self.left_out.add(path)
         return changed
 
     def unclear(self, path: str) -> bool:
         """It was left out, or its folder was. Then nobody may say that the agent deleted it."""
-        return path in self.left_out or any(folder in self.left_out for folder in _folders(path))
+        return path in self._empty or any(one in self.left_out for one in (path, f"{path}/", *_folders(path)))
 
     def _walk(self) -> Iterator[tuple[str, list[str], list[str], int]]:
         """Folders come as open ones, so that none can become a link in between."""
@@ -372,7 +371,9 @@ class _Copy:
                 elif not inside and name == ".git":
                     folders.remove(name)
                 elif one in self.repositories:
-                    pass
+                    folders.remove(name)  # Its own files are not in the copy, and the project only names its commit.
+                    if _is_empty(name, at):
+                        self._empty.add(one)
                 elif (
                     not _usual(one)
                     or one.count("/") >= DEPTH
@@ -465,6 +466,17 @@ def _folders(path: str) -> Iterator[str]:
 def _usual(path: str) -> bool:
     """Not `.git` for some system, and not too long."""
     return folded_name(path.rsplit("/", 1)[-1]) != ".git" and len(os.fsencode(path)) <= PATH_BYTES
+
+
+def _is_empty(name: str, at: int) -> bool:
+    try:
+        folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+    except PermissionError:  # Nobody knows.
+        return False
+    try:
+        return not os.listdir(folder)
+    finally:
+        os.close(folder)
 
 
 def _has_git(name: str, at: int) -> bool:

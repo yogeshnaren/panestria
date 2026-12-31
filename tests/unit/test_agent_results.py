@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -9,15 +10,16 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
 from panestria.execution import agent_results
-from panestria.execution.agent_copies import ProjectCopies
+from panestria.execution.agent_copies import ProjectCopies, StepFailed
 from panestria.execution.agent_results import AgentResults, Changes
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
@@ -361,7 +363,10 @@ def test_a_branch_that_cannot_be_made_changes_nothing(case: Case) -> None:
 
 def test_a_branch_that_somebody_made_just_now_stays(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     (case.copy / "a.txt").write_text("agent\n")
+    git(case.project, "branch", "panestria/a\u2028b")
     git(case.project, "branch", f"panestria/{case.id[:8]}")
+    assert case.take().branch.endswith("-2")
+    git(case.project, "branch", "-D", f"panestria/{case.id[:8]}-2")
     works = AgentResults._owners
 
     def late(self: AgentResults, work: Any, step: str, *args: str, **more: Any) -> str:
@@ -391,11 +396,13 @@ def test_a_name_cannot_hide_anything(case: Case) -> None:
     strange = os.path.join(os.fsencode(case.copy), b"\xff")
     with open(strange, "w") as file:
         file.write("strange\n")
+    os.mkfifo(os.path.join(os.fsencode(case.copy), b"pipe\xff"))
+    (case.copy / "bytes").write_bytes(b"no text: \xff\n")
     found = case.changes()
-    assert found.left_out == () and found.count == 10
+    assert found.left_out == ("pipe\ufffd",) and found.count == 11
     assert all(file.kind == "ADDED" and file.added == 1 and file.text for file in found.files)
     assert {file.path for file in found.files} >= {"evil\r.py", "two\r\nlines", ":!x", ":/a.txt", "\ufffd"}
-    json.dumps([file.text for file in found.files]).encode()
+    json.dumps([found.left_out, *(file.text for file in found.files)], ensure_ascii=False).encode()
     subprocess.run(("git", "add", "-A"), cwd=case.copy, check=True)  # This agent is harmless.
     assert git(case.copy, "write-tree") == found.tree
 
@@ -431,6 +438,32 @@ def test_work_in_a_repository_inside_of_the_project_is_named(tmp_path: Path) -> 
     (copy / "three").symlink_to("a.txt")
     found = case.changes()
     assert short(found) == {"three": "CHANGED"} and found.left_out == ("libs/one", "libs/two")
+
+
+def test_work_in_a_repository_is_named_whatever_the_agent_does_around_it(tmp_path: Path) -> None:
+    case = Case(tmp_path)
+    head = git(case.project, "rev-parse", "HEAD")
+    git(case.project, "update-index", "--add", "--cacheinfo", f"160000,{head},libs/one")
+    case.write(".gitignore", "libs/\n")  # What the project has in there is not ignored.
+    git(case.project, "add", ".gitignore")
+    git(case.project, "commit", "-q", "-m", "submodule")
+    one = case.start() / "libs" / "one"
+    one.chmod(0)
+    assert (case.changes().count, case.changes().left_out) == (0, ("libs/one",))
+    one.chmod(0o700)
+    (one / "closed").mkdir(mode=0)
+    assert (case.changes().count, case.changes().left_out) == (0, ("libs/one",))
+    (one / "closed").rmdir()
+    one.rmdir()
+    os.mkfifo(one)
+    assert case.changes().left_out == ("libs/one",)
+    one.unlink()
+    one.parent.rmdir()
+    assert (case.changes().count, case.changes().left_out) == (0, ("libs/one",))
+    one.parent.write_text("a file\n")
+    found = case.changes()
+    assert short(found) == {"libs": "ADDED", "libs/one": "DELETED"}
+    assert found.left_out == () and case.take().branch
 
 
 def test_a_project_with_other_hashes_works(tmp_path: Path) -> None:
@@ -474,6 +507,61 @@ def test_many_files_with_rules_do_not_fill_the_disk(case: Case, monkeypatch: pyt
         case.changes()
 
 
+def test_big_rules_do_not_reach_git(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_results, "RULES_BYTES", 100)
+    (case.copy / ".gitattributes").write_text("*.txt text\n" * 100)
+    (case.copy / ".gitignore").write_text("*.txt\n" * 100)
+    (case.copy / "new.txt").write_text("x\n")
+    found = case.changes()
+    assert short(found) == {"new.txt": "ADDED"} and found.left_out == (".gitattributes", ".gitignore")
+
+
+def test_too_many_new_files_are_refused_before_they_are_copied(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(50):
+        (case.copy / f"new{number}").write_text("x")
+    copied = []
+    works = agent_results._Copy._copy
+    monkeypatch.setattr(agent_results._Copy, "_copy", lambda *args: (copied.append(args[1]), works(*args))[1])
+    monkeypatch.setattr(agent_results, "CHANGED", 3)
+    with denied("agent_changes_too_large"):
+        case.changes()
+    assert len(copied) < 10
+
+
+def test_a_file_that_grows_while_it_is_read_ends(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    (case.copy / "a.txt").write_text("12345\n")
+    works = agent_results._opened
+
+    @contextmanager
+    def grows(name: str, at: int) -> Iterator[Any]:
+        with works(name, at) as (source, about):
+            if name == "a.txt":
+                with open(case.copy / "a.txt", "a") as more:
+                    more.write("more\n")
+            yield source, about
+
+    monkeypatch.setattr(agent_results, "_opened", grows)
+    (file,) = case.changes().files
+    assert file.text is not None and file.text.count("more") == 1  # What came while it was compared, and nothing later.
+
+
+def test_a_big_file_does_not_take_longer_than_allowed(case: Case) -> None:
+    work: Any = SimpleNamespace(until=0.0)
+    with pytest.raises(StepFailed, match="too long"):
+        list(agent_results._Copy(case.copy, {}, work)._parts(io.BytesIO(b"x"), 1))
+
+
+def test_a_deletion_waits_for_a_look(case: Case) -> None:
+    with ThreadPoolExecutor(1) as other:
+        with case.copies.alone(case.id):
+            deleting = other.submit(case.copies.delete, case.id.upper())
+            time.sleep(0.2)
+            assert not deleting.done() and case.copy.is_dir()
+        deleting.result(5)
+    assert not case.copy.exists()
+    case.start()
+
+
 def test_a_big_text_is_not_compared(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     (case.copy / "small").write_text("x\n" * 100)
     monkeypatch.setattr(agent_results, "TEXT_BYTES", 1000)
@@ -491,6 +579,8 @@ def test_a_closed_folder_is_named_and_the_rest_can_be_taken(case: Case) -> None:
     (case.copy / "a.txt").write_text("agent\n")
     found = case.changes()
     assert short(found) == {"a.txt": "CHANGED"} and found.left_out == ("src",)  # Git ignores the other one.
+    (case.copy / ".gitignore").write_text("node_modules/\nsrc/\n")
+    assert case.changes().left_out == ("src",)  # The project has files there.
     assert git(case.project, "show", f"{case.take().branch}:src/b.py") == "print(1)"
     for name in ("src", "node_modules"):
         (case.copy / name).chmod(0o700)
