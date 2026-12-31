@@ -83,7 +83,7 @@ function Question({fleet, id, thread, name, title, code, adds, before}: {fleet:F
       <div ref={text}>{tooLong ? <p className="part"><strong>This is too long to be shown here, so it cannot be allowed.</strong></p> : <Request asked={asked} name={name}/>}</div>
       <div className="bar" data-bar>
         {code}{phone ? left<=0 && <p className="small soft">Its time is over. That counted as a no.</p> : <>
-        <p className="why small soft">{!fleet.csrf ? 'Then you can answer.' : left<=0 ? 'Its time is over. That counted as a no.' :
+        <p className="why small soft">{answer?.state==='sending' ? `Your ${answer.allow ? 'yes' : 'no'} is on its way…` : !fleet.csrf ? 'Then you can answer.' : left<=0 ? 'Its time is over. That counted as a no.' :
           !whole && !tooLong && !fits ? 'You see only a part of it. Make the page smaller again, until all of it fits in the window.' :
           !whole && !tooLong ? <>There is more below. You can allow it when you have seen all of it. <button className="link" data-again onClick={goOn}>Show more</button></> :
           adds ? `Not sure? Choose “Don't allow”, or say what ${name} should do instead.` : `Not sure? Choose “Don't allow”. ${name} is told, and you can write to it when it has finished.`}</p>

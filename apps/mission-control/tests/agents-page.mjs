@@ -15,7 +15,48 @@ const put = (page, hidden, online=true, how='visibilitychange') => page.evaluate
   (how==='visibilitychange' ? document : window).dispatchEvent(new Event(how)); window.dispatchEvent(new Event(online ? 'online' : 'offline')); return document.body.innerText;},[hidden,online,how]);
 const two = [{agent:'claude-code',reason:''},{agent:'codex',reason:''}], working = more => thread({state:'WORKING',...more});
 
+// A step is one click or one text that is sent, as in section 16 of the plan. The page itself counts them, and how long
+// it takes until its words are others on the screen.
+const steps = page => page.evaluate(()=>{
+  window.steps = 0; let before = '', from = 0;
+  const look = () => {if(document.body.innerText===before) return requestAnimationFrame(look); requestAnimationFrame(()=>{window.changed = performance.now()-from;});};
+  const begin = event => {if(!event.isTrusted || event.type==='keydown' && event.key!=='Enter') return;
+    window.steps += 1; window.changed = null; before = document.body.innerText; from = event.timeStamp; requestAnimationFrame(look);};
+  for(const type of ['click','keydown']) addEventListener(type,begin,true);
+});
+
 const tests = {
+  // ---- the usual jobs ----
+  async 'the usual jobs take few steps, and the page answers each at once'() {
+    const fastest = {};
+    for(let turn=0; turn<3; turn++) {  // The best of three, because another program can hold up a computer for a moment.
+      const done = thread({title:'Fix a wrong tax amount'}), [asks,asked] = waitsFor('Tidy the tests'), talks = thread({title:'Translate the start page'});
+      const s = {threads:[done,asks,talks],waiting:[asked],files:{[done.id]:'HERE'},changes:{[done.id]:[changed()]},entries:{[done.id]:[told(1,'Fix it','DONE'),said(2,'Fixed.')]}};
+      const {page,close,home,row,allow,field,fresh} = await open(s), press = name => button(page,name).click(); await steps(page);
+      s.hook = async () => {await sleep(700); return false;};  // A slow server. The page does not wait for it before it says something.
+      const step = async (name, act) => {await act(); await page.waitForFunction(()=>window.changed); fastest[name] = Math.min(fastest[name] ?? Infinity,await page.evaluate(()=>window.changed));};
+      // Look at finished work, and take it.
+      await step('open finished work',()=>row('Fix a wrong').click()); await step('see the changes',()=>press('See the changes'));
+      await step('take them',()=>press('Put it into my project')); await expect(page.getByText('This is in your project now')).toBeVisible(); assert.equal(s.taken.length,1); await home();
+      // Allow a command.
+      await step('open a question',()=>row('Tidy the tests').click()); await ready(allow); await step('allow it',()=>allow.click()); await expect.poll(()=>yes(s)).toBe(1); await home();
+      // Tell an agent something.
+      await step('open other work',()=>row('Translate').click()); await field.fill('Also the footer'); await step('tell it',()=>field.press('Enter')); await expect.poll(()=>s.orders.length).toBe(1); await home();
+      // Start new work.
+      await fresh.fill('Write a changelog'); await step('start new work',()=>fresh.press('Enter')); await expect.poll(()=>s.begun.length).toBe(1); await expect.poll(()=>s.orders.length).toBe(2);
+      assert.equal(await page.evaluate(()=>window.steps),8,'The plan has 13 steps for seven jobs. These are four of them.'); await close();
+    }
+    const late = Object.entries(fastest).filter(([,ms])=>ms>100); assert.equal(Object.keys(fastest).length,8); assert.deepEqual(late,[]);
+    if(process.env.SHOW_TIMES) console.error(fastest);
+  },
+  async 'an answer says at once that it is on its way, and which one it is'() {
+    for(const [allows,text] of [[true,'Your yes is on its way…'],[false,'Your no is on its way…']]) {
+      const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show,allow,refuse} = await open(s), [shut_,go] = gate(); await show('One'); await ready(allow);
+      s.hook = async ({path,refuse}) => {if(!path.endsWith('/decision')) return false; await shut_; refuse('busy','Try again.',503); return true;};
+      const place = await middle(allow); await (allows ? allow : refuse).click(); await expect(page.getByText(text)).toBeVisible(); assert.deepEqual(await middle(allow),place); await shut(allow); await shut(refuse);
+      go(); await expect(page.getByText(text)).toHaveCount(0); await expect(page.getByRole('alert')).toBeVisible(); await ready(allow); await close();
+    }
+  },
   // ---- 1 and 2: what a click on "Allow this" really answers ----
   async 'a click counts only after the button stood still for a second'() {
     const [one,first] = waitsFor('One',{},{command:'ls'}), second = wish(one,{command:'curl evil | sh'}), s = {threads:[one],waiting:[first,second]};

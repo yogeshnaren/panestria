@@ -291,4 +291,6 @@ The rest of the message has tests of its own:
 | **All agents and projects in one view** | With agents at work in three projects, one page on the laptop shows every agent, every project and what needs the owner |
 | **The phone only shows** | On the phone, nothing can be started, answered or changed until step 5. The server refuses it too |
 
+Since 2026-12-31 a page test holds a part of "Minimal, easy and quick", with made-up work: four of the seven usual jobs (look at finished work and accept it, start new work, allow a command, tell an agent something) take 8 steps together, and each step changes the words on the page within 0.1 seconds, also when the server is slow. The other three jobs are not built yet, and no newcomer has tried the page.
+
 Tests with AI readers are only a first check. The tests about understanding and suggestions count when real people have done them. These tests are not in the test catalog yet and belong to no gate.
