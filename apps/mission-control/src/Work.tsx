@@ -133,7 +133,7 @@ const Request = memo(function Request({asked, name}: {asked:Asked, name:string})
 // ---- The conversation ----
 function state(thread: Thread|undefined, name: string, where: string, gone = false): string {
   if(!thread) return `Panestria copies ${where} for ${name} first. That can take some seconds.`;
-  if(gone && !live(thread)) return `The files of this work were deleted, so it cannot go on. Start new work instead.`;
+  if(gone && !live(thread) && thread.folder!==null) return `The files of this work were deleted, so it cannot go on. Start new work instead.`;
   const runs = !live(thread) && !thread.can_start && thread.started ? ` Its last program may still run. Panestria keeps looking, and it can go on after that.` : '';
   switch(thread.state) {
     case 'IDLE': return thread.events ? `${name} has finished its turn in ${where}.` : `${name} is ready in ${where}.`;

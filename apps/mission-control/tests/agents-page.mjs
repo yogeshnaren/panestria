@@ -735,6 +735,10 @@ const tests = {
     answer = ''; await yes.click(); await expect(more).toHaveCount(0); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
     await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
   },
+  async 'very old work without a project does not claim that its files were deleted'() {
+    const one = thread({folder:null,state:'CLOSED',can_start:true}), {page,close,show} = await open({threads:[one],files:{[one.id]:'PART'}}); await show('One');
+    await expect(page.getByText('This work is from before work had a project, so it cannot go on.')).toBeVisible(); await expect(page.getByText('were deleted')).toHaveCount(0); await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await close();
+  },
   async 'work can be stopped while it waits for an answer'() {
     const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show} = await open(s); await show('One'); await page.getByRole('button',{name:'Stop this work'}).click(); await expect.poll(()=>s.orders.map(({kind})=>kind)).toEqual(['INTERRUPT']); assert.deepEqual(s.decisions,[]); await close();
   },
