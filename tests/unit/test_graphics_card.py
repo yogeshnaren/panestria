@@ -71,12 +71,16 @@ def offer(path: Path) -> None:
 
 
 @pytest.mark.parametrize("answer", [True, False])
-def test_it_is_offered_once(settings_file: Path, monkeypatch: pytest.MonkeyPatch, answer: bool) -> None:
+def test_it_is_offered_once(
+    settings_file: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], answer: bool
+) -> None:
     asked = []
     monkeypatch.setattr(setup, "_somebody_is_here", lambda: True)
     monkeypatch.setattr(setup.typer, "confirm", lambda text, **how: asked.append(how["default"]) or answer)
+    monkeypatch.setattr(doctor, "is_running", lambda: True)
     offer(settings_file)
     assert choice(settings_file) is answer and asked == [False]  # Enter alone is a no.
+    assert ("Restart Panestria now" in capsys.readouterr().err) is answer
     offer(settings_file)
     assert choice(settings_file) is answer and len(asked) == 1
 

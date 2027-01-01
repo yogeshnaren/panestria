@@ -189,7 +189,7 @@ def test_ask_on_the_graphics_card(
         bearer = {"Authorization": "Bearer " + owner_setup.token}
         assert client.get("/v1/local/status", headers=bearer).json()["graphics_card"] == "ENABLED"
         assert _ask(client, owner_setup).json()["text"] == "READY"
-        assert asked[-1]["options"]["num_gpu"] == ALL_LAYERS
+        assert asked[-1]["options"]["num_gpu"] == ALL_LAYERS > 28  # With -1, a model that a plan has loaded would stay.
         room[0] = 3.4  # A game has begun.
         refused = _ask(client, owner_setup)
         assert (refused.status_code, refused.json()["code"]) == (503, "gpu_pressure_or_unknown")
