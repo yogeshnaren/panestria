@@ -649,6 +649,21 @@ def test_all_that_belongs_to_a_run_is_removed(monkeypatch: pytest.MonkeyPatch, k
     assert agent_container.remove(name) and not there
 
 
+@pytest.mark.parametrize("kind", ["agent", "network"])
+def test_what_is_there_and_cannot_be_looked_at_is_an_error(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    name, _ = things(monkeypatch, kind)
+    real = agent_container.docker
+
+    def docker(*args: str, **options: Any) -> str:
+        if "inspect" in args:
+            raise SandboxRejected("container_operation_failed")
+        return real(*args, **options)
+
+    monkeypatch.setattr(agent_container, "docker", docker)
+    with pytest.raises(SandboxRejected, match="^container_operation_failed$"):
+        agent_container.using(name.root)
+
+
 @pytest.mark.parametrize("kind", ["agent", "gate", "network"])
 @pytest.mark.parametrize("label", ["panestria.project", "panestria.root"])
 def test_what_belongs_to_somebody_else_stays(monkeypatch: pytest.MonkeyPatch, kind: str, label: str) -> None:

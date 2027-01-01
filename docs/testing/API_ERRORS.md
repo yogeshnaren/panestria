@@ -83,7 +83,7 @@ question, a stored value or an address.
 | `database_unavailable` | The database cannot be used. | once a minute for each cause |
 | `database_refused_value` | The database refused a value of a request, which got a 422. | the same |
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
-| `agent_leftovers_stay` | Docker made something for an agent too late, and the server could not find or remove it at its start. It does nothing, but takes room. `run` says for which run. The next start tries again. | once for each start and run |
+| `agent_leftovers_stay` | Docker made something for an agent too late, and the server could not find or remove it at its start. It does nothing, but takes room. `run` says for which run. Without it, the look itself failed, and the line has the kind of error. The next start tries again. | once for each start and run |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
 | `agent_copy_failed` | The project could not be copied for an agent, or the folder of a new thread cannot be. `thread` says for which thread, and a new one has none yet. `cause` is what is wrong, without names of files: which step ended how and, if Git said a known reason, that reason. An error of the operating system has its `errno` instead. | every time |
 | `agent_changes_not_read` | What an agent changed in its copy could not be read. `thread` says for which one, and `cause` which step ended how, without names of files. | every time |
