@@ -8,6 +8,7 @@ presence and review root are used.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -44,7 +45,11 @@ from panestria.assets import AssetUnavailable
 from panestria.cli.main import app as cli
 from panestria.config import Settings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
+from panestria.contracts.hardware import Accelerator
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.inference import graphics_card
+from panestria.inference.local import ALL_LAYERS
+from panestria.inference.runtime import MODEL
 from panestria.kernel.errors import KernelDenied
 from panestria.resources.hardware import HardwareProbe
 
@@ -145,6 +150,89 @@ def test_a_computer_that_is_too_small_runs_everything_but_the_model(
             pass
         assert second.state.local_failure == "primary_in_use"
     assert app.state.local_failure is None
+
+
+def test_ask_on_the_graphics_card(
+    owner_setup: Owner, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Made-up card and model. What is tested is when a question is let through, and what the model is told."""
+    card = Accelerator(vendor="nvidia", name="Synthetic", total_gib=8.0, free_gib=7.0)
+    room, loaded, busy, asked = [7.0], [False], [False], list[dict[str, Any]]()
+    rooms, shared = list[Any](), local_server.ModelShare  # What plans and research ask before they use the model.
+
+    def share(model: Any, governor: Any, require_capacity: Any) -> Any:
+        rooms.append(require_capacity)
+        return shared(model, governor, require_capacity)
+
+    monkeypatch.setattr(local_server, "ModelShare", share)
+    monkeypatch.setattr(graphics_card, "problem", lambda: None)
+    monkeypatch.setattr(graphics_card, "seen", lambda: card.model_copy(update={"free_gib": room[0]}))
+    owner_setup.config = owner_setup.config.model_copy(update={"graphics_card": True})
+    app = owner_setup.app()
+    provider = app.state.ask_api.provider
+    answer = provider.transport
+
+    def reply(request: httpx.Request) -> Any:
+        if request.url.path == "/api/ps" and busy[0]:
+            busy[0] = False
+            return httpx.Response(429)
+        if request.url.path == "/api/ps":
+            size = 1_864_415_744 if loaded[0] else 0
+            return httpx.Response(200, json={"models": [{"name": MODEL, "size_vram": size}]})
+        if request.method == "POST":
+            asked.append(json.loads(request.content))
+        return answer.handler(request)
+
+    provider.transport = httpx.MockTransport(reply)
+    with TestClient(app, base_url=owner_setup.config.origin) as client:
+        assert app.state.local_model.gpu and capsys.readouterr().err == ""
+        bearer = {"Authorization": "Bearer " + owner_setup.token}
+        assert client.get("/v1/local/status", headers=bearer).json()["graphics_card"] == "ENABLED"
+        assert _ask(client, owner_setup).json()["text"] == "READY"
+        assert asked[-1]["options"]["num_gpu"] == ALL_LAYERS > 28  # With -1, a model that a plan has loaded would stay.
+        room[0] = 3.4  # A game has begun.
+        refused = _ask(client, owner_setup)
+        assert (refused.status_code, refused.json()["code"]) == (503, "gpu_pressure_or_unknown")
+        # Plans and research run on the processor, so the card does not matter for them.
+        asyncio.run(rooms[-1](0))
+        # The driver is updated, and the model has left the memory.
+        with monkeypatch.context() as patch:
+            patch.setattr(app.state.ask_api, "card", lambda: None)
+            assert _ask(client, owner_setup).json()["code"] == "gpu_initialization_unavailable"
+        # The memory that is missing is the model's own. The bridge, still busy with a cancelled answer, says so late.
+        loaded[0], busy[0] = True, True
+        assert _ask(client, owner_setup).json()["text"] == "READY"
+
+
+def test_a_computer_that_is_too_small_never_asks_the_driver(
+    owner_setup: Owner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(local_server, "local_model_refusal", lambda: "computer_too_small_for_model")
+    monkeypatch.setattr(graphics_card, "problem", lambda: pytest.fail("The driver was asked"))
+    owner_setup.config = owner_setup.config.model_copy(update={"graphics_card": True})
+    assert owner_setup.app().state.ask_api.provider.gpu is False
+
+
+@pytest.mark.parametrize("wanted", [True, False, None])
+def test_a_broken_card_takes_nothing_away(
+    owner_setup: Owner, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], wanted: bool | None
+) -> None:
+    code = "gpu_initialization_unavailable"
+    asked = list[str]()
+    monkeypatch.setattr(graphics_card, "problem", lambda: asked.append("driver") or code)
+    monkeypatch.setattr(graphics_card, "seen", lambda: pytest.fail("The card was asked"))
+    bearer = {"Authorization": "Bearer " + owner_setup.token}
+    owner_setup.config = owner_setup.config.model_copy(update={"graphics_card": wanted})
+    app = owner_setup.app()
+    with TestClient(app, base_url=owner_setup.config.origin) as client:
+        notices = [json.loads(line) for line in capsys.readouterr().err.splitlines()]
+        assert notices == ([{"notice": "graphics_card_not_used", "code": code}] if wanted else [])
+        assert not app.state.local_model.gpu and not app.state.ask_api.provider.gpu
+        assert client.get("/v1/local/status", headers=bearer).json()["graphics_card"] == (
+            code if wanted else "DISABLED"
+        )
+        assert _ask(client, owner_setup).json()["text"] == "READY"
+    assert asked == (["driver"] if wanted else [])  # Without a yes, nothing touches the card.
 
 
 def test_ask_still_starts_after_build_setup_applies_its_policy(owner_setup: Owner) -> None:

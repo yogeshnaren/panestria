@@ -20,6 +20,7 @@ from panestria.resources.storage import GIB, capacity
 Observation = TypeVar("Observation", HardwareManifest, HostCapacity)
 
 MODEL_CORES, MODEL_GIB, OTHERS_GIB = 4, 2.5, 2.0  # What the model takes, and what stays free for other programs.
+CARD_GIB = MODEL_GIB + 1.0  # Of a graphics card, also with what stays free.
 
 
 @dataclass(frozen=True)
@@ -75,7 +76,7 @@ def admit(
         return Admission("UNAVAILABLE", ("battery_or_power_unknown",))
     # Reserve the complete model profile plus foreground VRAM even if the primary
     # is already resident. This is an admission estimate, not an OS VRAM partition.
-    if gpu and not any(g.free_gib is not None and g.free_gib >= 2.5 + 1.0 for g in manifest.accelerators):
+    if gpu and not any(g.free_gib is not None and g.free_gib >= CARD_GIB for g in manifest.accelerators):
         return Admission("WAIT", ("gpu_pressure_or_unknown",))
     return Admission("PERMIT", ("coarse_caps_and_foreground_reserve",))
 

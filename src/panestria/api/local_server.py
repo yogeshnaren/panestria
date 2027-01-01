@@ -15,6 +15,7 @@ import threading
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.fsutil import make_private_folders
+from panestria.inference import graphics_card
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.inference.shared import ModelShare
@@ -117,13 +119,24 @@ class AskRuntime:
     ask: AskApi
     # What the server's start is admitted on: the pinned probe, in a process of its own.
     observe_start: Callable[[], HardwareManifest]
+    card_problem: str | None = None  # The owner wants the graphics card, and it cannot be used.
 
     @classmethod
     def create(cls, config: LocalApplicationSettings) -> AskRuntime:
+        refusal = local_model_refusal()
+        # If the card cannot be used, for example after an update of its driver, the model runs on the processor, and
+        # the start, the status and doctor say so. Without that, one update would take the whole page away.
+        wanted = config.graphics_card is True and refusal is None
+        card_problem = graphics_card.problem() if wanted else None
+        gpu = wanted and card_problem is None
         model = ModelRuntime(
-            config.model_cache, config.runtime_directory / "model", preserve_existing=True, threads=threads_for()
+            config.model_cache,
+            config.runtime_directory / "model",
+            gpu=gpu,
+            preserve_existing=True,
+            threads=threads_for(),
         )
-        provider = LocalProvider(model.socket_path, threads=model.threads)
+        provider = LocalProvider(model.socket_path, gpu=gpu, threads=model.threads)
         probe = HardwareProbe(skills_archive())
         volumes = (config.runtime_directory, config.model_cache)
 
@@ -136,10 +149,11 @@ class AskRuntime:
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
             allow_battery=config.allow_battery,
-            refusal=local_model_refusal(),
+            refusal=refusal,
+            card=graphics_card.seen,
         )
         actor = Actor(str(config.owner_id), str(config.project_id))
-        return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
+        return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes), card_problem)
 
     def lifecycle(
         self,
@@ -163,6 +177,7 @@ class AskRuntime:
             profiles_enabled=profiles_enabled,
             scope=scope,
             accept_successor_policy=accept_successor_policy,
+            card_problem=self.card_problem,
         )
 
 
@@ -233,6 +248,7 @@ class LocalAskRuntime:
     scope: tuple[SessionScope, ...] = ()
     # The owner app: Ask also runs under an owner-applied successor policy (``local_setup.ask_policy``).
     accept_successor_policy: bool = False
+    card_problem: str | None = None
 
     def mount(self, app: FastAPI) -> None:
         config, settings, actor, api = self.config, self.settings, self.actor, self.api
@@ -263,6 +279,8 @@ class LocalAskRuntime:
                 if admission.reasons[0] not in PASSING_REASONS:
                     raise InferenceUnavailable(admission.reasons[0])
                 notice("ask_waits", admission.reasons[0])
+            if self.card_problem is not None:
+                notice("graphics_card_not_used", self.card_problem)
             await asyncio.to_thread(model.start)
             if config.pin_model_manifest:
                 descriptor = await asyncio.to_thread(model.describe_manifest)
@@ -283,8 +301,9 @@ class LocalAskRuntime:
                     await start_model()
                 else:
                     notice("ask_is_off", ask.refusal)
-                # Plans and research ask through here too, and they never run on battery.
-                share = ModelShare(model, ask.governor, replace(ask, allow_battery=False).require_capacity)
+                # Plans and research ask through here too. They never run on battery, and always on the processor.
+                room = partial(replace(ask, allow_battery=False).require_capacity, on_card=False)
+                share = ModelShare(model, ask.governor, room)
                 async with base_lifespan(application), share.open() if ask.refusal is None else nullcontext():
                     cleaning.append(asyncio.create_task(clean_up()))  # A lock or an error there stops no start.
                     ask.load_early()
@@ -332,6 +351,7 @@ class LocalAskRuntime:
                         "runtime_certified": False,
                         "model_socket_present": model.socket_path.is_socket(),
                         "model_refusal": ask.refusal,
+                        "graphics_card": "ENABLED" if provider.gpu else self.card_problem or "DISABLED",
                         "model_catalog": "checked_per_inference",
                         "admission": ask.governor.status(),
                         "profiles": "EXPLICITLY_ENABLED" if profiles_enabled else "DISABLED",

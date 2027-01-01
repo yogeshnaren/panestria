@@ -165,6 +165,7 @@ what the commands do.
 panestria setup                    # --yes agrees to the downloads, --port N, --project ID, --json
 panestria setup --restore FILE     # begins with the data of a backup; not with --project
 panestria model pull               # only the local model; --yes, --json
+panestria model graphics-card on   # or off; counts from the next start of the server
 panestria uninstall                # --yes; --delete-data also deletes the data
 ```
 
@@ -245,7 +246,8 @@ but does not say so.
 
 `panestria doctor` checks everything that Panestria needs, in less than ten seconds, also if Docker or the database hangs. It
 changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
-`ollama --version`.
+`ollama --version`. If the files of an Nvidia graphics card are there, it also runs `nvidia-smi` until you have answered
+whether the model may use the card. After a yes, it asks the driver in a small Python program as well.
 
 ```bash
 panestria doctor

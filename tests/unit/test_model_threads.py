@@ -136,6 +136,10 @@ def test_e2_the_manifest_of_a_running_model_names_its_number(tmp_path, monkeypat
     model = ModelRuntime(tmp_path, tmp_path / "socket", threads=5)
     model.id, model.effective, model._started_with = "synthetic", {"synthetic": True}, runtime._engine_files()
     assert model.describe_manifest().threads == 5 == model.describe_manifest(json_output=True).threads
+    model.gpu = True  # Questions use the card then, and plans still the processor.
+    assert model.describe_manifest(json_output=True).threads == 5
+    with pytest.raises(InferenceUnavailable, match="^model_manifest_runtime_unavailable$"):
+        model.describe_manifest()
 
 
 def test_e7_an_update_during_the_run_is_not_the_engine_that_runs(tmp_path, monkeypatch):

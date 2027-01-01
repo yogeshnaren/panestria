@@ -137,6 +137,7 @@ COMMANDS = {
     "metrics show": "--directory {file}",
     "mission-control pair-code": "--config {file}",
     "mission-control serve": "--config {file} --assets {file}",
+    "model graphics-card": "off --json",
     "model pull": "--yes --json",
     "native inspect": f"--binary {{file}} --expected-sha256 {SHA} --config-dir {{file}} --skills-archive {{file}}",
     "native qualify-build": "--evidence-directory {file}",

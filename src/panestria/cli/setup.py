@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 from uuid import UUID, uuid4
@@ -33,11 +34,15 @@ from panestria.config import ProfileRejected
 from panestria.config_local import (
     LocalApplicationRejected,
     LocalApplicationSettings,
+    choose_graphics_card,
+    chosen_settings,
     create_local_token,
     load_local_settings,
 )
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.explanations import EXPLANATIONS
 from panestria.fsutil import LocalStateUnavailable, move_away
+from panestria.inference import graphics_card
 from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
@@ -414,7 +419,26 @@ def _set_up(
     _say("Preparing the settings.")
     settings = _prepare_owner(folder, url, models, port or doctor.PORT, new)
     folder.restoring = None
+    if not without_model and not yes:  # Last, so that Ctrl+C at this question loses nothing.
+        settings = _offer_graphics_card(settings)
     return settings, restored
+
+
+def _offer_graphics_card(settings: LocalApplicationSettings) -> LocalApplicationSettings:
+    """Ask once, and only a person. With ``--yes`` nobody is asked anything, and the card stays unused."""
+    if settings.graphics_card is not None or settings.pin_model_manifest or not _somebody_is_here():
+        return settings
+    card = graphics_card.can_be_offered()
+    if card is None or graphics_card.problem() is not None:  # After a repair of the driver it is offered again.
+        return settings
+    _say(f"This computer has a graphics card: {card.name}. With it, the local model can answer sooner.")
+    _say("It then needs about 2.5 GB of the card's memory while it answers, and for five minutes after that.")
+    use = typer.confirm("Use the graphics card?", default=False, err=True)
+    _say(f"You can change this at any time with `panestria model graphics-card {'off' if use else 'on'}`.")
+    settings = choose_graphics_card(installation.settings_file(), use)
+    if use and doctor.is_running():
+        _say("Restart Panestria now, so that it counts.")
+    return settings
 
 
 def _not_yet() -> list[str]:
@@ -488,6 +512,40 @@ def model_pull_command(yes: _YES = False, json_output: _JSON = False) -> None:
         typer.echo(json.dumps({"schema_version": 1, "status": "READY", "model": MODEL, "files_added": len(parts)}))
     else:
         typer.echo(f"The local model {MODEL} is complete.")
+
+
+class OnOff(StrEnum):
+    on = "on"
+    off = "off"
+
+
+@model_app.command("graphics-card")
+def graphics_card_command(
+    choice: Annotated[OnOff, typer.Argument(help="Whether the local model may use the graphics card.")],
+    json_output: _JSON = False,
+) -> None:
+    """Let the local model use the Nvidia graphics card of this computer, or only the processor."""
+    use = choice is OnOff.on
+    with _stops(json_output):
+        try:
+            if use and (code := graphics_card.problem()) is not None:
+                raise LocalApplicationRejected(code)
+            choose_graphics_card(chosen_settings(None), use)
+        except LocalApplicationRejected as error:
+            # The commands of this file say a reason in words. Here the words are those of `panestria explain`.
+            found, _, advice = EXPLANATIONS.get(error.code, f"The settings cannot be used ({error.code}).").partition(
+                ". "
+            )
+            stopped = SetupStopped(error.code, found.removesuffix("."), advice or "Run `panestria doctor`.")
+            raise stopped from None
+    restart = doctor.is_running()
+    if json_output:
+        body = {"schema_version": 1, "status": "READY", "graphics_card": use, "restart_needed": restart}
+        typer.echo(json.dumps(body))
+        return
+    typer.echo(f"The local model uses {'the graphics card' if use else 'only the processor'} from the next start on.")
+    if restart:
+        typer.echo("Restart Panestria now, so that it counts.")
 
 
 def uninstall_command(
