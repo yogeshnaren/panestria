@@ -33,6 +33,11 @@ def only_text(prompt: str) -> str:
     return prompt.replace("<|", "< |")
 
 
+# More than the model has. With -1, Ollama chooses the number itself, but then it also leaves a model where it is that a
+# plan has loaded for the processor.
+ALL_LAYERS = 99
+
+
 class LocalProvider:
     capabilities = ("chat", "generate", "stream")
 
@@ -274,11 +279,16 @@ class LocalProvider:
             "temperature": 0,
             "seed": 7,
             "num_thread": self.threads,
-            "num_gpu": -1 if self.gpu else 0,
+            "num_gpu": ALL_LAYERS if self.gpu else 0,
         }
 
     async def is_loaded(self) -> bool:
         return any(model.get("name") == MODEL for model in (await self.status()).get("models") or ())
+
+    async def is_on_card(self) -> bool:
+        """Whether the model is in the memory of the graphics card already, so that it needs no more room there."""
+        models = (await self.status()).get("models") or ()
+        return any(model.get("name") == MODEL and model.get("size_vram", 0) > 0 for model in models)
 
     async def load(self, prompt: str | None, seconds: float) -> None:
         """Load the model and let it read ``prompt``. A question that begins with the same text needs neither again.

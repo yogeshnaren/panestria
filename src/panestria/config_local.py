@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictInt, ValidationError, model_validator
 
+from panestria.fsutil import write_private
 from panestria.installation import NoFolder, settings_file, uses_stored_database
 
 
@@ -38,11 +39,19 @@ class LocalApplicationSettings(BaseModel):
     # without a battery, a VM) runs unless ``require_ac_power`` requires observed AC power.
     require_ac_power: bool = False
     allow_battery: bool = False
+    # Whether the model may use the graphics card. None: the owner was not asked yet. Setup asks once.
+    graphics_card: bool | None = None
 
     @model_validator(mode="after")
     def one_rule_for_power(self) -> Self:
         if self.require_ac_power and self.allow_battery:
             raise ValueError("power_settings_contradict")
+        return self
+
+    @model_validator(mode="after")
+    def a_pinned_model_runs_on_the_processor(self) -> Self:
+        if self.pin_model_manifest and self.graphics_card:
+            raise ValueError("model_settings_contradict")
         return self
 
     @property
@@ -123,6 +132,17 @@ def load_local_settings(path: Path) -> tuple[LocalApplicationSettings, SecretStr
         raise LocalApplicationRejected("invalid_local_configuration") from None
     except OSError:
         raise LocalApplicationRejected("local_file_unavailable") from None
+
+
+def choose_graphics_card(path: Path, use: bool) -> LocalApplicationSettings:
+    """Write the owner's answer into the settings. The running server sees it at its next start."""
+    config, _ = load_local_settings(path)
+    if use and config.pin_model_manifest:
+        raise LocalApplicationRejected("graphics_card_and_pinned_model")
+    if config.graphics_card is not use:
+        config = config.model_copy(update={"graphics_card": use})
+        write_private(path, config.model_dump_json(indent=2).encode() + b"\n")
+    return config
 
 
 def create_local_token(path: Path) -> None:
