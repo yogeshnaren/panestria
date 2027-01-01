@@ -37,6 +37,9 @@ EXPLANATIONS: dict[str, str] = {
     "disk_pressure": "Less than 2 GB of the disk is free. Free some space, then try again.",
     "capacity_unknown": "Panestria cannot see how much memory or disk space is free. " + _CHECK,
     "cpu_headroom_unknown_or_insufficient": "Ask needs a computer with at least 4 logical processor cores.",
+    "computer_too_small_for_model": "This computer is too small for the local model, which needs 4 processor "
+    "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The dashboard and your "
+    "memories work.",
     "queue_capacity": "Too many questions are waiting already. Wait for their answers, then ask again.",
     "queued_deadline_exceeded": "The model was busy with another question for too long. Ask again.",
     "model_busy": "The model is busy with another task. Ask again in a moment.",

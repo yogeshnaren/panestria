@@ -170,7 +170,7 @@ panestria uninstall                # --yes; --delete-data also deletes the data
 
 `setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
 after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
-`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped. With `--json`, the result is then one line on
+`sudo`. The exit code is 0 when the server can start, and 2 when setup has stopped. With `--json`, the result is then one line on
 stderr, the last one, with a `code`, what was `found`, and an `advice`; stdout stays empty. The other two commands stop with
 2 as well. None of the three runs as root.
 
@@ -243,7 +243,7 @@ but does not say so.
 
 ## Find a problem: `panestria doctor`
 
-`panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
+`panestria doctor` checks everything that Panestria needs, in less than ten seconds, also if Docker or the database hangs. It
 changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
 `ollama --version`.
 
@@ -252,8 +252,9 @@ panestria doctor
 panestria doctor --json
 ```
 
-Each check has one line: `OK`, `PROBLEM`, or `OPTIONAL` for what only Builds need. After a problem comes one sentence that
-says what to do. The exit code is 0 if Ask can run, and 1 if not. The output never contains a password, a token or the
+Each check has one line: `OK`, `PROBLEM`, or `OPTIONAL` for what only Builds need and for a computer that is too small for
+the local model. After a problem comes one sentence that says what to do. The exit code is 0 if Panestria can run, and 1 if
+not. With `--json`, `ask_can_run` says whether Ask can run, too. The output never contains a password, a token or the
 address of the database, so you can show it to others. It does contain the names of folders, and so your user name.
 
 | Check | What it means |
@@ -262,7 +263,7 @@ address of the database, so you can show it to others. It does contain the names
 | `docker` | You can use it without `sudo`, it has version 25 or newer, and it is not rootless, from a snap, in a virtual machine or on another computer. Who can use Docker is as powerful as root |
 | `ollama` | The program and its libraries are in `/usr/local`, where the model's container expects them. Its version is shown; Panestria is tested with 0.7.1 |
 | `start` | Nothing stops the next start of the model: no other Panestria program of this user that uses it, and no model container that may belong to somebody else. It names the process or the container. What a killed server has left is no problem, because [the next start removes it](../testing/LOCAL_ASK_SERVER.md#after-a-crash) |
-| `processor`, `memory`, `power` | [The same rules by which Ask answers](../testing/LOCAL_ASK_SERVER.md): 4 processor threads, 4.5 GiB of memory available, and not on battery unless `allow_battery` is set. With too little memory or on battery the server starts, but refuses each question until that is over |
+| `processor`, `memory`, `power` | [The same rules by which Ask answers](../testing/LOCAL_ASK_SERVER.md): 4 processor threads, 4.5 GiB of memory available, and not on battery unless `allow_battery` is set. With too little memory or on battery the server starts, but refuses each question until that is over. With fewer than 4 threads, or less than 4.5 GiB of memory in all, Panestria [runs without the model](../testing/LOCAL_ASK_SERVER.md#without-a-model), and nothing that only the model needs is a problem |
 | `disk` | 2 GiB stay free, and there is room for what setup still has to bring: 1.0 GB for the model and 0.6 GB for the images. Docker's folder counts too if it is on another disk |
 | `images` | The pinned images for the model, the workers and the database are here |
 | `model` | All files of the pinned model are here and have the right SHA-256. On a slow disk, only the sizes are compared |

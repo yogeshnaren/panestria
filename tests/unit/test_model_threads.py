@@ -311,6 +311,7 @@ def test_e2_planning_and_research_use_the_pinned_number(tmp_path, monkeypatch, m
     monkeypatch.setattr(module, "ModelRuntime", Model)
     monkeypatch.setattr(module, "LocalProvider", Provider)
     monkeypatch.setattr(module, "admit", lambda *_, **__: Admission("PERMIT", ()))
+    monkeypatch.setattr(module, "local_model_refusal", lambda: None)
     settings = SimpleNamespace(model_cache=tmp_path, runtime_directory=tmp_path / "run", model_manifest_file=None)
     request = inference_request(model_manifest_sha256=manifest and manifest.sha256())
     if module is local_plan:
@@ -320,3 +321,18 @@ def test_e2_planning_and_research_use_the_pinned_number(tmp_path, monkeypatch, m
     else:
         research_synthesis.LocalDraftModel(settings, lambda: None, manifest=manifest).generate(request)
     assert used == [expected, expected, *(["engine"] if pinned else [])]
+
+
+@pytest.mark.parametrize("module", [local_plan, research_synthesis])
+def test_a_computer_that_is_too_small_gives_its_own_reason(monkeypatch, module):
+    """Not "too little free memory", which closing programs could never change there."""
+    monkeypatch.setattr(module, "local_model_refusal", lambda: "computer_too_small_for_model")
+    monkeypatch.setattr(module, "HardwareProbe", lambda _: pytest.fail("The computer was measured"))
+    settings = SimpleNamespace(model_manifest_file=None)
+    if module is local_plan:
+        monkeypatch.setattr(local_plan, "expected_plan_manifest", lambda _settings: None)
+        model = local_plan.LocalPlanModel(settings)
+    else:
+        model = research_synthesis.LocalDraftModel(settings, lambda: None)
+    with pytest.raises(InferenceUnavailable, match="^computer_too_small_for_model$"):
+        model.generate(inference_request())

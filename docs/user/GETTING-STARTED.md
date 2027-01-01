@@ -14,6 +14,10 @@ downloads.
   [runbook](../operations/RUNBOOK-AND-RELEASE.md#install-from-a-wheel) shows how to build the first one; the second one is
   [`constraints/runtime.txt`](../../constraints/runtime.txt).
 
+A computer with fewer than 4 processor threads or less than 4.5 GB of memory is too small for the language model.
+Panestria runs there without it: you have the dashboard, but Ask gives no answers. Setup sees this by itself and does not
+download the model, and you do not need Ollama.
+
 ## 1. Prepare the computer
 
 Open a terminal. These are the official installers of three programs that Panestria uses. You can skip those that you
