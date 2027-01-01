@@ -111,7 +111,8 @@ the link. Then the new version also runs after the next login.
 ## Only one server
 
 One installation has one server. A second one is refused with `local_bind_unavailable`, because the port is taken. With
-another port it is refused with `primary_in_use`, because the model runs only once for each user.
+another port it is refused with `primary_in_use`, because the model runs only once for each user. On a
+computer that is too small for the model, this is so for each installation.
 
 There is also only one service for each user. If you have two installations, `status` names the one that it runs.
 

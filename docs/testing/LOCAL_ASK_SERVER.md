@@ -160,7 +160,7 @@ There is nothing to remove by hand. This holds for `panestria serve` and
 
 | Refusal | Meaning |
 |---|---|
-| `primary_in_use` | Another Panestria program of this user runs the model right now |
+| `primary_in_use` | Another Panestria program of this user runs the model right now. Without a model: this installation has a server already |
 | `existing_model_service_preserved` | There is a model container that may be in use, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
 | `model_socket_directory_not_private_or_busy` | The folder `model` in `runtime_directory` is open to other users, or something else is at the place of the socket |
 
@@ -282,9 +282,9 @@ the server runs there without a model: it prints `{"notice": "ask_is_off", "code
 starts no container for it, and refuses each question with this code. `/v1/local/status` has the code as
 `model_refusal`, and `/readyz` does not wait for a model. The dashboard, memories and single Builds work. Accepted plans
 and background runs wait for ever with `foreground_capacity_wait`, because the scheduler keeps the room for Ask free
-also there. Local plan drafts and research answers are refused with the same code as a question. `panestria setup` does
-not download the model there, and `panestria doctor` does not ask for Ollama. On a larger computer, run `panestria
-setup` again.
+also there. Local plan drafts and research answers are refused, but their commands do not show this code. `panestria
+setup` does not download the model there, and `panestria doctor` does not ask for Ollama. On a larger computer, run
+`panestria setup` again.
 
 The rules and reasons have deterministic tests without a model or database; the
 server tests above cover startup and Ask refusals, a battery-less host, and a
