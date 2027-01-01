@@ -203,7 +203,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}
         {thread?.can_start && (page?.files==='HERE' || page?.files==='PART') && !phone && <Files fleet={fleet} id={id} name={name}/>}</ul></details>
-      {banner}<NotSeen fleet={fleet} id={id} name={name}/></header>
+      {banner}{!gone && <NotSeen fleet={fleet} id={id} name={name}/>}</header>
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : fleet.halting(id) && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
