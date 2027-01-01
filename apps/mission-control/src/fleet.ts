@@ -20,14 +20,16 @@ export type Waiting = {id:string, thread_id:string, expires_at:string};
 // stopped the work while it was on its way. `kind` is empty as long as the server cannot have it.
 export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean, stopped?:boolean};
 export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
+// What the owner has not committed, so that the new work does not have it. `files` are the first of them, or null if nobody knows.
+export type Unseen = {files:string[]|null, more:boolean};
 export type Answer = {allow:boolean, thread:string, state:'sending'|'done'|'failed', error:string, unsure?:boolean};
 type History = {page:Page|null, at:number, older:Entry[], before:number|null, stale:boolean, loading:boolean};
 export type Wrong = {thread:string, text:string, unsure:boolean};
 // What outlives the end of a session, but not a logout: words that were not sent, and answers of which the owner does
 // not know yet that they did not count. Nothing of it is sent by itself. `about` is the question that a draft is about.
 export type Choice = {agent?:Agent, folder?:string, typed:string};
-export type Kept = {messages:Map<string,Message[]>, begun:Map<string,Begun>, drafts:Map<string,string>, about:Map<string,string>, choice:Choice, looked:Map<string,number>, answers:Map<string,Answer>, wrong:Map<string,Wrong>};
-export const nothing = (): Kept => ({messages:new Map(), begun:new Map(), drafts:new Map(), about:new Map(), choice:{typed:''}, looked:new Map(), answers:new Map(), wrong:new Map()});
+export type Kept = {messages:Map<string,Message[]>, begun:Map<string,Begun>, drafts:Map<string,string>, about:Map<string,string>, choice:Choice, looked:Map<string,number>, answers:Map<string,Answer>, wrong:Map<string,Wrong>, unseen:Map<string,Unseen>};
+export const nothing = (): Kept => ({messages:new Map(), begun:new Map(), drafts:new Map(), about:new Map(), choice:{typed:''}, looked:new Map(), answers:new Map(), wrong:new Map(), unseen:new Map()});
 export const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
 export const maker: Record<Agent,string> = {'claude-code':'Anthropic', codex:'OpenAI', cursor:'Cursor', copilot:'GitHub'};
 export const NEW = '';  // The draft of new work.
@@ -150,6 +152,8 @@ export class Fleet {
   begun = (): Begun[] => [...this.kept.begun.values()].reverse();
   unsent = () => [...this.kept.messages.values()].flat().filter(message=>message.state!=='sent').length+this.kept.drafts.size;
   unread = () => this.kept.wrong.size>0;
+  unseen = (id: string): Unseen|null => this.kept.begun.get(id)?.made===false ? null : this.kept.unseen.get(id) ?? null;
+  seen(id: string): void {this.kept.unseen.delete(id); this.tell();}
   begin(agent: Agent, folder: string, text: string): string {
     const id = crypto.randomUUID();
     this.kept.begun.set(id,{id,agent,title:named(text),folder,made:false,at:new Date().toISOString()});
@@ -208,7 +212,14 @@ export class Fleet {
     const begun = this.kept.begun.get(id);
     if(begun && !begun.made) {
       const {agent,title,folder} = begun;
-      await this.post('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
+      try {
+        const {open_changes,more_changes} = await this.post<components['schemas']['TakenThread']>('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
+        const files = Array.isArray(open_changes) ? open_changes : null;
+        if(files?.length===0) this.kept.unseen.delete(id); else this.kept.unseen.set(id,{files,more:more_changes===true});
+      } catch(error) {
+        // The server may have made the work, and then it is not asked again. If it has not, nothing of this is shown.
+        if(!this.kept.unseen.has(id)) this.kept.unseen.set(id,{files:null,more:false}); throw error;
+      }
     }
     // Whether it works now, by what was read last, the list or the history. A message that was just handed over, or still
     // waits for the program to start, begins a turn that neither of them shows yet.

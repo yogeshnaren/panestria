@@ -65,6 +65,8 @@ def test_the_numbers_in_the_sentences_are_those_of_the_program() -> None:
     ):
         assert admit(HostCapacity(**{**enough, name: less}), gpu=False).reasons == (code,)
         assert words in EXPLANATIONS[code]
+    too_small = EXPLANATIONS["computer_too_small_for_model"]
+    assert "4 processor threads" in too_small and "4.5 GB" in too_small
     lifetime = inspect.signature(SessionService.issue_pairing_code).parameters["ttl_seconds"].default
     assert lifetime == 120 and "two minutes" in EXPLANATIONS["invalid_pairing_code"]
     assert (memory.TEXT_LIMIT, memory._KEY_LIMIT, memory._WORDS_LIMIT) == (4096, 128, 1000)
