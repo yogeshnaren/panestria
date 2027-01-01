@@ -200,13 +200,14 @@ export class Fleet {
   // Into the field for new work, where the owner reads it, changes it and starts it. '' is a yes.
   async propose(id: string): Promise<string> {
     const full = 'You have written something below. Start it or clear it first, so that nothing is lost.';
-    if(this.draft(NEW)) return full;
+    if(this.draft(NEW)) return full; const before = {...this.choice()};
     try {
       const found = await json<Handover>(`/v1/agents/handovers/${id}`,this.end.signal,undefined,undefined,8000,1<<20); if(this.over) return '';
       if(found.id!==id || !found.text) throw new Error('Unconfirmed work.');
       if(this.draft(NEW)) return full;  // Written meanwhile.
       const known = found.folder && this.view?.threads.some(({folder})=>folder===found.folder);
-      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && {agent:found.agent}),...(found.folder && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
+      // What the owner chose while the answer was on its way stays.
+      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && agent===before.agent && {agent:found.agent}),...(found.folder && folder===before.folder && typed===before.typed && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
       this.write(NEW,found.text); this.choose({handed:id,...by,instead:{of,by}});
       return '';
     } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer. Try again.' : reason(error);}
