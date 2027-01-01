@@ -96,6 +96,35 @@
         }
       }
     },
+    "agents": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "add": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "agent",
+              "opts": [
+                "agent"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "choice"
+            },
+            {
+              "name": "installed",
+              "opts": [
+                "--from"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            }
+          ]
+        }
+      }
+    },
     "approvals": {
       "hidden": false,
       "params": [
