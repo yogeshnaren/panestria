@@ -280,7 +280,7 @@ so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
 A computer with fewer than 4 logical cores, or with less than 4.5 GiB of memory in all, never passes these checks. So
 the server runs there without a model: it prints `{"notice": "ask_is_off", "code": "computer_too_small_for_model"}`,
 starts no container for it, and refuses each question with this code. `/v1/local/status` has the code as
-`model_refusal`, and `/readyz` does not wait for a model. The dashboard, memories and single Builds work. Accepted plans
+`model_refusal`, and `/readyz` does not wait for a model. The dashboard, agents, memories and single Builds work. Accepted plans
 and background runs wait for ever with `foreground_capacity_wait`, because the scheduler keeps the room for Ask free
 also there. Local plan drafts and research answers are refused, but their commands do not show this code. `panestria
 setup` does not download the model there, and `panestria doctor` does not ask for Ollama. On a larger computer, run
