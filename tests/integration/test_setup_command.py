@@ -451,7 +451,7 @@ def test_a_computer_that_is_too_small_gets_everything_but_the_model(home: Path, 
     settings, _ = load_local_settings(home / "local/local.json")  # The server accepts them.
     assert not [path for path in settings.model_cache.rglob("*") if path.is_file()]
     text = run("setup", "--yes", small=True)
-    assert "Starts the dashboard." in text and "  2. http" in text and "panestria ask" not in text
+    assert "Starts the page." in text and "  2. http" in text and "panestria ask" not in text
 
     done = subprocess.run(
         [*command, "-", "uninstall", "--delete-data"], capture_output=True, text=True, timeout=200, input=""
