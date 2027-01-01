@@ -153,7 +153,10 @@ settings say that parts of the repository are missing, it does not ask, because 
 It does not write the index of the owner's repository, so no hook runs either. In rare cases Git adds
 objects of its own there, for example with a sparse index. It has what is left of the ten seconds of
 the check. If it cannot be found out, the thread is made all the same, and the answer says that it
-is not known. The names are in that one answer only, not in the database and not in the log. Two
+is not known. The names are in that one answer only, not in the database and not in the log. The page
+shows them at the new work, above its history, until the owner presses OK. It forgets them at a logout
+and when it is loaded again. They are those of the moment at which the work was begun. If the answer to
+the new work was lost, the page says that it does not know them. Two
 limits: a file that a filter such as Git LFS changes can be named although nobody changed it, and
 changes of submodules are not named.
 

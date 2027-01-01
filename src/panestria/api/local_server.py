@@ -13,8 +13,9 @@ import socket
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +42,7 @@ from panestria.contracts.hardware import HardwareManifest
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.contracts.policy import PolicyContext
 from panestria.fsutil import make_private_folders
+from panestria.inference import graphics_card
 from panestria.inference.local import LocalProvider
 from panestria.inference.runtime import ModelRuntime, threads_for
 from panestria.inference.shared import ModelShare
@@ -50,7 +52,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
-from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
+from panestria.resources.admission import PASSING_REASONS, admit, local_model_refusal, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
@@ -99,6 +101,10 @@ def end_lost_questions(settings: ValidatedSettings, actor: Actor) -> float:
     return min(later, default=0.0)
 
 
+def notice(what: str, code: str) -> None:
+    print(json.dumps({"notice": what, "code": code}), file=sys.stderr, flush=True)
+
+
 def owned_listener(config: LocalApplicationSettings) -> socket.socket:
     return owned_socket(config.bind_host, config.bind_port)
 
@@ -113,13 +119,24 @@ class AskRuntime:
     ask: AskApi
     # What the server's start is admitted on: the pinned probe, in a process of its own.
     observe_start: Callable[[], HardwareManifest]
+    card_problem: str | None = None  # The owner wants the graphics card, and it cannot be used.
 
     @classmethod
     def create(cls, config: LocalApplicationSettings) -> AskRuntime:
+        refusal = local_model_refusal()
+        # If the card cannot be used, for example after an update of its driver, the model runs on the processor, and
+        # the start, the status and doctor say so. Without that, one update would take the whole page away.
+        wanted = config.graphics_card is True and refusal is None
+        card_problem = graphics_card.problem() if wanted else None
+        gpu = wanted and card_problem is None
         model = ModelRuntime(
-            config.model_cache, config.runtime_directory / "model", preserve_existing=True, threads=threads_for()
+            config.model_cache,
+            config.runtime_directory / "model",
+            gpu=gpu,
+            preserve_existing=True,
+            threads=threads_for(),
         )
-        provider = LocalProvider(model.socket_path, threads=model.threads)
+        provider = LocalProvider(model.socket_path, gpu=gpu, threads=model.threads)
         probe = HardwareProbe(skills_archive())
         volumes = (config.runtime_directory, config.model_cache)
 
@@ -132,9 +149,11 @@ class AskRuntime:
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
             allow_battery=config.allow_battery,
+            refusal=refusal,
+            card=graphics_card.seen,
         )
         actor = Actor(str(config.owner_id), str(config.project_id))
-        return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
+        return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes), card_problem)
 
     def lifecycle(
         self,
@@ -158,6 +177,7 @@ class AskRuntime:
             profiles_enabled=profiles_enabled,
             scope=scope,
             accept_successor_policy=accept_successor_policy,
+            card_problem=self.card_problem,
         )
 
 
@@ -211,7 +231,10 @@ def build_local_app(
 
 @dataclass(frozen=True)
 class LocalAskRuntime:
-    """The owned model's lifecycle and ``/v1/local/status``. Mount it last: it wraps every lifespan."""
+    """The owned model's lifecycle, if this computer can run one, and ``/v1/local/status``.
+
+    Mount it last: it wraps every lifespan.
+    """
 
     config: LocalApplicationSettings
     settings: ValidatedSettings
@@ -225,6 +248,7 @@ class LocalAskRuntime:
     scope: tuple[SessionScope, ...] = ()
     # The owner app: Ask also runs under an owner-applied successor policy (``local_setup.ask_policy``).
     accept_successor_policy: bool = False
+    card_problem: str | None = None
 
     def mount(self, app: FastAPI) -> None:
         config, settings, actor, api = self.config, self.settings, self.actor, self.api
@@ -232,8 +256,8 @@ class LocalAskRuntime:
         profiles_enabled, successor = self.profiles_enabled, self.accept_successor_policy
         app.state.local_model = model
         app.state.local_failure = None
-        # Ask answers only while the owned model's socket does.
-        app.state.health.require(model_socket=model.socket_path)
+        if ask.refusal is None:  # Ask answers only while the owned model's socket does.
+            app.state.health.require(model_socket=model.socket_path)
         # The model has one lock for all installations of this user. This one says that this installation's server runs.
         running = PrimaryLease(config.runtime_directory)
         base_lifespan = app.router.lifespan_context
@@ -243,6 +267,25 @@ class LocalAskRuntime:
             while seconds := await asyncio.to_thread(end_lost_questions, settings, actor):
                 await asyncio.sleep(seconds)
 
+        async def start_model() -> None:
+            # Every Ask is admitted by the same rules again, on the state at that moment.
+            admission = admit(
+                await asyncio.to_thread(self.observe_start),
+                gpu=False,
+                require_ac_power=config.require_ac_power,
+                allow_battery=config.allow_battery,
+            )
+            if admission.decision != "PERMIT":
+                if admission.reasons[0] not in PASSING_REASONS:
+                    raise InferenceUnavailable(admission.reasons[0])
+                notice("ask_waits", admission.reasons[0])
+            if self.card_problem is not None:
+                notice("graphics_card_not_used", self.card_problem)
+            await asyncio.to_thread(model.start)
+            if config.pin_model_manifest:
+                descriptor = await asyncio.to_thread(model.describe_manifest)
+                provider.bind_manifest(descriptor, model.require_first_engine)
+
         @asynccontextmanager
         async def lifespan(application: FastAPI) -> AsyncIterator[None]:
             try:
@@ -251,28 +294,17 @@ class LocalAskRuntime:
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
-                with suppress(InferenceUnavailable):  # Another server has it. The model says why this one cannot start.
+                # Another server may have it. If there is a model, that one says why this server cannot start.
+                with suppress(InferenceUnavailable) if ask.refusal is None else nullcontext():
                     running.acquire()
-                # Every Ask is admitted by the same rules again, on the state at that moment.
-                admission = admit(
-                    await asyncio.to_thread(self.observe_start),
-                    gpu=False,
-                    require_ac_power=config.require_ac_power,
-                    allow_battery=config.allow_battery,
-                )
-                if admission.decision != "PERMIT":
-                    if admission.reasons[0] not in PASSING_REASONS:
-                        raise InferenceUnavailable(admission.reasons[0])
-                    print(
-                        json.dumps({"notice": "ask_waits", "code": admission.reasons[0]}), file=sys.stderr, flush=True
-                    )
-                await asyncio.to_thread(model.start)
-                if config.pin_model_manifest:
-                    descriptor = await asyncio.to_thread(model.describe_manifest)
-                    provider.bind_manifest(descriptor, model.require_first_engine)
-                # Plans and research ask through here too, and they never run on battery.
-                share = ModelShare(model, ask.governor, replace(ask, allow_battery=False).require_capacity)
-                async with base_lifespan(application), share.open():
+                if ask.refusal is None:
+                    await start_model()
+                else:
+                    notice("ask_is_off", ask.refusal)
+                # Plans and research ask through here too. They never run on battery, and always on the processor.
+                room = partial(replace(ask, allow_battery=False).require_capacity, on_card=False)
+                share = ModelShare(model, ask.governor, room)
+                async with base_lifespan(application), share.open() if ask.refusal is None else nullcontext():
                     cleaning.append(asyncio.create_task(clean_up()))  # A lock or an error there stops no start.
                     ask.load_early()
                     yield
@@ -318,6 +350,8 @@ class LocalAskRuntime:
                         "trust_profile": policy.trust.profile,
                         "runtime_certified": False,
                         "model_socket_present": model.socket_path.is_socket(),
+                        "model_refusal": ask.refusal,
+                        "graphics_card": "ENABLED" if provider.gpu else self.card_problem or "DISABLED",
                         "model_catalog": "checked_per_inference",
                         "admission": ask.governor.status(),
                         "profiles": "EXPLICITLY_ENABLED" if profiles_enabled else "DISABLED",

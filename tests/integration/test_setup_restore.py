@@ -24,7 +24,7 @@ import setup_support
 from migration_harness import current_head, disposable_database, migrated_copy, previous_head, seed_representative_rows
 from panestria import installation
 from panestria.cli import setup, setup_restore
-from panestria.config_local import load_local_settings
+from panestria.config_local import choose_graphics_card, load_local_settings
 from panestria.contracts.memory import MemorySubmission
 from panestria.fsutil import write_private
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
@@ -510,13 +510,17 @@ def test_an_older_backup(home: Path, r1_database: str, tmp_path: Path) -> None:
     file = tmp_path / "older.zip"
     with disposable_database(r1_database, previous_head(), label="older") as older:
         created = seed_representative_rows(older, workflow=False)
-        new_installation(older.dsn, tmp_path / "older", created["owner"], created["project"]).backup(file)
+        old = new_installation(older.dsn, tmp_path / "older", created["owner"], created["project"])
+        choose_graphics_card(old.settings, True)
+        old.backup(file)
     with pytest.MonkeyPatch.context() as patch, open_folder() as folder:
         address = database.provide(folder)
         patch.setenv(installation.DATABASE_URL, address)
         setup_restore.bring_back(folder, setup_restore.read(file), address, home / "models", 9123)
     assert setup.db._state(address) == (current_head(), current_head())
-    assert json.loads((home / "local/local.json").read_text())["bind_port"] == 9123
+    settings = json.loads((home / "local/local.json").read_text())
+    assert settings["bind_port"] == 9123
+    assert settings["graphics_card"] is None  # It can be another computer, so setup asks again.
 
 
 def test_the_model_that_the_owner_keeps_elsewhere(

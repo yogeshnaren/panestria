@@ -322,7 +322,7 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
     setBegun(fleet.begin(agent,folder,words)); field.current?.focus({preventScroll:true});
   }
   return <form className="new" aria-label="New work" onSubmit={event=>{event.preventDefault(); start();}}>
-    {last && !words && <p className="small" role="status">{failed ? (failed.unsure ? `Nobody knows whether “${last.title}” arrived.` : `“${last.title}” was not sent.`) : last.group==='needs' ? `“${last.title}” needs you.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
+    {last && !words && <p className="small" role="status">{failed ? (failed.unsure ? `Nobody knows whether “${last.title}” arrived.` : `“${last.title}” was not sent.`) : last.group==='needs' ? `“${last.title}” needs you.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`}{!failed && !!fleet.unseen(last.id)?.files && ' It does not see changes that you have not committed.'} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
     <div className="field"><textarea ref={field} rows={1} aria-label="What would you like done?" placeholder={first ? 'For example: add dark mode to the invoices' : 'What would you like done?'} value={words} maxLength={32768}
         onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
       <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>
