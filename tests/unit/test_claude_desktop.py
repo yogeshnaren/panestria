@@ -122,6 +122,12 @@ def test_a_very_long_task_gets_a_useful_answer() -> None:
     assert result["isError"] and "at most 32768 characters" in result["content"][0]["text"]
 
 
+@pytest.mark.parametrize(("task", "words"), [("日" * 22_000, "Do not split it"), ("a\ud800", "damaged character")])
+def test_what_cannot_be_sent_is_said_before_it_is_sent(task: str, words: str) -> None:
+    result = answer("tools/call", {"name": "hand_over_work", "arguments": {"title": "x", "task": task}})["result"]
+    assert result["isError"] and words in result["content"][0]["text"]
+
+
 def test_a_mistake_in_one_call_ends_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     def broken() -> tuple[str, int, str]:
         raise RuntimeError("private")

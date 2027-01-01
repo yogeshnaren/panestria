@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from pydantic import ValidationError
 
+from panestria.api.limits import MAX_BODY_BYTES
 from panestria.contracts.handover import HandoverList, HandoverStatus
 from panestria.contracts.threads import FOLDER_CHARS, MESSAGE_CHARS, AgentKind
 from panestria.explanations import explain
@@ -121,6 +122,15 @@ class Panestria:
 
     def ask(self, body: dict[str, Any] | None = None) -> HandoverList:
         """What was handed over, with `body` in it if there is one."""
+        try:
+            content = json.dumps(body or {}, ensure_ascii=False).encode()  # As UTF-8, every script gets its share.
+        except UnicodeEncodeError:
+            raise NotDone("The text has a damaged character in it. Write it again without that.") from None
+        if len(content) > MAX_BODY_BYTES:
+            raise NotDone(
+                "The task is too long for Panestria. Do not split it: make it shorter, or ask the user to put the "
+                "details into a file of the project, and name that file."
+            )
         host, port, key = self._where()
         connection = http.client.HTTPConnection(host, port, timeout=15)  # It follows no proxy and no redirect.
         sent = False
@@ -128,7 +138,7 @@ class Panestria:
             connection.connect()
             sent = body is not None
             headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
-            connection.request("GET" if body is None else "POST", "/v1/handover", json.dumps(body or {}), headers)
+            connection.request("GET" if body is None else "POST", "/v1/handover", content, headers)
             response = connection.getresponse()
             raw = response.read(_ANSWER_BYTES)
         except (OSError, http.client.HTTPException, ValueError):

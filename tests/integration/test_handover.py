@@ -292,6 +292,12 @@ def test_the_extension_hands_over_and_reads_the_status(key: Home, monkeypatch: p
         text, failed = call("hand_over_work", title="Write a changelog", task="From the last ten commits")
         assert not failed and "Nothing runs yet" in text
         (waits,) = key.get()["handed_over"]
+        for letter, count in (("ж", 32_000), ("日", 21_000), ("🙂", 16_000)):  # Every script gets its share.
+            text, failed = call("hand_over_work", title=letter, task=letter * count)
+            assert not failed, text
+            (long,) = [one["id"] for one in key.get()["handed_over"] if one["title"] == letter]
+            assert key.get(f"/handovers/{long}")["text"] == letter * count
+            key.post(f"/handovers/{long}/remove")
         text, failed = call("work_status")
         assert '"Write a changelog"' in text and "until the user starts it" in text and not failed
         key.post(f"/handovers/{waits['id']}/remove")
