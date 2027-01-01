@@ -37,10 +37,11 @@ The key does not protect from a program that runs as the owner. Such a program c
 The start page shows "From Claude" with the title of each piece of work and two buttons: **Look at it** puts the task
 into the field for new work, and **Remove** takes it away. Words that the owner has already written there are never
 replaced. The project and the agent that came with the work are chosen with it, and the owner's own choice comes back
-when the field is emptied. The text is the work of an AI, which may have taken it from a web page. So the page asks the owner to read it
+when the field is emptied. Once the owner has started the work, the page keeps its project and agent for the next one, as
+it always does. The text is the work of an AI, which may have taken it from a web page. So the page asks the owner to read it
 first. Characters that show nothing are left out when it arrives, because nobody could see them in the field. This
-also splits some joined emoji, drops the newest ones, and removes the joiners that a few scripts use. Long gaps are
-shortened, because they would push what follows out of the field. If the text is longer than the field, the page says so.
+also splits some joined emoji, drops the newest ones, and removes the joiners that a few scripts use. Long gaps
+would push what follows out of the field. So at most two empty lines and 40 spaces in a row are kept. If the text is longer than the field, the page says so.
 
 Until the field is emptied, what is in it counts as Claude's work, also after every word was changed. Claude is then told
 what becomes of it. If the owner starts a piece in one tab after removing it in another, it runs, but Claude is told that

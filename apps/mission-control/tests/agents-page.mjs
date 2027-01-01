@@ -88,7 +88,7 @@ const tests = {
   async 'a long text from Claude says that it goes on'() {
     const s = {threads:[thread()],proposed:[proposal(),proposal({title:'Long',text:'A line\n'.repeat(40)})]}, {page,close,fresh} = await open(s), more = page.getByText('Scroll in the field to see all of it.');
     await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(more).toHaveCount(0); await fresh.fill('');
-    await page.getByRole('button',{name:'Look at Long'}).click(); await expect(more).toBeVisible(); await fresh.fill(''); await fresh.fill('A line\n'.repeat(40)); await expect(more).toHaveCount(0); await close();
+    await page.getByRole('button',{name:'Look at Long'}).click(); await expect(more).toBeVisible(); await fresh.fill('word '.repeat(70)); await expect(more).toHaveCount(0); await page.setViewportSize({width:400,height:820}); await expect(more).toBeVisible(); await fresh.fill(''); await fresh.fill('A line\n'.repeat(40)); await expect(more).toHaveCount(0); await close();
   },
   async 'work from Claude can be removed, and a lost reply is said'() {
     const s = {proposed:[proposal(),proposal({title:'Other'})]}, {page,close,fresh} = await open(s), part = page.getByRole('region',{name:'From Claude'});

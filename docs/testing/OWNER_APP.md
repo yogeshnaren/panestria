@@ -234,7 +234,8 @@ install it. The server must run with agents when Claude hands over work.
 
 - **Look at it** puts Claude's text into the field for new work. Read it: an AI wrote it, and it may have taken words
   from a web page. Change what you like, choose the project, and start it as always. To write
-  something of your own instead, empty the field first. Then your own project and AI are chosen again.
+  something of your own instead, empty the field first. Then your own project and AI are chosen again, unless
+  you had already pressed Start.
 - **Remove** takes it away. At most 20 pieces wait at once.
 - Claude can ask what became of the newest pieces. It gets their titles and a fixed sentence, such as "It waits for an
   answer of the user". It does not get what an agent wrote, its files, or your other work, and it can't answer for you.

@@ -32,8 +32,8 @@ def visible(text: str) -> str:
 
 def _without_gaps(text: str) -> str:
     """Long gaps push what follows out of the field, where the owner could miss it."""
-    text = re.sub(r"[^\S\n]+(?=\n|$)", "", text)
-    return re.sub(r"[^\S\n]{40,}", " " * 40, re.sub(r"\n{4,}", "\n" * 3, text))
+    text = "\n".join(line if line.strip() else "" for line in text.split("\n"))
+    return re.sub(r"[^\S\n]{41,}", " " * 40, re.sub(r"\n{4,}", "\n" * 3, text))
 
 
 def offer(uow: UnitOfWork, actor: Actor, new: NewHandover) -> None:

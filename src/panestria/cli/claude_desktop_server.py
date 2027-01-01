@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import sys
 from collections.abc import Callable
 from datetime import UTC
 from typing import IO, Any, get_args
@@ -239,7 +240,8 @@ class Server:
                 result = self._do(method, params, modern=True)
         except _WrongInput as error:
             return _failed(identity, -32602, str(error))
-        except Exception:  # Whatever it is, the next call may work.
+        except Exception as error:  # Whatever it is, the next call may work. The app keeps stderr in its log.
+            print(f"panestria: unexpected {type(error).__name__}", file=sys.stderr)
             return _failed(identity, -32603, "Internal error")
         if result is None:
             return _failed(identity, -32601, "Method not found")

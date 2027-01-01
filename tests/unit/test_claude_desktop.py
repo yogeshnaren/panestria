@@ -122,12 +122,13 @@ def test_a_very_long_task_gets_a_useful_answer() -> None:
     assert result["isError"] and "at most 32768 characters" in result["content"][0]["text"]
 
 
-def test_a_mistake_in_one_call_ends_nothing() -> None:
+def test_a_mistake_in_one_call_ends_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     def broken() -> tuple[str, int, str]:
         raise RuntimeError("private")
 
     error = answer("tools/call", {"name": "work_status"}, where=broken)["error"]
     assert error == {"code": -32603, "message": "Internal error"}
+    assert capsys.readouterr() == ("", "panestria: unexpected RuntimeError\n")
 
 
 def test_only_two_tools_and_none_that_decides() -> None:

@@ -327,7 +327,10 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
   const full = view.running+view.may_run>=view.running_limit, making = full && fleet.closing();
   const idle = full && !making ? [...view.threads].filter(fleet.idle).sort((a,b)=>a.changed_at.localeCompare(b.changed_at))[0] : undefined, refused = idle && fleet.stops.get(idle.id);
   useEffect(()=>{if(innerWidth>=760 && (document.activeElement===document.body || !document.activeElement)) field.current?.focus({preventScroll:true});},[]);
-  useEffect(()=>{const box = field.current; setLong(!!handed && !!box && box.scrollHeight>box.clientHeight+4);},[words,handed]);
+  useEffect(()=>{
+    const box = field.current, look = () => setLong(!!handed && !!box && box.scrollHeight>box.clientHeight+4); look(); if(!handed || !box) return;
+    const sized = new ResizeObserver(look); sized.observe(box); return () => sized.disconnect();
+  },[words,handed]);
   function start() {
     if(!words.trim() || full || !ready) return;
     if(!folder) {setMissing(true); path.current?.focus(); return;}

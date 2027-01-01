@@ -220,6 +220,16 @@ def test_long_gaps_do_not_hide_what_follows(key: Home) -> None:
     text = "Fix the typo" + "\n \u3000" * 300 + "\nThen this" + "\u2003" * 500 + "and that\n\n    indented"
     shown = key.get(f"/handovers/{offer(key, text=text)}")["text"]
     assert shown == "Fix the typo\n\n\nThen this" + " " * 40 + "and that\n\n    indented"
+    patch = "-old  \n+" + " " * 39 + "new\n\n\n\t"  # Nothing of it is a long gap.
+    assert key.get(f"/handovers/{offer(key, text=patch + 'x')}")["text"] == patch + "x"
+
+
+@pytest.mark.parametrize("unit", [" ", "\n", " \n", "\u3000", "\t", "\u200b", " a"])
+def test_no_text_holds_up_the_server(unit: str) -> None:
+    started = time.perf_counter()
+    for end in ("", "x", "\n"):
+        handover._without_gaps(handover.visible(unit * (32_000 // len(unit)) + end))
+    assert time.perf_counter() - started < 1  # It takes some milliseconds.
 
 
 def test_a_downgrade_keeps_what_was_handed_over(r1_database: str) -> None:
