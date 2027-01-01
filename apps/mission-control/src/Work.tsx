@@ -187,7 +187,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
         {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
       {stop && <p role="alert">{stop}</p>}
-      <details><summary className="small">About this work</summary><ul className="box small">
+      <details name="more"><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
@@ -208,10 +208,11 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
 }
 
 // The agent works in a copy of the last commit. Whoever has just changed a file would expect that it is in there. The
-// names are those of the moment at which the work was begun: the owner can have committed them since.
+// names are those of the moment at which the work was begun: the owner can have committed them since. Only one of the two
+// parts above the history is open, so that the buttons of both can be reached.
 function NotSeen({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
   const unseen = fleet.unseen(id); if(!unseen) return null; const {files,more} = unseen;
-  return <details className="warn small unseen"><summary>{name} {files ? 'does not see all of your changes' : 'may not see all of your changes'}</summary>
+  return <details name="more" className="warn small unseen"><summary>{files ? 'Some of your changes were not committed' : `${name} may not see all of your changes`}</summary>
     <div className="inside"><p>{name} works in a copy of your project, made from a commit. {files ? `When you began this, these changes were not committed${more ? ', and there were more' : ''}:` : 'Panestria could not find out whether you had changes that were not committed.'}</p>
       {files && <ul>{files.map((file,at)=><li key={at}>{exactName(file)}</li>)}</ul>}
       <p>If {name} needs {files ? 'one of them' : 'such a change'} and does not have it, commit it, and start this again as new work.</p></div>
