@@ -296,7 +296,8 @@ function Proposed({fleet, now}: {fleet:Fleet, now:number}) {
   const found = fleet.proposed(), [busy,setBusy] = useState(''), [error,setError] = useState(''), held = fleet.choice().handed;
   if(!found.length) return null;
   const act = async (id: string, what: (id: string) => Promise<string>, then?: () => void) => {setBusy(id); setError(''); const words = await what(id); setBusy(''); setError(words); if(!words) then?.();};
-  const read = () => requestAnimationFrame(()=>{const field = document.querySelector<HTMLTextAreaElement>('.new textarea'); field?.focus(); field?.setSelectionRange(0,0); if(field) field.scrollTop = 0;});
+  // Whoever is in another field by then stays there. Otherwise the next keys would go into Claude's words.
+  const read = () => requestAnimationFrame(()=>{const at = document.activeElement, field = document.querySelector<HTMLTextAreaElement>('.new textarea'); if(at && at!==document.body && !at.closest('.proposed')) return; field?.focus(); field?.setSelectionRange(0,0); if(field) field.scrollTop = 0;});
   return <section className="proposed" aria-label="From Claude"><h2>From Claude</h2><ul className="box">{found.map(({id,title,handed_over_at})=><li key={id}><span>{line(title)}<small>{id===held ? 'In the field below' : ago(handed_over_at,now)}</small></span>
       {fleet.csrf && id!==held && <span className="acts"><button className="btn" disabled={busy!==''} aria-label={`Look at ${line(title)}`} onClick={()=>void act(id,one=>fleet.propose(one),read)}>Look at it</button>
         <button className="link" disabled={busy!==''} aria-label={`Remove ${line(title)}`} onClick={()=>void act(id,one=>fleet.dismiss(one))}>Remove</button></span>}</li>)}</ul>

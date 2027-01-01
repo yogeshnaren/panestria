@@ -85,6 +85,12 @@ const tests = {
     const [held,free] = gate(); s.hook = async ({path,post}) => {if(path==='/v1/agents' || path==='/v1/agents/threads' && post) await held; return false;};
     await page.getByRole('button',{name:'Remove Other'}).click(); await expect(part.getByRole('listitem')).toHaveCount(1); await look.click(); await expect(fresh).toHaveValue(/ten commits/); await fresh.press('Enter'); await expect(part).toHaveCount(0); free(); await expect.poll(()=>s.begun.length).toBe(1); await close();
   },
+  async 'work from Claude that arrives late does not take the cursor out of another field'() {
+    const s = {threads:[thread({title:'One'})],proposed:[proposal()]}, {page,close,fresh} = await open(s), look = page.getByRole('button',{name:'Look at Write a changelog'}), path = page.getByLabel('Folder of your project');
+    await look.click(); await expect(fresh).toBeFocused(); await fresh.fill('');  // Nobody is anywhere else.
+    await page.getByLabel('Project',{exact:true}).selectOption({label:'Another folder…'}); const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;};
+    await look.click(); await path.click(); await page.keyboard.type('~/wo'); go(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await sleep(200); await page.keyboard.type('rk'); await expect(path).toHaveValue('~/work'); await expect(path).toBeFocused(); await expect(fresh).toHaveValue(/ten commits/); await close();
+  },
   async 'a long text from Claude says that it goes on'() {
     const s = {threads:[thread()],proposed:[proposal(),proposal({title:'Long',text:'A line\n'.repeat(40)})]}, {page,close,fresh} = await open(s), more = page.getByText('Scroll in the field to see all of it.');
     await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(more).toHaveCount(0); await fresh.fill('');
