@@ -43,7 +43,7 @@ from panestria.kernel.repositories.tasks import append_event, lock_task
 from panestria.kernel.research_blobs import ResearchBlobStore
 from panestria.kernel.uow import UnitOfWork
 from panestria.policy.engine import PolicyEngine
-from panestria.resources.admission import admit
+from panestria.resources.admission import admit, local_model_refusal
 from panestria.resources.hardware import HardwareProbe
 
 STARTED = "research.synthesis.started"
@@ -163,6 +163,8 @@ class LocalDraftModel:
         shared = generate_shared(request, self.before_dispatch)
         if shared is not None:
             return shared
+        if (refusal := local_model_refusal()) is not None:
+            raise InferenceUnavailable(refusal)
         archive = skills_archive()
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":

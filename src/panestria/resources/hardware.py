@@ -45,6 +45,10 @@ def _runs_on_battery(root: Path = Path("/")) -> bool:
     return False
 
 
+def whole_memory_gib() -> float:
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3
+
+
 def read_host_capacity(root: Path = Path("/")) -> HostCapacity:
     """Memory, cores and mains power, by the same rules as ``HardwareProbe`` but without a new process.
 

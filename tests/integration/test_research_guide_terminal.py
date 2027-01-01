@@ -210,7 +210,7 @@ def test_real_cli_pty_exact_query_preview_cancel_confirmation_and_terminal_resto
         t.until(b"END OF EXACT STAGE REVIEW", after=start)
         os.write(t.master, b"v")
         t.until(b"CONFIRM COLLECT")
-        assert service.prepare(receipt.request_id).digest.encode() in t.transcript
+        t.until(service.prepare(receipt.request_id).digest.encode(), after=start)
         os.write(t.master, b"\x1b")
         t.until(b"Confirmation cancelled")
         os.write(t.master, b"q")

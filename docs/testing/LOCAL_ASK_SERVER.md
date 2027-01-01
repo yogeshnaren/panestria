@@ -10,11 +10,12 @@ installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
 enough free disk space and processor cores (see
 [resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
-Missing or busy prerequisites return an error; there is no fallback. On battery, or
+Missing or busy prerequisites return an error; there is no fallback, with one exception:
+a [graphics card](#with-a-graphics-card) that cannot be used at the start. On battery, or
 with too little free memory, the server starts, and Ask waits.
 
-The supported local server currently selects CPU explicitly. A separately
-requested GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
+The server runs the model on the processor, unless the owner has chosen the
+[graphics card](#with-a-graphics-card). A GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
 initialization. `gpu_initialization_unavailable` means the driver could not
 initialize, find a compute device, or complete the probe within five seconds.
 GPU inventory from `nvidia-smi` alone is insufficient. The controller refuses
@@ -159,7 +160,7 @@ There is nothing to remove by hand. This holds for `panestria serve` and
 
 | Refusal | Meaning |
 |---|---|
-| `primary_in_use` | Another Panestria program of this user runs the model right now |
+| `primary_in_use` | Another Panestria program of this user runs the model right now. Without a model: this installation has a server already |
 | `existing_model_service_preserved` | There is a model container that may be in use, that belongs to another user, or that does not prove whose it is. It stays untouched. `docker ps -a --filter label=panestria.purpose=local-model` shows it |
 | `model_socket_directory_not_private_or_busy` | The folder `model` in `runtime_directory` is open to other users, or something else is at the place of the socket |
 
@@ -248,8 +249,42 @@ A laptop that is charged only through USB-C may show no mains supply. Then its
 battery decides: while it is discharging, the computer runs on battery. In a virtual
 machine the power stays unknown, also on a laptop that runs on battery.
 
+### With a graphics card
+
+`"graphics_card": true` in `local.json` lets questions use the first Nvidia graphics card. `panestria setup` offers it
+once to a person at a terminal, if the card has at least 3.5 GiB of memory and its driver computes; Enter alone is a no.
+With `--yes` it does not ask. `panestria model graphics-card on` and `off` change it, from the next start on. After a
+restore from a backup, setup asks again, because it can be another computer.
+
+- At the start the server asks the driver. If the card cannot be used, the model runs on the processor. At
+  the start, the server prints `{"notice": "graphics_card_not_used", "code": …}`, `/v1/local/status` has the code as
+  `graphics_card` (otherwise `ENABLED` or `DISABLED`), and `panestria doctor` shows a problem. This differs from item E3
+  of the [efficiency plan](../project/EFFICIENCY-PLAN.md), which wanted an error: one update of the driver would take the
+  whole page away.
+- If the driver stops working while the server runs, questions are refused with `gpu_initialization_unavailable`.
+  After a restart of Panestria the model runs on the processor.
+- Before a question, 3.5 GiB of the card's memory must be free, unless the model is there already. Otherwise the
+  question waits up to five seconds, then fails with `gpu_pressure_or_unknown`. The rules for the computer's own memory,
+  disk and power stay the same.
+- Plans and research always run on the processor, because their pinned model is only defined there. Ollama then
+  loads the model again, and once more for the next question, which needs the free memory of the card for that.
+- It cannot be used together with `pin_model_manifest`.
+
+The tests use a made-up card. No answer from a real card was measured with this setting.
+
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.
+
+### Without a model
+
+A computer with fewer than 4 logical cores, or with less than 4.5 GiB of memory in all, never passes these checks. So
+the server runs there without a model: it prints `{"notice": "ask_is_off", "code": "computer_too_small_for_model"}`,
+starts no container for it, and refuses each question with this code. `/v1/local/status` has the code as
+`model_refusal`, and `/readyz` does not wait for a model. The dashboard, memories and single Builds work. Accepted plans
+and background runs wait for ever with `foreground_capacity_wait`, because the scheduler keeps the room for Ask free
+also there. Local plan drafts and research answers are refused, but their commands do not show this code. `panestria
+setup` does not download the model there, and `panestria doctor` does not ask for Ollama. On a larger computer, run
+`panestria setup` again.
 
 The rules and reasons have deterministic tests without a model or database; the
 server tests above cover startup and Ask refusals, a battery-less host, and a

@@ -55,8 +55,9 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(path==='/v1/mission/capabilities') return reply({build_review_enabled:false,offline_ask_enabled:true,research_intake_enabled:false,build_intake_enabled:false,plan_acceptance_enabled:false,build_run_enabled:false,dispatch_authority:'NONE',...(phone ? s.phone ?? {private_phone_enabled:true,agents_watched:true} : {session_scopes:s.scopes ?? scopes.split(' ')})});
     if(post && request.headers()['x-panestria-csrf']!=='c') return refuse('csrf_denied','csrf_denied',403);
     if(path==='/v1/agents/threads') {
-      const known = s.threads.find(one=>one.id===body.thread_id); if(known) return reply(known);
-      const made = thread({id:body.thread_id,agent:body.agent,title:body.title,folder:body.folder.replace(/^~/,'/home/me'),state:'CLOSED',started:false,can_start:true,events:0}); s.threads.unshift(made); return reply(made);
+      const fresh = {open_changes:s.open_changes===undefined ? [] : s.open_changes,more_changes:s.more_changes ?? false};
+      const known = s.threads.find(one=>one.id===body.thread_id); if(known) return reply({...known,...fresh});
+      const made = thread({id:body.thread_id,agent:body.agent,title:body.title,folder:body.folder.replace(/^~/,'/home/me'),state:'CLOSED',started:false,can_start:true,events:0}); s.threads.unshift(made); return reply({...made,...fresh});
     }
     if(path==='/v1/agents') return reply({...about,observed_at:now(),running:s.running ?? s.threads.filter(one=>!one.can_start && one.state!=='CLOSED').length,may_run:s.may_run ?? 0,running_limit:6,agents:s.agents,threads:s.threads,more_threads:false,said:Object.entries(s.said).map(([thread_id,text])=>({thread_id,text,shortened:false})),
       waiting:s.waiting.map(({id,thread_id,expires_at})=>({id,thread_id,expires_at})),more_waiting:s.more_waiting ?? false});

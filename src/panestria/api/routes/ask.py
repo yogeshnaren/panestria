@@ -27,7 +27,7 @@ from panestria.api.auth import (
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
-from panestria.contracts.hardware import HardwareManifest, HostCapacity
+from panestria.contracts.hardware import Accelerator, HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
 from panestria.failure_log import report
@@ -59,6 +59,10 @@ class AskApi:
     pin_model_manifest: bool = False
     require_ac_power: bool = False
     allow_battery: bool = False
+    # The app runs without a model, and each question gets this code. See ``admission.local_model_refusal``.
+    refusal: str | None = None
+    # The graphics card at this moment. Only for a provider that uses it.
+    card: Callable[[], Accelerator | None] = lambda: None
     loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
@@ -75,7 +79,7 @@ class AskApi:
 
     def load_early(self) -> bool:
         """Begin to load the model for a question that will probably follow. False if somebody uses it already."""
-        ticket = self.governor.begin_loading()
+        ticket = self.governor.begin_loading() if self.refusal is None else None
         if ticket is None:
             return False
         self.loading = asyncio.create_task(self._load(ticket))
@@ -99,20 +103,37 @@ class AskApi:
         finally:
             self.governor.release(ticket)
 
+    async def _is_on_card(self) -> bool:
+        try:
+            return await self.provider.is_on_card()
+        except InferenceUnavailable:  # The question itself says what is wrong.
+            return False
+
     async def require_capacity(
         self,
         wait_seconds: float = 5.0,
         still_wanted: Callable[[], Awaitable[None]] | None = None,
         *,
         spare_gib: float = 0.0,
+        on_card: bool = True,
     ) -> None:
-        """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
+        """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks.
+
+        ``on_card``: False for work that runs on the processor also if questions use the graphics card.
+        """
+        if self.refusal is not None:
+            raise InferenceUnavailable(self.refusal)
         deadline = time.monotonic() + wait_seconds
         while True:
+            # A model that is there already has its room, and would otherwise count as another program's.
+            needs_card, lost = on_card and self.provider.gpu and not await self._is_on_card(), False
             snapshot = await asyncio.to_thread(self.probe)
+            if needs_card:
+                card = await asyncio.to_thread(self.card)
+                snapshot, lost = snapshot.model_copy(update={"accelerators": (card,) if card else ()}), card is None
             admission = admit(
                 snapshot,
-                gpu=self.provider.gpu,
+                gpu=needs_card,
                 require_ac_power=self.require_ac_power,
                 allow_battery=self.allow_battery,
                 spare_gib=spare_gib,
@@ -120,7 +141,9 @@ class AskApi:
             if admission.decision == "PERMIT":
                 return
             if admission.decision == "UNAVAILABLE" or time.monotonic() >= deadline:
-                raise InferenceUnavailable(admission.reasons[0])
+                # With a driver that was updated while the server runs, no program that is closed can help.
+                broken = lost and admission.reasons == ("gpu_pressure_or_unknown",)
+                raise InferenceUnavailable("gpu_initialization_unavailable" if broken else admission.reasons[0])
             if still_wanted is not None:
                 await still_wanted()
             await asyncio.sleep(0.2)
@@ -284,7 +307,7 @@ async def _execute_ask(
 
     try:
         api, ask, actor = await _configured(request)
-        if ask.pin_model_manifest:
+        if ask.pin_model_manifest and ask.refusal is None:
             if ask.provider.model_manifest is None:
                 raise InferenceUnavailable("model_manifest_unavailable")
             service = AskService(

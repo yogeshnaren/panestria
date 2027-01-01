@@ -1,7 +1,8 @@
-"""Can Ask run on this computer, and if not, what does its owner have to do? This only looks.
+"""Can Panestria run on this computer, with or without Ask, and if not, what does its owner have to do?
 
-It changes and downloads nothing. The only programs that it runs are ``docker`` and ``ollama --version``, which only
-read. Every look has a time limit, because Docker and a database can accept a connection and then never answer.
+This only looks. It changes and downloads nothing. The only programs that it runs are ``docker`` and
+``ollama --version``, which only read. Every look has a time limit, because Docker and a database can accept a
+connection and then never answer.
 
 The texts are for people who do not know Panestria. They never contain a password, a token or the database's address.
 """
@@ -42,7 +43,7 @@ from panestria.config_local import (
 from panestria.contracts.hardware import HostCapacity
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.fsutil import move_away
-from panestria.inference import runtime
+from panestria.inference import graphics_card, runtime
 from panestria.inference.file_hashes import FileHashes
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -50,8 +51,8 @@ from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
 from panestria.ops.folder import NO_FOLDER, OWN_FOLDER, RECORD, ROOT
-from panestria.resources.admission import admit
-from panestria.resources.hardware import read_host_capacity
+from panestria.resources.admission import MODEL_CORES, MODEL_GIB, OTHERS_GIB, admit, local_model_refusal
+from panestria.resources.hardware import read_host_capacity, whole_memory_gib
 from panestria.resources.primary import lease_holder, state_directory
 from panestria.resources.storage import GIB, capacity
 from panestria.sandbox.profiles import DEFAULT_IMAGE
@@ -300,22 +301,39 @@ def _allowed(*, require_ac_power: bool = False, allow_battery: bool = False, **o
     return admission.decision == "PERMIT"
 
 
+def runs_without_model() -> bool:
+    """The rule of the server itself."""
+    return local_model_refusal() is not None
+
+
+def _only_for_model(name: str, check: Callable[[], Check]) -> tuple[str, Callable[[], Check]]:
+    """A check of what only the local model needs. Without the model, nothing of it can be wrong."""
+    return name, lambda: Check(name, "OK", "Not needed without the local model") if runs_without_model() else check()
+
+
+WITHOUT_MODEL = "Ask and everything else that needs the model is off here. The dashboard and your memories work."
+
+
 def _processor() -> Check:
     cores = read_host_capacity().logical_cores
+    if cores is not None and cores < MODEL_CORES:
+        found = f"{cores} processor threads. The local model needs {MODEL_CORES}, so Panestria runs without it"
+        return Check("processor", "OPTIONAL", found, WITHOUT_MODEL)
     if not _allowed(logical_cores=cores):
         return Check("processor", "PROBLEM", f"{cores} processor threads", "Use a computer with 4 or more of them.")
     return Check("processor", "OK", f"{cores} processor threads")
 
 
 def _memory() -> Check:
-    free, whole = read_host_capacity().ram_available_gib, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / GIB
+    free, whole, needed = read_host_capacity().ram_available_gib, whole_memory_gib(), MODEL_GIB + OTHERS_GIB
     found = f"{free} GiB of {whole:.1f} GiB of memory available"
-    if _allowed(ram_available_gib=free):
+    if whole < needed:
+        found += f". The local model needs {needed}, so Panestria runs without it"
+        return Check("memory", "OPTIONAL", found, WITHOUT_MODEL)
+    if _allowed(ram_available_gib=free) or runs_without_model():
         return Check("memory", "OK", found)
-    if whole < 6:
-        return Check("memory", "PROBLEM", found, "Use a computer with 8 GiB of memory or more.")
     found += ". Until there is more, Ask refuses each question"
-    advice = "Close other programs until 4.5 GiB are available; see `free -h`."
+    advice = f"Close other programs until {needed} GiB are available; see `free -h`."
     return Check("memory", "PROBLEM", found, advice, stops_setup=False)
 
 
@@ -358,7 +376,7 @@ def _disk() -> Check:
         runtime.model_files(models)
     except (InferenceUnavailable, OSError, ValueError, KeyError, TypeError):
         here = sum(path.stat().st_size for path in (models / "blobs").glob("sha256-*"))  # Also of a download.
-        needs.append((models, max(0, MODEL_BYTES - here)))
+        needs.append((models, 0 if runs_without_model() else max(0, MODEL_BYTES - here)))
     with contextlib.suppress(OSError, TimeoutError, ValueError, KeyError):  # The line of Docker says this.
         if missing := missing_images():
             needs.append((image_folder(), sum(IMAGE_BYTES[image] for image in missing)))
@@ -465,7 +483,8 @@ def _files() -> Check:
     try:
         load_local_settings(file)
     except LocalApplicationRejected as error:
-        if error.code != "dedicated_model_cache_required":  # The line of the model says this.
+        # If Ask can run here, the line of the model says this.
+        if error.code != "dedicated_model_cache_required" or runs_without_model():
             found, advice = _refused_settings(settings, error.code)
             return Check("files", "PROBLEM", found, advice, stops_setup=not advice.startswith(SETUP))
     if len(os.fsencode(settings.runtime_directory / "model/model.sock")) > 107:  # Linux allows no longer one.
@@ -474,19 +493,33 @@ def _files() -> Check:
     return Check("files", "OK", f"{folder}, private")
 
 
+def model_folder_refused(settings: LocalApplicationSettings) -> tuple[str, str]:
+    """The server needs this folder also where it runs without the model. There it may be empty."""
+    file, models, own = installation.settings_file(), settings.model_cache, installation.folder().resolve() / "models"
+    change = f"Change `model_cache` in `{file}` to `{own}`, then run `panestria setup`."  # Others may use the old one.
+    if models.exists() and (not models.is_dir() or {entry.name for entry in models.iterdir()} - {"blobs", "manifests"}):
+        move = f"Move it away with `{move_away(models)}`, then run `panestria setup`."
+        return f"There is something else than the model in {models}", move if models == own else change
+    found = f"The folder {models} of the local model is not complete, and the server does not start without it"
+    return found, SETUP if models == own else change
+
+
 def _refused_settings(settings: LocalApplicationSettings, code: str) -> tuple[str, str]:
     """What is wrong if the settings are valid, but not what they name. Nothing here costs the owner any data."""
     file, token, models = installation.settings_file(), settings.token_file, settings.model_cache
+    repair = "panestria setup" if runs_without_model() else "panestria model pull"
     try:
         is_link = stat.S_ISLNK(models.lstat().st_mode)
     except PermissionError:  # For example in the home folder of another user.
-        advice = f"Change `model_cache` in `{file}` to a folder of yours, then run `panestria model pull`."
+        advice = f"Change `model_cache` in `{file}` to a folder of yours, then run `{repair}`."
         return f"You may not look into {models.parent}, where the model should be", advice
     except OSError:
         is_link = False
     if is_link:
-        advice = f"Remove the link with `rm '{models}'`, then run `panestria model pull`. What it points to stays."
+        advice = f"Remove the link with `rm '{models}'`, then run `{repair}`. What it points to stays."
         return f"{models} is a link, but Ask needs a folder of its own there", advice
+    if code == "dedicated_model_cache_required":
+        return model_folder_refused(settings)
     if code == "local_path_invalid":
         return f"A path in {file} does not begin with /", "Correct it there."
     if code == "local_path_overlap":
@@ -631,6 +664,22 @@ def _start() -> Check:
     return Check("start", "OK", "Nothing keeps `panestria serve` from starting the model")
 
 
+def _graphics() -> Check:
+    settings = own_settings()
+    wanted = None if settings is None else settings.graphics_card
+    if wanted and (code := graphics_card.problem()) is not None:
+        found = f"The graphics card cannot be used ({code}). After a restart, Panestria takes the processor"
+        return Check("graphics", "PROBLEM", found, f"`panestria explain {code}` says what to do.", stops_setup=False)
+    if wanted:
+        return Check("graphics", "OK", "The model may use the graphics card")
+    if wanted is False:
+        return Check("graphics", "OK", "The model runs on the processor, as you chose")
+    if (card := graphics_card.can_be_offered()) is None:
+        return Check("graphics", "OK", "No graphics card that the model can use. It runs on the processor")
+    found = f"{card.name} is not used. Answers can come sooner with it"
+    return Check("graphics", "OPTIONAL", found, "Run `panestria model graphics-card on`.")
+
+
 def _dashboard() -> Check:
     try:
         mission_control()
@@ -663,24 +712,25 @@ BEFORE_SETUP: tuple[tuple[str, Callable[[], Check]], ...] = (
     ("user", _user),
     ("python", _python),
     ("docker", docker_check),
-    ("ollama", _ollama),
-    ("start", _start),
+    _only_for_model("ollama", _ollama),
+    _only_for_model("start", _start),
     ("processor", _processor),
     ("memory", _memory),
     ("disk", _disk),
-    ("power", _power),
+    _only_for_model("power", _power),
 )
 EVERYTHING: tuple[tuple[str, Callable[[], Check]], ...] = (
     *BEFORE_SETUP,
     ("images", _images),
-    ("model", _model),
+    _only_for_model("model", _model),
+    _only_for_model("graphics", _graphics),
     ("files", _files),
     ("database", _database),
     ("port", lambda: port_check(own_settings())),
     ("dashboard", _dashboard),
     ("claude", _claude),
 )
-_OPTIONAL = {"claude"}  # Ask can run without it, whatever is wrong with it.
+_OPTIONAL = {"claude", "graphics"}  # Ask can run without it, whatever is wrong with it.
 
 
 def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> list[Check]:
@@ -712,5 +762,5 @@ def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> l
     return [found.setdefault(name, unknown(name, ", it takes too long")) for name in names]
 
 
-def ask_can_run(checks: Iterable[Check]) -> bool:
+def nothing_is_wrong(checks: Iterable[Check]) -> bool:
     return all(check.status != "PROBLEM" for check in checks)

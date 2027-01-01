@@ -567,6 +567,46 @@ const tests = {
     await look.click(); await expect(instead).toHaveValue('Use the copy'); await instead.fill('About it'); s.waiting = []; Object.assign(one,{state:'WORKING',waiting_requests:0}); await expect(field).toBeVisible({timeout:9000}); await field.fill('For later');
     s.waiting = [next]; Object.assign(one,{state:'NEEDS_YOU',waiting_requests:1}); await expect(look).toBeVisible({timeout:9000}); await home(); await show('One'); await expect(look).toBeVisible(); await expect(field).toHaveValue('For later'); await close();
   },
+  async 'new work says which changes of the owner it does not have'() {
+    const s = {running:0,threads:[thread({title:'Old'})],open_changes:['src/tax.ts','new\u202Edir/'],more_changes:true}, {page,close,fresh,row,home} = await open(s), part = page.locator('.unseen'), hint = page.getByText('It does not see changes that you have not committed.');
+    const begin = async words => {const before = s.orders.length; await fresh.fill(words); await fresh.press('Enter'); await expect.poll(()=>s.orders.length).toBe(before+1); await expect(page.getByText(`“${words}” is with Codex.`)).toBeVisible();};
+    await begin('One'); await expect(hint).toBeVisible(); await row('One').click(); await expect(part.locator('summary')).toHaveText('Some of your changes were not committed'); await expect(page.locator('.talk>header .unseen')).toHaveCount(1);  // It stays in view above a long history.
+    await expect(part.getByText('src/tax.ts')).toBeHidden(); await part.locator('summary').click(); await expect(part.getByRole('listitem')).toHaveText(['src/tax.ts','new\u27e8U+202E\u27e9dir/']); await expect(part).toContainText('these changes were not committed, and there were more:'); await expect(part).toContainText('start this again as new work');
+    await page.keyboard.press('Escape'); await row('Old').click(); await expect(page.getByRole('heading',{name:'Old'})).toBeVisible(); await expect(part).toHaveCount(0);  // It belongs to its work, and waits there.
+    await home(); await row('One').click(); await part.locator('summary').click(); await sleep(500); await button(page,'OK').click(); await expect(part).toHaveCount(0,{timeout:600}); await home(); await expect(hint).toHaveCount(0);
+    // With twenty names, OK can still be reached in a low window.
+    s.open_changes = Array.from({length:20},(_,at)=>`src/${at}.ts`); await begin('Many'); await row('Many').click(); await page.setViewportSize({width:800,height:360}); await page.getByText('About this work').click(); await expect(button(page,'Close')).toBeVisible(); await page.getByText('About this work').click(); await part.locator('summary').click(); await button(page,'OK').click({timeout:2000}); await expect(part).toHaveCount(0); await page.setViewportSize({width:1280,height:820}); await home();
+    // Both parts above the history cannot be open at once.
+    await begin('Both'); await row('Both').click(); await page.getByText('About this work').click(); await expect(page.getByText('It works in a copy, not in your folder')).toBeVisible(); await part.locator('summary').click(); await expect(page.getByText('It works in a copy, not in your folder')).toBeHidden(); await expect(part.getByRole('listitem').first()).toBeVisible(); await home();
+    // Nobody knows, also because the answer is a strange one: that is said too, without a list.
+    for(const [words,odd] of [['Two',null],['Odd','a']]) {s.open_changes = odd; s.more_changes = false; await begin(words); await expect(hint).toHaveCount(0); await row(words).click(); await expect(part.locator('summary')).toHaveText('Codex may not see all of your changes'); await expect(part).toContainText('could not find out'); await expect(part.getByRole('listitem')).toHaveCount(0); await home();}
+    // Everything is committed.
+    s.open_changes = []; await begin('Three'); await expect(hint).toHaveCount(0); await row('Three').click(); await expect(page.getByRole('heading',{name:'Three'})).toBeVisible(); await expect(part).toHaveCount(0); await close();
+  },
+  async 'new work whose first answer was lost says what it knows about changes that are missing'() {
+    let way = 'request'; const s = {running:0,open_changes:['a'],hook:async({path,post,body,route,refuse})=>{
+      if(!post || !way || path!=='/v1/agents/threads') return false; const how = way; way = '';
+      if(how==='refused') {await refuse('limit','The limit is reached.'); return true;}
+      if(how==='reply') s.threads.unshift(thread({id:body.thread_id,title:body.title,state:'CLOSED',started:false,can_start:true,events:0})); await route.abort(); return true;}}, {page,close,fresh,row,home} = await open(s), part = page.locator('.unseen'), hint = page.getByText('It does not see changes that you have not committed.');
+    for(const [now,words] of [['request','One'],['refused','Two']]) {  // The server did not get it, so the second try asks again.
+      way = now; await home(); await fresh.fill(words); if(now==='request') await page.getByLabel('Folder of your project').fill('~/ledger'); await fresh.press('Enter'); await expect(row(words)).toContainText(now==='request' ? 'may not have arrived' : 'was not sent'); await expect(hint).toHaveCount(0);
+      await row(words).click(); await expect(part).toHaveCount(0); await button(page,'Try again').click(); await expect(part.locator('summary')).toHaveText('Some of your changes were not committed');}
+    // By the second try, everything is committed.
+    way = 'request'; s.open_changes = []; await home(); await fresh.fill('Clean'); await fresh.press('Enter'); await row('Clean').click(); await button(page,'Try again').click(); await expect.poll(()=>s.orders.length).toBe(3); await sleep(300); await expect(part).toHaveCount(0); s.open_changes = ['a'];
+    // The server had made it, and the list names it. So nobody asks again.
+    way = 'reply'; await home(); await fresh.fill('Three'); await fresh.press('Enter'); await expect.poll(()=>s.threads.length).toBe(4); await row('Three').click(); await expect(part.locator('summary')).toHaveText('Codex may not see all of your changes',{timeout:9000});
+    await button(page,'Try again').click(); await expect.poll(()=>s.orders.length).toBe(4); assert.equal(s.begun.length,7); await expect(part.locator('summary')).toHaveText('Codex may not see all of your changes');
+    // It is made, but its agent could not start. The page says only that. The copy can still get what is committed now.
+    s.hook = async({path,refuse})=>{if(path.endsWith('/run')) {await refuse('limit','The limit is reached.'); return true;}}; await home(); await fresh.fill('Four'); await fresh.press('Enter'); await expect(page.getByText('“Four” was not sent.')).toBeVisible(); await expect(hint).toHaveCount(0); await close();
+  },
+  async 'what new work does not have is still said after the end of a session, and after a logout no more'() {
+    for(const out of [false,true]) {
+      const s = {open_changes:['secret-plan.md']}, {page,close,fresh,row,home,enter} = await open(s), part = page.locator('.unseen');
+      await fresh.fill('One'); await page.getByLabel('Folder of your project').fill('~/ledger'); await fresh.press('Enter'); await row('One').click(); await expect(part).toHaveCount(1); await home();
+      if(out) {await page.getByRole('button',{name:'Settings'}).click(); await page.getByRole('button',{name:'Log out'}).click();} else s.session = false;
+      await expect(page.getByText(out ? 'You are logged out.' : 'Your session has ended.')).toBeVisible({timeout:12000}); await enter(); await row('One').click(); await expect(page.getByRole('heading',{name:'One'})).toBeVisible(); await expect(part).toHaveCount(out ? 0 : 1);
+      if(!out) {await part.locator('summary').click(); await expect(part.getByRole('listitem')).toHaveText(['secret-plan.md']);} await close();}
+  },
   async 'other new work that is being written stays as it is'() {
     const s = {agents:two,threads:[thread({folder:'/home/me/site',agent:'claude-code'})],hook:async({path,post,refuse})=>{if(post && path==='/v1/agents/threads') {await refuse('not_a_project','This is not a project.'); return true;}}}, {page,close,fresh,row} = await open(s), project = page.getByLabel('Project',{exact:true}), agent = page.getByLabel('AI',{exact:true}), change = button(page,'Change it');
     await agent.selectOption('codex'); await project.selectOption(''); await page.getByLabel('Folder of your project').fill('~/wrong'); await fresh.fill('Private: the salaries'); await fresh.press('Enter'); await expect(row('Private')).toContainText('was not sent');
