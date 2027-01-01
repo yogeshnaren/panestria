@@ -18,6 +18,9 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
 
 _REPLAY = EventReplay()
+# How long a stream waits before it asks the database again. Events come in groups, so it asks often for a while after
+# each, and less often when nothing happens. A person does not notice the difference.
+SOON, LATER, LIVELY_SECONDS = 0.1, 0.3, 2.0
 STREAM_HEADERS = {
     "Cache-Control": "no-store",
     "X-Accel-Buffering": "no",
@@ -52,7 +55,7 @@ async def stream_events(
     async def frames() -> AsyncIterator[bytes]:
         nonlocal cursor
         page = first
-        began, heartbeat = time.monotonic(), time.monotonic()
+        began = heartbeat = latest = time.monotonic()
         try:
             while time.monotonic() - began < 30:
                 if await request.is_disconnected():
@@ -69,11 +72,12 @@ async def stream_events(
                     await authorized(request, api)
                     yield sse_event(event)
                     cursor = int(str(event["seq"]))
+                    latest = time.monotonic()
                 if not page.events:
                     if time.monotonic() - heartbeat >= 5:
                         yield b": keepalive\n\n"
                         heartbeat = time.monotonic()
-                    await asyncio.sleep(0.1)
+                    await asyncio.sleep(SOON if time.monotonic() - latest < LIVELY_SECONDS else LATER)
                 page = await asyncio.to_thread(_page, request, api, actor, goal_id, cursor, metadata_only=metadata_only)
         except (KernelDenied, LoopbackDenied) as exc:
             yield f"event: error\ndata: {json.dumps(error_body(exc.code))}\n\n".encode()

@@ -65,7 +65,7 @@ The reviewer has to do that.
 ## Not counted
 
 - Times, memory and CPU: they vary.
-- Event streams: they ask the database again every 0.1 seconds, so their number depends on time. Each round uses
+- Event streams: they ask the database again every 0.1 to 0.3 seconds, so their number depends on time. Each round uses
   the same code as the page of events, which has a limit.
 - What only the first request does, the database work of a server start, pairing, and the hardware check before
   each Ask.
