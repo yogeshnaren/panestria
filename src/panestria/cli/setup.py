@@ -289,6 +289,10 @@ def _leave_out_model(folder: Folder, models: Path) -> None:
     if models == folder.path / "models":
         model_files.require_own_folder(models)
         model_files.leave_out(folder, models)
+    elif not models.is_dir() or {entry.name for entry in models.iterdir()} != {"blobs", "manifests"}:
+        settings = doctor.own_settings()
+        assert settings is not None  # They name this folder.
+        raise SetupStopped("model_files_incomplete", *doctor.model_folder_refused(settings))
 
 
 def _bring_model(folder: Folder, models: Path, parts: list[model_files.Part]) -> None:

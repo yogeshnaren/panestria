@@ -453,13 +453,14 @@ def test_a_computer_that_is_too_small_gets_everything_but_the_model(home: Path, 
     text = run("setup", "--yes", small=True)
     assert "Starts the dashboard." in text and "  2. http" in text and "panestria ask" not in text
 
-    # The disk moves to a larger computer.
-    assert "panestria ask" in run("setup", "--yes", small=False)
-    assert model_files.blob(settings.model_cache, setup_support._sha256(setup_support.PARTS[1])).is_file()
     done = subprocess.run(
         [*command, "-", "uninstall", "--delete-data"], capture_output=True, text=True, timeout=200, input=""
     )
-    assert str(home / "models") in done.stderr  # Setup knows that it has made the folders.
+    assert str(home / "models") in done.stderr  # Setup knows that it has made the folders. Nobody said yes.
+
+    # The disk moves to a larger computer.
+    assert "panestria ask" in run("setup", "--yes", small=False)
+    assert model_files.blob(settings.model_cache, setup_support._sha256(setup_support.PARTS[1])).is_file()
 
 
 def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPatch) -> None:

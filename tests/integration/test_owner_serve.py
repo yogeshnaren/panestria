@@ -44,6 +44,7 @@ from panestria.assets import AssetUnavailable
 from panestria.cli.main import app as cli
 from panestria.config import Settings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
+from panestria.contracts.inference import InferenceUnavailable
 from panestria.kernel.errors import KernelDenied
 from panestria.resources.hardware import HardwareProbe
 
@@ -138,6 +139,11 @@ def test_a_computer_that_is_too_small_runs_everything_but_the_model(
         assert (refused.status_code, refused.json()["code"]) == (503, code)
         assert time.monotonic() - began < 3  # It does not wait for memory that never comes.
         assert not app.state.ask_api.governor.status()["active"]
+        # The same installation with another port. Without a model, only the folder itself can refuse this one.
+        second = owner_setup.app()
+        with pytest.raises(InferenceUnavailable, match="^primary_in_use$"), TestClient(second):
+            pass
+        assert second.state.local_failure == "primary_in_use"
     assert app.state.local_failure is None
 
 

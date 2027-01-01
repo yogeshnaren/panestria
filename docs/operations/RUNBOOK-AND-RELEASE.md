@@ -170,7 +170,7 @@ panestria uninstall                # --yes; --delete-data also deletes the data
 
 `setup` needs no other option, and can be repeated at any time. Every step first looks whether it is done already. So
 after an interruption, also by a power loss, the next run goes on. It never installs system packages and never uses
-`sudo`. The exit code is 0 when Ask can start, and 2 when setup has stopped. With `--json`, the result is then one line on
+`sudo`. The exit code is 0 when the server can start, and 2 when setup has stopped. With `--json`, the result is then one line on
 stderr, the last one, with a `code`, what was `found`, and an `advice`; stdout stays empty. The other two commands stop with
 2 as well. None of the three runs as root.
 
@@ -243,7 +243,7 @@ but does not say so.
 
 ## Find a problem: `panestria doctor`
 
-`panestria doctor` checks everything that Ask needs, in less than ten seconds, also if Docker or the database hangs. It
+`panestria doctor` checks everything that Panestria needs, in less than ten seconds, also if Docker or the database hangs. It
 changes and downloads nothing. The only programs that it runs are `docker`, with commands that only read, and
 `ollama --version`.
 
