@@ -636,15 +636,15 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
 
 
 def _dead_agents(folder: Folder, *, remove: bool = False) -> list[str]:
-    """The names of the containers of agents that a killed server of this installation has left. They can still work."""
+    """What a killed server of this installation has left of agents, by the names of their containers. They can work."""
     try:
         found = agent_container.using(folder.path.resolve() / ROOT_FOLDER)
-        for identity in found if remove else ():
-            agent_container.end(identity)
+        if remove and not all([agent_container.remove(each) for each in found]):
+            raise SandboxRejected("container_operation_failed")
     except SandboxRejected as error:
         why = f"The container of an agent of a killed server cannot be looked for or removed ({error})"
         raise SetupStopped(str(error), why, f"Run `panestria doctor`. {AGAIN}") from None
-    return list(found.values())
+    return [each.container for each in found]
 
 
 def _agents_files(folder: Folder) -> tuple[list[Path], list[Path]]:

@@ -89,9 +89,9 @@ question, a stored value or an address.
 | `agent_branch_not_made` | The branch with an agent's changes could not be made in the owner's repository. `thread` and `cause` are as above. | every time |
 | `agent_files_not_deleted` | The files of an agent thread could not all be deleted. `thread` says for which one. An error of the operating system has its number. | every time |
 | `agent_container_refused` | The container of an agent was not made, or it was not what Panestria had asked for. `run` says for which thread and which start of it, here and below. `cause` says what was wrong. | every time |
-| `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why. | every time |
+| `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why: `agent_network_differs` and `agent_container_differs` name what Docker made in another way, `agent_gate_did_not_open` means that its program did not start, and `container_operation_failed` that Docker refused a step, for example because it has no room for one more network. | every time |
 | `agent_sign_in_failed` | The owner could not sign in to an agent. `agent` says which one, and `cause` is a fixed word for what was wrong, such as `sign_in_place_is_a_folder`: remove the folder `auth.json` then. | every time |
-| `agent_container_ended` | The program of an agent ended with an error, or never started. `cause` has the exit code. | at most once for each run |
+| `agent_container_ended` | The program of an agent, or its gate, ended with an error or never started. `cause` has the exit code. | at most once for each run |
 | `agent_changes_unknown` | Which files of a project have changes without a commit could not be found out. This is no reason against the thread, and the answer says that it is not known. `cause` says which step ended how. An error of the operating system has its `errno` instead. | every time |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 

@@ -6,7 +6,6 @@ The table `AGENTS` has what differs between the vendors. What a container is sta
 
 from __future__ import annotations
 
-import hashlib
 import os
 import pwd
 import stat
@@ -31,9 +30,10 @@ from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
-from panestria.sandbox import agent_container
+from panestria.sandbox import agent_container, agent_gate
 from panestria.sandbox.agent_container import LIMITS, PROGRAMS, STATE, AgentBox, AgentLimits, RunName
-from panestria.sandbox.egress import HOSTS, THREAD, EgressGateway
+from panestria.sandbox.agent_gate import Gate
+from panestria.sandbox.egress import HOSTS
 from panestria.sandbox.profiles import SandboxRejected
 
 # Where the owner's own programs of the vendors keep their sign-ins, and the settings that move them.
@@ -79,8 +79,8 @@ AGENTS: Mapping[AgentKind, AgentPin] = {
 class AgentContainers:
     """Starts and ends the programs of the vendors.
 
-    `root` is a private folder of Panestria: the programs, the sign-in of each vendor, the conversation of each thread,
-    and the sockets of the gates.
+    `root` is a private folder of Panestria: the programs, the sign-in of each vendor and the conversation of each
+    thread.
     """
 
     def __init__(
@@ -89,7 +89,7 @@ class AgentContainers:
         self._root, self._agents, self._limits = root, agents, limits
         self._programs = AgentPrograms(root / PROGRAMS_FOLDER)
         self._lock = threading.Lock()
-        self._gates: dict[str, EgressGateway] = {}
+        self._gates: dict[str, Gate] = {}
 
     def version(self, agent: AgentKind) -> str:
         """The one that a program which starts now has."""
@@ -97,9 +97,12 @@ class AgentContainers:
         if version is None:
             raise KernelDenied("agent_program_missing")
         try:
+            new_enough = agent_container.docker_is_new_enough()
             present = agent_container.image_is_here()
         except SandboxRejected:
             raise KernelDenied("agent_docker_unavailable") from None
+        if not new_enough:
+            raise KernelDenied("agent_docker_too_old")
         if not present:
             raise KernelDenied("agent_image_missing")
         return version
@@ -128,8 +131,8 @@ class AgentContainers:
                 programs=self._programs.paths(pin.versions[version]),
                 kept=kept,
                 project=project,
-                gate=gate.path.parent,
-                hosts=gate.server.allowed_hosts,
+                gate=gate.address,
+                hosts=pin.hosts,
                 limits=self._limits,
             )
             argv, env = agent_container.client(agent_container.create(box))
@@ -145,27 +148,22 @@ class AgentContainers:
             raise
 
     def _end(self, name: RunName) -> bool:
-        """Ends what is left of this run: the container, and then its gate."""
+        """Ends what is left of this run: its container, its gate and the network between them."""
         if not agent_container.remove(name):
             return False
-        folder = self._root / "gates" / _short(name)
-        with self._lock:  # Somebody else can ask at the same time, and must not hear yes before the gate is closed.
-            try:
-                if (gate := self._gates.pop(name.run, None)) is not None:
-                    gate.__exit__()
-                elif folder.exists():  # The process that opened it was killed.
-                    (folder / "connect.sock").unlink(missing_ok=True)
-                    folder.rmdir()
-            except OSError:
-                return False
+        with self._lock:
+            gate = self._gates.pop(name.run, None)
+        if gate is not None:
+            gate.close()
         return True
 
-    def _open_gate(self, name: RunName, pin: AgentPin) -> EgressGateway:
+    def _open_gate(self, name: RunName, pin: AgentPin) -> Gate:
         try:
-            gate = EgressGateway(self._root / "gates" / _short(name), pin.hosts, THREAD).__enter__()
-        except OSError as error:  # The path has no room for a socket, or the disk is full.
-            cause = error.strerror or "the path of its socket is too long"
-            failure_log.report("agent_gate_failed", error, run=name.run, cause=cause)
+            gate = agent_gate.open_gate(name, pin.hosts)
+        except SandboxRejected as error:
+            if str(error) == "container_runtime_unavailable":
+                raise
+            failure_log.report("agent_gate_failed", error, run=name.run, cause=str(error))
             raise KernelDenied("agent_gate_unavailable") from None
         with self._lock:
             self._gates[name.run] = gate
@@ -216,7 +214,6 @@ class ContainerLauncher(AgentContainers):
         pin, name = self._pin(agent), self._name(run)
         try:
             kept = {pin.conversation: private_dir(self._conversation(run.thread_id))}
-            private_dir(self._root / "gates")
             if pin.sign_in:
                 kept[pin.sign_in] = private_dir(self._root / SIGN_IN_FOLDER / agent) / pin.sign_in
         except (LocalStateUnavailable, OSError):
@@ -260,7 +257,7 @@ class ContainerLauncher(AgentContainers):
         return self._root / "threads" / str(UUID(thread_id))
 
     def _name(self, run: ThreadRun) -> RunName:
-        return RunName(self._project_id, run.thread_id, run.number)
+        return RunName(self._project_id, run.thread_id, run.number, self._root)
 
     def _project(self, run: ThreadRun) -> Path:
         """The folder that this run may write. Refused if it could show or change anything else of the owner."""
@@ -319,8 +316,3 @@ def check_sign_in(path: Path) -> None:
 
 def _first_below(home: Path, folder: Path) -> str:
     return folder.relative_to(home).parts[0] if folder.is_relative_to(home) and folder != home else ""
-
-
-def _short(name: RunName) -> str:
-    """The path of a socket has room for 107 bytes."""
-    return hashlib.sha256(name.run.encode()).hexdigest()[:16]

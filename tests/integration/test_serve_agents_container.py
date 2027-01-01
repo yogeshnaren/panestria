@@ -22,6 +22,7 @@ from agent_container_support import FIXTURES, SMALL, docker, soon, stand_in
 from panestria.cli.owner import _launcher
 from panestria.execution.agent_launcher import ContainerLauncher
 from panestria.execution.agent_programs import AgentPrograms
+from panestria.sandbox import agent_container
 
 pytestmark = pytest.mark.docker_boundary
 WHO = ("-c", "user.name=owner", "-c", "user.email=owner@example.invalid")
@@ -49,6 +50,7 @@ class Page:
 
 
 def _containers(launcher: ContainerLauncher) -> int:
+    """Those of agents and those of their gates."""
     return len(docker("ps", "--all", "--quiet", "--filter", f"label=panestria.project={launcher._project_id}").split())
 
 
@@ -100,7 +102,7 @@ def test_the_owner_starts_answers_and_closes_a_thread(
         page.post(f"/threads/{thread_id}/run")
         page.post(f"/threads/{thread_id}/orders", {"order_id": str(uuid4()), "kind": "MESSAGE", "text": "Go"})
         (asked,) = soon(lambda: page.get()["waiting"])
-        assert (copy / "steps.json").exists() and not (copy / "result").exists() and _containers(launcher) == 1
+        assert (copy / "steps.json").exists() and not (copy / "result").exists() and _containers(launcher) == 2
         wish = page.get(f"/requests/{asked['id']}")
         page.post(f"/requests/{asked['id']}/decision", {"sha256": wish["sha256"], "allow": True})
 
@@ -110,4 +112,4 @@ def test_the_owner_starts_answers_and_closes_a_thread(
 
         soon(lambda: state() == "IDLE")
         assert (copy / "result").read_text() == "done\n" and not (project / "result").exists()
-    assert _containers(launcher) == 0 and not list((home / "agents" / "gates").iterdir())
+    assert _containers(launcher) == 0 and not agent_container.using(home / "agents")

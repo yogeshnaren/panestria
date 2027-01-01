@@ -1,4 +1,8 @@
-"""Allowlisted CONNECT over a private Unix socket; validate DNS once, pin its IP and check the TLS server name."""
+"""Allowlisted CONNECT: validate DNS once, pin its IP and check the TLS server name.
+
+It listens on a private Unix socket for a task, and in a container of its own for an agent (`gate_start.py`). There it
+has only this file, `client_hello.py` and the standard library.
+"""
 
 from __future__ import annotations
 
@@ -37,7 +41,7 @@ class EgressDenied(Exception):
 
 @dataclass(frozen=True)
 class GateLimits:
-    """What one gate lets through. Only these limits hold: a program can go past the relay in its container."""
+    """What one gate lets through."""
 
     live: int = 8
     connection_seconds: float = 120
@@ -157,7 +161,14 @@ def tunnel(left: socket.socket, right: socket.socket, gateway: _Gateway) -> None
         selector.close()
 
 
-class _Gateway(socketserver.ThreadingUnixStreamServer):
+def check_hosts(hosts: frozenset[str]) -> None:
+    if not hosts or not any(hosts <= known for known in HOSTS.values()):
+        raise EgressDenied("unknown_provider_allowlist")
+
+
+class _Gateway(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    """`open_to` says what it lets through, and has to come before the first connection is answered."""
+
     daemon_threads = True
     block_on_close = False
     request_queue_size = THREAD.live  # With fewer, a busy computer refuses connections that the limits allow.
@@ -170,6 +181,14 @@ class _Gateway(socketserver.ThreadingUnixStreamServer):
     connections: set[socket.socket]
     connection_lock: threading.Lock
     closing: threading.Event
+
+    def open_to(self, allowed_hosts: frozenset[str], limits: GateLimits) -> None:
+        check_hosts(allowed_hosts)
+        self.allowed_hosts, self.limits, self.audit = allowed_hosts, limits, deque(maxlen=256)
+        self.connection_allowance = _Allowance(limits.period_connections, limits.period_seconds)
+        self.byte_allowance = _Allowance(limits.period_bytes, limits.period_seconds)
+        self.admission = threading.BoundedSemaphore(limits.live)
+        self.connections, self.connection_lock, self.closing = set(), threading.Lock(), threading.Event()
 
     def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         if not isinstance(request, socket.socket):
@@ -185,7 +204,22 @@ class _Gateway(socketserver.ThreadingUnixStreamServer):
             raise
 
 
-class _Connect(socketserver.BaseRequestHandler):
+class _SocketGateway(_Gateway):
+    """For whoever can open the file."""
+
+    address_family = socket.AF_UNIX
+
+
+class NetworkGateway(_Gateway):
+    """For whoever reaches the address. So it belongs on a network that nobody else is in."""
+
+    def get_request(self) -> tuple[socket.socket, object]:
+        request, address = super().get_request()
+        request.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # The words of a model come in small pieces.
+        return request, address
+
+
+class Connect(socketserver.BaseRequestHandler):
     def handle(self) -> None:
         gateway = self.server
         if not isinstance(gateway, _Gateway):
@@ -243,20 +277,11 @@ class _Connect(socketserver.BaseRequestHandler):
 
 class EgressGateway:
     def __init__(self, directory: Path, allowed_hosts: frozenset[str], limits: GateLimits = TASK) -> None:
-        if not allowed_hosts or not any(allowed_hosts <= hosts for hosts in HOSTS.values()):
-            raise EgressDenied("unknown_provider_allowlist")
+        check_hosts(allowed_hosts)
         directory.mkdir(mode=0o700, parents=True, exist_ok=False)
         self.path = directory / "connect.sock"
-        self.server = _Gateway(str(self.path), _Connect)
-        self.server.allowed_hosts = allowed_hosts
-        self.server.audit = deque(maxlen=256)
-        self.server.limits = limits
-        self.server.connection_allowance = _Allowance(limits.period_connections, limits.period_seconds)
-        self.server.byte_allowance = _Allowance(limits.period_bytes, limits.period_seconds)
-        self.server.admission = threading.BoundedSemaphore(limits.live)
-        self.server.connections = set()
-        self.server.connection_lock = threading.Lock()
-        self.server.closing = threading.Event()
+        self.server = _SocketGateway(str(self.path), Connect)  # type: ignore[arg-type]
+        self.server.open_to(allowed_hosts, limits)
         os.chmod(self.path, 0o600)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 

@@ -154,10 +154,11 @@ class DockerSocket:
         try:
             method, target, body = _request(args)
             status, answer = self.exchange(method, target, body, timeout=timeout)
-            # "docker rm --force" is content with a container that is gone. The runner looks for itself afterwards.
-            if status >= 300 and not (args[0] == "rm" and status == 404):
+            # With "--force", "rm" is content with what is gone. Whoever asks looks for themselves afterwards.
+            if status >= 300 and not (status == 404 and "rm" in args[:2] and "--force" in args):
                 return subprocess.CompletedProcess(args, 1, "", "")
-            return subprocess.CompletedProcess(args, 0, _printed(args[0], answer), "")
+            step = " ".join(args[:2]) if args[0] == "network" else args[0]
+            return subprocess.CompletedProcess(args, 0, _printed(step, answer), "")
         except _NONSENSE:
             raise DockerAnswerInvalid("docker_answer_invalid") from None
 
@@ -178,6 +179,19 @@ def _request(args: list[str]) -> tuple[str, str, object]:
         case ["ps", "--all", "--quiet", "--no-trunc", "--filter", wanted]:
             name, _, value = wanted.partition("=")
             return "GET", "/containers/json?" + urlencode({"all": 1, "filters": json.dumps({name: [value]})}), None
+        case ["version", "--format", "{{.Server.APIVersion}}"]:
+            return "GET", "/version", None
+        case ["network", "create", "--internal", *options, name] if not name.startswith("-"):
+            return "POST", "/networks/create", {"Name": name, "Internal": True, **_network(options)}
+        case ["network", "connect", network, identity]:
+            return "POST", f"/networks/{quote(network, safe='')}/connect", {"Container": identity}
+        case ["network", "inspect", network]:
+            return "GET", f"/networks/{quote(network, safe='')}", None
+        case ["network", "rm", "--force", network]:
+            return "DELETE", f"/networks/{quote(network, safe='')}", None
+        case ["network", "ls", "--quiet", "--no-trunc", "--filter", wanted]:
+            name, _, value = wanted.partition("=")
+            return "GET", "/networks?" + urlencode({"filters": json.dumps({name: [value]})}), None
         case ["create", *options]:
             name, body = container(options)
             return "POST", "/containers/create?" + urlencode({"name": name}), body
@@ -185,13 +199,23 @@ def _request(args: list[str]) -> tuple[str, str, object]:
 
 
 def _printed(step: str, answer: bytes) -> str:
-    if step in {"image", "inspect"}:
+    if step in {"image", "inspect", "network inspect"}:
         return f"[{answer.decode()}]"
-    if step == "create":
+    if step in {"create", "network create"}:
         return str(json.loads(answer)["Id"]) + "\n"
-    if step == "ps":
+    if step == "version":
+        return str(json.loads(answer)["ApiVersion"]) + "\n"
+    if step in {"ps", "network ls"}:
         return "".join(str(each["Id"]) + "\n" for each in json.loads(answer))
     return ""
+
+
+def _network(options: list[str]) -> dict[str, Any]:
+    given: dict[str, dict[str, str]] = {"--opt": {}, "--label": {}}
+    for option, pair in zip(options[::2], options[1::2], strict=True):
+        name, _, value = pair.partition("=")
+        given[option][name] = value
+    return {"Driver": "bridge", "Options": given["--opt"], "Labels": given["--label"]}
 
 
 def container(arguments: list[str]) -> tuple[str, dict[str, Any]]:
@@ -261,6 +285,7 @@ def container(arguments: list[str]) -> tuple[str, dict[str, Any]]:
             "NanoCpus": int(Decimal(one("--cpus")) * 10**9),
             "PidsLimit": int(one("--pids-limit")),
             "Ulimits": limits,
+            "Sysctls": dict(each.partition("=")[::2] for each in given.get("--sysctl", [])),
             "Tmpfs": dict(each.partition(":")[::2] for each in given.get("--tmpfs", [])),
             "Mounts": mounts,
             "RestartPolicy": {"Name": "no", "MaximumRetryCount": 0},
@@ -270,6 +295,7 @@ def container(arguments: list[str]) -> tuple[str, dict[str, Any]]:
 
 _SWITCHES = {"--read-only", "--init", "--interactive", "--tty"}
 _LISTS = {"--label", "--cap-drop", "--security-opt", "--ulimit", "--tmpfs", "--mount", "--env", "--attach"}
+_LISTS |= {"--sysctl"}
 _ONCE = {
     *("--name", "--pull", "--network", "--user", "--log-driver", "--memory", "--memory-swap", "--cpus"),
     *("--pids-limit", "--workdir", "--entrypoint"),

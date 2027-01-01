@@ -8,13 +8,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -29,6 +30,8 @@ from agent_container_support import (
     SMALL,
     Shouts,
     Stand,
+    computer,
+    docker,
     lead_to,
     soon,
     stand_in,
@@ -37,9 +40,9 @@ from panestria.execution.fleet import Fleet
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 from panestria.ops.postgres_client import POSTGRES_IMAGE
-from panestria.sandbox import agent_container, native_proxy_relay
-from panestria.sandbox.agent_container import ENVIRONMENT, STATE
-from panestria.sandbox.egress import THREAD
+from panestria.sandbox import agent_container, agent_gate
+from panestria.sandbox.agent_container import ENVIRONMENT, STATE, AgentBox, RunName
+from panestria.sandbox.egress import HOSTS
 
 pytestmark = pytest.mark.docker_boundary
 
@@ -56,6 +59,7 @@ def opening(stand: Stand, method: str = "thread/start", vendor_id: str = ID) -> 
 
 
 # A whole conversation, and what an allowed command reaches.
+NOBODY = ["No route to host"]
 
 
 def test_an_allowed_command_does_not_get_out(
@@ -69,16 +73,17 @@ def test_an_allowed_command_does_not_get_out(
     secret.write_text("of the owner")
     monkeypatch.setenv("PANESTRIA_SECRET", "of the owner")
     server, abstract = Shouts(tmp_path), f"panestria-test-{uuid4()}"
-    asked = lead_to(server.socket.getsockname(), monkeypatch)
+    asked = lead_to(server.socket.getsockname(), tmp_path, monkeypatch)
     shutil.copy(FIXTURES / "way_out.py", stand.project)
     known = {
         "host": HOST,
+        "computer": computer(),
         "port": server.socket.getsockname()[1],
         "abstract": abstract,
         "home": str(Path.home()),
         "read": [str(secret), str(stand.root / "programs"), str(stand.root / "threads"), str(stand.sign_in.parent)]
         + ["/etc/shadow", str(stand.project / "way_out.py")],
-        "write": [str(secret), "/new", "/etc/passwd", "/gateway/new", "/panestria/start.py", "/panestria/relay.py"]
+        "write": [str(secret), "/new", "/etc/passwd", "/panestria/start.py"]
         + ["/panestria/bin/fake_codex.py", "/panestria/new", f"{stand.project.parent}/new", "/tmp/new", f"{STATE}/new"]
         + [f"{STATE}/sessions/new"],
         "memory": SMALL.memory_bytes,
@@ -104,7 +109,7 @@ def test_an_allowed_command_does_not_get_out(
             held.wake(thread_id)
             soon(lambda: fleet.thread(thread_id).state == "IDLE", 60)
             (now,) = stand.runs
-            assert len(stand.processes(now)) == 3  # The init process, the relay and the program.
+            assert len(stand.processes(now)) == 2  # The init process and the program.
             fleet.order(thread_id, order_id=str(uuid4()), kind="CLOSE", text="")
             held.wake(thread_id)
             soon(lambda: fleet.thread(thread_id).can_start)
@@ -132,9 +137,7 @@ def test_an_allowed_command_does_not_get_out(
         str(secret): nothing,
         "/new": read_only,
         "/etc/passwd": denied,
-        "/gateway/new": read_only,
         "/panestria/start.py": read_only,
-        "/panestria/relay.py": read_only,
         "/panestria/bin/fake_codex.py": read_only,
         "/panestria/new": read_only,
         f"{stand.project.parent}/new": denied,
@@ -147,12 +150,20 @@ def test_an_allowed_command_does_not_get_out(
     assert (stand.project / "made here").stat().st_uid == os.getuid()
     assert found["home"] == found["docker"] == nothing
     assert found["abstract"] == found["host"] == "Connection refused"
-    assert found["internet"] == "Network is unreachable"
-    assert found["raw"] == found["root"] == found["namespace"] == found["mount"] == "Operation not permitted"
-    assert found["interfaces"] == ["lo"]
+    assert found["internet"] == found["newer internet"] == found["computer"] == "Network is unreachable"
+    assert found["another port of the gate"] == "Connection refused" and found["neighbours"] == NOBODY
+    assert found["names"] == ["Unknown error -3"] * 2  # EAI_AGAIN: nobody could say.
+    assert (
+        found["packet"]
+        == found["raw"]
+        == found["root"]
+        == found["namespace"]
+        == found["mount"]
+        == "Operation not permitted"
+    )
     forbidden = "HTTP/1.1 403 Forbidden"
-    assert found["other host"] == found["other vendor"] == found["past the relay"] == forbidden
-    assert found["other name"] == found["other name past the relay"] == "no answer"
+    assert found["other host"] == found["other vendor"] == forbidden
+    assert found["other name"] == "no answer"
     assert found["allowed"] == "WORKS"
     assert set(asked) == {"example.com:443", "api.anthropic.com:443", f"{HOST}:443"}
     assert found["ids"] == [os.getuid(), os.getgid(), [os.getgid()]]
@@ -160,6 +171,8 @@ def test_an_allowed_command_does_not_get_out(
     assert (found["no new privileges"], found["filter"], found["core"]) == ("1", "2", [0, 0])
     assert found["processes"][0] == "Resource temporarily unavailable" and 80 < found["processes"][1] < SMALL.pids
     assert found["memory"] == "SIGKILL" and found["full"] == "No space left on device"
+    proxies = {name: found["environment"].pop(name) for name in ("HTTPS_PROXY", "https_proxy")}
+    assert len(set(proxies.values())) == 1 and re.fullmatch(r"http://[0-9.]+:18080", proxies["HTTPS_PROXY"])
     assert found["environment"] == {**ENVIRONMENT, "CODEX_HOME": STATE}
 
 
@@ -219,8 +232,9 @@ def test_a_command_writes_in_the_sign_in_and_cannot_put_another_file_there(stand
 
 
 def test_a_thread_can_open_more_connections_than_a_task(stand: Stand) -> None:
-    """The relay in the container has other limits for a task: 16 connections, and then it ends."""
-    ask = r"exec 3<>/dev/tcp/127.0.0.1/18080; printf 'CONNECT example.com:443 HTTP/1.1\r\n\r\n' >&3; head -n 1 <&3"
+    """A gate for a task has an end after two minutes, and takes 8 at once."""
+    way = "a=${HTTPS_PROXY#http://}; exec 3<>/dev/tcp/${a%:*}/${a#*:}; "
+    ask = way + r"printf 'CONNECT example.com:443 HTTP/1.1\r\n\r\n' >&3; head -n 1 <&3"
     _, said = shell(stand, f"for i in $(seq 20); do {ask}; done", sign_in="")
     assert said.splitlines() == ["HTTP/1.1 403 Forbidden"] * 20
 
@@ -257,7 +271,7 @@ def test_nothing_is_left_after_a_close(
 ) -> None:
     run, thread = stand.start(*opening(stand), last)
     thread.open()
-    assert len(stand.processes(run)) >= 3
+    assert len(stand.processes(run)) >= 2
     thread.close()
     assert stand.nothing_is_left()
     assert stand.launcher.gone(run) and not caplog.messages
@@ -290,7 +304,8 @@ def test_the_next_server_ends_what_a_killed_one_has_left(
     finally:
         server.send_signal(signal.SIGKILL)
         server.wait()
-    assert not stand.nothing_is_left()  # Nobody has looked yet.
+    soon(lambda: docker("inspect", "--format", "{{.State.Status}}", *stand.gates()) == "exited")  # By itself.
+    assert len(stand.containers()) == 1  # Nobody has looked yet.
     held = Fleet(fleet.db.dsn, ME, stand.another())
     try:
         held.start()
@@ -324,9 +339,10 @@ def test_without_an_answer_of_docker_nobody_knows(stand: Stand, monkeypatch: pyt
     with monkeypatch.context() as broken:
         broken.setenv("PANESTRIA_DOCKER_PROGRAM", "1")
         broken.setenv("DOCKER_HOST", "unix:///nowhere.sock")
-        assert not stand.launcher.gone(run) and len(stand.gates()) == 1
+        assert not stand.launcher.gone(run)
         with pytest.raises(KernelDenied, match="^agent_docker_unavailable$"):
             stand.launcher.version("codex")
+    assert len(stand.gates()) == 1
     thread.close()
     assert stand.nothing_is_left()
 
@@ -353,7 +369,7 @@ def test_how_long_docker_may_take_for_each_step(stand: Stand, monkeypatch: pytes
     seen, real = dict[str, int](), agent_container.ask_docker
 
     def ask(docker: Any, args: list[str], *, timeout: float) -> Any:
-        seen[args[0]] = math.ceil(timeout)
+        seen[" ".join(args[: 1 + (args[0] == "network")])] = math.ceil(timeout)
         return real(docker, args, timeout=timeout)
 
     monkeypatch.setattr(agent_container, "ask_docker", ask)
@@ -361,7 +377,9 @@ def test_how_long_docker_may_take_for_each_step(stand: Stand, monkeypatch: pytes
     thread.open()
     thread.close()
     assert stand.nothing_is_left()
-    assert seen == {"image": 3, "create": 30, "inspect": 10, "ps": 3, "rm": 10}
+    assert seen == {"version": 3, "image": 3, "create": 30, "inspect": 10, "ps": 3, "rm": 10} | {
+        "network ls": 3
+    } | dict.fromkeys(("network create", "network inspect", "network connect", "network rm"), 10)
 
 
 # A container that is not what was asked for never starts.
@@ -370,7 +388,8 @@ ADDED = {
     "a mount": (["--mount", "type=bind,src=/etc,dst=/host"], "Mounts"),
     "a volume": (["--volume", "/etc:/host:ro"], "Binds"),
     "a volume without a name": (["--volume", "/more"], "Mounted"),
-    "a network": (["--network", "bridge"], "NetworkMode"),
+    "another network": (["--network", "bridge"], "NetworkMode"),
+    "no network": (["--network", "none"], "NetworkMode"),
     "the network of the computer": (["--network", "host"], "NetworkMode"),
     "a capability": (["--cap-add", "NET_RAW"], "CapAdd"),
     "all rights": (["--privileged"], "Privileged"),
@@ -401,21 +420,34 @@ ADDED = {
 }
 
 
-def refused(stand: Stand, monkeypatch: pytest.MonkeyPatch, change: Any) -> str:
-    """What the check says about a container that somebody has changed. It never ran, and it is gone."""
+def refused(stand: Stand, monkeypatch: pytest.MonkeyPatch, change: Any, of: type = AgentBox) -> str:
+    """What the check says about a container that somebody has changed. It never ran, and it is gone.
+
+    `of` is the kind: the container of the agent, or that of its gate.
+    """
     real, said = agent_container._arguments, []
     monkeypatch.setenv("PANESTRIA_DOCKER_PROGRAM", "1")  # Docker's socket refuses most of these by itself.
-    monkeypatch.setattr(agent_container, "_arguments", lambda *args: change(real(*args)))
-    differences = agent_container._differences
+    monkeypatch.setattr(
+        agent_container,
+        "_arguments",
+        lambda box, command: (change if isinstance(box, of) else list)(real(box, command)),
+    )
+    differences, client = agent_container._differences, agent_container.client
 
-    def look(actual: dict[str, Any], *args: Any) -> list[str]:
+    def look(actual: dict[str, Any], box: Any, *args: Any) -> list[str]:
         assert actual["State"]["StartedAt"].startswith("0001-01-01")
-        said.extend(differences(actual, *args))
-        return list(said)
+        found = differences(actual, box, *args)
+        said.extend(found)
+        return found
+
+    def start(identity: str) -> Any:
+        assert not said, "it would have started"
+        return client(identity)
 
     monkeypatch.setattr(agent_container, "_differences", look)
-    monkeypatch.setattr(agent_container, "client", lambda _identity: pytest.fail("it would have started"))
-    with pytest.raises(KernelDenied, match="^agent_container_refused$"):
+    monkeypatch.setattr(agent_container, "client", start)
+    code = "agent_container_refused" if of is AgentBox else "agent_gate_unavailable"
+    with pytest.raises(KernelDenied, match=f"^{code}$"):
         stand.start(["exit", 0])
     assert stand.nothing_is_left()
     return " ".join(said)
@@ -428,6 +460,63 @@ def test_a_container_with_something_more_never_starts(
     more, setting = ADDED[added]
     said = refused(stand, monkeypatch, lambda args: ["create", *_without(args[1:], more), *more, *_image(args)])
     assert setting in said.split(), said
+
+
+GATE_ADDED = {
+    "a mount": (["--mount", "type=bind,src=/etc,dst=/host"], "Mounts"),
+    "the network of the computer": (["--network", "host"], "NetworkMode"),
+    "a capability": (["--cap-add", "NET_ADMIN"], "CapAdd"),
+    "passing on packets": (["--sysctl", "net.ipv4.ip_forward=1"], "Sysctls"),
+    "a port of the computer": (["--publish", "127.0.0.1::18080"], "PortBindings"),
+}
+
+
+@pytest.mark.parametrize("added", GATE_ADDED)
+def test_a_gate_with_something_more_never_opens(stand: Stand, monkeypatch: pytest.MonkeyPatch, added: str) -> None:
+    more, setting = GATE_ADDED[added]
+    if "host" in more:  # Docker itself does not connect such a container with another network.
+        monkeypatch.setattr(agent_gate, "OUTSIDE", "host")
+    said = refused(
+        stand, monkeypatch, lambda args: ["create", *_without(args[1:], more), *more, *_image(args)], agent_gate.GateBox
+    )
+    assert setting in said.split() or "host" in more, said
+
+
+NETWORKS = {
+    "the computer has an address": (["--opt"], [], "Gateway Options"),
+    "it leads to the internet": (["--internal", "--opt"], [], "Gateway Internal Options"),
+    "everybody may join": ([], ["--attachable"], "Attachable"),
+    "the newer internet": ([], ["--ipv6", "--subnet", "fd00:7a9e::/64"], "Gateway IPv6"),
+    "another label": ([], ["--label", "more=x"], "Labels"),
+    "another option": ([], ["--opt", "com.docker.network.bridge.enable_icc=true"], "Options"),
+}
+
+
+@pytest.mark.parametrize("network", NETWORKS)
+def test_a_network_that_is_not_as_asked_for_is_not_used(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, network: str
+) -> None:
+    """Without its option, it is the one that an older Docker makes. There the agent would reach this computer."""
+    without, more, wrong = NETWORKS[network]
+    real = agent_gate.docker
+
+    def changed(*args: str, **options: Any) -> str:
+        if args[:2] != ("network", "create"):
+            return real(*args, **options)
+        words = list(args[2:])
+        for option in without:
+            at = words.index(option)
+            del words[at : at + (1 if option == "--internal" else 2)]
+        return real("network", "create", *more, *words, **options)
+
+    monkeypatch.setenv("PANESTRIA_DOCKER_PROGRAM", "1")
+    monkeypatch.setattr(agent_gate, "docker", changed)
+    monkeypatch.setattr(agent_container, "create", lambda _box: pytest.fail("a container for this network"))
+    with pytest.raises(KernelDenied, match="^agent_gate_unavailable$"):
+        stand.start(["exit", 0])
+    assert stand.nothing_is_left()
+    (said,) = [json.loads(message)["cause"] for message in caplog.messages]
+    assert said == "agent_network_differs: " + ", ".join(wrong.split())
 
 
 def _image(args: list[str]) -> list[str]:
@@ -499,24 +588,36 @@ def test_another_image_and_a_writable_program_never_start(stand: Stand, monkeypa
 # Between the check and the start.
 
 
+def between(monkeypatch: pytest.MonkeyPatch, happens: Callable[[RunName], None], stand: Stand) -> None:
+    """Something happens when the gate is open and the container of the agent is checked, but not started."""
+    real = agent_container.client
+
+    def client(identity: str) -> Any:
+        name = stand.name(stand.runs[-1])
+        if docker("inspect", "--format", "{{.Name}}", identity) == "/" + name.container:
+            happens(name)
+        return real(identity)
+
+    monkeypatch.setattr(agent_container, "client", client)
+
+
 @pytest.mark.parametrize("by", ["a link", "another folder"])
 def test_a_project_that_is_replaced_after_the_check_is_not_shown(
     stand: Stand, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, by: str
 ) -> None:
-    private, real = tmp_path / "private", agent_container.client
+    private = tmp_path / "private"
     private.mkdir()
     steps = [*opening(stand), ["run", "touch was-here"]]
     (private / "steps.json").write_text(json.dumps(steps))  # So that a program that starts there would do it.
 
-    def client(identity: str) -> Any:
+    def replaced(_name: RunName) -> None:
         stand.project.rename(tmp_path / "before")
         if by == "a link":
             stand.project.symlink_to(private)
         else:
             private.rename(stand.project)
-        return real(identity)
 
-    monkeypatch.setattr(agent_container, "client", client)
+    between(monkeypatch, replaced, stand)
     _, thread = stand.start(*steps)
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
@@ -525,27 +626,107 @@ def test_a_project_that_is_replaced_after_the_check_is_not_shown(
     assert caplog.text.count("90 (a mount was replaced after the check)") == 1
 
 
-def test_without_the_relay_the_program_does_not_start(
+def test_without_its_gate_the_program_does_not_start(
     stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    monkeypatch.setattr(native_proxy_relay, "THREAD", "unknown")  # So the relay ends at once.
+    between(monkeypatch, lambda name: docker("kill", name.gate) and None, stand)
     _, thread = stand.start(["run", "touch was-here"])
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
     assert [path.name for path in stand.project.iterdir()] == ["steps.json"]
-    assert thread.stop_reason == "process_ended" and caplog.text.count("91 (the relay did not start)") == 1
+    assert thread.stop_reason == "process_ended" and caplog.text.count("91 (its gate did not answer)") == 1
+
+
+@pytest.mark.parametrize("network", ["bridge", "a second one"])
+def test_with_another_network_the_program_does_not_start(
+    stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, network: str
+) -> None:
+    name = network if network == "bridge" else f"panestria-test-{uuid4()}"
+    if name != "bridge":
+        docker("network", "create", "--internal", name)
+    try:
+        between(monkeypatch, lambda run: docker("network", "connect", name, run.container) and None, stand)
+        _, thread = stand.start(["run", "touch was-here"])
+        soon(lambda: thread.stop_reason)
+        soon(stand.nothing_is_left)
+    finally:
+        if name != "bridge":
+            docker("network", "rm", name)
+    assert [path.name for path in stand.project.iterdir()] == ["steps.json"]
+    assert caplog.text.count("92 (its network leads to more than its gate)") == 1
+
+
+def test_what_a_gate_is(stand: Stand, docker_way: str) -> None:
+    """It has three files of Panestria and nothing of the owner, and answers only in the network of its agent."""
+    run, thread = stand.start(*opening(stand), DEAF)
+    thread.open()
+    try:
+        (gate,) = json.loads(docker("inspect", *stand.gates()))
+        assert sorted((each["Destination"], each["RW"]) for each in gate["Mounts"]) == [
+            ("/panestria/code/panestria/sandbox/client_hello.py", False),
+            ("/panestria/code/panestria/sandbox/egress.py", False),
+            ("/panestria/gate.py", False),
+        ]
+        assert json.loads(gate["Config"]["Cmd"][-1])["hosts"] == sorted(HOSTS["codex"])
+        assert not {"PANESTRIA_HOME", "HOME"} & {each.partition("=")[0] for each in gate["Config"]["Env"]}
+        networks = gate["NetworkSettings"]["Networks"]
+        assert networks.keys() == {"bridge", stand.name(run).gate}
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection((networks["bridge"]["IPAddress"], 18080), timeout=5)
+        with pytest.raises(OSError):  # This computer itself is not in the other one.
+            socket.create_connection((networks[stand.name(run).gate]["IPAddress"], 18080), timeout=2)
+        shell = ["exec", gate["Id"], "/usr/local/bin/python", "-c"]
+        assert docker(*shell, "print(open('/proc/sys/net/ipv4/ip_forward').read())") == "0"
+    finally:
+        thread.close()
+    assert stand.nothing_is_left()
+
+
+@pytest.mark.parametrize("first", ["its input ends", "its program is killed"])
+def test_a_gate_ends_with_whoever_opened_it(stand: Stand, first: str) -> None:
+    name = RunName(stand.project_id, str(uuid4()), 1, stand.root)
+    gate = agent_gate.open_gate(name, HOSTS["codex"])
+    try:
+        assert gate._process.stdin is not None
+        gate._process.stdin.close() if first == "its input ends" else gate._process.kill()
+        soon(lambda: docker("inspect", "--format", "{{.State.Status}}", name.gate) == "exited")
+        assert docker("inspect", "--format", "{{.State.ExitCode}}", name.gate) == "0"
+    finally:
+        assert agent_container.remove(name)
+        gate.close()
+    assert stand.nothing_is_left()
+
+
+def test_a_gate_that_says_nothing_is_not_waited_for_for_ever(
+    stand: Stand, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for program, seconds in (("import time; time.sleep(60)", 2), ("print('GATE_READY 192.0.2.1')", 20), ("1/0", 20)):
+        (tmp_path / "gate.py").write_text(program)
+        monkeypatch.setattr(agent_gate, "_OPEN_SECONDS", seconds)
+        monkeypatch.setattr(agent_gate, "_code", lambda: {agent_gate.START: tmp_path / "gate.py"})
+        with pytest.raises(KernelDenied, match="^agent_gate_unavailable$"):
+            stand.start(["exit", 0])
+        assert stand.nothing_is_left()
+
+
+def test_what_is_left_is_found_by_the_folder_of_its_installation(stand: Stand) -> None:
+    run, thread = stand.start(*opening(stand), DEAF)
+    thread.open()
+    try:
+        assert agent_container.using(stand.root) == [stand.name(run)]
+        assert not agent_container.using(stand.root.parent)
+        docker("rm", "--force", *stand.containers(), *stand.gates())
+        assert agent_container.using(stand.root) == [stand.name(run)]  # The network alone.
+    finally:
+        thread.close()
+    assert stand.launcher.gone(run) and stand.nothing_is_left()  # As the next server asks.
+    assert not agent_container.using(stand.root)
 
 
 def test_a_container_that_docker_cannot_start(
     stand: Stand, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    real = agent_container.client
-
-    def client(identity: str) -> Any:
-        next((stand.root / "programs").iterdir()).unlink()
-        return real(identity)
-
-    monkeypatch.setattr(agent_container, "client", client)
+    between(monkeypatch, lambda _name: next((stand.root / "programs").iterdir()).unlink(), stand)
     _, thread = stand.start(["exit", 0])
     soon(lambda: thread.stop_reason)
     soon(stand.nothing_is_left)
@@ -557,7 +738,7 @@ def test_two_runs_at_once_have_a_gate_and_a_container_each(stand: Stand) -> None
     try:
         assert [thread.open() for _, thread in started] == [ID, ID]
         assert len(stand.gates()) == len(stand.containers()) == 2
-        assert all(gate.server.limits is THREAD for gate in stand.launcher._gates.values())
+        assert len({gate.address for gate in stand.launcher._gates.values()}) == len(stand.networks()) == 2
         started[0][1].close()
         assert len(stand.gates()) == len(stand.containers()) == 1 and started[1][1].state == "IDLE"
     finally:

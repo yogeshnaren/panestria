@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from agent_container_support import CODE, FIXTURES, OFFER, OFFERED, PAGE, SIGNED_IN, done, soon, stand_in
+from agent_container_support import CODE, FIXTURES, OFFER, OFFERED, PAGE, SIGNED_IN, Gates, done, soon, stand_in
 from panestria.brokers.harness.agent_thread import AgentLaunch, ThreadProtocolError
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.cli import agents
@@ -144,6 +144,7 @@ class Case:
         self.root, self.boxes, self.shown = folder / "home/agents", list[Any](), list[SignInPage]()
         self.ends, self.monkeypatch = True, monkeypatch
         monkeypatch.setattr(agent_container, "image_is_here", lambda: True)
+        self.gates = Gates(monkeypatch)
         monkeypatch.setattr(agent_container, "remove", lambda _name: self.ends)
         monkeypatch.setattr(agent_container, "create", self.create)
         monkeypatch.setattr(agent_container, "client", lambda _identity: (self.argv, {}))
@@ -174,7 +175,7 @@ class Case:
             self.sign_in(seconds)
 
     def left(self) -> dict[str, str]:
-        assert not list((self.root / "gates").iterdir())
+        assert not self.gates.open
         return {path.name: path.read_text() for path in self.folder.iterdir() if path.name != "lock"}
 
 
@@ -327,7 +328,6 @@ def test_what_a_killed_one_has_left_is_removed(case: Case) -> None:
     (case.folder / "new/auth.json").write_text("of the killed one, and longer")
     case.sign_in()
     assert case.left() == {"auth.json": "new"}
-    assert (case.root / "gates").stat().st_mode & 0o777 == 0o700
 
 
 def test_a_closed_folder_of_the_program_does_not_stop_the_next_one(case: Case) -> None:

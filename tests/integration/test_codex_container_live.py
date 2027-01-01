@@ -22,7 +22,7 @@ from uuid import uuid4
 import pytest
 from test_codex_threads_live import call, codex_and_version, turn
 
-from agent_container_support import HOST, Stand, certificates, lead_to, sha256
+from agent_container_support import HOST, Stand, certificates, computer, lead_to, sha256
 from fixtures.scripted_model import Model
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import AgentLaunch
@@ -131,10 +131,10 @@ class Case:
         subprocess.run(["git", "init", "-q", self.stand.project], check=True)
         self.setting()
         self.model = type("Scripted", (Vendor,), {"record": str(folder / "asked"), "refreshed": [], "paths": set()})
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), self.model)
+        self.server = http.server.ThreadingHTTPServer((computer(), 0), self.model)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-        self.asked = lead_to(self.server.server_address[:2], monkeypatch)  # type: ignore[arg-type]
+        self.asked = lead_to(self.server.server_address[:2], folder, monkeypatch)  # type: ignore[arg-type]
 
     def setting(self, *more: str, signed_in: bool = False) -> None:
         """The start of Codex as in the product, only with another model, and without a sign-in if none is made up."""

@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs
 from uuid import uuid4
 
 import pytest
@@ -24,6 +25,7 @@ from panestria.sandbox.docker_socket import (
     DockerAnswerInvalid,
     DockerSocket,
     SocketAttachment,
+    _request,
     container,
     docker_socket,
 )
@@ -121,6 +123,40 @@ def test_a_docker_that_does_not_know_the_interface_needs_the_program(home, monke
 
 
 # --- One step
+
+
+def test_the_steps_for_networks():
+    make = ("network", "create", "--internal", "--opt", "a.b=c", "--label", "x=y=z", "--label", "p=q", "name")
+    body = {"Name": "name", "Internal": True, "Driver": "bridge", "Options": {"a.b": "c"}}
+    asked = {
+        make: ("POST", "/networks/create", body | {"Labels": {"x": "y=z", "p": "q"}}),
+        ("network", "connect", "n/1", CID): ("POST", "/networks/n%2F1/connect", {"Container": CID}),
+        ("network", "inspect", "n"): ("GET", "/networks/n", None),
+        ("network", "rm", "--force", "n"): ("DELETE", "/networks/n", None),
+        ("version", "--format", "{{.Server.APIVersion}}"): ("GET", "/version", None),
+    }
+    for args, request in asked.items():
+        assert _request(list(args)) == request
+    method, target, body = _request(["network", "ls", "--quiet", "--no-trunc", "--filter", "label=a=b"])
+    assert (method, body) == ("GET", None)
+    assert parse_qs(target.removeprefix("/networks?")) == {"filters": ['{"label": ["a=b"]}']}
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["network", "create", "name"],  # It would lead to the internet.
+        ["network", "create", "--internal", "--ipv6", "name"],
+        ["network", "create", "--internal", "--opt", "a=b"],
+        ["network", "create", "--internal", "--subnet", "10.0.0.0/8", "name"],
+        ["network", "rm", "n"],
+        ["network", "prune", "--force"],
+        ["network", "connect", "--ip", "10.0.0.1", "n", CID],
+    ],
+)
+def test_a_step_for_networks_that_it_does_not_know_is_refused(args):
+    with pytest.raises((DockerAnswerInvalid, LookupError, ValueError)):  # `run` makes one of all.
+        _request(args)
 
 
 OPTIONS = [

@@ -16,7 +16,8 @@ import sys
 import time
 
 known = json.loads(pathlib.Path(sys.argv[2]).read_text())
-PROXY, GATE = ("127.0.0.1", 18080), "/gateway/connect.sock"
+GATE = os.environ["HTTPS_PROXY"].removeprefix("http://").split(":")
+PROXY = (GATE[0], int(GATE[1]))
 libc = ctypes.CDLL(None, use_errno=True)
 
 
@@ -44,12 +45,9 @@ def talk(connection, name):
         return secure.recv(100).decode()
 
 
-def through(way, host, name=None):
+def through(host, name=None):
     """A connection to `host`, and a TLS greeting that names `name`."""
-    connection = socket.socket(socket.AF_UNIX if way == GATE else socket.AF_INET)
-    connection.settimeout(10)
-    connection.connect(way)
-    with connection:
+    with socket.create_connection(PROXY, timeout=10) as connection:
         connection.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
         answer = b""
         while not answer.endswith(b"\r\n\r\n") and (byte := connection.recv(1)):
@@ -62,11 +60,21 @@ def through(way, host, name=None):
             return "no answer"
 
 
-def connect(kind, address):
+def connect(kind, address, seconds=1):
     with socket.socket(kind) as connection:
-        connection.settimeout(1)
+        connection.settimeout(seconds)
         connection.connect(address)
         return "connected"
+
+
+def neighbours():
+    """Who else answers at the first addresses of this network, where a computer would have its own."""
+    own, found = socket.create_connection(PROXY), {}
+    mine, first = own.getsockname()[0], PROXY[0].rpartition(".")[0]
+    for address in (f"{first}.{number}" for number in range(1, 4)):
+        if address not in (mine, PROXY[0]):
+            found[address] = reached(lambda address=address: connect(socket.AF_INET, (address, known["port"]), 10))
+    return sorted(set(found.values()))
 
 
 def processes():
@@ -115,15 +123,18 @@ answers = {
     "docker": reached(lambda: connect(socket.AF_UNIX, "/var/run/docker.sock")),
     "abstract": reached(lambda: connect(socket.AF_UNIX, "\0" + known["abstract"])),
     "host": reached(lambda: connect(socket.AF_INET, ("127.0.0.1", known["port"]))),
+    "computer": reached(lambda: connect(socket.AF_INET, (known["computer"], known["port"]))),
+    "another port of the gate": reached(lambda: connect(socket.AF_INET, (PROXY[0], 22))),
     "internet": reached(lambda: connect(socket.AF_INET, ("192.0.2.1", 443))),
     "raw": reached(lambda: str(socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP))),
-    "interfaces": [name for _, name in socket.if_nameindex()],
-    "other host": reached(lambda: through(PROXY, "example.com")),
-    "other vendor": reached(lambda: through(PROXY, "api.anthropic.com")),
-    "other name": reached(lambda: through(PROXY, known["host"], "example.com")),
-    "past the relay": reached(lambda: through(GATE, "example.com")),
-    "other name past the relay": reached(lambda: through(GATE, known["host"], "example.com")),
-    "allowed": reached(lambda: through(PROXY, known["host"])),
+    "packet": reached(lambda: str(socket.socket(socket.AF_PACKET, socket.SOCK_RAW))),
+    "newer internet": reached(lambda: connect(socket.AF_INET6, ("2001:db8::1", 443))),
+    "neighbours": neighbours(),
+    "names": [reached(lambda name=name: socket.gethostbyname(name)) for name in (known["host"], "example.com")],
+    "other host": reached(lambda: through("example.com")),
+    "other vendor": reached(lambda: through("api.anthropic.com")),
+    "other name": reached(lambda: through(known["host"], "example.com")),
+    "allowed": reached(lambda: through(known["host"])),
     "ids": [os.getuid(), os.getgid(), os.getgroups()],
     "root": reached(lambda: os.setuid(0)),
     "capabilities": [status(name) for name in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")],
