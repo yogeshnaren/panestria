@@ -97,7 +97,7 @@ EXPECTED: dict[str, str | set[str]] = {
     "ask": "Ask offline; provide a question argument, a file or bounded ",
     "tui": "Open the keyboard offline Ask application; run the local ser",
     "memory": {"add", "correct", "forget", "list", "pin", "purge", "restore", "search", "show", "unpin"},
-    "serve": "Run Ask, Mission Control and, with a Build configuration, Bu",
+    "serve": "Run your agents, Ask and, with a Build configuration, Build on",
     "service": {"install", "logs", "status", "uninstall"},
     "pair-code": "Print a one-use browser code for one session scope; never pr",
     "setup": "Prepare everything that Ask and the dashboard need: database",

@@ -15,7 +15,7 @@ downloads.
   [`constraints/runtime.txt`](../../constraints/runtime.txt).
 
 A computer with fewer than 4 processor threads or less than 4.5 GB of memory is too small for the language model.
-Panestria runs there without it: you have the dashboard, but Ask gives no answers. Setup sees this by itself and does not
+Panestria runs there without it: you have the page and your agents, but Ask gives no answers. Setup sees this by itself and does not
 download the model, and you do not need Ollama.
 
 ## 1. Prepare the computer
@@ -95,16 +95,62 @@ Panestria does not store the text of your questions and answers. It keeps a reco
 it took, and checksums. So copy an answer that you want to keep. Text is stored only if you save it yourself, as memory or
 as a correction.
 
-## 5. Open the dashboard
+## 5. Open the page
 
 Open <http://127.0.0.1:8768> in the browser of the same computer. The page asks for a code. This command prints one, which
 is valid for two minutes:
 
 ```sh
-panestria pair-code --scope ask
+panestria pair-code --scope agents
 ```
 
-Enter it under **Ask session**.
+The page shows the work of your AIs, and what is still missing before one can work. **Settings** has a link to everything
+else: asking the model on your computer, its memory, and builds. That page asks for a code of its own, from
+`panestria pair-code --scope ask`.
+
+## 6. Let Codex work for you
+
+**This is new, and no real work was done with it yet.** It is tested only with a stand-in for Codex, and nobody has
+checked independently how safe the container is. So try it with a public project that you could lose, and not for real
+work. What you write and what Codex reads goes to OpenAI.
+
+It needs Linux, Docker, an account of yours at OpenAI, and [Codex](https://learn.chatgpt.com/docs/codex/cli) on this
+computer, in the version that Panestria is tested with. That is 0.163.0 now. The installer of its maker gets it. Your own
+`codex` is this version then too, until you update it:
+
+```sh
+curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release 0.163.0
+```
+
+Do these steps once:
+
+```sh
+panestria sandbox prepare-image
+panestria agents add codex
+panestria agents sign-in codex
+```
+
+The first gets the container in which Codex works, if `panestria setup` has not done that already.
+
+The second checks your Codex and keeps a copy of it, so you can update yours afterwards. If it says
+`agent_program_not_tested`, another Codex was found first. Then add `--from ~/.local/bin`, where the installer puts it.
+
+The third shows a page and a code to sign in with. Panestria never sees your password.
+
+Then say on the page what you would like done, and name the folder of your project. It must be a Git repository with a
+commit. Codex works in a copy, asks you before it changes a file or runs a command that can change something, and never
+changes your folder.
+
+What does not work yet:
+
+- Codex sees only what you have committed.
+- Its container has Python, but no Git, no compiler and no Node. So it cannot run the tests of most projects.
+- **Nothing brings the finished work into your project.** The page shows what Codex has changed. The files are in
+  `~/.local/share/panestria/agent-copies`, in a folder with a long number, and you can copy one from there after you have
+  read it. Do not use Git there, and do not open that folder with an editor that does. An agent can change the settings of
+  Git in its copy, and then Git starts whatever they name.
+
+## 7. Stop it, or run it without a window
 
 Ctrl+C in the first window ends Panestria, and so does closing the window. After a restart of the computer, run only
 `panestria serve` again.
@@ -147,11 +193,14 @@ panestria uninstall --delete-data
 ```
 
 It lists everything that it is going to delete, shows the command for a [backup](BACKUP-AND-RESTORE.md), and asks you to
-type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals)
-and the records of your questions, the settings and the model. Backups that you have made stay in
-`~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one of them. Files of Build and
-research stay too, because your work can be in them. After it, these commands remove the program and what is left. If
-there are backups, or files of Build or research, the third one refuses:
+type a name before it deletes anything. This deletes the database with what you have saved (memory, corrections, goals),
+your work with agents and the records of your questions, the settings, the model, and the sign-ins and programs of your
+agents. Your own Codex stays as it is. Panestria does not tell OpenAI that its sign-in is gone.
+
+Backups that you have made stay in `~/.local/share/panestria/backups`, and `panestria setup --restore` can begin with one
+of them. The files of Build and research and the copies in which agents worked (`agent-copies`) stay too, because your
+work can be in them. After it, these commands remove the program and what is left. If any of these files are there, the
+third one refuses:
 
 ```sh
 rm ~/.local/bin/panestria

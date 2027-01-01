@@ -1,6 +1,6 @@
 import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject} from 'react';
 import {NEW, inTurn, live, phone, vendor, type Asked, type Entry, type Fleet, type Thread} from './fleet';
-import {Arrow, project, sends, useNow} from './Home';
+import {Arrow, project, sends, useNow, whyNot} from './Home';
 import {useSteady} from './steady';
 import {exact, exactName, hides, line, prose} from './visible';
 
@@ -271,7 +271,7 @@ function Line({fleet, thread, entry, name}: {fleet:Fleet, thread:string, entry:E
     case 'REQUEST': return <div><p className="small soft">{name} asked for your permission. {entry.request_state && answered[entry.request_state]} {entry.request_id && <button className="link" onClick={()=>setShown(!shown)} aria-expanded={shown}>{shown ? 'Hide it' : 'Show it'}</button>}</p>
       {shown && (asked ? <Request asked={asked} name={name}/> : <p className="small soft">One moment…</p>)}</div>;
     case 'TURN_ENDED': return <div><p className="small soft">{event.result ? outcome[event.result] : 'The turn ended.'}{event.still_running>0 && ` ${count(event.still_running,'command that it started still runs','commands that it started still run')}.`}</p>{text && <div className="says"><p>{text}</p></div>}{cut}</div>;
-    case 'STOPPED': return <p className="small soft">{event.text==='closed_by_owner' ? `${name} was closed.` : `The program of ${name} ended (${text}).`}</p>;
+    case 'STOPPED': {const known = whyNot(fleet.thread(thread)?.agent ?? '',event.text ?? ''); return <p className="small soft">{event.text==='closed_by_owner' ? `${name} was closed.` : known ? `${name} could not start. ${known}` : `The program of ${name} ended (${text}).`}</p>;}
     default: return null;
   }
 }

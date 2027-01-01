@@ -180,6 +180,24 @@ def remove(name: RunName) -> bool:
         return False
 
 
+def using(folder: Path) -> dict[str, str]:
+    """The containers of agents and sign-ins that have something of this folder, by their ids.
+
+    It has to be the one for the agents of an installation. All of them also have two files of Panestria's own program,
+    and several installations can use the same one.
+    """
+    found = {}
+    for identity in _listed("label=panestria.purpose=agent"):
+        actual = _inspect(identity)
+        if any(Path(mount.get("Source", "")).is_relative_to(folder) for mount in actual["Mounts"]):
+            found[identity] = str(actual["Name"]).removeprefix("/")
+    return found
+
+
+def end(identity: str) -> None:
+    _docker("rm", "--force", "--volumes", identity)
+
+
 def _fault(state: dict[str, Any]) -> str:
     """What went wrong with a container that is removed now. Nobody can ask for it later."""
     code = state["ExitCode"]

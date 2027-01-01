@@ -1018,7 +1018,17 @@ const tests = {
     const s = {scopes:['agents']}, {page,close} = await open(s,{pair:false}); await expect(page.getByRole('heading',{name:'Load this page again'})).toBeVisible(); await close();
   },
   async 'without an AI the page says so'() {
-    const s = {agents:[{agent:'codex',reason:'agent_unavailable'}]}, {page,close,fresh} = await open(s); await expect(page.getByRole('heading',{name:'No AI is ready yet'})).toBeVisible(); await expect(page.getByText('Not set up on this computer')).toBeVisible(); await expect(fresh).toHaveCount(0); await close();
+    const s = {agents:[{agent:'codex',reason:'agent_unavailable'}]}, {page,close,fresh} = await open(s); await expect(page.getByRole('heading',{name:'No AI is ready yet'})).toBeVisible(); await expect(page.getByText('Cannot be used now. To look for the reason: panestria doctor')).toBeVisible(); await expect(fresh).toHaveCount(0);
+    await close();
+    const ways = [['agent_program_missing','Set it up first: panestria agents add codex'],['agent_sign_in_missing','Sign in first: panestria agents sign-in codex'],['agent_sign_in_damaged','Sign in again: panestria agents sign-in codex'],
+      ['agent_docker_unavailable','Docker does not answer. Start it, then wait a moment. To look for the reason: panestria doctor'],['agent_folder_refused',/^No agent may work in the folder where Panestria keeps its data\. /],['agent_image_missing','Get its container first: panestria sandbox prepare-image'],['agent_not_supported','Comes later'],['agent_new','Cannot be used now (agent_new)']];
+    await Promise.all(ways.map(async([reason,says])=>{const {page,close} = await open({agents:[{agent:'codex',reason}]}); await expect(page.getByText(says,{exact:true})).toBeVisible(); await close();}));
+    // With earlier work, too: there is no field for new work then, and the page says why. A phone only shows the work.
+    const one = thread({title:'Earlier'}), off = {threads:[one],agents:[{agent:'codex',reason:'agent_docker_unavailable'}],entries:{[one.id]:[told(1,'Go','DONE'),did(2,'STOPPED',{text:'agent_sign_in_missing'}),did(3,'STOPPED',{text:'killed'})]}};
+    const at = await open(off), region = at.page.getByRole('region',{name:'No AI is ready'}); await expect(region).toContainText('No AI can be used now'); await expect(region).toContainText('Docker does not answer.'); await expect(at.fresh).toHaveCount(0);
+    await at.show('Earlier'); await expect(at.page.getByText('Codex could not start. Sign in first: panestria agents sign-in codex')).toBeVisible(); await expect(at.page.getByText('The program of Codex ended (killed).')).toBeVisible(); await at.close();
+    const all = await open({threads:[one],agents:two}); await expect(all.fresh).toBeVisible(); await expect(all.page.getByRole('region',{name:'No AI is ready'})).toHaveCount(0); await all.close();
+    const small = await open(off,onPhone); await expect(small.page.getByText('Earlier')).toBeVisible(); await expect(small.page.getByText('No AI can be used now')).toHaveCount(0); await small.close();
   },
   async 'a wrong code says so, and a right one opens the page by itself'() {
     const s = {session:false}, {page,close,enter,fresh} = await open(s,{pair:false}); await expect(page.getByText('panestria pair-code --scope agents')).toBeVisible(); await enter('00000000'); await expect(page.getByRole('alert')).toContainText('That code did not work.'); await expect(page.getByLabel('Enter the code that it prints:')).toBeFocused(); await expect(page.getByLabel('Enter the code that it prints:')).toHaveValue(''); await page.keyboard.type('abcd-ef12'); await expect(fresh).toBeFocused(); await close();

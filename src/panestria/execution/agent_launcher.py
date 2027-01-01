@@ -37,6 +37,7 @@ from panestria.sandbox.profiles import SandboxRejected
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
 ROOT_FOLDER = "agents"  # In the folder of an installation. The launcher gets it as `root`.
+COPIES_FOLDER = "agent-copies"  # Beside it, and nothing else is in there.
 PROGRAMS_FOLDER, SIGN_IN_FOLDER = "programs", "sign-in"  # Below it.
 _SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
 
@@ -173,7 +174,7 @@ class ContainerLauncher(AgentContainers):
     """The `Launcher` of the product. `root` is the one of `AgentContainers`.
 
     `copies` has the copy of the project that a run works on. `private` is what no agent may see besides the places that
-    are known here: the folders of this installation's settings and data, if they are not at their usual place.
+    are known here: the files and folders of this installation's settings and data, wherever they are.
     """
 
     def __init__(
@@ -188,7 +189,22 @@ class ContainerLauncher(AgentContainers):
     ) -> None:
         super().__init__(root, agents=agents, limits=limits)
         self._project_id, self._copies = project_id, copies
-        self._private = (root, *private)
+        self._private = private
+
+    @classmethod
+    def of_this_installation(cls, project_id: str, *private: Path) -> ContainerLauncher:
+        home = installation.folder().resolve()
+        return cls(home / ROOT_FOLDER, project_id, ProjectCopies(home / COPIES_FOLDER), private=private)
+
+    def version(self, agent: AgentKind) -> str:
+        """The owner hears what is missing before they write, and not when the thread starts."""
+        pin = self._pin(agent)
+        if not self._may_be_seen(self._copies.root / "of-a-thread" / "project", copy=True):
+            raise KernelDenied("agent_folder_refused")  # No thread could work where this installation lies.
+        version = super().version(agent)
+        if pin.sign_in:
+            check_sign_in(self._root / SIGN_IN_FOLDER / agent / pin.sign_in)
+        return version
 
     def project(self, folder: str) -> Project:
         return self._copies.project(folder)
@@ -217,29 +233,40 @@ class ContainerLauncher(AgentContainers):
     def _project(self, run: ThreadRun) -> Path:
         """The folder that this run may write. Refused if it could show or change anything else of the owner."""
         folder = self._copies.folder_of(run)
-        homes = {Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(), Path.home().resolve()}
-        private = [*self._private, installation.folder(), *agent_container.TAKEN]
-        private += [Path(panestria.__file__).parent, Path(sys.prefix)]  # This program runs outside of any container.
-        private += [home / name for home in homes for name in _OF_THE_OWNER]
-        private += [Path(os.environ[name]) for name in _MOVED if os.environ.get(name)]
-        private = [path.resolve() for path in private]
         try:
             info = folder.lstat()
             allowed = (
-                os.path.realpath(folder) == str(folder)
-                and "," not in str(folder)  # Docker would read an option after it.
-                and stat.S_ISDIR(info.st_mode)
+                stat.S_ISDIR(info.st_mode)
                 and info.st_uid == os.getuid()
-                and not any(home.is_relative_to(folder) for home in homes)
-                # Hidden folders of a home hold keys and sign-ins: .ssh, .codex, .claude, .cursor, .config and more.
-                and not any(_first_below(home, folder).startswith(".") for home in homes)
-                and not any(path.is_relative_to(folder) or folder.is_relative_to(path) for path in private)
+                and self._may_be_seen(folder, copy=folder == self._copies.place(run))
             )
         except OSError:
             allowed = False
         if not allowed:
             raise KernelDenied("agent_folder_refused")
         return folder
+
+    def _may_be_seen(self, folder: Path, *, copy: bool) -> bool:
+        """Whether an agent may see this path. It does not have to exist yet.
+
+        The copies lie in the folder of the installation, which is a hidden one. Nothing else there is allowed.
+        """
+        homes = {Path(pwd.getpwuid(os.getuid()).pw_dir).resolve(), Path.home().resolve()}
+        around = [path.resolve() for path in (*self._private, installation.folder())]
+        private = [self._root, *agent_container.TAKEN]
+        private += [Path(panestria.__file__).parent, Path(sys.prefix)]  # This program runs outside of any container.
+        private += [home / name for home in homes for name in _OF_THE_OWNER]
+        private += [Path(os.environ[name]) for name in _MOVED if os.environ.get(name)]
+        private = [path.resolve() for path in private]
+        return (
+            os.path.realpath(folder) == str(folder)
+            and "," not in str(folder)  # Docker would read an option after it.
+            and not any(home.is_relative_to(folder) for home in homes)
+            # Hidden folders of a home hold keys and sign-ins: .ssh, .codex, .claude, .cursor, .config and more.
+            and (copy or not any(_first_below(home, folder).startswith(".") for home in homes))
+            and not any(path.is_relative_to(folder) for path in (*private, *around))
+            and not any(folder.is_relative_to(path) for path in (private if copy else (*private, *around)))
+        )
 
 
 def check_sign_in(path: Path) -> None:

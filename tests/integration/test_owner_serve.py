@@ -43,6 +43,7 @@ from panestria.api.mission_web import load_mission_assets
 from panestria.api.owner import owner_profile, serve_owner
 from panestria.assets import AssetUnavailable
 from panestria.cli.main import app as cli
+from panestria.cli.owner import serve_command
 from panestria.config import Settings
 from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
 from panestria.contracts.hardware import Accelerator
@@ -403,7 +404,7 @@ def test_pair_code_pairs_one_scope_and_a_build_session_lasts_an_hour(served: Ser
         assert re.fullmatch(r"[0-9A-F]{8}", said[0])
         assert said[1:4] == [
             "",
-            f'Enter this code at {owner_setup.config.origin} under "{scope.capitalize()} session".',
+            f'Enter this code at {owner_setup.config.origin}/#more under "{scope.capitalize()} session".',
             "It works once, and for two minutes.",
         ]
         assert (len(said) > 4) is (scope == "build")  # Then it says when the page has that part.
@@ -428,3 +429,27 @@ def test_serve_without_a_dashboard_build_refuses_and_releases_the_port(
     with pytest.raises(LocalApplicationRejected, match="^mission_build_required$"):
         serve_owner(owner_setup.path, assets=owner_setup.path.parent / "no-such-build")
     released(owner_setup.config.bind_port)
+
+
+def test_the_command_gives_the_server_the_agents_of_this_installation(
+    owner_setup: Owner, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    given = list[Any]()
+    monkeypatch.setattr("panestria.api.owner.serve_owner", lambda *_args, launcher, **_more: given.append(launcher))
+    monkeypatch.setenv("PANESTRIA_DATABASE_URL", owner_setup.task["dsn"])
+    real, link = tmp_path / "installation", tmp_path / "link"
+    real.mkdir(mode=0o700)
+    link.symlink_to(real)
+    monkeypatch.setenv("PANESTRIA_HOME", str(link))
+    serve_command(owner_setup.path, owner_setup.build, owner_setup.assets)
+    (launcher,) = given
+    config = owner_setup.config
+    assert launcher._project_id == str(config.project_id)
+    assert (launcher._root, launcher._copies.root) == (real / "agents", real / "agent-copies")  # Without the link.
+    private = [owner_setup.path, config.token_file, config.runtime_directory, config.model_cache]
+    assert set(launcher._private) == {*private, link / "database.url", owner_setup.build}
+
+    # There is no place for agents then. Everything else works as before.
+    monkeypatch.setenv("PANESTRIA_HOME", "somewhere")
+    serve_command(owner_setup.path, None, owner_setup.assets)
+    assert given[1:] == [None]

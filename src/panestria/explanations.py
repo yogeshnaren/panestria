@@ -38,8 +38,8 @@ EXPLANATIONS: dict[str, str] = {
     "capacity_unknown": "Panestria cannot see how much memory or disk space is free. " + _CHECK,
     "cpu_headroom_unknown_or_insufficient": "Ask needs a computer with at least 4 logical processor cores.",
     "computer_too_small_for_model": "This computer is too small for the local model, which needs 4 processor "
-    "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The dashboard and your "
-    "memories work.",
+    "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The page, your agents "
+    "and your memories work.",
     "gpu_pressure_or_unknown": "Too little memory of the graphics card is free: the model needs 3.5 GB. Close a "
     "program that uses the card, such as a game. Or run `panestria model graphics-card off` and restart Panestria.",
     "gpu_initialization_unavailable": "The graphics card does not work now, usually because its driver was updated. "
@@ -116,9 +116,9 @@ EXPLANATIONS: dict[str, str] = {
     "`panestria agents add` with the name of the agent.",
     "agent_program_not_installed": "The program of this agent, or a part of it, was not found on this computer. "
     "Install it as its vendor says. If it is installed, name its folder with `--from`.",
-    "agent_program_not_tested": "The program that was found is not the one that Panestria is tested with, so it was "
-    "not taken over. It may be another version, or a script that starts the program. If the right one is somewhere "
-    "else, name its folder with `--from`.",
+    "agent_program_not_tested": "The program that was found is another version than the tested one, or only a "
+    "script that starts it, so it was not taken over. The guide for the first steps says how to get the tested one. "
+    "If you have it already, name its folder with `--from`.",
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
     "prepare-image`.",
@@ -136,8 +136,9 @@ EXPLANATIONS: dict[str, str] = {
     "changed; start again to get a new code.",
     "agent_sign_in_under_way": "Somebody is signing in to this agent already. Finish that sign-in or stop it, and then "
     "try again.",
-    "agent_folder_refused": "An agent may not work in this folder. It must be a folder of your own, without a comma in "
-    "its path and given without any link, that does not contain your home folder, sign-ins or Panestria itself.",
+    "agent_folder_refused": "No agent may work where this Panestria keeps its data. The path of its folder must "
+    "have no comma and no link in it, and not lie in a folder of the system or with sign-ins, such as `.codex`. "
+    "PANESTRIA_HOME names another one.",
     "agent_container_refused": "Panestria could not make a container with all the limits that this agent must have, "
     "so nothing was started. The log says why.",
     # Anything that is sent to the server.
@@ -209,11 +210,11 @@ EXPLANATIONS: dict[str, str] = {
     "local_runtime_path_too_long": "The name of this folder is too long for the connection to the model. Choose a "
     "folder nearer to your home folder.",
     # Sessions.
-    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code from `panestria "
-    "pair-code --scope ask`. In a terminal, look whether the server of another installation is running.",
-    "csrf_denied": "This session has ended. Pair again with a new code from `panestria pair-code --scope ask`.",
-    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with `panestria pair-code --scope "
-    "ask`; it is valid for two minutes.",
+    "unauthorized": "The server does not accept this session or token. In a browser, enter a new code; the page says "
+    "which command gives it. In a terminal, look whether the server of another installation is running.",
+    "csrf_denied": "This session has ended. Pair again with a new code; the page says which command gives it.",
+    "invalid_pairing_code": "This code is wrong, too old or used. Get a new one with the command that the page "
+    "names; it is valid for two minutes.",
     "session_scope_denied": "This page is paired, but not for this. Enter a code for it as well, for example from "
     "`panestria pair-code --scope ask`.",
     "invalid_host": _OTHER_ADDRESS,

@@ -447,11 +447,11 @@ def test_a_computer_that_is_too_small_gets_everything_but_the_model(home: Path, 
 
     body = json.loads(run("setup", "--yes", "--json", "--port", free_port(), small=True))
     assert body["status"] == "READY" and "too small for the local model" in body["notes"][0]
-    assert body["next_steps"] == ["panestria serve", "panestria pair-code --scope ask"]
+    assert body["next_steps"] == ["panestria serve", "panestria pair-code --scope agents"]
     settings, _ = load_local_settings(home / "local/local.json")  # The server accepts them.
     assert not [path for path in settings.model_cache.rglob("*") if path.is_file()]
     text = run("setup", "--yes", small=True)
-    assert "Starts the dashboard." in text and "  2. http" in text and "panestria ask" not in text
+    assert "Starts the page." in text and "  2. http" in text and "panestria ask" not in text
 
     done = subprocess.run(
         [*command, "-", "uninstall", "--delete-data"], capture_output=True, text=True, timeout=200, input=""
@@ -685,6 +685,93 @@ def test_uninstall_removes_the_model_of_a_killed_server(
         assert not exists("container", left) and not exists("container", database.name(home))
         for other in (of_a_running_one, of_another_folder):
             assert exists("container", other) and other not in result.stderr
+    finally:
+        for name in names:
+            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+
+
+def agents_of(home: Path) -> tuple[Path, Path]:
+    """What `panestria agents` and a thread leave in an installation: a sign-in, and a file in the copy of a project."""
+    sign_in, work = home / "agents/sign-in/codex/auth.json", home / f"agent-copies/{uuid4()}/project/work.txt"
+    for file in (sign_in, work, home / "agents/programs/codex"):
+        file.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        file.write_text("made up")
+    (home / "agents/programs").chmod(0o500)  # A folder that nothing can be deleted from as it is.
+    return sign_in, work
+
+
+@pytest.mark.parametrize("with_setup", [True, False])
+def test_uninstall_deletes_the_sign_in_of_an_agent_and_keeps_its_work(home: Path, with_setup: bool) -> None:
+    if with_setup:
+        provide()
+    sign_in, work = agents_of(home)
+    assert uninstall("--yes").exit_code == 0 and sign_in.exists() and work.exists()
+
+    wrong = uninstall("--delete-data", answer="something")
+    assert wrong.exit_code == 2 and sign_in.exists(), wrong.stderr
+    assert f"{home / 'agents'}, with everything in it: the sign-ins, the programs and the conversations" in wrong.stderr
+    assert f"What is in {home / 'agent-copies'} stays. It belongs to your agents" in wrong.stderr
+
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and f"but not what is in {home / 'agent-copies'}." in removed.stdout, removed.stderr
+    assert [path.name for path in home.iterdir()] == ["agent-copies"] and work.read_text() == "made up"
+
+    shutil.rmtree(work.parent.parent)
+    empty = uninstall("--delete-data")
+    assert (
+        empty.exit_code == 0
+        and "agent-copies stays" not in empty.stderr
+        and "but not" not in empty.stdout
+        and not home.exists()
+    ), empty.stderr
+
+
+def test_uninstall_does_not_follow_a_link_to_agents(
+    home: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sign_in, _ = agents_of(tmp_path / "elsewhere")
+    home.mkdir(mode=0o700)
+    (home / "agents").symlink_to(tmp_path / "elsewhere/agents")
+    # What another user has behind the link does not stop it, because nothing there is deleted.
+    (tmp_path / "elsewhere/agents/closed").mkdir(mode=0)
+    monkeypatch.setattr(setup, "_is_of_another", lambda path: path.name == "closed")
+    removed = uninstall("--delete-data")
+    assert removed.exit_code == 0 and sign_in.exists() and (home / "agents").is_symlink()
+    assert f"What is in {home / 'agents'} stays" in removed.stderr
+
+
+def test_what_changed_during_the_question_is_not_deleted(home: Path, tmp_path: Path) -> None:
+    """After the look and before the yes, a thread can begin, or a link can come where a folder was."""
+    _, work = agents_of(home)
+    with pytest.raises(SetupStopped):
+        setup._delete_whole(home / "agent-copies")
+    assert work.exists()
+
+    sign_in, _ = agents_of(tmp_path / "elsewhere")
+    programs, link = tmp_path / "elsewhere/agents/programs", tmp_path / "agents"
+    link.symlink_to(tmp_path / "elsewhere/agents")
+    setup._delete_whole(link)
+    assert sign_in.exists() and stat.S_IMODE(programs.stat().st_mode) == 0o500
+
+
+def test_an_agent_of_a_killed_server_ends_before_its_files_are_deleted(home: Path, tmp_path: Path) -> None:
+    provide()
+    names = []
+    # The program can lie in the folder of the installation, as the guide has it. Another installation can use it, too.
+    program = home / "venv/relay.py"
+    program.parent.mkdir()
+    program.touch()
+    try:
+        for place in (home, tmp_path / "other"):
+            sign_in, _ = agents_of(place)
+            names.append(f"panestria-agent-{uuid4().hex}-1")
+            options = ["--label", "panestria.purpose=agent", "--mount", f"type=bind,src={sign_in},dst=/sign-in"]
+            options += ["--mount", f"type=bind,src={program},dst=/relay.py"]
+            docker("create", "--name", names[-1], "--pull", "never", *options, database.IMAGE)
+        result = uninstall("--yes")
+        assert result.exit_code == 0 and f"container {names[0]}: an agent" in result.stderr, result.stderr
+        assert not exists("container", names[0])
+        assert exists("container", names[1]) and names[1] not in result.stderr
     finally:
         for name in names:
             subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)

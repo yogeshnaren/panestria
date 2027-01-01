@@ -25,6 +25,9 @@ others for the same folder, copy them yourself.
 The folder of research may not be inside the folder of Build, or the other way round (`backup_folders_overlap`). Then
 move one of them, and write its new place into its configuration as `root`.
 
+**Of your work with agents, only the history is in it.** The sign-ins and the copies of your projects are not. So after
+you have brought a backup back on another computer, you can read what an agent did, but it cannot go on with it.
+
 **Read the `notices` in the answer.** If the database names files that are not in the backup, a notice says so. A notice
 also says if this is a bad moment, because workers of a Build plan are running. Then make another backup when the plan
 has ended.

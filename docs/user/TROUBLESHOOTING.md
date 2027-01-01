@@ -20,7 +20,7 @@ terminal, or as a service.
 | What you see | What to do |
 |---|---|
 | Too little memory is free | Ask needs about 4.5 GB of free memory for a moment. Close a program or some browser tabs. |
-| The computer is too small for the local model | It has fewer than 4 processor threads or less than 4.5 GB of memory. Ask is off there. The dashboard and your memories work. Accepted plans and background runs wait for ever, because they keep room for Ask free. |
+| The computer is too small for the local model | It has fewer than 4 processor threads or less than 4.5 GB of memory. Ask is off there. The page, your agents and your memories work. Accepted plans and background runs wait for ever, because they keep room for Ask free. |
 | The computer runs on battery | Connect the charger. To allow Ask on battery, set `"allow_battery": true` in `local.json` and restart the server. |
 | The first answer takes longer than the others | This is normal. The model leaves the memory after five minutes without a question, and has to come back. |
 | The graphics card has too little free memory | Close a program that uses the card, such as a game. Or run `panestria model graphics-card off` and restart the server. |
@@ -31,11 +31,21 @@ terminal, or as a service.
 
 `panestria doctor` names a folder. `local.json` is in the folder `local` inside it.
 
+## An agent does not work
+
+| What you see | What to do |
+|---|---|
+| "No AI can be used now", or "No AI is ready yet" | The page says below it what is missing for each one, and which command helps. Afterwards, wait a moment; the page looks again by itself. |
+| `agent_program_not_tested` after `panestria agents add codex` | Yours is another version. [Getting started](GETTING-STARTED.md#6-let-codex-work-for-you) has the command that installs the tested one. |
+| "Docker does not answer" | Start Docker. If it runs, `panestria doctor` says whether you may use it. |
+| "Codex could not start" | The page says why. For a code in brackets, `panestria explain CODE` says more. |
+| "It is not signed in" | Run `panestria agents sign-in codex` again. |
+
 ## The browser
 
 | What you see | What to do |
 |---|---|
-| The session has ended, or the page asks for a code | Run `panestria pair-code --scope ask` and enter the new code. For the page about Builds it is `--scope build`. A code is valid for two minutes and works once. |
+| The session has ended, or the page asks for a code | The page says which command gives a new code, for example `panestria pair-code --scope agents`. A code is valid for two minutes and works once. |
 | The page does not open | Is the server running? The address is the one that `panestria serve` prints, on this computer only. |
 | The old version of the page after an update | Reload the page. |
 

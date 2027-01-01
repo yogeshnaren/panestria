@@ -102,7 +102,7 @@ class Stand:
 
     def another(self) -> ContainerLauncher:
         """As the next server has it: it knows nothing of what ran before."""
-        copies: Any = SimpleNamespace(folder_of=self._folder)
+        copies: Any = SimpleNamespace(folder_of=self._folder, place=lambda _run: None, root=self.project)
         return ContainerLauncher(self.root, self.project_id, copies, agents={"codex": self.pin}, limits=self.limits)
 
     def _folder(self, run: ThreadRun) -> Path:

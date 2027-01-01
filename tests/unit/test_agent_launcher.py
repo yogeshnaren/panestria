@@ -53,7 +53,9 @@ class Case:
         self.programs.keep(stand_in().files, FIXTURES)
 
     def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
-        copies: Any = SimpleNamespace(folder_of=lambda _run: self.given)
+        copies: Any = SimpleNamespace(
+            folder_of=lambda _run: self.given, place=lambda _run: None, root=self.home / "data" / "agent-copies"
+        )
         self.launcher = ContainerLauncher(self.root, "p", copies, agents={"codex": pin}, **kwargs)
         return self.launcher
 
@@ -207,6 +209,49 @@ def test_no_folder_whose_place_the_container_needs(case: Case, monkeypatch: pyte
         case.launcher._project(ThreadRun(str(uuid4()), 1, None, None))
 
 
+def test_in_the_hidden_folder_of_the_installation_only_the_copy_of_the_thread_itself(
+    case: Case, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    data = case.home / ".data"  # Short, because the path of a socket has little room.
+    monkeypatch.setenv("PANESTRIA_HOME", str(data))
+    settings, database = data / "local" / "local.json", data / "database.url"
+    launcher = ContainerLauncher.of_this_installation("p", settings, database)
+    monkeypatch.setattr(launcher, "_agents", {"codex": stand_in()})
+    case.launcher, copies = launcher, data / "agent-copies"
+    AgentPrograms(data / "agents" / "programs").keep(stand_in().files, FIXTURES)
+    run = ThreadRun(str(uuid4()), 1, None, None)
+    own = copies / run.thread_id / "project"
+    monkeypatch.setattr(launcher._copies, "folder_of", lambda _run: case.given)
+    others = [own.parent, copies, data, data / "local", data / "agents" / "sign-in", own / "below"]
+    others += [copies / str(uuid4()) / "project", case.home / ".ssh"]
+    for path in (own, *others):
+        path.mkdir(parents=True, exist_ok=True)
+        case.given = path
+        assert (case.launch(run) == "agent_container_refused") == (path == own), path
+        case.created.clear()
+    for inside in (own / "local.json", own / "agents"):  # Settings that lie in the copy itself.
+        monkeypatch.setattr(launcher, "_private", (inside,))
+        case.given = own
+        assert case.launch(run) == "agent_folder_refused"
+
+
+@pytest.mark.parametrize("place", ["da,ta", ".codex/data", "link"])
+def test_an_installation_where_no_agent_can_work_says_so_before_a_thread_starts(
+    case: Case, monkeypatch: pytest.MonkeyPatch, place: str
+) -> None:
+    data = case.home / place
+    data.mkdir(parents=True, mode=0o700)
+    if place == "link":  # The copies are moved to another disk, for example.
+        (case.home / "elsewhere").mkdir(mode=0o700)
+        (data / "agent-copies").symlink_to(case.home / "elsewhere")
+    monkeypatch.setenv("PANESTRIA_HOME", str(data))
+    launcher = ContainerLauncher.of_this_installation("p")
+    monkeypatch.setattr(launcher, "_agents", {"codex": stand_in()})
+    AgentPrograms(data / "agents" / "programs").keep(stand_in().files, FIXTURES)
+    with denied("agent_folder_refused"):
+        launcher.version("codex")
+
+
 def test_a_thread_works_in_a_copy_of_the_project_that_it_names(case: Case) -> None:
     who = ("-c", "user.name=owner", "-c", "user.email=owner@example.invalid")
     for args in (("init", "-q"), (*who, "commit", "-q", "--allow-empty", "-m", "One")):
@@ -301,7 +346,22 @@ def test_every_thread_has_its_own_conversation_and_all_have_the_same_sign_in(cas
 
 
 def test_without_a_sign_in_no_container_is_made(case: Case) -> None:
-    signed_in(case).unlink()
+    file = signed_in(case)
+    assert case.launcher.version("codex") == stand_in().version
+    file.unlink()
+    assert case.launch() == "agent_sign_in_missing"
+    with denied("agent_sign_in_missing"):  # The page asks this before anybody writes.
+        case.launcher.version("codex")
+
+
+def test_a_sign_in_that_ends_while_the_copy_is_made(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    file = signed_in(case)
+
+    def folder_of(_run: ThreadRun) -> Path:
+        file.unlink()
+        return case.project
+
+    monkeypatch.setattr(case.launcher._copies, "folder_of", folder_of)
     assert case.launch() == "agent_sign_in_missing"
 
 

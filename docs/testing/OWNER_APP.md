@@ -24,7 +24,7 @@ serves another production build instead.
 
 In a terminal the process says when it answers, and at which address. If its output goes to a program or a file, it
 prints one line at the start instead, for example
-`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["activity", "ask", "build"]}`.
+`{"schema_version": 1, "status": "STARTING", "origin": "http://127.0.0.1:8768", "session_scopes": ["agents", "activity", "ask", "build"]}`.
 It starts the model as `local serve` does. Ctrl+C stops the server and its
 model, and so does closing the terminal. [`panestria service install`](../user/RUN-AS-A-SERVICE.md)
 starts it at every login instead. A startup failure prints one fixed code, such as
@@ -60,6 +60,8 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
+| `agents/` | Of the agents: Panestria's copies of their programs, the sign-ins, and what each needs to go on with a thread |
+| `agent-copies/` | The copy of the project for each thread. `panestria uninstall --delete-data` leaves it |
 | `backups/` | What [`panestria backup`](../user/BACKUP-AND-RESTORE.md) writes |
 
 `panestria setup` makes these files. With them, the commands need no options and no exported address:
@@ -103,7 +105,7 @@ Browser authority is split into session scopes, each paired separately:
 | `activity` | activity, Build progress, capabilities | 8 hours |
 | `ask` | Ask, memory, corrections, local status | 8 hours |
 | `build` | Build review and decisions, plans, runs | 1 hour |
-| `agents` | agent threads, activity; not used yet, see below | 8 hours |
+| `agents` | agent threads, activity | 8 hours |
 
 A session for any scope may observe activity. An Ask session cannot read a Build
 diff, approve a Build or start a run. Print a one-use code for one scope with:
@@ -116,13 +118,12 @@ The code expires after 120 seconds and is paired at `/v1/session/{scope}/pair`.
 The command never prints the bearer token. A new code for a scope replaces that
 scope's earlier unused code.
 
-The scope `agents` exists only on a server that can start agents, and
-`panestria serve` cannot yet. With it, the address of the server shows
-[another page](#agent-threads).
+With the scope `agents`, the address of the server shows [another page](#agent-threads). The
+dashboard that this section describes is at `/#more` then.
 
 ## The dashboard
 
-Open the address that the server prints. The page lists one session per
+Open the address that the server prints, with `/#more` at its end. The page lists one session per
 mounted scope (Build only with `--build-config`), each with its own pairing
 form and **Log out** button:
 
@@ -172,10 +173,8 @@ execute goals.
 
 ## Agent threads
 
-`panestria serve` does not show this page yet. It appears when the server has a launcher for
-agents, and that comes with the isolated container
-([agent threads](../design/127-AGENT-THREADS.md)). Then `session_scopes` also names `agents`, and
-the address of the server shows the page of the agents. Enter a code from
+The address that the server prints shows the page of the agents. Each agent works in
+[a container of its own](../design/127-AGENT-THREADS.md). Enter a code from
 `panestria pair-code --scope agents` there. Such a session lasts eight hours. It can start and stop
 agents and answer them, so only the page that you paired and the token of this server have it. No
 agent does.

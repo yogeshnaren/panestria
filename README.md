@@ -4,16 +4,16 @@ Panestria is being built to run your coding agents for you, on your own computer
 An agent such as Codex or Claude Code works on it, in its own copy of your project and in a closed container. You see
 all agents and projects in one place, and you decide what an agent may do beyond that.
 
-> **Status: alpha, no release yet. This is what Panestria is being built for. You cannot start an agent thread from it
-> today.** The table says what exists. It is tested with stand-ins for the agents' models, and no real agent thread has
-> run yet. There has been no external security review and no trial with other users. See
+> **Status: alpha, no release yet. This is what Panestria is being built for. No real agent thread has run yet.** The
+> table says what exists. A thread with Codex on Linux can be started, but that is tested only with a stand-in for Codex.
+> Do not use it for real work yet. There has been no external security review and no trial with other users. See
 > [what is missing](#what-is-missing).
 
 ## Run agents
 
 | Part | Today |
 |---|---|
-| Threads: conversations with one agent, that you can start, message, stop and continue | Built, with a page for the laptop, and one for the phone that only shows the work. `panestria serve` does not show the page or start agents yet |
+| Threads: conversations with one agent, that you can start, message, stop and continue | Built, with a page for the laptop, and one for the phone that only shows the work. `panestria serve` shows them and starts the agents, so far only Codex on Linux |
 | A copy of your project for each thread, so that agents work in the copy and not in your folder | Built. Only the container below makes sure of it |
 | A question before an agent changes a file or runs a command that can change something. Your yes counts for that one request | Built |
 | A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Codex on Linux is written. It is to be changed so that it can work on a Mac too. After that comes an independent security review |
@@ -104,7 +104,7 @@ features, also the phone view, have their own pages in [docs/testing](docs/testi
 
 ## What is missing
 
-- **Agent threads do not run yet.** [Run agents](#run-agents) says what each part waits for.
+- **No real agent thread has run yet.** [Run agents](#run-agents) says what each part waits for.
 - **Build works with public code only**, and one version of Claude Code. Support for private repositories is
   planned.
 - **The local model is small** (1.5 billion parameters). It is good at finding and repeating what you saved.

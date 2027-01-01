@@ -20,15 +20,16 @@ _PANELS = {
     "First steps": (
         ("setup", "setup", "setup_command", "Prepare this computer: database, model and settings."),
         ("doctor", "doctor", "doctor_command", "Check whether Panestria can run, and say what is missing."),
-        ("serve", "owner", "serve_command", "Start Ask and the dashboard. Ctrl+C stops them."),
+        ("serve", "owner", "serve_command", "Start the page, your agents and Ask. Ctrl+C stops them."),
         ("service", "service", "service_app", "Start Panestria at every login, in the background."),
         (
             "pair-code",
             "owner",
             "pair_code_command",
-            "Print a code that opens one part of the dashboard.",
+            "Print a code that opens one part of the page.",
         ),
     ),
+    "Agents": (("agents", "agents", "agents_app", "Get an agent such as Codex ready, and sign in to it."),),
     "Ask": (
         ("ask", "ask", "ask_command", "Ask a question. Only the model on this computer reads it."),
         ("tui", "tui", "tui_command", "Ask in a window of the terminal."),
@@ -72,7 +73,6 @@ _PANELS = {
         ("connections", "connections", "connections_app", "Declare and review what may be connected."),
         ("profile", "profile", "profile_app", "Keep an encrypted profile of your style for answers."),
         ("native", "native", "native_app", "Inspect Claude Code, and qualify it for Builds."),
-        ("agents", "agents", "agents_app", "Get agents such as Codex ready for later."),
         ("metrics", "metrics", "metrics_app", "Save and show measurements."),
     ),
 }
