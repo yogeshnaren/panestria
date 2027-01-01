@@ -187,12 +187,12 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
     <header ref={top}><h1 tabIndex={-1}>{title}</h1><div className="doing"><p className="state">{(works || (sending && !failed.length)) && <i className="busy" aria-hidden="true"/>}{state(thread,name,where)}{stale && ' Panestria does not answer now, so this may be old.'}</p>
         {works && !phone && <button className="btn stop" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'INTERRUPT');}}>{stop==='' ? 'Stopping…' : 'Stop'}</button>}</div>
       {stop && <p role="alert">{stop}</p>}
-      <details><summary className="small">About this work</summary><ul className="box small">
+      <details name="more"><summary className="small">About this work</summary><ul className="box small">
         <li><span>Project</span><small>{folder ? exactName(folder) : 'Not known'}</small></li><li><span>AI</span><small>{name}. It works in a copy, not in your folder</small></li>
         {thread && <li><span>Begun</span><small>{new Date(thread.created_at).toLocaleString()}</small></li>}
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
-      {banner}</header>
+      {banner}<NotSeen fleet={fleet} id={id} name={name}/></header>
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : fleet.halting(id) && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
@@ -205,6 +205,18 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
             onChange={event=>fleet.write(id,event.target.value)} onKeyDown={event=>sends(event,send)}/>
           <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></>}</div>
   </>;
+}
+
+// The agent works in a copy of the last commit. Whoever has just changed a file would expect that it is in there. The
+// names are those of the moment at which the work was begun: the owner can have committed them since. Only one of the two
+// parts above the history is open, so that the buttons of both can be reached.
+function NotSeen({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
+  const unseen = fleet.unseen(id); if(!unseen) return null; const {files,more} = unseen;
+  return <details name="more" className="warn small unseen"><summary>{files ? 'Some of your changes were not committed' : `${name} may not see all of your changes`}</summary>
+    <div className="inside"><p>{name} works in a copy of your project, made from a commit. {files ? `When you began this, these changes were not committed${more ? ', and there were more' : ''}:` : 'Panestria could not find out whether you had changes that were not committed.'}</p>
+      {files && <ul>{files.map((file,at)=><li key={at}>{exactName(file)}</li>)}</ul>}
+      <p>If {name} needs {files ? 'one of them' : 'such a change'} and does not have it, commit it, and start this again as new work.</p></div>
+    <button className="link" onClick={()=>fleet.seen(id)}>OK</button></details>;
 }
 
 // ---- What happened ----

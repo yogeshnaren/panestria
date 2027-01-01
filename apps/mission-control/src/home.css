@@ -95,6 +95,7 @@
   .since{display:flex;align-items:center;gap:12px;padding-bottom:18px;color:var(--link);font-weight:500}.since::before,.since::after{content:"";flex:1;height:1px;background:currentColor;opacity:.35}
   .history{display:grid;gap:18px;padding-top:20px}.history:empty{display:none}.earlier{padding-top:16px;text-align:center;font-size:14px}
   .yours{margin-left:auto;width:fit-content;max-width:86%;text-align:right}.yours p{background:var(--fill);border-radius:16px;padding:9px 15px;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;unicode-bidi:plaintext;contain:paint}.yours small{display:block;padding:4px 6px 0}
+  .talk>header .unseen{margin-top:10px}.unseen .inside{max-height:clamp(50px,100dvh - 390px,260px);overflow-y:auto;margin:6px 0}.unseen ul{margin:6px 0 6px 12px}.unseen li{overflow-wrap:anywhere;direction:ltr;unicode-bidi:bidi-override}
   .steps>div{padding-top:10px}.steps ul{padding-top:4px}
   .failed{margin-top:14px;padding:14px 16px;border-radius:12px;background:light-dark(#fff3e0,#3a2a10)}.failed .acts{margin-top:10px}
   .talk .bar{position:sticky;bottom:0;margin-top:auto;padding:22px 0 20px;background:var(--bg);z-index:1}.talk .bar::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:0;box-shadow:0 0 10px 10px var(--bg)}
