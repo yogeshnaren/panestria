@@ -66,7 +66,7 @@ repair the cause:
 | Cause | What to do |
 |---|---|
 | The log says `disk_pressure` | Less than 2 GB are free where Panestria keeps its data or its model. Make room |
-| The log says `cpu_headroom_unknown_or_insufficient` | The computer has fewer than 4 logical cores. That is not enough |
+| The log says `cpu_headroom_unknown_or_insufficient` | The number of processor cores cannot be read. `panestria doctor` shows it |
 | The log says `database_unavailable` | The database did not start, or not in time. See [install](#install) |
 | The log says `model_runtime_operation_failed` | Docker does not answer. It did not start, or not in time: see [install](#install). Or `DOCKER_HOST` is set only in your terminal: see below |
 | The log says `model_runtime_unavailable` | The program `docker` is not found. It is in a folder such as `~/bin` that only your terminal knows: see below |
@@ -111,7 +111,8 @@ the link. Then the new version also runs after the next login.
 ## Only one server
 
 One installation has one server. A second one is refused with `local_bind_unavailable`, because the port is taken. With
-another port it is refused with `primary_in_use`, because the model runs only once for each user.
+another port it is refused with `primary_in_use`, because the model runs only once for each user. On a
+computer that is too small for the model, this is so for each installation.
 
 There is also only one service for each user. If you have two installations, `status` names the one that it runs.
 

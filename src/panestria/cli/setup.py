@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
 from uuid import UUID, uuid4
@@ -33,11 +34,15 @@ from panestria.config import ProfileRejected
 from panestria.config_local import (
     LocalApplicationRejected,
     LocalApplicationSettings,
+    choose_graphics_card,
+    chosen_settings,
     create_local_token,
     load_local_settings,
 )
 from panestria.contracts.inference import InferenceUnavailable
+from panestria.explanations import EXPLANATIONS
 from panestria.fsutil import LocalStateUnavailable, move_away
+from panestria.inference import graphics_card
 from panestria.inference.runtime import MODEL, ModelRuntime, threads_for
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService, ask_policy
@@ -285,6 +290,16 @@ def _missing_model(folder: Folder, models: Path) -> list[model_files.Part]:
     return parts
 
 
+def _leave_out_model(folder: Folder, models: Path) -> None:
+    if models == folder.path / "models":
+        model_files.require_own_folder(models)
+        model_files.leave_out(folder, models)
+    elif not models.is_dir() or {entry.name for entry in models.iterdir()} != {"blobs", "manifests"}:
+        settings = doctor.own_settings()
+        assert settings is not None  # They name this folder.
+        raise SetupStopped("model_files_incomplete", *doctor.model_folder_refused(settings))
+
+
 def _bring_model(folder: Folder, models: Path, parts: list[model_files.Part]) -> None:
     if not parts and model_files.has_manifest(models):
         return
@@ -378,7 +393,9 @@ def _set_up(
         models = setup_restore.models_folder(folder, saved)
         _say(setup_restore.description(folder, saved))
     # The programs that load a backup are in the image of the database.
-    images, parts = _missing_images(own_database or saved is not None), _missing_model(folder, models)
+    images = _missing_images(own_database or saved is not None)
+    without_model = doctor.runs_without_model()
+    parts = [] if without_model else _missing_model(folder, models)
     _agree(folder, images, parts, yes, 0 if saved is None else saved.size)
     for image in images:
         _pull(image)
@@ -395,11 +412,33 @@ def _set_up(
     new = None if installation.settings_file().exists() else _owner_and_project(url, project, port, own_database)
     _say("Preparing the image for Builds.")
     _prepare_worker()
-    _bring_model(folder, models, parts)
+    if without_model:
+        _leave_out_model(folder, models)
+    else:
+        _bring_model(folder, models, parts)
     _say("Preparing the settings.")
     settings = _prepare_owner(folder, url, models, port or doctor.PORT, new)
     folder.restoring = None
+    if not without_model and not yes:  # Last, so that Ctrl+C at this question loses nothing.
+        settings = _offer_graphics_card(settings)
     return settings, restored
+
+
+def _offer_graphics_card(settings: LocalApplicationSettings) -> LocalApplicationSettings:
+    """Ask once, and only a person. With ``--yes`` nobody is asked anything, and the card stays unused."""
+    if settings.graphics_card is not None or settings.pin_model_manifest or not _somebody_is_here():
+        return settings
+    card = graphics_card.can_be_offered()
+    if card is None or graphics_card.problem() is not None:  # After a repair of the driver it is offered again.
+        return settings
+    _say(f"This computer has a graphics card: {card.name}. With it, the local model can answer sooner.")
+    _say("It then needs about 2.5 GB of the card's memory while it answers, and for five minutes after that.")
+    use = typer.confirm("Use the graphics card?", default=False, err=True)
+    _say(f"You can change this at any time with `panestria model graphics-card {'off' if use else 'on'}`.")
+    settings = choose_graphics_card(installation.settings_file(), use)
+    if use and doctor.is_running():
+        _say("Restart Panestria now, so that it counts.")
+    return settings
 
 
 def _not_yet() -> list[str]:
@@ -426,6 +465,8 @@ def setup_command(
 ) -> None:
     """Prepare everything that Ask and the dashboard need: database, images, local model and settings.
 
+    A computer that is too small for the local model gets everything else.
+
     It asks before it downloads anything. Run it again after an interruption; it goes on where it stopped.
     """
     with _stops(json_output, restoring=restore is not None):
@@ -433,22 +474,24 @@ def setup_command(
         _require_ready(port, project, saved)
         with open_folder() as folder:
             settings, restored = _set_up(folder, yes, port, project, saved)
-    notes = _not_yet()
+    notes, without_model = _not_yet(), doctor.runs_without_model()
     steps = ["panestria serve", 'panestria ask "What is a database?"', "panestria pair-code --scope ask"]
+    if without_model:
+        notes.insert(0, f"This computer is too small for the local model. {doctor.WITHOUT_MODEL}")
+        steps.pop(1)
     if json_output:
         body = {"schema_version": 1, "status": "READY", "folder": str(folder.path), "dashboard": settings.origin}
         more = {} if restored is None else {"restored": restored}
         typer.echo(json.dumps({**body, "next_steps": steps, "notes": notes, **more}))
         return
+    ask = "" if without_model else f"  2. {steps[1]}\n     Asks a question, in a second window.\n"
     typer.echo(f"""
 Panestria is ready. Everything is in {folder.path}.
 
   1. {steps[0]}
-     Starts Ask and the dashboard. Leave this window open.
-  2. {steps[1]}
-     Asks a question, in a second window.
-  3. {settings.origin}
-     The dashboard, in your browser. It asks for a code: {steps[2]}
+     Starts {"" if without_model else "Ask and "}the dashboard. Leave this window open.
+{ask}  {len(steps)}. {settings.origin}
+     The dashboard, in your browser. It asks for a code: {steps[-1]}
 
 If something does not work: panestria doctor""")
     if restored is not None:
@@ -469,6 +512,40 @@ def model_pull_command(yes: _YES = False, json_output: _JSON = False) -> None:
         typer.echo(json.dumps({"schema_version": 1, "status": "READY", "model": MODEL, "files_added": len(parts)}))
     else:
         typer.echo(f"The local model {MODEL} is complete.")
+
+
+class OnOff(StrEnum):
+    on = "on"
+    off = "off"
+
+
+@model_app.command("graphics-card")
+def graphics_card_command(
+    choice: Annotated[OnOff, typer.Argument(help="Whether the local model may use the graphics card.")],
+    json_output: _JSON = False,
+) -> None:
+    """Let the local model use the Nvidia graphics card of this computer, or only the processor."""
+    use = choice is OnOff.on
+    with _stops(json_output):
+        try:
+            if use and (code := graphics_card.problem()) is not None:
+                raise LocalApplicationRejected(code)
+            choose_graphics_card(chosen_settings(None), use)
+        except LocalApplicationRejected as error:
+            # The commands of this file say a reason in words. Here the words are those of `panestria explain`.
+            found, _, advice = EXPLANATIONS.get(error.code, f"The settings cannot be used ({error.code}).").partition(
+                ". "
+            )
+            stopped = SetupStopped(error.code, found.removesuffix("."), advice or "Run `panestria doctor`.")
+            raise stopped from None
+    restart = doctor.is_running()
+    if json_output:
+        body = {"schema_version": 1, "status": "READY", "graphics_card": use, "restart_needed": restart}
+        typer.echo(json.dumps(body))
+        return
+    typer.echo(f"The local model uses {'the graphics card' if use else 'only the processor'} from the next start on.")
+    if restart:
+        typer.echo("Restart Panestria now, so that it counts.")
 
 
 def uninstall_command(

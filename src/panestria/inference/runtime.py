@@ -47,6 +47,7 @@ except (OSError,AttributeError):sys.exit(1)
 
 
 OLLAMA_BINARY, OLLAMA_LIBRARIES = Path("/usr/local/bin/ollama"), Path("/usr/local/lib/ollama")
+DRIVER_LIBRARIES = Path("/usr/lib/x86_64-linux-gnu")
 BRIDGE = Path(__file__).with_name("runtime_bridge.py").resolve()
 
 
@@ -122,6 +123,20 @@ def threads_for(manifest: ModelManifest | None = None) -> int:
     if manifest is not None and manifest.threads > most:
         raise InferenceUnavailable("model_manifest_not_supported")
     return most if manifest is None else manifest.threads
+
+
+def card_files() -> tuple[list[Path], dict[str, Path]]:
+    """What the model's container gets for a graphics card: devices, and the libraries of the driver by their names."""
+    devices = [Path(f"/dev/{name}") for name in ("nvidia0", "nvidiactl", "nvidia-uvm", "nvidia-uvm-tools")]
+    if not all(device.exists() for device in devices):
+        raise InferenceUnavailable("gpu_runtime_unsupported")
+    libraries = {name: DRIVER_LIBRARIES / name for name in ("libcuda.so.1", "libnvidia-ml.so.1")}
+    if not all(library.is_file() for library in libraries.values()):
+        raise InferenceUnavailable("gpu_driver_library_missing")
+    # Without these, Ollama would use the processor and not say so. See docs/operations/OLLAMA-WITHOUT-GPU.md.
+    if not any(OLLAMA_LIBRARIES.glob("cuda_v*/libggml-cuda.so")):
+        raise InferenceUnavailable("gpu_ollama_files_missing")
+    return devices, libraries
 
 
 def require_gpu_driver() -> None:
@@ -311,15 +326,11 @@ class ModelRuntime:
         self._started_with = _engine_files()
         devices = []
         if self.gpu:
-            for device in ("/dev/nvidia0", "/dev/nvidiactl", "/dev/nvidia-uvm", "/dev/nvidia-uvm-tools"):
-                if not Path(device).exists():
-                    raise InferenceUnavailable("gpu_runtime_unsupported")
-                devices += ["--device", device]
-            for library in ("libcuda.so.1", "libnvidia-ml.so.1"):
-                source = Path("/usr/lib/x86_64-linux-gnu") / library
-                if not source.is_file():
-                    raise InferenceUnavailable("gpu_driver_library_missing")
-                mounts[f"/driver/{library}"] = (source.resolve(), False)
+            card, driver = card_files()
+            for device in card:
+                devices += ["--device", str(device)]
+            for name, source in driver.items():
+                mounts[f"/driver/{name}"] = (source.resolve(), False)
         args = [
             "create",
             "--name",
@@ -426,7 +437,8 @@ class ModelRuntime:
     def describe_manifest(self, *, json_output: bool = False) -> ModelManifest:
         from panestria.inference.manifest import describe_cpu_model
 
-        if self.id is None or not self.effective or self.gpu:
+        # JSON is only for plans and research. They use the processor also in a container that has the card.
+        if self.id is None or not self.effective or (self.gpu and not json_output):
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
         descriptor = describe_cpu_model(self.models, self.threads, self.hashes)
         self.require_first_engine()

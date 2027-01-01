@@ -302,7 +302,9 @@ def bring_back(folder: Folder, saved: Saved, address: str, models: Path, port: i
     settings = doctor.own_settings()
     if settings is None:
         raise SetupStopped("invalid_local_configuration", "The settings cannot be used", "Run `panestria doctor`.")
-    adapted = settings.model_copy(update={"model_cache": models, "bind_port": port or settings.bind_port})
+    # This can be another computer, so setup asks again about its graphics card.
+    changed = {"model_cache": models, "bind_port": port or settings.bind_port, "graphics_card": None}
+    adapted = settings.model_copy(update=changed)
     if adapted != settings:
         write_private(installation.settings_file(), adapted.model_dump_json(indent=2).encode() + b"\n")
     folder.restoring = noted.model_copy(update={"adapted": True})
