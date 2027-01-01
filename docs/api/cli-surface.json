@@ -1388,6 +1388,34 @@
         }
       }
     },
+    "claude-desktop": {
+      "hidden": false,
+      "params": [],
+      "commands": {
+        "add": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "to",
+              "opts": [
+                "--to"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "path"
+            }
+          ]
+        },
+        "remove": {
+          "hidden": false,
+          "params": []
+        },
+        "run": {
+          "hidden": true,
+          "params": []
+        }
+      }
+    },
     "connections": {
       "hidden": false,
       "params": [],

@@ -275,12 +275,13 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
     <header><strong>Panestria</strong><button className="link" onClick={settings}>Settings</button></header>
     {all.length===0 ? phone ? <div className="hello"><h1>No work yet</h1><p className="lead">Start something on your computer. Then you can follow it here.</p></div> : <div className="hello"><h1>{usable ? 'What would you like done?' : 'No AI is ready yet'}</h1>
         <p className="lead">{usable ? 'Say it below in your own words. An AI works on it, in a copy of your project. Your own folder stays as it is.' : 'Panestria gives your work to an AI on this computer, and it cannot use one now.'}</p>
-        {!usable && <Agents fleet={fleet}/>}</div> : <>
+        {!usable && <Agents fleet={fleet}/>}<Proposed fleet={fleet} now={now}/></div> : <>
       <h1>{needs.length===0 ? 'Nothing needs you' : needs.length===1 ? '1 thing needs you' : `${needs.length} things need you`}</h1>
       <p className="lead">{[number(working,'being worked on'),number(finished,'finished'),stopped>0 && `${stopped} stopped early`].filter(Boolean).join('. ') || 'Nothing is being worked on'}.</p>
       {needs.length>0 && <ul className="queue">{needs.map((one,at)=>row(one,true,at))}</ul>}
       {view.more_waiting && <p className="soft small">Only the oldest {view.waiting.length} questions are shown. Answer some of them{phone && ' on your computer'} to see the others.</p>}
       {!usable && !phone && <section className="unready" aria-label="No AI is ready"><h2>No AI can be used now</h2><Agents fleet={fleet}/></section>}
+      <Proposed fleet={fleet} now={now}/>
       <div className="projects">{folders.map(folder=>{
         const mine = all.filter(row=>row.folder===folder && row.group!=='earlier'), rest = mine.filter(({group})=>group!=='needs'), above = mine.length-rest.length;
         return <section key={folder ?? ''} aria-label={`Project ${name(folder)}`}><h2><span>{name(folder)}</span>{above>0 && <small>{above===1 ? '1 needs you' : `${above} need you`}</small>}</h2><ul>{rest.map(one=>row(one))}</ul></section>;})}</div>
@@ -288,6 +289,18 @@ function Start({fleet, all, now, wait, code, show, settings}: {fleet:Fleet, all:
         {more && <ul>{earlier.map(one=>row(one,true))}</ul>}{more && view.more_threads && <p className="soft small">Only the newest {view.threads.length} are shown.</p>}</div>}</>}
     <div className="bar">{wait && <p role="status" className="small soft">{wait}</p>}{code || ((usable || fleet.draft(NEW) || fleet.choice().agent) && <NewWork fleet={fleet} all={all} show={show} first={all.length===0}/>)}</div>
   </div>;
+}
+
+// Work that the Claude desktop app proposes. Nothing of it runs before the owner has it in the field and starts it.
+function Proposed({fleet, now}: {fleet:Fleet, now:number}) {
+  const found = fleet.proposed(), [busy,setBusy] = useState(''), [error,setError] = useState(''), held = fleet.choice().handed;
+  if(!found.length) return null;
+  const act = async (id: string, what: (id: string) => Promise<string>, then?: () => void) => {setBusy(id); setError(''); const words = await what(id); setBusy(''); setError(words); if(!words) then?.();};
+  const read = () => requestAnimationFrame(()=>{const field = document.querySelector<HTMLTextAreaElement>('.new textarea'); field?.focus(); field?.setSelectionRange(0,0); if(field) field.scrollTop = 0;});
+  return <section className="proposed" aria-label="From Claude"><h2>From Claude</h2><ul className="box">{found.map(({id,title,handed_over_at})=><li key={id}><span>{line(title)}<small>{id===held ? 'In the field below' : ago(handed_over_at,now)}</small></span>
+      {fleet.csrf && id!==held && <span className="acts"><button className="btn" disabled={busy!==''} aria-label={`Look at ${line(title)}`} onClick={()=>void act(id,one=>fleet.propose(one),read)}>Look at it</button>
+        <button className="link" disabled={busy!==''} aria-label={`Remove ${line(title)}`} onClick={()=>void act(id,one=>fleet.dismiss(one))}>Remove</button></span>}</li>)}</ul>
+    {error && <p role="alert" className="small">{error}</p>}</section>;
 }
 
 // What the AI wants to do, in one line, before its own words about it. It is read ahead, so that the question opens at once.
@@ -302,7 +315,7 @@ function Wanted({fleet, thread}: {fleet:Fleet, thread:string}) {
 // The field for new work. It goes to one AI and one project, and the page says which. Whoever has more to give goes on
 // writing: the work appears above, and the field is free again.
 function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:string,keyboard?:boolean)=>void, first:boolean}) {
-  const view = fleet.view!, words = fleet.draft(NEW), {agent:wanted,folder:chosen,typed} = fleet.choice(), field = useRef<HTMLTextAreaElement>(null), path = useRef<HTMLInputElement>(null);
+  const view = fleet.view!, words = fleet.draft(NEW), {agent:wanted,folder:chosen,typed,handed} = fleet.choice(), field = useRef<HTMLTextAreaElement>(null), path = useRef<HTMLInputElement>(null);
   const [missing,setMissing] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun), failed = begun && fleet.messages(begun).find(({state})=>state==='failed');
   // What the owner has chosen, or has begun to write for, stays: also when that AI cannot be used now.
   const usable = view.agents.filter(({reason})=>!reason).map(({agent})=>agent), agent = wanted ?? usable[0] ?? view.agents[0]!.agent, ready = usable.includes(agent), offered = ready ? usable : [agent,...usable];
@@ -319,10 +332,11 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
     if(!folder) {setMissing(true); path.current?.focus(); return;}
     fleet.write(NEW,''); setMissing(false);
     fleet.choose({agent,folder,typed:''});
-    setBegun(fleet.begin(agent,folder,words)); field.current?.focus({preventScroll:true});
+    setBegun(fleet.begin(agent,folder,words,handed)); field.current?.focus({preventScroll:true});
   }
   return <form className="new" aria-label="New work" onSubmit={event=>{event.preventDefault(); start();}}>
     {last && !words && <p className="small" role="status">{failed ? (failed.unsure ? `Nobody knows whether “${last.title}” arrived.` : `“${last.title}” was not sent.`) : last.group==='needs' ? `“${last.title}” needs you.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
+    {handed && words && <p className="small" role="status">Claude wrote this. Read it before you start it, and change what you like.</p>}
     <div className="field"><textarea ref={field} rows={1} aria-label="What would you like done?" placeholder={first ? 'For example: add dark mode to the invoices' : 'What would you like done?'} value={words} maxLength={32768}
         onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
       <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>

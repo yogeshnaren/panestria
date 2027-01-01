@@ -26,11 +26,13 @@ from panestria.api.auth import GoalApi
 from panestria.api.routes import agents
 from panestria.api.sessions import SESSION_SCOPES, BrowserScopes
 from panestria.config import Settings
+from panestria.contracts.handover import NewHandover
 from panestria.contracts.threads import AgentKind, LastWords, ThreadEvent
 from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
-from panestria.kernel import threads
+from panestria.kernel import handover, threads
 from panestria.kernel.errors import KernelDenied
+from panestria.kernel.uow import UnitOfWork
 from serving_support import served
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
@@ -39,6 +41,7 @@ TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
 class Home:
     def __init__(self, stored: Threads, folder: Any) -> None:
         self.stored, self.stage = stored, Stage(folder)
+        self.key_file = folder / "claude-desktop.key"  # Only the tests that need it write it.
         dsn = stored.db.dsn
         self.app: FastAPI = build_app(
             AppProfile(
@@ -46,7 +49,7 @@ class Home:
                 GoalApi(TOKEN, ME.owner_id, ME.project_id, dsn),
                 (
                     Activity(scope=SESSION_SCOPES),
-                    Agents(Fleet(dsn, ME, self.stage), scope=("agents",)),
+                    Agents(Fleet(dsn, ME, self.stage), scope=("agents",), handover_key=self.key_file),
                     ScopedBrowser(BrowserScopes(ORIGIN, TOKEN, dsn)),
                 ),
             )
@@ -252,6 +255,9 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
     asked = home.stored.asked(run)
     idle = home.stored.create(agent="codex", title="Idle")
     order = {"order_id": str(uuid4()), "kind": "MESSAGE", "text": "Go"}
+    proposed = str(uuid4())
+    with home.stored.db.connect() as c:
+        handover.offer(UnitOfWork(c), ME, NewHandover(id=proposed, title="Proposed", text="make test"))
     doors = [
         ("GET", "/v1/agents", None),
         ("GET", f"/v1/agents/threads/{run.thread_id}", None),
@@ -263,6 +269,8 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("POST", f"/v1/agents/threads/{idle}/delete-files", {}),
         ("GET", f"/v1/agents/threads/{idle}/changes", None),
         ("POST", f"/v1/agents/threads/{idle}/take-changes", {"tree": "0" * 40}),
+        ("GET", f"/v1/agents/handovers/{proposed}", None),
+        ("POST", f"/v1/agents/handovers/{proposed}/remove", {}),
     ]
     home.stage.has.add(idle)
     written = {
@@ -280,6 +288,7 @@ def _everything(home: Home) -> list[Any]:
         for table in ("agent_thread", "agent_thread_run", "agent_thread_order")
     ] + [
         home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"),
+        home.stored.sql("SELECT id,state FROM panestria.agent_handover ORDER BY id"),
         sorted(home.stage.has),
         *home.stage.taken,
     ]
@@ -329,7 +338,7 @@ def test_a_logout_while_it_reads_the_changes_wins(home: Home, monkeypatch: pytes
     assert home.get(f"/threads/{thread_id}/changes", expect=401) == "unauthorized"
 
 
-@pytest.mark.parametrize("door", [5, 6, 7, 9])
+@pytest.mark.parametrize("door", [3, 5, 6, 7, 9, 11])
 def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pytest.MonkeyPatch, door: int) -> None:
     _, path, body = _doors(home)[door]
     before = _everything(home)

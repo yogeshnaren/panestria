@@ -20,12 +20,13 @@ export const said = (seq, text, more={}) => ({seq,run:1,at:now(),event:{seq,kind
   order_id:null,order:null,order_state:null,order_reason:null,text:'',request_id:null,request_state:null,...more});
 export const did = (seq, kind, more={}) => {const entry = said(seq,''); Object.assign(entry.event,{kind,...more}); return entry;};
 export const told = (seq, text, state, reason=null, more={}) => said(seq,'',{event:null,order_id:randomUUID(),order:'MESSAGE',order_state:state,order_reason:reason,text,...more});
+export const proposal = more => ({id:randomUUID(),title:'Write a changelog',text:'Write a changelog\nfrom the last ten commits',handed_over_at:now(),...more});
 export const gate = () => {let open; const shut = new Promise(done=>{open = done;}); return [shut,open];};
 export const sleep = ms => new Promise(done=>setTimeout(done,ms));
 
 // What the server knows is in `s`. `s.hook` can answer first, and returns true when it did.
 export async function open(browser, s, {width=1280, height=820, pair=true, scopes='agents activity ask', more='', phone=false}={}) {
-  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.deleted ??= []; s.files ??= {}; s.changes ??= {}; s.taken ??= []; s.looks ??= []; s.waitingOrders ??= {}; s.said ??= {};
+  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.deleted ??= []; s.files ??= {}; s.changes ??= {}; s.taken ??= []; s.looks ??= []; s.waitingOrders ??= {}; s.said ??= {}; s.proposed ??= []; s.removed ??= [];
   s.agents ??= [{agent:'claude-code',reason:'agent_unavailable'},{agent:'codex',reason:''},{agent:'cursor',reason:'agent_unavailable'},{agent:'copilot',reason:'agent_unavailable'}];
   const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></div>',phone ? '<div id="root" data-phone-observer="true" data-agents-watched="true"></div>' : `<div id="root" data-session-scopes="${scopes}"></div>`);
   if(phone) {s.agents = []; s.said = {}; s.sent = [];}  // No program runs in the server of the phone, so it does not know these.
@@ -45,6 +46,7 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(action==='take-changes') s.taken.push([id,body.tree]);
     if(action==='decision') s.decisions.push([id,body.allow,body.sha256]);
     if(path==='/v1/agents/threads') s.begun.push(body);
+    if(action==='remove') s.removed.push(id);
     if(phone && post) {s.sent.push(path); if(!['/v1/session/pair','/v1/session/logout'].includes(path)) return refuse('phone_read_only','phone_read_only',403);}
     if(await s.hook?.({path,url,reply,refuse,route,body,post})) return;
     const about = {owner_id:owner,project_id:project};
@@ -56,10 +58,16 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     if(post && request.headers()['x-panestria-csrf']!=='c') return refuse('csrf_denied','csrf_denied',403);
     if(path==='/v1/agents/threads') {
       const known = s.threads.find(one=>one.id===body.thread_id); if(known) return reply(known);
+      s.proposed = s.proposed.filter(({id})=>id!==body.handover_id);
       const made = thread({id:body.thread_id,agent:body.agent,title:body.title,folder:body.folder.replace(/^~/,'/home/me'),state:'CLOSED',started:false,can_start:true,events:0}); s.threads.unshift(made); return reply(made);
     }
     if(path==='/v1/agents') return reply({...about,observed_at:now(),running:s.running ?? s.threads.filter(one=>!one.can_start && one.state!=='CLOSED').length,may_run:s.may_run ?? 0,running_limit:6,agents:s.agents,threads:s.threads,more_threads:false,said:Object.entries(s.said).map(([thread_id,text])=>({thread_id,text,shortened:false})),
-      waiting:s.waiting.map(({id,thread_id,expires_at})=>({id,thread_id,expires_at})),more_waiting:s.more_waiting ?? false});
+      waiting:s.waiting.map(({id,thread_id,expires_at})=>({id,thread_id,expires_at})),more_waiting:s.more_waiting ?? false,handed_over:phone ? [] : s.proposed.map(({id,title,handed_over_at})=>({id,title,handed_over_at}))});
+    if(kind==='handovers') {
+      const found = s.proposed.find(one=>one.id===id); if(!found) return refuse('not_found','not_found',404);
+      if(!action) return reply({id,title:found.title,text:found.text,folder:found.folder ?? null,agent:found.agent ?? null});
+      s.proposed = s.proposed.filter(one=>one!==found); return reply({});
+    }
     if(kind==='requests') {
       const found = [...s.waiting,...s.known].find(request=>request.id===id); if(!found) return refuse('not_found','not_found',404);
       if(!action) return reply(found);

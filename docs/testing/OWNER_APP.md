@@ -60,7 +60,7 @@ An installation can keep everything in one folder, `~/.local/share/panestria`. `
 | `database.url` | The address of the database, in one line. Only its owner may read it (mode 600) |
 | `local/local.json` | The settings of Ask and the dashboard. The token is next to it |
 | `models/` | The files of the local model |
-| `agents/` | Of the agents: Panestria's copies of their programs, the sign-ins, and what each needs to go on with a thread |
+| `agents/` | Of the agents: Panestria's copies of their programs, the sign-ins, what each needs to go on with a thread, and the key of [the Claude extension](#work-from-the-claude-app) |
 | `agent-copies/` | The copy of the project for each thread. `panestria uninstall --delete-data` leaves it |
 | `backups/` | What [`panestria backup`](../user/BACKUP-AND-RESTORE.md) writes |
 
@@ -219,3 +219,26 @@ agent does.
   unsent words are kept in this tab. Logging out forgets them.
 
 After a reload, the page can show everything but change nothing until you enter a new code.
+
+### Work from the Claude app
+
+If you use the Claude desktop app on the same computer, you can say there "give this to Panestria". The work then waits
+on this page under **From Claude**. Nothing runs before you start it.
+
+```sh
+panestria claude-desktop add --to ~/Downloads
+```
+
+This writes `panestria.mcpb`, a small extension for the app, and prints where it is. Open it with the Claude app and
+install it. The server must run with agents when Claude hands over work.
+
+- **Look at it** puts Claude's text into the field for new work. Read it: an AI wrote it, and it may have taken words
+  from a web page. Change what you like, choose the project, and start it as always.
+- **Remove** takes it away. At most 20 pieces wait at once.
+- Claude can ask what became of the newest pieces. It gets their titles and a fixed sentence, such as "It waits for an
+  answer of the user". It does not get what an agent wrote, its files, or your other work, and it can't answer for you.
+
+`panestria claude-desktop remove` ends it at once: the key of the extension is deleted. Remove the extension in the app
+too. If you move Panestria to another folder, run `add` again. What the app itself sends to Anthropic is up to the app.
+
+So far this is tested without the Claude app. [The design](../design/128-CLAUDE-DESKTOP.md) says what is not known.

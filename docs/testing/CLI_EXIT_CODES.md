@@ -26,7 +26,7 @@ a fixed word that a script can compare. The line never quotes a file, a question
 a token or a database address. A line with `notice` may come before it. That is
 no error, only something to know, such as `stored_database_address_used`.
 
-There are nine exceptions:
+There are ten exceptions:
 
 - Wrong options print the usual help text on stderr, for a person, with code 2.
 - `doctor`, `health` and `native qualify-build` print their report on stdout also
@@ -49,6 +49,8 @@ There are nine exceptions:
   are next to `code`.
 - `agents sign-in` prints the page and the code on stdout before it waits for you. An
   error can come after that. In its line, `log` has what a server would write in its log.
+- `claude-desktop run` is for the Claude app, not for a person. It answers on stdout in
+  the Model Context Protocol, also when something is wrong, and ends when its input ends.
 - `ask` on a terminal shows the answer while the model writes it. If an error
   comes then, it marks the text as unconfirmed. In a pipe, and with `--json`,
   stdout stays empty.

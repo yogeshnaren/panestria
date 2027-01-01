@@ -5,6 +5,17 @@ column acceptance_check id uuid NO
 column acceptance_check required bool NO
 column acceptance_check verifier_spec jsonb NO
 column acceptance_check verifier_type text NO
+column agent_handover agent text YES
+column agent_handover created_at timestamptz NO
+column agent_handover decided_at timestamptz YES
+column agent_handover folder text YES
+column agent_handover id uuid NO
+column agent_handover owner_id uuid NO
+column agent_handover project_id uuid NO
+column agent_handover state text NO
+column agent_handover text text YES
+column agent_handover thread_id uuid YES
+column agent_handover title text NO
 column agent_thread agent text NO
 column agent_thread changed_at timestamptz NO
 column agent_thread created_at timestamptz NO
@@ -764,6 +775,18 @@ constraint panestria.acceptance_check f FOREIGN KEY (contract_id) REFERENCES pan
 constraint panestria.acceptance_check p PRIMARY KEY (id)
 constraint panestria.acceptance_check u UNIQUE (contract_id, check_key)
 constraint panestria.acceptance_check u UNIQUE (id, contract_id)
+constraint panestria.agent_handover c CHECK (((char_length(folder) >= 1) AND (char_length(folder) <= 4096)))
+constraint panestria.agent_handover c CHECK (((char_length(text) >= 1) AND (char_length(text) <= 32768)))
+constraint panestria.agent_handover c CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
+constraint panestria.agent_handover c CHECK (((state = 'TAKEN'::text) = (thread_id IS NOT NULL)))
+constraint panestria.agent_handover c CHECK (((state = 'WAITING'::text) = (decided_at IS NULL)))
+constraint panestria.agent_handover c CHECK (((state = 'WAITING'::text) = (text IS NOT NULL)))
+constraint panestria.agent_handover c CHECK (((state = 'WAITING'::text) OR (folder IS NULL)))
+constraint panestria.agent_handover c CHECK ((agent = ANY (ARRAY['claude-code'::text, 'codex'::text, 'cursor'::text, 'copilot'::text])))
+constraint panestria.agent_handover c CHECK ((state = ANY (ARRAY['WAITING'::text, 'TAKEN'::text, 'REMOVED'::text])))
+constraint panestria.agent_handover f FOREIGN KEY (project_id, owner_id) REFERENCES panestria.project(id, owner_id)
+constraint panestria.agent_handover f FOREIGN KEY (thread_id, owner_id, project_id) REFERENCES panestria.agent_thread(id, owner_id, project_id)
+constraint panestria.agent_handover p PRIMARY KEY (id)
 constraint panestria.agent_thread c CHECK ((((char_length(folder) >= 1) AND (char_length(folder) <= 4096)) AND ("left"(folder, 1) = '/'::text)))
 constraint panestria.agent_thread c CHECK (((char_length(title) >= 1) AND (char_length(title) <= 200)))
 constraint panestria.agent_thread c CHECK (((char_length(vendor_thread_id) >= 1) AND (char_length(vendor_thread_id) <= 128)))
@@ -1447,6 +1470,7 @@ constraint panestria.workflow_link p PRIMARY KEY (task_id, attempt_id)
 constraint panestria.workflow_link u UNIQUE (dbos_workflow_id)
 index CREATE INDEX curated_example_current ON panestria.curated_example_review USING btree (owner_id, project_id, content_sha256, seq DESC)
 index CREATE INDEX fetch_connection_budget ON panestria.fetch_plan USING btree (connection_grant_id, connection_grant_version) WHERE (connection_grant_id IS NOT NULL)
+index CREATE INDEX ix_agent_handover_newest ON panestria.agent_handover USING btree (owner_id, project_id, created_at, id)
 index CREATE INDEX ix_agent_thread_newest ON panestria.agent_thread USING btree (owner_id, project_id, changed_at, id)
 index CREATE INDEX ix_agent_thread_order_open ON panestria.agent_thread_order USING btree (thread_id, run, place) WHERE (state = ANY (ARRAY['WAITING'::text, 'TAKEN'::text]))
 index CREATE INDEX ix_agent_thread_request_open ON panestria.agent_thread_request USING btree (thread_id, run) WHERE ((delivered_at IS NULL) AND (state <> 'WITHDRAWN'::text))
@@ -1470,6 +1494,7 @@ index CREATE INDEX quota_scope_latest ON panestria.quota_observation USING btree
 index CREATE UNIQUE INDEX acceptance_check_contract_id_check_key_key ON panestria.acceptance_check USING btree (contract_id, check_key)
 index CREATE UNIQUE INDEX acceptance_check_id_contract_id_key ON panestria.acceptance_check USING btree (id, contract_id)
 index CREATE UNIQUE INDEX acceptance_check_pkey ON panestria.acceptance_check USING btree (id)
+index CREATE UNIQUE INDEX agent_handover_pkey ON panestria.agent_handover USING btree (id)
 index CREATE UNIQUE INDEX agent_thread_agent_vendor_thread_id_key ON panestria.agent_thread USING btree (agent, vendor_thread_id)
 index CREATE UNIQUE INDEX agent_thread_event_pkey ON panestria.agent_thread_event USING btree (thread_id, seq)
 index CREATE UNIQUE INDEX agent_thread_id_owner_id_project_id_key ON panestria.agent_thread USING btree (id, owner_id, project_id)

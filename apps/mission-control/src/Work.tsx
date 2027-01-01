@@ -182,7 +182,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, see, 
   const takeBack = () => {
     const back = taken ? '' : fleet.takeBack(id); if(!back) return;
     const to = isNew ? NEW : id, draft = fleet.draft(id); if(isNew) fleet.write(id,'');  // Its field goes with it.
-    if(isNew) fleet.choose({agent:isNew.agent,folder:'',typed:isNew.folder});
+    if(isNew) fleet.choose({agent:isNew.agent,folder:'',typed:isNew.folder,handed:isNew.handed});
     fleet.write(to,draft.trim() ? `${back}\n\n${draft}` : back); if(isNew) close(); else field.current?.focus();
   };
   return <>

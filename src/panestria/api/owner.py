@@ -10,7 +10,8 @@ splits browser authority by scope (``sessions.BrowserScopes``):
 - ``ask``: questions, memory, corrections and ``/v1/local/status``.
 - ``agents``: all agent threads: start, message, stop and
   answer. Mounted only with a launcher. That of ``panestria serve`` puts every
-  agent in a container of its own.
+  agent in a container of its own. With it comes ``/v1/handover`` for the Claude desktop app, which takes a key of its
+  own and no session, and can only propose work (``routes.handover``).
 - ``build``: Build review and decisions, plan staging and acceptance, runs.
 
 Each scope is paired separately under ``/v1/session/{scope}``, and its session
@@ -59,6 +60,7 @@ def owner_profile(
     *,
     build_run: Path | None = None,
     launcher: Launcher | None = None,
+    handover_key: Path | None = None,
 ) -> AppProfile:
     """Ask with its owned model, Mission Control and, if they are given, Build and the agent threads."""
     runtime = AskRuntime.create(config)
@@ -78,7 +80,7 @@ def owner_profile(
     if launcher is not None:
         from panestria.execution.fleet import Fleet
 
-        features.append(Agents(Fleet(database_url, actor, launcher), scope=("agents",)))
+        features.append(Agents(Fleet(database_url, actor, launcher), scope=("agents",), handover_key=handover_key))
     scopes = mounted_scopes(build_run, launcher)
     features += [
         # Capabilities report what is mounted; the dashboard reads these.
@@ -102,7 +104,12 @@ def mounted_scopes(build_run: Path | None, launcher: Launcher | None = None) -> 
 
 
 def serve_owner(
-    path: Path, *, build_run: Path | None = None, assets: Path | None = None, launcher: Launcher | None = None
+    path: Path,
+    *,
+    build_run: Path | None = None,
+    assets: Path | None = None,
+    launcher: Launcher | None = None,
+    handover_key: Path | None = None,
 ) -> None:
     """Run the owner app in the foreground on the configured port; Ctrl+C stops it, its model and its agents."""
     config, token = load_local_settings(path)
@@ -122,7 +129,13 @@ def serve_owner(
     app = None
     try:
         profile = owner_profile(
-            config, settings, token.get_secret_value(), assets, build_run=build_run, launcher=launcher
+            config,
+            settings,
+            token.get_secret_value(),
+            assets,
+            build_run=build_run,
+            launcher=launcher,
+            handover_key=handover_key,
         )
         app = build_app(profile)
         announcement = {

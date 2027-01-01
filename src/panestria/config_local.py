@@ -125,6 +125,15 @@ def load_local_settings(path: Path) -> tuple[LocalApplicationSettings, SecretStr
         raise LocalApplicationRejected("local_file_unavailable") from None
 
 
+def local_address(path: Path) -> tuple[str, int]:
+    """Where the server of these settings listens. It does not open the owner's token."""
+    try:
+        config = LocalApplicationSettings.model_validate_json(read_private(path, 8192))
+    except ValidationError:
+        raise LocalApplicationRejected("invalid_local_configuration") from None
+    return config.bind_host, config.bind_port
+
+
 def create_local_token(path: Path) -> None:
     """Explicit local auth setup; never overwrite a token or print its value."""
     try:

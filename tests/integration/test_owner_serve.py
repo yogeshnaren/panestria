@@ -58,6 +58,7 @@ class Owner:
     build: Path
     task: dict[str, str]
     launcher: Any = None
+    handover_key: Path | None = None
 
     def app(self, *, build: bool = False) -> Any:
         settings = Settings(database_url=self.task["dsn"]).validate_profile()
@@ -182,6 +183,7 @@ def running(owner_setup: Owner, monkeypatch: pytest.MonkeyPatch) -> Iterator[uvi
                 build_run=owner_setup.build,
                 assets=owner_setup.assets,
                 launcher=owner_setup.launcher,
+                handover_key=owner_setup.handover_key,
             )
         except BaseException as exc:  # Reported below.
             failures.append(exc)

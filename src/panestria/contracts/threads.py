@@ -198,6 +198,14 @@ class AgentStatus(ThreadContract):
     reason: str = Field(max_length=128)
 
 
+class WaitingHandover(ThreadContract):
+    """One piece of work that the Claude desktop app proposes."""
+
+    id: str
+    title: str
+    handed_over_at: datetime
+
+
 class FleetView(ThreadContract):
     """The overview: all threads, and everything that waits for the owner."""
 
@@ -213,6 +221,8 @@ class FleetView(ThreadContract):
     said: tuple[LastWords, ...]  # Of the threads with a program. One whose program has said nothing yet is not here.
     waiting: tuple[WaitingRequest, ...]
     more_waiting: StrictBool
+    # From the Claude desktop app, for the owner to start or to remove. A phone does not see them.
+    handed_over: tuple[WaitingHandover, ...] = ()
 
 
 class ThreadPage(ThreadContract):
@@ -284,6 +294,7 @@ class NewThread(ThreadContract):
     agent: AgentKind
     title: str = Field(min_length=1, max_length=200)
     folder: str = Field(min_length=1, max_length=FOLDER_CHARS)
+    handover_id: str | None = Field(default=None, pattern=_ID)  # What the owner had in the field when it was started.
 
 
 class NewOrder(ThreadContract):

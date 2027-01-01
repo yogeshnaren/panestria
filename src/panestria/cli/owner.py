@@ -18,7 +18,7 @@ from panestria.api.db import DatabaseUnavailable
 from panestria.config import ProfileRejected
 from panestria.config_local import LocalApplicationRejected, chosen_settings, load_local_settings
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.execution.agent_launcher import ContainerLauncher
+from panestria.execution.agent_launcher import HANDOVER_KEY, ROOT_FOLDER, ContainerLauncher
 from panestria.kernel.errors import KernelDenied
 
 _CONFIG = typer.Option(
@@ -52,7 +52,8 @@ def serve_command(
     try:
         settings = chosen_settings(config, with_database=True)
         launcher = _launcher(settings, build_config)
-        serve_owner(settings, build_run=build_config, assets=assets, launcher=launcher)
+        key = None if launcher is None else installation.folder().resolve() / ROOT_FOLDER / HANDOVER_KEY
+        serve_owner(settings, build_run=build_config, assets=assets, launcher=launcher, handover_key=key)
     except (LocalApplicationRejected, ProfileRejected, KernelDenied, InferenceUnavailable) as exc:
         code = exc.code
     except (DatabaseUnavailable, psycopg.Error, OSError, ValueError):

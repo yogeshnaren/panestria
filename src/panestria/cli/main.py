@@ -29,7 +29,10 @@ _PANELS = {
             "Print a code that opens one part of the page.",
         ),
     ),
-    "Agents": (("agents", "agents", "agents_app", "Get an agent such as Codex ready, and sign in to it."),),
+    "Agents": (
+        ("agents", "agents", "agents_app", "Get an agent such as Codex ready, and sign in to it."),
+        ("claude-desktop", "claude_desktop", "claude_desktop_app", "Let the Claude desktop app propose work for them."),
+    ),
     "Ask": (
         ("ask", "ask", "ask_command", "Ask a question. Only the model on this computer reads it."),
         ("tui", "tui", "tui_command", "Ask in a window of the terminal."),

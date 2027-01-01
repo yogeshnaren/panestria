@@ -19,6 +19,7 @@ import asyncio
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -105,6 +106,7 @@ class Agents:
 
     fleet: Any  # Fleet; imported lazily
     scope: tuple[SessionScope, ...] = ()
+    handover_key: Path | None = None  # Of the Claude desktop app's extension, if the owner has made one.
 
     def mount(self, app: FastAPI) -> None:
         from panestria.api.routes.agents import SlowFiles, changes, reads
@@ -114,6 +116,11 @@ class Agents:
         app.state.slow_files = SlowFiles()
         app.include_router(reads, dependencies=scope_dependencies(self.scope))
         app.include_router(changes, dependencies=scope_dependencies(self.scope))
+        if self.handover_key is not None:
+            from panestria.api.routes.handover import router
+
+            app.state.handover_key = self.handover_key
+            app.include_router(router)  # It takes no session, only that key.
 
         @asynccontextmanager
         async def fleet_lifecycle(_: FastAPI) -> AsyncIterator[None]:

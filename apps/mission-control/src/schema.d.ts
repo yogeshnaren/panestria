@@ -140,6 +140,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/handovers/{handover_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Handed Over
+         * @description Work that the Claude desktop app proposes, as the owner gets it into the field for new work.
+         */
+        get: operations["handed_over_v1_agents_handovers__handover_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/agents/handovers/{handover_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Remove Handed Over */
+        post: operations["remove_handed_over_v1_agents_handovers__handover_id__remove_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/requests/{request_id}": {
         parameters: {
             query?: never;
@@ -1607,6 +1644,11 @@ export interface components {
         FleetView: {
             /** Agents */
             agents: components["schemas"]["AgentStatus"][];
+            /**
+             * Handed Over
+             * @default []
+             */
+            handed_over: components["schemas"]["WaitingHandover"][];
             /** May Run */
             may_run: number;
             /** More Threads */
@@ -1657,6 +1699,22 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * Handover
+         * @description What the owner puts into the field for new work.
+         */
+        Handover: {
+            /** Agent */
+            agent: ("claude-code" | "codex" | "cursor" | "copilot") | null;
+            /** Folder */
+            folder: string | null;
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /** Title */
+            title: string;
         };
         JsonValue: unknown;
         /**
@@ -2801,6 +2859,21 @@ export interface components {
             type: string;
         };
         /**
+         * WaitingHandover
+         * @description One piece of work that the Claude desktop app proposes.
+         */
+        WaitingHandover: {
+            /**
+             * Handed Over At
+             * Format: date-time
+             */
+            handed_over_at: string;
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+        };
+        /**
          * WaitingOrder
          * @description An order that no program has yet. In the history it appears when it is handed over or refused.
          */
@@ -3075,6 +3148,68 @@ export interface operations {
             };
         };
     };
+    handed_over_v1_agents_handovers__handover_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handover_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Handover"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_handed_over_v1_agents_handovers__handover_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                handover_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FleetView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     asked_v1_agents_requests__request_id__get: {
         parameters: {
             query?: never;
@@ -3163,6 +3298,8 @@ export interface operations {
                     agent: "claude-code" | "codex" | "cursor" | "copilot";
                     /** Folder */
                     folder: string;
+                    /** Handover Id */
+                    handover_id?: string | null;
                     /** Thread Id */
                     thread_id: string;
                     /** Title */

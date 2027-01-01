@@ -27,6 +27,7 @@ from panestria.api.auth import (
 )
 from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
+from panestria.contracts.handover import Handover
 from panestria.contracts.threads import (
     Changes,
     FleetView,
@@ -42,7 +43,7 @@ from panestria.contracts.threads import (
     ThreadSummary,
 )
 from panestria.execution.fleet import RUNNING, Fleet
-from panestria.kernel import threads
+from panestria.kernel import handover, threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.uow import UnitOfWork
@@ -163,6 +164,7 @@ def _overview(request: Request) -> FleetView:
         found = threads.threads(uow, actor, limit=THREADS + 1)
         waiting = threads.waiting_requests(uow, actor, limit=WAITING + 1)
         running, may_run = threads.programs(uow, actor)
+        handed_over = handover.waiting(uow, actor) if fleet is not None else []
     said = {} if fleet is None else fleet.said()
     return FleetView(
         owner_id=actor.owner_id,
@@ -177,6 +179,7 @@ def _overview(request: Request) -> FleetView:
         said=tuple(said[thread.id] for thread in found[:THREADS] if thread.id in said),
         waiting=tuple(waiting[:WAITING]),
         more_waiting=len(waiting) > WAITING,
+        handed_over=tuple(handed_over),
     )
 
 
@@ -242,10 +245,41 @@ def _create(request: Request, body: NewThread) -> TakenThread:
         thread_id = threads.create(
             uow, actor, agent=body.agent, title=body.title, folder=project.folder, thread_id=body.thread_id
         )
+        if body.handover_id is not None:
+            handover.take(uow, actor, body.handover_id, thread_id)
         return threads.thread(uow, actor, thread_id)
 
     summary: ThreadSummary = _write(request, work)
     return TakenThread(**dict(summary), open_changes=project.open_changes, more_changes=project.more_changes)
+
+
+# With the changes, because a phone does not see them.
+@changes.get("/v1/agents/handovers/{handover_id}", responses={200: {"model": Handover}})
+async def handed_over(handover_id: str, request: Request) -> JSONResponse:
+    """Work that the Claude desktop app proposes, as the owner gets it into the field for new work."""
+    return await _answer(_handed_over, request, handover_id)
+
+
+def _handed_over(request: Request, handover_id: str) -> Handover:
+    _fleet(request)
+    with authorized_snapshot(request, _api(request)) as (connection, actor):
+        return handover.read(UnitOfWork(connection), actor, handover_id)
+
+
+@changes.post("/v1/agents/handovers/{handover_id}/remove", responses={200: {"model": FleetView}})
+async def remove_handed_over(handover_id: str, request: Request) -> JSONResponse:
+    try:
+        await authorized(request, _api(request))
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    await no_input(request)
+    return await _answer(_remove_handed_over, request, handover_id)
+
+
+def _remove_handed_over(request: Request, handover_id: str) -> FleetView:
+    _fleet(request)  # Only where work can be started too.
+    _write(request, lambda uow, actor: handover.remove(uow, actor, handover_id))
+    return _overview(request)
 
 
 @changes.post("/v1/agents/threads/{thread_id}/run", responses={200: {"model": ThreadSummary}})

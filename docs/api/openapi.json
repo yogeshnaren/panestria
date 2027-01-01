@@ -1803,6 +1803,14 @@
             "title": "Agents",
             "type": "array"
           },
+          "handed_over": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/WaitingHandover"
+            },
+            "title": "Handed Over",
+            "type": "array"
+          },
           "may_run": {
             "title": "May Run",
             "type": "integer"
@@ -1943,6 +1951,61 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "Handover": {
+        "additionalProperties": false,
+        "description": "What the owner puts into the field for new work.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "enum": [
+                  "claude-code",
+                  "codex",
+                  "cursor",
+                  "copilot"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Folder"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "text",
+          "folder",
+          "agent"
+        ],
+        "title": "Handover",
         "type": "object"
       },
       "JsonValue": {},
@@ -4617,6 +4680,32 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "WaitingHandover": {
+        "additionalProperties": false,
+        "description": "One piece of work that the Claude desktop app proposes.",
+        "properties": {
+          "handed_over_at": {
+            "format": "date-time",
+            "title": "Handed Over At",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "handed_over_at"
+        ],
+        "title": "WaitingHandover",
+        "type": "object"
+      },
       "WaitingOrder": {
         "additionalProperties": false,
         "description": "An order that no program has yet. In the history it appears when it is handed over or refused.",
@@ -5025,6 +5114,85 @@
         "summary": "Overview"
       }
     },
+    "/v1/agents/handovers/{handover_id}": {
+      "get": {
+        "description": "Work that the Claude desktop app proposes, as the owner gets it into the field for new work.",
+        "operationId": "handed_over_v1_agents_handovers__handover_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handover_id",
+            "required": true,
+            "schema": {
+              "title": "Handover Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Handover"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Handed Over"
+      }
+    },
+    "/v1/agents/handovers/{handover_id}/remove": {
+      "post": {
+        "operationId": "remove_handed_over_v1_agents_handovers__handover_id__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "handover_id",
+            "required": true,
+            "schema": {
+              "title": "Handover Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove Handed Over"
+      }
+    },
     "/v1/agents/requests/{request_id}": {
       "get": {
         "operationId": "asked_v1_agents_requests__request_id__get",
@@ -5156,6 +5324,18 @@
                     "minLength": 1,
                     "title": "Folder",
                     "type": "string"
+                  },
+                  "handover_id": {
+                    "anyOf": [
+                      {
+                        "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Handover Id"
                   },
                   "thread_id": {
                     "pattern": "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$",

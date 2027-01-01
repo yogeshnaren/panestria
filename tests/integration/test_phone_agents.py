@@ -44,7 +44,8 @@ BEFORE, ROLES = "0047_agent_thread_folder", "0048_phone_reads_agents"
 
 def _doors_for_looking(home: Home) -> list[str]:  # noqa: F811
     """What a phone can see. The changes of an agent are read from its files, which only the laptop's server can do."""
-    seen = [path for method, path, _ in _doors(home) if method == "GET" and not path.endswith("/changes")]
+    laptop = ("/changes", "/handovers/")  # It does not see what the Claude app proposes either.
+    seen = [path for method, path, _ in _doors(home) if method == "GET" and not any(part in path for part in laptop)]
     assert len(seen) == len(agents.reads.routes)
     return seen
 
@@ -90,9 +91,10 @@ def test_the_phone_sees_what_the_laptop_sees(home: Home, phones: Any) -> None:  
             assert shown.status_code == 200 and shown.headers["cache-control"] == "no-store"
             found = shown.json()
             if path == "/v1/agents":  # No program runs in the phone's server, so it does not know these.
-                assert found["agents"] == found["said"] == []
+                assert found["agents"] == found["said"] == found["handed_over"] == []
+                assert laptop["handed_over"]
                 for view in (laptop, found):
-                    del view["agents"], view["said"], view["observed_at"]
+                    del view["agents"], view["said"], view["handed_over"], view["observed_at"]
                 assert found["waiting"] and found["threads"] and found["running_limit"] == 6
             assert found == laptop
         capabilities = phone.client.get("/v1/mission/capabilities").json()
@@ -114,7 +116,7 @@ def test_a_paired_phone_changes_nothing(home: Home, phones: Any) -> None:  # noq
                 assert tried == "HEAD" or refused.json()["code"] == "phone_read_only"
         below = [path + "/orders" for method, path, _ in doors if method == "GET"]
         other = ["/v1/agents/", "/v1/agents/threads", "/v1/agents/threads/x", "/v1/agents/../goals", "/v1/goals"]
-        assert len(below) == len(agents.reads.routes) + 1
+        assert len(below) == len(agents.reads.routes) + 2  # The changes, and what the Claude app proposes.
         for path in (*below, *other, f"/v1/activity/goals/{uuid4()}/events/x"):
             assert phone.client.get(path).status_code == 403, path
     assert _everything(home) == before and home.stage.asked == []
