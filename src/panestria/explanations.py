@@ -99,6 +99,16 @@ EXPLANATIONS: dict[str, str] = {
     "End the thread, and start it again.",
     "invalid_thread_order": "Only a message has a text, and a message needs one.",
     "agent_unavailable": "This agent cannot be used on this computer.",
+    "too_many_handovers": "Too much work from the Claude desktop app waits on the page already. Start some of it "
+    "there, or remove it.",
+    "handover_already_started": "This work was started already, so it cannot be removed from the list. Stop the work "
+    "itself.",
+    "extension_file_exists": "There is another file with the name panestria.mcpb in that folder, and it stays as it "
+    "is. Choose another folder with --to.",
+    "extension_file_not_written": "The file for the Claude desktop app, or its key, could not be written. Look "
+    "whether the folder exists, belongs to you, and has free space.",
+    "extension_key_not_removed": "The key of the Claude desktop app could not be deleted, so the app may still be "
+    "connected. Look whether the folder of Panestria belongs to you, and try again.",
     "agent_project_not_usable": "An agent works in a copy of your project, and this folder cannot be copied. Give its "
     "whole path, or from ~/ on. It must be yours, and the top folder of a complete Git repository with a commit. The "
     "log of the server says what is wrong.",

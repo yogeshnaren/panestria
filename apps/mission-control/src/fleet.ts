@@ -16,12 +16,13 @@ export type Asked = components['schemas']['StoredRequest'];
 export type Changes = components['schemas']['Changes'];
 export type ChangedFile = components['schemas']['ChangedFile'];
 export type Agent = Thread['agent'];
+type Handover = components['schemas']['Handover'];
 export type Waiting = {id:string, thread_id:string, expires_at:string};
 // What the owner wrote for an agent. `confirmed` is when the server had it: then the history says what became of it.
 // `after` is the question whose no goes first. `unsure`: no answer came, so it may have arrived. That stays until the server says more. `stopped`: the owner
 // stopped the work while it was on its way. `kind` is empty as long as the server cannot have it.
 export type Message = {id:string, text:string, state:'waiting'|'sending'|'failed'|'sent', kind?:'MESSAGE'|'STEER', error:string, confirmed:number, after?:string, unsure?:boolean, stopped?:boolean};
-export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string};
+export type Begun = {id:string, agent:Agent, title:string, folder:string, made:boolean, at:string, handed?:string};
 // What the owner has not committed, so that the new work does not have it. `files` are the first of them, or null if nobody knows.
 export type Unseen = {files:string[]|null, more:boolean};
 export type Answer = {allow:boolean, thread:string, state:'sending'|'done'|'failed', error:string, unsure?:boolean};
@@ -29,7 +30,9 @@ type History = {page:Page|null, at:number, older:Entry[], before:number|null, st
 export type Wrong = {thread:string, text:string, unsure:boolean};
 // What outlives the end of a session, but not a logout: words that were not sent, and answers of which the owner does
 // not know yet that they did not count. Nothing of it is sent by itself. `about` is the question that a draft is about.
-export type Choice = {agent?:Agent, folder?:string, typed:string};
+// `handed` is the work from the Claude app that the field holds, until the field is empty again. What it chose goes with it.
+type Where = {agent?:Agent, folder?:string, typed:string};
+export type Choice = Where & {handed?:string, instead?:{of:Where, by:Where}};
 export type Kept = {messages:Map<string,Message[]>, begun:Map<string,Begun>, drafts:Map<string,string>, about:Map<string,string>, choice:Choice, looked:Map<string,number>, answers:Map<string,Answer>, wrong:Map<string,Wrong>, unseen:Map<string,Unseen>};
 export const nothing = (): Kept => ({messages:new Map(), begun:new Map(), drafts:new Map(), about:new Map(), choice:{typed:''}, looked:new Map(), answers:new Map(), wrong:new Map(), unseen:new Map()});
 export const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
@@ -57,7 +60,7 @@ export class Fleet {
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
   private readonly halts = new Map<string,Promise<boolean>>();  // Stops on their way. True: nobody knows whether it arrived.
-  private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
+  private readonly chose = {agent:0,folder:0}; private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
   private readonly end = new AbortController(); private readonly listeners = new Set<() => void>(); private version = 0;
   constructor(readonly csrf: string|null, private readonly scopes: string, private readonly denied: (reason: Denied) => void, private readonly kept: Kept) {
     this.answers = kept.answers;
@@ -140,7 +143,8 @@ export class Fleet {
   about = (id: string) => this.kept.about.get(id) ?? null;
   write(id: string, text: string, about?: string) {
     this.wroteAt.set(id,performance.now()); if(text) this.kept.drafts.set(id,text); else this.kept.drafts.delete(id);
-    if(text && about) this.kept.about.set(id,about); else this.kept.about.delete(id); this.tell();
+    if(text && about) this.kept.about.set(id,about); else this.kept.about.delete(id);
+    if(id===NEW && !text) this.unpropose(); this.tell();
   }
   // The words of a no that did not arrive go back into their field, with what waited behind them, before what the owner
   // has written there since. So nothing arrives without the words that came before it.
@@ -156,9 +160,9 @@ export class Fleet {
   unread = () => this.kept.wrong.size>0;
   unseen = (id: string): Unseen|null => this.kept.begun.get(id)?.made===false ? null : this.kept.unseen.get(id) ?? null;
   seen(id: string): void {this.kept.unseen.delete(id); this.tell();}
-  begin(agent: Agent, folder: string, text: string): string {
+  begin(agent: Agent, folder: string, text: string, handed?: string): string {
     const id = crypto.randomUUID();
-    this.kept.begun.set(id,{id,agent,title:named(text),folder,made:false,at:new Date().toISOString()});
+    this.kept.begun.set(id,{id,agent,title:named(text),folder,made:false,at:new Date().toISOString(),handed});
     this.say(id,text); return id;
   }
   say(id: string, text: string, after?: string): void {
@@ -174,7 +178,8 @@ export class Fleet {
   looked = (id: string) => this.kept.looked.get(id) ?? null;
   look(id: string, seq: number): void {this.kept.looked.set(id,seq);}
   choice = () => this.kept.choice;
-  choose(choice: Partial<Choice>) {Object.assign(this.kept.choice,choice); this.tell();}
+  // `own` is what the owner has just changed. The rest is only what the page offered.
+  choose(choice: Partial<Choice>, own?: 'agent'|'folder') {if(own) this.chose[own]++; Object.assign(this.kept.choice,choice); this.tell();}
   // Takes back what was not sent, with everything that waited behind it, in its order. Only the words of a no that is on
   // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
@@ -183,6 +188,37 @@ export class Fleet {
     this.kept.messages.set(id,all.filter(one=>!back.includes(one)));
     if(this.kept.begun.get(id)?.made===false) this.kept.begun.delete(id);
     this.tell(); return words;
+  }
+  // --- What the Claude app proposes ---
+  // What the owner has begun to start is not offered twice.
+  proposed = () => {const taken = new Set(this.begun().map(({handed})=>handed)); return (this.view?.handed_over ?? []).filter(({id})=>!taken.has(id));};
+  // Claude's words have left the field. The project and the AI that came with them go too, unless the owner chose others since.
+  private unpropose() {
+    const choice = this.kept.choice, {instead} = choice; choice.handed = choice.instead = undefined; if(!instead) return;
+    const {of,by} = instead; if(choice.agent===by.agent) choice.agent = of.agent;
+    if(choice.folder===by.folder && choice.typed===by.typed) Object.assign(choice,{folder:of.folder,typed:of.typed});
+  }
+  // Into the field for new work, where the owner reads it, changes it and starts it. '' is a yes.
+  async propose(id: string): Promise<string> {
+    const full = 'You have written something below. Start it or clear it first, so that nothing is lost.';
+    if(this.draft(NEW)) return full; const before = {...this.chose};
+    try {
+      const found = await json<Handover>(`/v1/agents/handovers/${id}`,this.end.signal,undefined,undefined,8000,1<<20); if(this.over) return '';
+      if(found.id!==id || !found.text) throw new Error('Unconfirmed work.');
+      if(this.draft(NEW)) return full;  // Written meanwhile.
+      const known = found.folder && this.view?.threads.some(({folder})=>folder===found.folder);
+      // What the owner chose while the answer was on its way stays.
+      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && this.chose.agent===before.agent && {agent:found.agent}),...(found.folder && this.chose.folder===before.folder && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
+      this.write(NEW,found.text); this.choose({handed:id,...by,instead:{of,by}});
+      return '';
+    } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer. Try again.' : reason(error);}
+  }
+  async dismiss(id: string): Promise<string> {
+    try {
+      await this.post(`/v1/agents/handovers/${id}/remove`,{});
+      if(this.view) this.view = {...this.view,handed_over:(this.view.handed_over ?? []).filter(one=>one.id!==id)};
+      this.tell(); return '';
+    } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer, so nobody knows whether this is removed. Look again in a moment.' : reason(error);}
   }
   // The first that was not sent, if it can be sent now. What failed, or waits for a no, holds back what comes after it.
   private next = (id: string): Message|undefined => {const first = this.messages(id).find(({state})=>state!=='sent'); return first?.state==='waiting' && !first.after ? first : undefined;};
@@ -213,9 +249,9 @@ export class Fleet {
   private async send(id: string, message: Message): Promise<void> {
     const begun = this.kept.begun.get(id);
     if(begun && !begun.made) {
-      const {agent,title,folder} = begun;
+      const {agent,title,folder,handed} = begun;
       try {
-        const {open_changes,more_changes} = await this.post<components['schemas']['TakenThread']>('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
+        const {open_changes,more_changes} = await this.post<components['schemas']['TakenThread']>('/v1/agents/threads',{thread_id:id,agent,title,folder,...(handed && {handover_id:handed})}); begun.made = true;
         const files = Array.isArray(open_changes) ? open_changes : null;
         if(files?.length===0) this.kept.unseen.delete(id); else this.kept.unseen.set(id,{files,more:more_changes===true});
       } catch(error) {

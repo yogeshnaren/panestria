@@ -206,6 +206,7 @@ EXPECTED: dict[str, str | set[str]] = {
     },
     "sandbox": {"prepare-image"},
     "agents": {"add", "sign-in"},
+    "claude-desktop": {"add", "remove", "run"},
     "local": {"init", "model-manifest", "pair-code", "serve", "setup", "token-create"},
     "activity": {"init", "serve", "tui"},
     "mission-control": {"pair-code", "serve"},

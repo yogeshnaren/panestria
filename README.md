@@ -19,6 +19,7 @@ all agents and projects in one place, and you decide what an agent may do beyond
 | A closed container for each agent. It reaches only the servers of the agent's maker | A first version for Codex on Linux is written. It is to be changed so that it can work on a Mac too. After that comes an independent security review |
 | Codex | First. By [our reading of its maker's terms](docs/design/127-AGENT-THREADS.md#what-the-terms-of-openai-say), a first test is possible. It waits for that review, a sign-in, and then one real thread |
 | Claude Code | Second. [Its maker's terms](docs/design/127-AGENT-THREADS.md#what-the-terms-of-anthropic-say) leave open whether a private subscription may be used this way. It needs an answer from Anthropic, and then a container of its own |
+| The Claude desktop app | [An extension](docs/design/128-CLAUDE-DESKTOP.md) hands work to Panestria, where it waits until you start it. Written, but not tried in the real app yet |
 | Cursor and Copilot | After these two |
 | Mac | Planned for the first release, not built yet. Windows is next |
 

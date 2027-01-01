@@ -12,6 +12,9 @@ Each of these has its own budget:
 | Pairing attempts for all scopes together: each paired session, and everybody else on one address | 5 |
 | Health checks, the page and its files, and unknown addresses: each paired session, and everybody else on one address | 120 |
 
+The [Claude extension](../design/128-CLAUDE-DESKTOP.md) has a key of its own that only one address knows. So it counts
+as everybody else without a token.
+
 So a program with an old token does not slow down the dashboard, and neither
 does a monitor that asks for `/healthz`. The phone server also takes at most 10
 pairing attempts per minute from all phones together.

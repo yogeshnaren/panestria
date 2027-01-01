@@ -90,6 +90,9 @@ COMMANDS = {
     "build submit": f"--config {{file}} --contract {{file}} --select a.py --expected-base {SHA} --idempotency-key key",
     "build suppress-recall": f"--config {{file}} {SHA} {ID} 1",
     "build tui": "--config {file}",
+    "claude-desktop add": "--to {new}",
+    "claude-desktop remove": "",
+    "claude-desktop run": "",
     "connections init": f"--directory {{contract}} --owner-id {ID} --project-id {ID}",
     "connections native-template": f"{DECLARATION} --build-config {{file}} --account-ref {ID}",
     "connections prepare-public-fetch": f"{DECLARATION} --research-config {{file}} --origin https://example.test",
@@ -212,7 +215,7 @@ COMMANDS = {
     "version": "",
 }
 # These need nothing that a row takes away.
-WORK_WITHOUT = {"explain", "version"}
+WORK_WITHOUT = {"claude-desktop remove", "claude-desktop run", "explain", "version"}
 # These print a report that says what is not ready, on stdout, and exit with 1.
 REPORTS = {"doctor", "native qualify-build"}
 # These have no output for programs. They say in sentences on stderr why they stopped, and exit with 2.

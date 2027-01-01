@@ -265,4 +265,4 @@ def test_the_agents_page_is_safe_when_replies_are_late_lost_or_hostile() -> None
         timeout=480,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {"passed": 178, "failures": []}
+    assert json.loads(result.stdout) == {"passed": 187, "failures": []}

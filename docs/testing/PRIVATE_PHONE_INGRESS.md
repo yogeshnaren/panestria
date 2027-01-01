@@ -8,7 +8,7 @@ online. Desktop modes remain loopback-only. Nothing is enabled by installation.
 
 Use an existing migrated owner/project database and existing private
 `activity.token` from [project activity setup](PROJECT_ACTIVITY_TERMINAL.md).
-This source requires migration `0048_phone_reads_agents`. Review your normal backup
+This source requires migration `0049_agent_handover`. Review your normal backup
 procedure before explicitly migrating the selected database:
 
 ```bash

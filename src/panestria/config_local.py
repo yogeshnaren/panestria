@@ -134,6 +134,23 @@ def load_local_settings(path: Path) -> tuple[LocalApplicationSettings, SecretStr
         raise LocalApplicationRejected("local_file_unavailable") from None
 
 
+def extension_key(path: Path) -> str:
+    """The key of the extension for the Claude desktop app. The server and the extension agree on what a key is."""
+    key = read_private(path, 256).decode("ascii", errors="replace").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", key) is None:
+        raise LocalApplicationRejected("invalid_local_token")
+    return key
+
+
+def local_address(path: Path) -> tuple[str, int]:
+    """Where the server of these settings listens. It does not open the owner's token."""
+    try:
+        config = LocalApplicationSettings.model_validate_json(read_private(path, 8192))
+    except ValidationError:
+        raise LocalApplicationRejected("invalid_local_configuration") from None
+    return config.bind_host, config.bind_port
+
+
 def choose_graphics_card(path: Path, use: bool) -> LocalApplicationSettings:
     """Write the owner's answer into the settings. The running server sees it at its next start."""
     config, _ = load_local_settings(path)

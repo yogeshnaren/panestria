@@ -2,7 +2,7 @@
 // `node tests/agents-page.mjs click` runs only the tests with that word in their name.
 import assert from 'node:assert/strict';
 import {chromium, expect} from '@playwright/test';
-import {changed, did, file, files, gate, middle, open as openIn, ready, said, sleep, thread, told, wish} from './made-up-fleet.mjs';
+import {changed, did, file, files, gate, middle, open as openIn, proposal, ready, said, sleep, thread, told, wish} from './made-up-fleet.mjs';
 const browser = await chromium.launch({headless:true}), open = (s, more) => openIn(browser,s,more);
 const waitsFor = (title, more, request) => {const one = thread({title,state:'NEEDS_YOU',waiting_requests:1,...more}); return [one,wish(one,request)];};
 const shut = button => expect(button).toHaveAttribute('aria-disabled','true');
@@ -48,6 +48,88 @@ const tests = {
     }
     const late = Object.entries(fastest).filter(([,ms])=>ms>100); assert.equal(Object.keys(fastest).length,8); assert.deepEqual(late,[]);
     if(process.env.SHOW_TIMES) console.error(fastest);
+  },
+  // ---- what the Claude app proposes ----
+  async 'work from Claude waits until the owner has it in the field and starts it'() {
+    const s = {threads:[thread({title:'One'})],proposed:[proposal({folder:'/home/me/ledger'}),proposal({title:'Other \u202Ework',text:'Something else',folder:'~/shop',agent:'claude-code'})],agents:two};
+    const {page,close,fresh,row} = await open(s), part = page.getByRole('region',{name:'From Claude'}), look = part.getByRole('button',{name:/^Look at/});
+    await expect(part.getByRole('listitem')).toHaveCount(2); await expect(part).toContainText('Other \u27e8U+202E\u27e9work'); assert.equal(s.begun.length,0);
+    // Words of the owner stay.
+    await fresh.fill('Mine'); await look.first().click(); await expect(part.getByRole('alert')).toContainText('You have written something below.'); await expect(fresh).toHaveValue('Mine'); await fresh.fill('');
+    await look.first().click(); await expect(fresh).toHaveValue('Write a changelog\nfrom the last ten commits'); await expect(fresh).toBeFocused(); await expect(part).toContainText('In the field below'); await expect(look).toHaveCount(1);
+    await expect(page.getByText('Claude wrote this. Read it before you start it')).toBeVisible(); await expect(page.getByLabel('Project',{exact:true})).toHaveValue('/home/me/ledger'); assert.equal(s.begun.length,0);
+    // Without its words the field holds nothing of Claude any more.
+    await fresh.fill(''); await expect(look).toHaveCount(2); await expect(page.getByText('Claude wrote this.')).toHaveCount(0); await look.first().click(); await expect(fresh).toHaveValue(/ten commits/); await fresh.fill('Write a short changelog'); await fresh.press('Enter');
+    await expect.poll(()=>s.orders.length).toBe(1); assert.equal(s.orders[0].text,'Write a short changelog'); assert.match(s.begun[0].handover_id,/^[0-9a-f-]{36}$/); await expect(row('Write a short changelog')).toBeVisible(); await expect(part.getByRole('listitem')).toHaveCount(1);
+    // The AI and the folder that the owner named are chosen, and can be changed.
+    await look.first().click(); await expect(page.getByLabel('Folder of your project')).toHaveValue('~/shop'); await expect(page.getByLabel('AI',{exact:true})).toHaveValue('claude-code'); await fresh.press('Enter');
+    await expect.poll(()=>s.begun.length).toBe(2); assert.equal(s.begun[1].agent,'claude-code'); assert.equal(s.begun[1].folder,'~/shop'); await expect(part).toHaveCount(0);
+    await fresh.fill('My own'); await fresh.press('Enter'); await expect.poll(()=>s.begun.length).toBe(3); assert.equal('handover_id' in s.begun[2],false); await close();
+  },
+  async 'what the owner wrote and chose stays when work from Claude comes and goes'() {
+    const claudes = {folder:'~/shop',agent:'claude-code'}, s = {threads:[thread({title:'One'})],proposed:[proposal(claudes),proposal({title:'Other'})],agents:[...two].reverse()};
+    const {page,close,fresh} = await open(s), part = page.getByRole('region',{name:'From Claude'}), look = page.getByRole('button',{name:'Look at Write a changelog'}), ai = page.getByLabel('AI',{exact:true}), project = page.getByLabel('Project',{exact:true}), path = page.getByLabel('Folder of your project');
+    const before = [await ai.inputValue(),await project.inputValue()]; assert.equal(before[0],'codex');
+    // Written while Claude's words were on their way.
+    const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;};
+    await look.click(); await fresh.fill('Mine'); go(); await expect(part.getByRole('alert')).toContainText('You have written something below.'); await expect(fresh).toHaveValue('Mine'); await expect(page.getByText('Claude wrote this.')).toHaveCount(0); s.hook = null; await fresh.fill('');
+    // What Claude chose goes with its words.
+    await look.click(); await expect(path).toHaveValue('~/shop'); await expect(ai).toHaveValue('claude-code'); await fresh.fill(''); assert.deepEqual([await ai.inputValue(),await project.inputValue()],before);
+    await project.selectOption({label:'Another folder…'}); await path.fill('~/work/my/long/path'); await look.click(); await expect(path).toHaveValue('~/shop'); await fresh.fill(''); await expect(path).toHaveValue('~/work/my/long/path');
+    // What the owner chose after that stays.
+    await look.click(); await expect(path).toHaveValue('~/shop'); await path.fill('~/third'); await fresh.fill(''); await expect(path).toHaveValue('~/third'); await expect(ai).toHaveValue(before[0]);
+    // A reply about other work is not taken.
+    s.hook = async ({path,reply}) => {if(!path.includes('/handovers/')) return false; reply({...s.proposed[1],folder:null,agent:null}); return true;};
+    await look.click(); await expect(part.getByRole('alert')).toBeVisible(); await expect(fresh).toHaveValue(''); s.hook = null;
+    // What was removed, or has begun to start, is not offered while the server still lists it.
+    const [held,free] = gate(); s.hook = async ({path,post}) => {if(path==='/v1/agents' || path==='/v1/agents/threads' && post) await held; return false;};
+    await page.getByRole('button',{name:'Remove Other'}).click(); await expect(part.getByRole('listitem')).toHaveCount(1); await look.click(); await expect(fresh).toHaveValue(/ten commits/); await fresh.press('Enter'); await expect(part).toHaveCount(0); free(); await expect.poll(()=>s.begun.length).toBe(1); await close();
+  },
+  async 'work from Claude that arrives late does not take the cursor out of another field'() {
+    const s = {threads:[thread({title:'One'})],proposed:[proposal()]}, {page,close,fresh} = await open(s), look = page.getByRole('button',{name:'Look at Write a changelog'}), path = page.getByLabel('Folder of your project');
+    await look.click(); await expect(fresh).toBeFocused(); await fresh.fill('');  // Nobody is anywhere else.
+    await page.getByLabel('Project',{exact:true}).selectOption({label:'Another folder…'}); const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;};
+    await look.click(); await path.click(); await page.keyboard.type('~/wo'); go(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await sleep(200); await page.keyboard.type('rk'); await expect(path).toHaveValue('~/work'); await expect(path).toBeFocused(); await expect(fresh).toHaveValue(/ten commits/); await close();
+  },
+  async 'what the owner chooses while work from Claude is on its way stays'() {
+    for(const folder of ['~/shop','/home/me/ledger']) {  // One that the page does not know, and one that it does.
+      const s = {agents:[...two].reverse(),threads:[thread({title:'One'})],proposed:[proposal({folder,agent:'claude-code'})]}, {page,close,fresh} = await open(s), look = page.getByRole('button',{name:'Look at Write a changelog'}), path = page.getByLabel('Folder of your project'), ai = page.getByLabel('AI',{exact:true});
+      await page.getByLabel('Project',{exact:true}).selectOption({label:'Another folder…'}); const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;};
+      await look.click(); await path.click(); await page.keyboard.type('~/wo'); go(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await sleep(200); await page.keyboard.type('rk'); await expect(path).toHaveValue('~/work'); await expect(fresh).toHaveValue(/^Write a changelog/);
+      await expect(ai).toHaveValue('claude-code'); await fresh.fill(''); await expect(path).toHaveValue('~/work'); await expect(ai).toHaveValue('codex');  // Only Claude's own choice goes with its words.
+      const [wait,on] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await wait; return false;}; await ai.selectOption('claude-code'); await look.click(); await ai.selectOption('codex'); on(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(ai).toHaveValue('codex'); await close();}
+  },
+  async 'only what the owner really changed stays when work from Claude arrives'() {
+    for(const what of ['agent','project','words']) {  // On a fresh page, where the rest only shows what is offered first.
+      const s = {agents:[...two].reverse(),threads:[thread({title:'One'}),thread({title:'Two',folder:'/home/me/site'})],proposed:[proposal({folder:'~/shop',agent:what==='agent' ? 'codex' : 'claude-code'})]}, {page,close,fresh} = await open(s), path = page.getByLabel('Folder of your project'), ai = page.getByLabel('AI',{exact:true}), project = page.getByLabel('Project',{exact:true});
+      const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;}; await expect(ai).toHaveValue('codex'); const other = (await project.inputValue()).endsWith('site') ? '/home/me/ledger' : '/home/me/site'; await page.getByRole('button',{name:'Look at Write a changelog'}).click();
+      if(what==='agent') await ai.selectOption('claude-code'); else if(what==='project') await project.selectOption(other); else {await fresh.fill('x'); await fresh.fill('');}
+      go(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(ai).toHaveValue('claude-code'); if(what==='project') await expect(project).toHaveValue(other); else await expect(path).toHaveValue('~/shop'); await close();}
+  },
+  async 'a long text from Claude says that it goes on'() {
+    const s = {threads:[thread()],proposed:[proposal(),proposal({title:'Long',text:'A line\n'.repeat(40)})]}, {page,close,fresh} = await open(s), more = page.getByText('Scroll in the field to see all of it.');
+    await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(more).toHaveCount(0); await fresh.fill('');
+    await page.getByRole('button',{name:'Look at Long'}).click(); await expect(more).toBeVisible(); await fresh.fill('word '.repeat(70)); await expect(more).toHaveCount(0); await page.setViewportSize({width:400,height:820}); await expect(more).toBeVisible(); await fresh.fill(''); await fresh.fill('A line\n'.repeat(40)); await expect(more).toHaveCount(0); await close();
+  },
+  async 'work from Claude can be removed, and a lost reply is said'() {
+    const s = {proposed:[proposal(),proposal({title:'Other'})]}, {page,close,fresh} = await open(s), part = page.getByRole('region',{name:'From Claude'});
+    s.hook = async ({path,route}) => {if(!path.endsWith('/remove') || s.lost) return false; s.lost = true; await route.abort(); return true;};
+    await page.getByRole('button',{name:'Remove Write a changelog'}).click(); await expect(part.getByRole('alert')).toContainText('nobody knows whether this is removed');
+    await page.getByRole('button',{name:'Remove Write a changelog'}).click(); await expect(part.getByRole('listitem')).toHaveCount(1); assert.equal(s.begun.length,0);
+    // It was started or removed in another tab.
+    s.proposed = []; await page.getByRole('button',{name:'Look at Other'}).click(); await expect(part.getByRole('alert')).toBeVisible(); await expect(fresh).toHaveValue(''); await close();
+  },
+  async 'work from Claude that was not sent comes back with its words'() {
+    const s = {threads:[thread({title:'One'})],proposed:[proposal()]}, {page,close,fresh,row} = await open(s), part = page.getByRole('region',{name:'From Claude'});
+    s.hook = async ({path,post,refuse}) => path==='/v1/agents/threads' && post ? (refuse('agent_project_not_usable','This folder cannot be copied.',422),true) : false;
+    await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(fresh).toHaveValue(/ten commits/); await fresh.press('Enter'); await row('Write a changelog').click(); await expect(page.getByText('This folder cannot be copied.')).toBeVisible();
+    await button(page,'Change it').click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(part).toContainText('In the field below'); assert.equal(s.proposed.length,1);
+    // Started with another folder, it is the same work, so it is not offered again.
+    s.hook = null; await page.getByLabel('Folder of your project').fill('~/shop'); await fresh.press('Enter'); await expect.poll(()=>s.begun.length).toBe(2); assert.equal(s.begun[1].handover_id,s.begun[0].handover_id); await expect(part).toHaveCount(0); await close();
+  },
+  async 'without a code, and on a phone, work from Claude has no buttons'() {
+    const s = {threads:[thread()],proposed:[proposal()]}, first = await open(s,{pair:false}); await expect(first.page.getByRole('region',{name:'From Claude'})).toContainText('Write a changelog'); await expect(first.page.getByRole('button',{name:/^(Look at|Remove)/})).toHaveCount(0); await first.close();
+    const phone = await open(s,onPhone); await expect(phone.row('One')).toBeVisible(); await expect(phone.page.getByText('From Claude')).toHaveCount(0); await phone.close();
   },
   async 'an answer says at once that it is on its way, and which one it is'() {
     const yes = [true,'Your yes is on its way…'], no = [false,'Your no is on its way…'];

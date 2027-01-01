@@ -40,6 +40,7 @@ from panestria.sandbox.profiles import SandboxRejected
 _OF_THE_OWNER = (".codex", ".claude", ".cursor")
 _MOVED = ("CODEX_HOME", "CLAUDE_CONFIG_DIR", "CURSOR_CONFIG_DIR")
 ROOT_FOLDER = "agents"  # In the folder of an installation. The launcher gets it as `root`.
+HANDOVER_KEY = "claude-desktop.key"  # In there. It can only propose work (api/routes/handover.py).
 COPIES_FOLDER = "agent-copies"  # Beside it, and nothing else is in there.
 PROGRAMS_FOLDER, SIGN_IN_FOLDER = "programs", "sign-in"  # Below it.
 _SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
