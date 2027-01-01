@@ -152,7 +152,7 @@ export class Fleet {
   begun = (): Begun[] => [...this.kept.begun.values()].reverse();
   unsent = () => [...this.kept.messages.values()].flat().filter(message=>message.state!=='sent').length+this.kept.drafts.size;
   unread = () => this.kept.wrong.size>0;
-  unseen = (id: string): Unseen|null => this.kept.unseen.get(id) ?? null;
+  unseen = (id: string): Unseen|null => this.kept.begun.get(id)?.made===false ? null : this.kept.unseen.get(id) ?? null;
   seen(id: string): void {this.kept.unseen.delete(id); this.tell();}
   begin(agent: Agent, folder: string, text: string): string {
     const id = crypto.randomUUID();
@@ -212,8 +212,14 @@ export class Fleet {
     const begun = this.kept.begun.get(id);
     if(begun && !begun.made) {
       const {agent,title,folder} = begun;
-      const {open_changes:files,more_changes:more} = await this.post<components['schemas']['TakenThread']>('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
-      if(!files?.length && files) this.kept.unseen.delete(id); else this.kept.unseen.set(id,{files,more});
+      try {
+        const {open_changes,more_changes} = await this.post<components['schemas']['TakenThread']>('/v1/agents/threads',{thread_id:id,agent,title,folder}); begun.made = true;
+        const files = Array.isArray(open_changes) ? open_changes : null;
+        if(files?.length===0) this.kept.unseen.delete(id); else this.kept.unseen.set(id,{files,more:more_changes===true});
+      } catch(error) {
+        // The server may have made the work, and then it is not asked again. If it has not, nothing of this is shown.
+        if(!this.kept.unseen.has(id)) this.kept.unseen.set(id,{files:null,more:false}); throw error;
+      }
     }
     // Whether it works now, by what was read last, the list or the history. A message that was just handed over, or still
     // waits for the program to start, begins a turn that neither of them shows yet.
