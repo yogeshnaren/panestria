@@ -524,6 +524,19 @@ const tests = {
     await look.click(); await expect(instead).toHaveValue('Use the copy'); await instead.fill('About it'); s.waiting = []; Object.assign(one,{state:'WORKING',waiting_requests:0}); await expect(field).toBeVisible({timeout:9000}); await field.fill('For later');
     s.waiting = [next]; Object.assign(one,{state:'NEEDS_YOU',waiting_requests:1}); await expect(look).toBeVisible({timeout:9000}); await home(); await show('One'); await expect(look).toBeVisible(); await expect(field).toHaveValue('For later'); await close();
   },
+  async 'new work says which changes of the owner it does not have'() {
+    const s = {threads:[thread({title:'Old'})],open_changes:['src/tax.ts','new\u202Edir/'],more_changes:true}, {page,close,fresh,row,home} = await open(s), part = page.getByRole('region',{name:'What Codex does not see'}), hint = page.getByText('It does not see changes that you have not committed.');
+    await fresh.fill('One'); await fresh.press('Enter'); await expect(hint).toBeVisible(); await row('One').click(); await expect(part.getByRole('listitem')).toHaveText(['src/tax.ts','new\u27e8U+202E\u27e9dir/','and more']); await expect(part).toContainText('start this again as new work');
+    await page.keyboard.press('Escape'); await row('Old').click(); await expect(page.getByRole('heading',{name:'Old'})).toBeVisible(); await expect(part).toHaveCount(0);  // It belongs to its work, and waits there.
+    await home(); await row('One').click(); await part.getByRole('button',{name:'OK'}).click(); await expect(part).toHaveCount(0); await home(); await expect(hint).toHaveCount(0);
+    // Nobody knows: that is said too, without a list.
+    s.open_changes = null; s.more_changes = false; await fresh.fill('Two'); await fresh.press('Enter'); await expect(page.getByText('“Two” is with Codex.')).toBeVisible(); await expect(hint).toHaveCount(0); await row('Two').click(); await expect(part).toContainText('could not find out'); await expect(part.getByRole('listitem')).toHaveCount(0);
+    // Everything is committed.
+    s.open_changes = []; await home(); await fresh.fill('Three'); await fresh.press('Enter'); await expect(page.getByText('“Three” is with Codex.')).toBeVisible(); await expect(hint).toHaveCount(0); await row('Three').click(); await expect(page.getByRole('heading',{name:'Three'})).toBeVisible(); await expect(part).toHaveCount(0);
+    // The reply was lost, and the second try says it.
+    let lose = true; s.open_changes = ['a']; s.hook = async ({path,post,route}) => {if(!lose || !post || path!=='/v1/agents/threads') return false; lose = false; await route.abort(); return true;};
+    await home(); await fresh.fill('Four'); await fresh.press('Enter'); await row('Four').click(); await expect(part).toHaveCount(0); await button(page,'Try again').click(); await expect(part.getByRole('listitem')).toHaveText(['a']); await close();
+  },
   async 'other new work that is being written stays as it is'() {
     const s = {agents:two,threads:[thread({folder:'/home/me/site',agent:'claude-code'})],hook:async({path,post,refuse})=>{if(post && path==='/v1/agents/threads') {await refuse('not_a_project','This is not a project.'); return true;}}}, {page,close,fresh,row} = await open(s), project = page.getByLabel('Project',{exact:true}), agent = page.getByLabel('AI',{exact:true}), change = button(page,'Change it');
     await agent.selectOption('codex'); await project.selectOption(''); await page.getByLabel('Folder of your project').fill('~/wrong'); await fresh.fill('Private: the salaries'); await fresh.press('Enter'); await expect(row('Private')).toContainText('was not sent');

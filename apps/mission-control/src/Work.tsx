@@ -2,7 +2,7 @@ import {memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactN
 import {NEW, inTurn, live, phone, vendor, type Asked, type Entry, type Fleet, type Thread} from './fleet';
 import {Arrow, project, sends, useNow} from './Home';
 import {useSteady} from './steady';
-import {exact, exactName, hides, line, prose} from './visible';
+import {exact, exactName, hides, line, prose, quote} from './visible';
 
 const SHOWN_CHARS = 400_000;  // Of one question. What is longer blocks the page, so nobody could read it here.
 
@@ -193,6 +193,7 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
         {thread && live(thread) && !phone && <li><span>Close {name}<small>It gives its place to other work. You can write again at any time, and it goes on.</small></span>
           <button className="btn" aria-disabled={!fleet.csrf || stop===''} onClick={()=>{if(fleet.csrf) fleet.stop(id,'CLOSE');}}>Close</button></li>}</ul></details>
       {banner}</header>
+    <NotSeen fleet={fleet} id={id} name={name}/>
     <History fleet={fleet} id={id} name={name} since={since}/>
     {mine.length>0 && <ol className="history" aria-label="On its way">{mine.map(message=><li key={message.id}><Yours text={message.text} note={{waiting:message.after ? 'It is sent when your “no” has arrived' : fleet.halting(id) && !sending ? 'It is sent when your stop has arrived' : 'Waits for the message before it',sending:'Sending…',sent:'Sent',failed:'Not sent'}[message.state]}/></li>)}</ol>}
     {failed.length>0 && <div className="failed" role="alert"><p>{failed[0]!.error}</p><p className="acts"><button className="btn main" aria-disabled={!fleet.csrf} onClick={()=>{if(fleet.csrf) fleet.retry(id);}}>Try again</button>
@@ -205,6 +206,17 @@ function Talk({fleet, id, name, title, thread, folder, field, close, code, banne
             onChange={event=>fleet.write(id,event.target.value)} onKeyDown={event=>sends(event,send)}/>
           <button className="go" aria-label="Send" disabled={!fleet.csrf || !words.trim() || deaf}><Arrow/></button></div></form></>}</div>
   </>;
+}
+
+// The agent works in a copy of the last commit. Whoever has just changed a file would expect that it is in there.
+function NotSeen({fleet, id, name}: {fleet:Fleet, id:string, name:string}) {
+  const unseen = fleet.unseen(id); if(!unseen) return null;
+  return <section className="unseen warn small" aria-label={`What ${name} does not see`}>
+    {unseen.files ? <><p>{name} works in a copy of your last commit. These changes of yours are not in it, because you have not committed them:</p>
+      <ul>{unseen.files.map(file=><li key={file}>{quote(file)}</li>)}{unseen.more && <li>and more</li>}</ul>
+      <p>If {name} needs them, commit them, and start this again as new work.</p></> :
+      <p>{name} works in a copy of your last commit. Panestria could not find out whether you have changes that are not committed. {name} would not see them.</p>}
+    <button className="link" onClick={()=>fleet.seen(id)}>OK</button></section>;
 }
 
 // ---- What happened ----
