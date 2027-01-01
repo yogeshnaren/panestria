@@ -346,12 +346,12 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
         onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
       <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>
     <div className="where small">
-      <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({agent,folder:event.target.value})}>
+      <label htmlFor="project">Project</label>{folders.length>0 && <select id="project" value={other ? '' : folder} onChange={event=>fleet.choose({agent,folder:event.target.value},'folder')}>
           {folders.map(folder=><option key={folder} value={folder}>{project(folder)}{folders.filter(one=>project(one)===project(folder)).length>1 ? ` (${exactName(folder)})` : ''}</option>)}
           <option value="">Another folder…</option></select>}
         {other && <input ref={path} id={folders.length ? undefined : 'project'} aria-label="Folder of your project" placeholder="Its folder on this computer, such as ~/work/my-app" value={typed} maxLength={4096} spellCheck={false} autoComplete="off" aria-invalid={missing || undefined}
-          onChange={event=>{setMissing(false); fleet.choose({agent,folder:'',typed:event.target.value});}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
-      <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent,folder:other ? '' : folder})}>
+          onChange={event=>{setMissing(false); fleet.choose({agent,folder:'',typed:event.target.value},'folder');}} onKeyDown={event=>{if(event.key==='Enter' && (event.repeat || event.nativeEvent.isComposing)) event.preventDefault();}}/>}
+      <label htmlFor="agent">AI</label>{offered.length>1 ? <select id="agent" value={agent} onChange={event=>fleet.choose({agent:event.target.value as Agent,folder:other ? '' : folder},'agent')}>
           {offered.map(agent=><option key={agent} value={agent}>{vendor[agent]}{!usable.includes(agent) && ' (not ready now)'}</option>)}</select> : <span id="agent">{vendor[agent]}</span>}
       <p className="soft" role={missing || refused || !ready ? 'alert' : undefined}>{missing ? 'Say first in which folder your project is.' : !ready ? `${vendor[agent]} cannot be used now. ${usable.length ? 'Choose another AI, or wait.' : 'Your words stay here until it can.'}` :
         making ? 'Making room…' : full ? <>{refused && `${refused} `}You can have {view.running_limit} open at once. {idle ?

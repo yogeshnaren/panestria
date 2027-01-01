@@ -99,6 +99,13 @@ const tests = {
       await expect(ai).toHaveValue('claude-code'); await fresh.fill(''); await expect(path).toHaveValue('~/work'); await expect(ai).toHaveValue('codex');  // Only Claude's own choice goes with its words.
       const [wait,on] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await wait; return false;}; await ai.selectOption('claude-code'); await look.click(); await ai.selectOption('codex'); on(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(ai).toHaveValue('codex'); await close();}
   },
+  async 'only what the owner really changed stays when work from Claude arrives'() {
+    for(const what of ['agent','project','words']) {  // On a fresh page, where the rest only shows what is offered first.
+      const s = {agents:[...two].reverse(),threads:[thread({title:'One'}),thread({title:'Two',folder:'/home/me/site'})],proposed:[proposal({folder:'~/shop',agent:what==='agent' ? 'codex' : 'claude-code'})]}, {page,close,fresh} = await open(s), path = page.getByLabel('Folder of your project'), ai = page.getByLabel('AI',{exact:true}), project = page.getByLabel('Project',{exact:true});
+      const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;}; await expect(ai).toHaveValue('codex'); const other = (await project.inputValue()).endsWith('site') ? '/home/me/ledger' : '/home/me/site'; await page.getByRole('button',{name:'Look at Write a changelog'}).click();
+      if(what==='agent') await ai.selectOption('claude-code'); else if(what==='project') await project.selectOption(other); else {await fresh.fill('x'); await fresh.fill('');}
+      go(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(ai).toHaveValue('claude-code'); if(what==='project') await expect(project).toHaveValue(other); else await expect(path).toHaveValue('~/shop'); await close();}
+  },
   async 'a long text from Claude says that it goes on'() {
     const s = {threads:[thread()],proposed:[proposal(),proposal({title:'Long',text:'A line\n'.repeat(40)})]}, {page,close,fresh} = await open(s), more = page.getByText('Scroll in the field to see all of it.');
     await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(more).toHaveCount(0); await fresh.fill('');

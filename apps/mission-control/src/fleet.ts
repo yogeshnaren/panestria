@@ -60,7 +60,7 @@ export class Fleet {
   private readonly stopped = new Map<string,number>();
   private readonly histories = new Map<string,History>(); private readonly followed = new Set<string>(); private readonly sending = new Set<string>(); private readonly turning = new Map<string,number>(); private readAt = -Infinity; private closedAt = -Infinity;
   private readonly halts = new Map<string,Promise<boolean>>();  // Stops on their way. True: nobody knows whether it arrived.
-  private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
+  private readonly chose = {agent:0,folder:0}; private readonly wroteAt = new Map<string,number>(); private readonly wanted = new Map<string,number>(); private readonly checking = new Set<string>();
   private readonly end = new AbortController(); private readonly listeners = new Set<() => void>(); private version = 0;
   constructor(readonly csrf: string|null, private readonly scopes: string, private readonly denied: (reason: Denied) => void, private readonly kept: Kept) {
     this.answers = kept.answers;
@@ -178,7 +178,8 @@ export class Fleet {
   looked = (id: string) => this.kept.looked.get(id) ?? null;
   look(id: string, seq: number): void {this.kept.looked.set(id,seq);}
   choice = () => this.kept.choice;
-  choose(choice: Partial<Choice>) {Object.assign(this.kept.choice,choice); this.tell();}
+  // `own` is what the owner has just changed. The rest is only what the page offered.
+  choose(choice: Partial<Choice>, own?: 'agent'|'folder') {if(own) this.chose[own]++; Object.assign(this.kept.choice,choice); this.tell();}
   // Takes back what was not sent, with everything that waited behind it, in its order. Only the words of a no that is on
   // its way go on waiting for it, and what is behind them. New work that the server does not have is gone with it.
   takeBack(id: string): string {
@@ -200,14 +201,14 @@ export class Fleet {
   // Into the field for new work, where the owner reads it, changes it and starts it. '' is a yes.
   async propose(id: string): Promise<string> {
     const full = 'You have written something below. Start it or clear it first, so that nothing is lost.';
-    if(this.draft(NEW)) return full; const before = {...this.choice()};
+    if(this.draft(NEW)) return full; const before = {...this.chose};
     try {
       const found = await json<Handover>(`/v1/agents/handovers/${id}`,this.end.signal,undefined,undefined,8000,1<<20); if(this.over) return '';
       if(found.id!==id || !found.text) throw new Error('Unconfirmed work.');
       if(this.draft(NEW)) return full;  // Written meanwhile.
       const known = found.folder && this.view?.threads.some(({folder})=>folder===found.folder);
       // What the owner chose while the answer was on its way stays.
-      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && agent===before.agent && {agent:found.agent}),...(found.folder && folder===before.folder && typed===before.typed && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
+      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && this.chose.agent===before.agent && {agent:found.agent}),...(found.folder && this.chose.folder===before.folder && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
       this.write(NEW,found.text); this.choose({handed:id,...by,instead:{of,by}});
       return '';
     } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer. Try again.' : reason(error);}
