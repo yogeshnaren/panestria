@@ -285,6 +285,12 @@ def _missing_model(folder: Folder, models: Path) -> list[model_files.Part]:
     return parts
 
 
+def _leave_out_model(folder: Folder, models: Path) -> None:
+    if models == folder.path / "models":
+        model_files.require_own_folder(models)
+        model_files.leave_out(folder, models)
+
+
 def _bring_model(folder: Folder, models: Path, parts: list[model_files.Part]) -> None:
     if not parts and model_files.has_manifest(models):
         return
@@ -378,7 +384,9 @@ def _set_up(
         models = setup_restore.models_folder(folder, saved)
         _say(setup_restore.description(folder, saved))
     # The programs that load a backup are in the image of the database.
-    images, parts = _missing_images(own_database or saved is not None), _missing_model(folder, models)
+    images = _missing_images(own_database or saved is not None)
+    without_model = doctor.runs_without_model()
+    parts = [] if without_model else _missing_model(folder, models)
     _agree(folder, images, parts, yes, 0 if saved is None else saved.size)
     for image in images:
         _pull(image)
@@ -395,7 +403,10 @@ def _set_up(
     new = None if installation.settings_file().exists() else _owner_and_project(url, project, port, own_database)
     _say("Preparing the image for Builds.")
     _prepare_worker()
-    _bring_model(folder, models, parts)
+    if without_model:
+        _leave_out_model(folder, models)
+    else:
+        _bring_model(folder, models, parts)
     _say("Preparing the settings.")
     settings = _prepare_owner(folder, url, models, port or doctor.PORT, new)
     folder.restoring = None
@@ -426,6 +437,8 @@ def setup_command(
 ) -> None:
     """Prepare everything that Ask and the dashboard need: database, images, local model and settings.
 
+    A computer that is too small for the local model gets everything else.
+
     It asks before it downloads anything. Run it again after an interruption; it goes on where it stopped.
     """
     with _stops(json_output, restoring=restore is not None):
@@ -433,22 +446,24 @@ def setup_command(
         _require_ready(port, project, saved)
         with open_folder() as folder:
             settings, restored = _set_up(folder, yes, port, project, saved)
-    notes = _not_yet()
+    notes, without_model = _not_yet(), doctor.runs_without_model()
     steps = ["panestria serve", 'panestria ask "What is a database?"', "panestria pair-code --scope ask"]
+    if without_model:
+        notes.insert(0, f"This computer is too small for the local model. {doctor.WITHOUT_MODEL}")
+        steps.pop(1)
     if json_output:
         body = {"schema_version": 1, "status": "READY", "folder": str(folder.path), "dashboard": settings.origin}
         more = {} if restored is None else {"restored": restored}
         typer.echo(json.dumps({**body, "next_steps": steps, "notes": notes, **more}))
         return
+    ask = "" if without_model else f"  2. {steps[1]}\n     Asks a question, in a second window.\n"
     typer.echo(f"""
 Panestria is ready. Everything is in {folder.path}.
 
   1. {steps[0]}
-     Starts Ask and the dashboard. Leave this window open.
-  2. {steps[1]}
-     Asks a question, in a second window.
-  3. {settings.origin}
-     The dashboard, in your browser. It asks for a code: {steps[2]}
+     Starts {"" if without_model else "Ask and "}the dashboard. Leave this window open.
+{ask}  {len(steps)}. {settings.origin}
+     The dashboard, in your browser. It asks for a code: {steps[-1]}
 
 If something does not work: panestria doctor""")
     if restored is not None:

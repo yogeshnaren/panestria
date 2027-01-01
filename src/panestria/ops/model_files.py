@@ -154,6 +154,16 @@ def complete(folder: Folder, models: Path, parts: list[Part], progress: Progress
         raise SetupStopped("model_files_not_written", found, advice) from None
 
 
+def leave_out(folder: Folder, models: Path) -> None:
+    """Only the empty folders, without which the settings are refused. A larger computer can complete them."""
+    parts = [models / "blobs", models / "manifests"]
+    if all(part.is_dir() for part in parts):
+        return
+    folder.will_make(models, *parts)
+    for part in parts:
+        make_private_folders(part)
+
+
 def _partial(models: Path, part: Part) -> Path:
     path = blob(models, part.sha256)
     return path.with_name(path.name + "-partial")

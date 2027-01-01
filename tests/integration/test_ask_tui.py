@@ -41,6 +41,26 @@ from panestria.memory.service import MemoryService
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def test_the_terminal_says_that_the_computer_is_too_small(configured, tmp_path, monkeypatch):  # noqa: F811
+    config, *_ = configured
+    path = tmp_path / "tui.json"
+    path.write_text(config.model_dump_json())
+    path.chmod(0o600)
+    status = {
+        "owner_id": str(config.owner_id),
+        "project_id": str(config.project_id),
+        "cloud_routes": "UNMOUNTED",
+        "profiles": "DISABLED",
+        "model_socket_present": False,
+    }
+    client = LocalAskClient(path)
+    for refusal, code in (("computer_too_small_for_model",) * 2, (None, "model_not_ready"), ("odd", "model_not_ready")):
+        answer = {**status, "model_refusal": refusal}
+        monkeypatch.setattr(client, "_request", lambda *_, answer=answer, **__: answer)
+        with pytest.raises(TerminalUnavailable, match=f"^{code}$"):
+            client.status()
+
+
 @pytest.fixture
 def terminal_server(configured, tmp_path, record_property):  # noqa: F811
     config, token, settings, old, _ = configured

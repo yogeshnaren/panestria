@@ -10,7 +10,14 @@ from types import SimpleNamespace
 import pytest
 
 from panestria.contracts.inference import InferenceUnavailable
-from panestria.resources.admission import PASSING_REASONS, RuntimeGovernor, admit, on_volumes
+from panestria.resources.admission import (
+    PASSING_REASONS,
+    RuntimeGovernor,
+    admit,
+    local_model_refusal,
+    on_volumes,
+    too_small_for_model,
+)
 from panestria.resources.hardware import PRESETS, HardwareProbe
 
 ARCHIVE = Path(__file__).resolve().parents[2] / "docs/specification/attachments/agentos-skills-v0.1.0.zip"
@@ -19,6 +26,17 @@ GIB = 1024**3
 
 def preset():
     return HardwareProbe(ARCHIVE).collect(preset="omen-8gb")
+
+
+@pytest.mark.parametrize("cores,whole", [(4, 4.5), (3, 4.5), (4, 4.4), (3, 4.4), (64, 64.0), (1, 64.0), (64, 1.0)])
+def test_too_small_is_where_the_admission_never_permits(monkeypatch: pytest.MonkeyPatch, cores, whole) -> None:
+    empty = preset().model_copy(update={"logical_cores": cores, "ram_available_gib": whole, "on_ac_power": True})
+    small = too_small_for_model(cores, whole)
+    assert small is (admit(empty, gpu=False).decision != "PERMIT")  # With all of its memory free.
+    monkeypatch.setattr("panestria.resources.admission.os.cpu_count", lambda: cores)
+    monkeypatch.setattr("panestria.resources.admission.whole_memory_gib", lambda: whole)
+    assert local_model_refusal() == ("computer_too_small_for_model" if small else None)
+    assert not too_small_for_model(None, 64.0)  # Not known. The start says so, as before.
 
 
 def test_headroom_never_selects_cloud() -> None:

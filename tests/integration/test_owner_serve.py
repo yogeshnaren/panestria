@@ -114,6 +114,33 @@ def test_the_owner_app_starts_its_model_and_serves_ask_to_the_cli(owner_setup: O
     assert app.state.local_model.stopped_fixture and not app.state.local_model.socket_path.exists()
 
 
+@pytest.mark.parametrize("pinned", [False, True])
+def test_a_computer_that_is_too_small_runs_everything_but_the_model(
+    owner_setup: Owner, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pinned: bool
+) -> None:
+    code = "computer_too_small_for_model"
+    monkeypatch.setattr(local_server, "local_model_refusal", lambda: code)
+    monkeypatch.setattr(local_server.HardwareProbe, "collect_cpu", lambda _: pytest.fail("The model was prepared"))
+    owner_setup.config = owner_setup.config.model_copy(update={"pin_model_manifest": pinned})
+    app = owner_setup.app(build=True)
+    bearer = {"Authorization": "Bearer " + owner_setup.token}
+    with TestClient(app, base_url=owner_setup.config.origin) as client:
+        assert json.loads(capsys.readouterr().err) == {"notice": "ask_is_off", "code": code}
+        assert not hasattr(app.state.local_model, "started_fixture")
+        assert "model" not in app.state.health.configured_dependencies  # So it is ready without one.
+        status = client.get("/v1/local/status", headers=bearer).json()
+        assert status["model_refusal"] == code and status["model_socket_present"] is False
+        assert client.get("/v1/activity", headers=bearer).status_code == 200
+        assert client.get("/v1/mission/capabilities", headers=bearer).json()["offline_ask_enabled"] is True
+        assert client.post("/v1/ask/load", json={}, headers=bearer).json() == {"state": "IN_USE"}
+        began = time.monotonic()
+        refused = _ask(client, owner_setup)
+        assert (refused.status_code, refused.json()["code"]) == (503, code)
+        assert time.monotonic() - began < 3  # It does not wait for memory that never comes.
+        assert not app.state.ask_api.governor.status()["active"]
+    assert app.state.local_failure is None
+
+
 def test_ask_still_starts_after_build_setup_applies_its_policy(owner_setup: Owner) -> None:
     actor = offline(owner_setup.task)
     apply(owner_setup.task, actor, build_policy(current(owner_setup.task, actor)))

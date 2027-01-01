@@ -32,7 +32,7 @@ from panestria.fsutil import write_private
 from panestria.inference import runtime
 from panestria.kernel.local_setup import LocalSetupIntent, LocalSetupService
 from panestria.kernel.uow import UnitOfWork
-from panestria.ops import database
+from panestria.ops import database, model_files
 from panestria.ops.folder import Folder, SetupStopped, open_folder
 from panestria.resources.primary import PrimaryLease, state_directory
 
@@ -436,6 +436,30 @@ def test_setup_goes_on_after_a_kill_at_every_step(home: Path, command: list[str]
     again = subprocess.run([*command, "-", *arguments[:-2]], capture_output=True, text=True, timeout=200)
     assert again.returncode == 0 and json.loads(again.stdout) == json.loads(done.stdout)
     assert {path: path.stat().st_mtime_ns for path in before} == before
+
+
+def test_a_computer_that_is_too_small_gets_everything_but_the_model(home: Path, command: list[str]) -> None:
+    def run(*arguments: str, small: bool) -> str:
+        environment = {**os.environ, **({"PRETEND_TOO_SMALL": "1"} if small else {})}
+        done = subprocess.run([*command, "-", *arguments], capture_output=True, text=True, timeout=200, env=environment)
+        assert done.returncode == 0, done.stderr
+        return done.stdout
+
+    body = json.loads(run("setup", "--yes", "--json", "--port", free_port(), small=True))
+    assert body["status"] == "READY" and "too small for the local model" in body["notes"][0]
+    assert body["next_steps"] == ["panestria serve", "panestria pair-code --scope ask"]
+    settings, _ = load_local_settings(home / "local/local.json")  # The server accepts them.
+    assert not [path for path in settings.model_cache.rglob("*") if path.is_file()]
+    text = run("setup", "--yes", small=True)
+    assert "Starts the dashboard." in text and "  2. http" in text and "panestria ask" not in text
+
+    # The disk moves to a larger computer.
+    assert "panestria ask" in run("setup", "--yes", small=False)
+    assert model_files.blob(settings.model_cache, setup_support._sha256(setup_support.PARTS[1])).is_file()
+    done = subprocess.run(
+        [*command, "-", "uninstall", "--delete-data"], capture_output=True, text=True, timeout=200, input=""
+    )
+    assert str(home / "models") in done.stderr  # Setup knows that it has made the folders.
 
 
 def test_uninstall(home: Path, command: list[str], monkeypatch: pytest.MonkeyPatch) -> None:

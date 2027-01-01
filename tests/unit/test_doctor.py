@@ -294,6 +294,39 @@ def test_the_rules_of_the_admission(
     assert all(look(other).status == "OK" for other in {"memory", "processor", "power"} - {name})
 
 
+@pytest.mark.parametrize("cores,whole,named", [(2, 15.6, "processor"), (8, 3.8, "memory"), (2, 3.8, "processor")])
+def test_a_computer_that_is_too_small_for_the_model(
+    installed: LocalApplicationSettings, programs: Path, monkeypatch: pytest.MonkeyPatch,
+    cores: int, whole: float, named: str,
+) -> None:  # fmt: skip
+    """Panestria runs there without the model. So nothing that only the model needs is a problem."""
+    observed = HostCapacity(logical_cores=cores, ram_available_gib=1.0, on_ac_power=False)
+    monkeypatch.setattr(doctor, "read_host_capacity", lambda: observed)
+    monkeypatch.setattr(doctor, "whole_memory_gib", lambda: whole)
+    monkeypatch.setattr(runtime, "OLLAMA_BINARY", installed.model_cache / "no-ollama")
+    shutil.rmtree(installed.model_cache / "blobs")
+    monkeypatch.setattr(doctor, "capacity", lambda _: Capacity("OBSERVED", available_bytes=2 * 1024**3))
+    small = look(named)
+    assert small.status == "OPTIONAL" and "runs without it" in small.found and "Ask" in small.advice
+    for name in ("ollama", "model", "start", "power", "disk"):
+        assert look(name).status == "OK", name
+    command = [entry for entry in doctor.EVERYTHING if entry[0] in ("processor", "memory", "model", "power")]
+    monkeypatch.setattr("panestria.cli.doctor.examine", lambda: examine(command))
+    result = CliRunner().invoke(app, ["doctor"])
+    assert result.exit_code == 0 and "Panestria can run here, without Ask." in result.output
+    body = json.loads(CliRunner().invoke(app, ["doctor", "--json"]).output)
+    assert body["ask_can_run"] is False and not [c for c in body["checks"] if c["status"] == "PROBLEM"]
+
+
+def test_a_computer_that_is_just_large_enough(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With 4.5 GiB in all, the model fits only if nothing else runs. Then a question waits, and setup goes on."""
+    observed = HostCapacity(logical_cores=4, ram_available_gib=3.0, on_ac_power=True)
+    monkeypatch.setattr(doctor, "read_host_capacity", lambda: observed)
+    monkeypatch.setattr(doctor, "whole_memory_gib", lambda: 4.5)
+    memory = look("memory")
+    assert not doctor.runs_without_model() and memory.status == "PROBLEM" and not memory.stops_setup
+
+
 def test_a_full_disk(installed: LocalApplicationSettings, programs: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     def with_free(size: int) -> Check:
         monkeypatch.setattr(doctor, "capacity", lambda path: Capacity("OBSERVED", available_bytes=size))

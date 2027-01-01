@@ -59,6 +59,8 @@ class AskApi:
     pin_model_manifest: bool = False
     require_ac_power: bool = False
     allow_battery: bool = False
+    # The app runs without a model, and each question gets this code. See ``admission.local_model_refusal``.
+    refusal: str | None = None
     loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
@@ -75,7 +77,7 @@ class AskApi:
 
     def load_early(self) -> bool:
         """Begin to load the model for a question that will probably follow. False if somebody uses it already."""
-        ticket = self.governor.begin_loading()
+        ticket = self.governor.begin_loading() if self.refusal is None else None
         if ticket is None:
             return False
         self.loading = asyncio.create_task(self._load(ticket))
@@ -107,6 +109,8 @@ class AskApi:
         spare_gib: float = 0.0,
     ) -> None:
         """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
+        if self.refusal is not None:
+            raise InferenceUnavailable(self.refusal)
         deadline = time.monotonic() + wait_seconds
         while True:
             snapshot = await asyncio.to_thread(self.probe)
@@ -284,7 +288,7 @@ async def _execute_ask(
 
     try:
         api, ask, actor = await _configured(request)
-        if ask.pin_model_manifest:
+        if ask.pin_model_manifest and ask.refusal is None:
             if ask.provider.model_manifest is None:
                 raise InferenceUnavailable("model_manifest_unavailable")
             service = AskService(

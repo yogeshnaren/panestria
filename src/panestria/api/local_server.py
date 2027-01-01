@@ -13,7 +13,7 @@ import socket
 import sys
 import threading
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -50,7 +50,7 @@ from panestria.kernel.goals import Actor
 from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.sessions import SessionService
 from panestria.kernel.uow import UnitOfWork
-from panestria.resources.admission import PASSING_REASONS, admit, on_volumes
+from panestria.resources.admission import PASSING_REASONS, admit, local_model_refusal, on_volumes
 from panestria.resources.hardware import HardwareProbe, ProbeUnavailable, read_host_capacity
 from panestria.resources.primary import PrimaryLease
 
@@ -99,6 +99,10 @@ def end_lost_questions(settings: ValidatedSettings, actor: Actor) -> float:
     return min(later, default=0.0)
 
 
+def notice(what: str, code: str) -> None:
+    print(json.dumps({"notice": what, "code": code}), file=sys.stderr, flush=True)
+
+
 def owned_listener(config: LocalApplicationSettings) -> socket.socket:
     return owned_socket(config.bind_host, config.bind_port)
 
@@ -132,6 +136,7 @@ class AskRuntime:
             pin_model_manifest=config.pin_model_manifest,
             require_ac_power=config.require_ac_power,
             allow_battery=config.allow_battery,
+            refusal=local_model_refusal(),
         )
         actor = Actor(str(config.owner_id), str(config.project_id))
         return cls(actor, model, provider, ask, lambda: on_volumes(probe.collect_cpu(), volumes))
@@ -211,7 +216,10 @@ def build_local_app(
 
 @dataclass(frozen=True)
 class LocalAskRuntime:
-    """The owned model's lifecycle and ``/v1/local/status``. Mount it last: it wraps every lifespan."""
+    """The owned model's lifecycle, if this computer can run one, and ``/v1/local/status``.
+
+    Mount it last: it wraps every lifespan.
+    """
 
     config: LocalApplicationSettings
     settings: ValidatedSettings
@@ -232,8 +240,8 @@ class LocalAskRuntime:
         profiles_enabled, successor = self.profiles_enabled, self.accept_successor_policy
         app.state.local_model = model
         app.state.local_failure = None
-        # Ask answers only while the owned model's socket does.
-        app.state.health.require(model_socket=model.socket_path)
+        if ask.refusal is None:  # Ask answers only while the owned model's socket does.
+            app.state.health.require(model_socket=model.socket_path)
         # The model has one lock for all installations of this user. This one says that this installation's server runs.
         running = PrimaryLease(config.runtime_directory)
         base_lifespan = app.router.lifespan_context
@@ -242,6 +250,23 @@ class LocalAskRuntime:
         async def clean_up() -> None:
             while seconds := await asyncio.to_thread(end_lost_questions, settings, actor):
                 await asyncio.sleep(seconds)
+
+        async def start_model() -> None:
+            # Every Ask is admitted by the same rules again, on the state at that moment.
+            admission = admit(
+                await asyncio.to_thread(self.observe_start),
+                gpu=False,
+                require_ac_power=config.require_ac_power,
+                allow_battery=config.allow_battery,
+            )
+            if admission.decision != "PERMIT":
+                if admission.reasons[0] not in PASSING_REASONS:
+                    raise InferenceUnavailable(admission.reasons[0])
+                notice("ask_waits", admission.reasons[0])
+            await asyncio.to_thread(model.start)
+            if config.pin_model_manifest:
+                descriptor = await asyncio.to_thread(model.describe_manifest)
+                provider.bind_manifest(descriptor, model.require_first_engine)
 
         @asynccontextmanager
         async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -253,26 +278,13 @@ class LocalAskRuntime:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
                 with suppress(InferenceUnavailable):  # Another server has it. The model says why this one cannot start.
                     running.acquire()
-                # Every Ask is admitted by the same rules again, on the state at that moment.
-                admission = admit(
-                    await asyncio.to_thread(self.observe_start),
-                    gpu=False,
-                    require_ac_power=config.require_ac_power,
-                    allow_battery=config.allow_battery,
-                )
-                if admission.decision != "PERMIT":
-                    if admission.reasons[0] not in PASSING_REASONS:
-                        raise InferenceUnavailable(admission.reasons[0])
-                    print(
-                        json.dumps({"notice": "ask_waits", "code": admission.reasons[0]}), file=sys.stderr, flush=True
-                    )
-                await asyncio.to_thread(model.start)
-                if config.pin_model_manifest:
-                    descriptor = await asyncio.to_thread(model.describe_manifest)
-                    provider.bind_manifest(descriptor, model.require_first_engine)
+                if ask.refusal is None:
+                    await start_model()
+                else:
+                    notice("ask_is_off", ask.refusal)
                 # Plans and research ask through here too, and they never run on battery.
                 share = ModelShare(model, ask.governor, replace(ask, allow_battery=False).require_capacity)
-                async with base_lifespan(application), share.open():
+                async with base_lifespan(application), share.open() if ask.refusal is None else nullcontext():
                     cleaning.append(asyncio.create_task(clean_up()))  # A lock or an error there stops no start.
                     ask.load_early()
                     yield
@@ -318,6 +330,7 @@ class LocalAskRuntime:
                         "trust_profile": policy.trust.profile,
                         "runtime_certified": False,
                         "model_socket_present": model.socket_path.is_socket(),
+                        "model_refusal": ask.refusal,
                         "model_catalog": "checked_per_inference",
                         "admission": ask.governor.status(),
                         "profiles": "EXPLICITLY_ENABLED" if profiles_enabled else "DISABLED",
