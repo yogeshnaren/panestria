@@ -27,7 +27,7 @@ from panestria.api.auth import (
 from panestria.api.db import UNAVAILABLE, DatabaseUnavailable, may_pass, open_database, unavailable
 from panestria.contracts.ask import AskSubmission, ProfileAskSubmission
 from panestria.contracts.ask_observation import AskAnswer, AskCancellation, AskReceipt, ModelLoading
-from panestria.contracts.hardware import HardwareManifest, HostCapacity
+from panestria.contracts.hardware import Accelerator, HardwareManifest, HostCapacity
 from panestria.contracts.inference import InferenceResult, InferenceUnavailable
 from panestria.contracts.style import StyleProfile
 from panestria.failure_log import report
@@ -61,6 +61,8 @@ class AskApi:
     allow_battery: bool = False
     # The app runs without a model, and each question gets this code. See ``admission.local_model_refusal``.
     refusal: str | None = None
+    # The graphics card at this moment. Only for a provider that uses it.
+    card: Callable[[], Accelerator | None] = lambda: None
     loading: asyncio.Task[None] | None = None
 
     def __post_init__(self) -> None:
@@ -101,22 +103,37 @@ class AskApi:
         finally:
             self.governor.release(ticket)
 
+    async def _is_on_card(self) -> bool:
+        try:
+            return await self.provider.is_on_card()
+        except InferenceUnavailable:  # The question itself says what is wrong.
+            return False
+
     async def require_capacity(
         self,
         wait_seconds: float = 5.0,
         still_wanted: Callable[[], Awaitable[None]] | None = None,
         *,
         spare_gib: float = 0.0,
+        on_card: bool = True,
     ) -> None:
-        """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks."""
+        """Wait until the computer has room for the model. ``still_wanted`` may raise between two looks.
+
+        ``on_card``: False for work that runs on the processor also if questions use the graphics card.
+        """
         if self.refusal is not None:
             raise InferenceUnavailable(self.refusal)
         deadline = time.monotonic() + wait_seconds
+        # A model that is there already has its room, and would otherwise count as another program's.
+        needs_card = on_card and self.provider.gpu and not await self._is_on_card()
         while True:
             snapshot = await asyncio.to_thread(self.probe)
+            if needs_card:
+                card = await asyncio.to_thread(self.card)
+                snapshot = snapshot.model_copy(update={"accelerators": (card,) if card else ()})
             admission = admit(
                 snapshot,
-                gpu=self.provider.gpu,
+                gpu=needs_card,
                 require_ac_power=self.require_ac_power,
                 allow_battery=self.allow_battery,
                 spare_gib=spare_gib,

@@ -40,6 +40,21 @@ EXPLANATIONS: dict[str, str] = {
     "computer_too_small_for_model": "This computer is too small for the local model, which needs 4 processor "
     "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The dashboard and your "
     "memories work.",
+    "gpu_pressure_or_unknown": "Too little memory of the graphics card is free, or it cannot be read. The model needs "
+    "3.5 GB. Close a program that uses the card, such as a game. Or run `panestria model graphics-card off` and "
+    "restart the server.",
+    "gpu_initialization_unavailable": "The graphics card does not work now, usually because its driver was updated. "
+    "Restart the computer. Until then the local model runs on the processor.",
+    "gpu_runtime_unsupported": "Panestria finds no Nvidia graphics card with a working driver, so the local model runs "
+    "on the processor. If this computer has such a card, install its driver and restart the computer.",
+    "gpu_driver_library_missing": "A file of the Nvidia driver is missing, so the local model runs on the processor. "
+    "Install the driver again, then restart the computer.",
+    "gpu_ollama_files_missing": "Ollama has no files for graphics cards here, so the local model runs on the "
+    "processor. Install Ollama again to bring them back.",
+    "gpu_memory_too_small": "The graphics card has less than 3.5 GB of memory. That is too little for the local model, "
+    "so the model runs on the processor.",
+    "graphics_card_and_pinned_model": "Your settings pin the exact model, and that works only on the processor. Remove "
+    '"pin_model_manifest" from local.json first.',
     "queue_capacity": "Too many questions are waiting already. Wait for their answers, then ask again.",
     "queued_deadline_exceeded": "The model was busy with another question for too long. Ask again.",
     "model_busy": "The model is busy with another task. Ask again in a moment.",

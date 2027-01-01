@@ -43,7 +43,7 @@ from panestria.config_local import (
 from panestria.contracts.hardware import HostCapacity
 from panestria.contracts.inference import InferenceUnavailable
 from panestria.fsutil import move_away
-from panestria.inference import runtime
+from panestria.inference import graphics_card, runtime
 from panestria.inference.file_hashes import FileHashes
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -648,6 +648,22 @@ def _start() -> Check:
     return Check("start", "OK", "Nothing keeps `panestria serve` from starting the model")
 
 
+def _graphics() -> Check:
+    settings = own_settings()
+    wanted = None if settings is None else settings.graphics_card
+    if wanted and (code := graphics_card.problem()) is not None:
+        found = f"The graphics card cannot be used, so the model runs on the processor ({code})"
+        return Check("graphics", "PROBLEM", found, f"`panestria explain {code}` says what to do.", stops_setup=False)
+    if wanted:
+        return Check("graphics", "OK", "The model uses the graphics card")
+    if wanted is False:
+        return Check("graphics", "OK", "The model runs on the processor, as you chose")
+    if (card := graphics_card.can_be_offered()) is None:
+        return Check("graphics", "OK", "No graphics card that the model can use. It runs on the processor")
+    found = f"{card.name} is not used. Answers can come sooner with it"
+    return Check("graphics", "OPTIONAL", found, "Run `panestria model graphics-card on`.")
+
+
 def _dashboard() -> Check:
     try:
         mission_control()
@@ -691,13 +707,14 @@ EVERYTHING: tuple[tuple[str, Callable[[], Check]], ...] = (
     *BEFORE_SETUP,
     ("images", _images),
     _only_for_model("model", _model),
+    _only_for_model("graphics", _graphics),
     ("files", _files),
     ("database", _database),
     ("port", lambda: port_check(own_settings())),
     ("dashboard", _dashboard),
     ("claude", _claude),
 )
-_OPTIONAL = {"claude"}  # Ask can run without it, whatever is wrong with it.
+_OPTIONAL = {"claude", "graphics"}  # Ask can run without it, whatever is wrong with it.
 
 
 def examine(checks: Iterable[tuple[str, Callable[[], Check]]] = EVERYTHING) -> list[Check]:

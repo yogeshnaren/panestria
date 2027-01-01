@@ -65,6 +65,9 @@ panestria setup
 Setup first checks your computer. If something is missing, it says what to do. Then it shows what it has to download
 (about 1.2 GB) and waits for your yes. You can interrupt it at any time, and start it again; it goes on where it stopped.
 
+If your computer has an Nvidia graphics card that the language model can use, setup asks whether it may. Both answers are
+fine: without the card, answers take some seconds longer. `panestria model graphics-card on` or `off` changes it later.
+
 If you have a backup from another computer, begin with it: `panestria setup --restore FILE`.
 [Back up Panestria and bring it back](BACKUP-AND-RESTORE.md#on-a-new-computer) says more.
 

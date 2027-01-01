@@ -23,6 +23,8 @@ terminal, or as a service.
 | The computer is too small for the local model | It has fewer than 4 processor threads or less than 4.5 GB of memory. Ask is off there, and everything that does not need the model works. |
 | The computer runs on battery | Connect the charger. To allow Ask on battery, set `"allow_battery": true` in `local.json` and restart the server. |
 | The first answer takes longer than the others | This is normal. The model leaves the memory after five minutes without a question, and has to come back. |
+| The graphics card has too little free memory | Close a program that uses the card, such as a game. Or run `panestria model graphics-card off` and restart the server. |
+| Answers are slow although you chose the graphics card | Run `panestria doctor`. After an update of its driver, the card works again once you restart the computer. Until then the model runs on the processor. |
 | The answer stops in the middle | It reached its maximum length, and the page says so. Ask for a shorter answer, or ask for the rest. |
 | The answer is wrong | The local model is small. It can be wrong and sound certain. Check what matters. |
 | It does not know something that you told it | Look at `panestria memory list`. Ask knows only what is stored there and accepted. |

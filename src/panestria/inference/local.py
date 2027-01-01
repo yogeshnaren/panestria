@@ -280,6 +280,11 @@ class LocalProvider:
     async def is_loaded(self) -> bool:
         return any(model.get("name") == MODEL for model in (await self.status()).get("models") or ())
 
+    async def is_on_card(self) -> bool:
+        """Whether the model is in the memory of the graphics card already, so that it needs no more room there."""
+        models = (await self.status()).get("models") or ()
+        return any(model.get("name") == MODEL and model.get("size_vram", 0) > 0 for model in models)
+
     async def load(self, prompt: str | None, seconds: float) -> None:
         """Load the model and let it read ``prompt``. A question that begins with the same text needs neither again.
 

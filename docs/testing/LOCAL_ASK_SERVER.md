@@ -13,8 +13,8 @@ Nothing downloads models/images, creates provider credentials or uses paid APIs.
 Missing or busy prerequisites return an error; there is no fallback. On battery, or
 with too little free memory, the server starts, and Ask waits.
 
-The supported local server currently selects CPU explicitly. A separately
-requested GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
+The server runs the model on the processor, unless the owner has chosen the
+[graphics card](#with-a-graphics-card). A GPU `ModelRuntime` must first pass bounded, read-only CUDA compute
 initialization. `gpu_initialization_unavailable` means the driver could not
 initialize, find a compute device, or complete the probe within five seconds.
 GPU inventory from `nvidia-smi` alone is insufficient. The controller refuses
@@ -255,6 +255,25 @@ battery, and starts if the power is unknown.
 A laptop that is charged only through USB-C may show no mains supply. Then its
 battery decides: while it is discharging, the computer runs on battery. In a virtual
 machine the power stays unknown, also on a laptop that runs on battery.
+
+### With a graphics card
+
+`"graphics_card": true` in `local.json` lets questions use the first Nvidia graphics card. `panestria setup` offers it
+once to a person at a terminal, if the card has at least 3.5 GiB of memory and its driver computes; Enter alone is a no.
+With `--yes` it does not ask. `panestria model graphics-card on` and `off` change it, from the next start on. After a
+restore from a backup, setup asks again, because it can be another computer.
+
+- At the start the server asks the driver. If the card cannot be used, the model runs on the processor. That is never
+  silent: the server prints `{"notice": "graphics_card_not_used", "code": …}`, `/v1/local/status` has the code as
+  `graphics_card` (otherwise `IN_USE` or `NOT_USED`), and `panestria doctor` shows a problem.
+- Before a question, 3.5 GiB of the card's memory must be free, unless the model is there already. Otherwise the
+  question waits up to five seconds, then fails with `gpu_pressure_or_unknown`. The rules for the computer's own memory,
+  disk and power stay the same.
+- Plans and research always run on the processor, because their pinned model is only defined there. Used at the same time
+  as Ask, they make Ollama load the model again.
+- It cannot be used together with `pin_model_manifest`.
+
+The tests use a made-up card. No answer from a real card was measured with this setting.
 
 Temperature is not observed: the pinned hardware probe has no thermal reading,
 so no Ask check uses it and the manifest's `thermal_state` is always `UNKNOWN`.

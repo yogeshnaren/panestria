@@ -165,6 +165,7 @@ what the commands do.
 panestria setup                    # --yes agrees to the downloads, --port N, --project ID, --json
 panestria setup --restore FILE     # begins with the data of a backup; not with --project
 panestria model pull               # only the local model; --yes, --json
+panestria model graphics-card on   # or off; counts from the next start of the server
 panestria uninstall                # --yes; --delete-data also deletes the data
 ```
 
