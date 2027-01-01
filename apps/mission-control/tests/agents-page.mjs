@@ -525,7 +525,7 @@ const tests = {
     s.waiting = [next]; Object.assign(one,{state:'NEEDS_YOU',waiting_requests:1}); await expect(look).toBeVisible({timeout:9000}); await home(); await show('One'); await expect(look).toBeVisible(); await expect(field).toHaveValue('For later'); await close();
   },
   async 'new work says which changes of the owner it does not have'() {
-    const s = {threads:[thread({title:'Old'})],open_changes:['src/tax.ts','new\u202Edir/'],more_changes:true}, {page,close,fresh,row,home} = await open(s), part = page.locator('.unseen'), hint = page.getByText('It does not see changes that you have not committed.');
+    const s = {running:0,threads:[thread({title:'Old'})],open_changes:['src/tax.ts','new\u202Edir/'],more_changes:true}, {page,close,fresh,row,home} = await open(s), part = page.locator('.unseen'), hint = page.getByText('It does not see changes that you have not committed.');
     const begin = async words => {const before = s.orders.length; await fresh.fill(words); await fresh.press('Enter'); await expect.poll(()=>s.orders.length).toBe(before+1); await expect(page.getByText(`“${words}” is with Codex.`)).toBeVisible();};
     await begin('One'); await expect(hint).toBeVisible(); await row('One').click(); await expect(part.locator('summary')).toHaveText('Some of your changes were not committed'); await expect(page.locator('.talk>header .unseen')).toHaveCount(1);  // It stays in view above a long history.
     await expect(part.getByText('src/tax.ts')).toBeHidden(); await part.locator('summary').click(); await expect(part.getByRole('listitem')).toHaveText(['src/tax.ts','new\u27e8U+202E\u27e9dir/']); await expect(part).toContainText('these changes were not committed, and there were more:'); await expect(part).toContainText('start this again as new work');
@@ -541,7 +541,7 @@ const tests = {
     s.open_changes = []; await begin('Three'); await expect(hint).toHaveCount(0); await row('Three').click(); await expect(page.getByRole('heading',{name:'Three'})).toBeVisible(); await expect(part).toHaveCount(0); await close();
   },
   async 'new work whose first answer was lost says what it knows about changes that are missing'() {
-    let way = 'request'; const s = {open_changes:['a'],hook:async({path,post,body,route,refuse})=>{
+    let way = 'request'; const s = {running:0,open_changes:['a'],hook:async({path,post,body,route,refuse})=>{
       if(!post || !way || path!=='/v1/agents/threads') return false; const how = way; way = '';
       if(how==='refused') {await refuse('limit','The limit is reached.'); return true;}
       if(how==='reply') s.threads.unshift(thread({id:body.thread_id,title:body.title,state:'CLOSED',started:false,can_start:true,events:0})); await route.abort(); return true;}}, {page,close,fresh,row,home} = await open(s), part = page.locator('.unseen'), hint = page.getByText('It does not see changes that you have not committed.');
