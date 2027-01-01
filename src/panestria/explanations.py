@@ -107,6 +107,17 @@ EXPLANATIONS: dict[str, str] = {
     "thread_files_being_deleted": "The files of this work are being deleted right now. Look again in a moment.",
     "agent_files_not_deleted": "Not all files of this work could be deleted. Nothing else was touched. Look whether "
     "the disk works and the files belong to you, and delete them again.",
+    "agent_changes_not_read": "What this AI changed could not be read, so nothing was taken over. Your project is as "
+    "it was. Try again. If it stays like this, the log of the server says why.",
+    "agent_changes_too_large": "There are too many files, or too big ones, to take over at once: at most 10,000 "
+    "changed files with 256 MB together, and 1,000,000 files in all. Often a program made them. Ask the AI to delete "
+    "them.",
+    "agent_changes_moved": "The files changed after you looked at them, so nothing was taken over. Look at them again.",
+    "agent_changes_none": "There is nothing to take over. The files are as they were when this work began.",
+    "agent_base_gone": "Your project does not have the commit any more that this work began with, so its changes "
+    "cannot be compared. Nothing was changed.",
+    "agent_branch_not_made": "The new branch could not be made in your project. No branch and no file there was "
+    "changed. The log of the server says why.",
     "agent_copy_missing": "The files that this agent worked on are not there, so it cannot go on. If they are on a "
     "disk that is not connected, connect it. Otherwise start a new thread.",
     "fleet_closed": "The server is stopping, so it starts nothing more. Try again when it runs.",
