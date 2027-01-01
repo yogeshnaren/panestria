@@ -112,6 +112,9 @@ class _NoAgents:
     def gone(self, run: object) -> bool:
         return False
 
+    def left(self) -> list[Any]:
+        return []
+
     def files(self, thread_id: str) -> None:
         return None
 

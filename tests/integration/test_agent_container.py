@@ -49,7 +49,7 @@ pytestmark = pytest.mark.docker_boundary
 
 @pytest.fixture
 def stand(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Stand]:
-    stand = Stand(tmp_path_factory.mktemp("c"), stand_in())  # A short path, because sockets are in it.
+    stand = Stand(tmp_path_factory.mktemp("c"), stand_in())
     yield stand
     stand.clean()
 
@@ -239,7 +239,7 @@ def test_a_thread_can_open_more_connections_than_a_task(stand: Stand) -> None:
     assert said.splitlines() == ["HTTP/1.1 403 Forbidden"] * 20
 
 
-# Every way to an end. After each, nothing is left: no container, no socket of a gate, no process.
+# Every way to an end. After each, nothing is left: no container, no network, no process.
 
 DEAF = ["deaf", 600]  # It hears neither the signal nor the end of its input.
 ENDS = {  # The last step, and the exit code in the log.
@@ -378,8 +378,9 @@ def test_how_long_docker_may_take_for_each_step(stand: Stand, monkeypatch: pytes
     thread.close()
     assert stand.nothing_is_left()
     assert seen == {"version": 3, "image": 3, "create": 30, "inspect": 10, "ps": 3, "rm": 10} | {
-        "network ls": 3
-    } | dict.fromkeys(("network create", "network inspect", "network connect", "network rm"), 10)
+        "network ls": 3,
+        "network create": 30,
+    } | dict.fromkeys(("network inspect", "network connect", "network rm"), 10)
 
 
 # A container that is not what was asked for never starts.
@@ -479,14 +480,14 @@ def test_a_gate_with_something_more_never_opens(stand: Stand, monkeypatch: pytes
     said = refused(
         stand, monkeypatch, lambda args: ["create", *_without(args[1:], more), *more, *_image(args)], agent_gate.GateBox
     )
-    assert setting in said.split() or "host" in more, said
+    assert setting in said.split(), said
 
 
 NETWORKS = {
     "the computer has an address": (["--opt"], [], "Gateway Options"),
     "it leads to the internet": (["--internal", "--opt"], [], "Gateway Internal Options"),
     "everybody may join": ([], ["--attachable"], "Attachable"),
-    "the newer internet": ([], ["--ipv6", "--subnet", "fd00:7a9e::/64"], "Gateway IPv6"),
+    "the newer internet": ([], ["--ipv6", "--subnet", f"fd{uuid4().hex[:2]}:{uuid4().hex[:4]}::/64"], "Gateway IPv6"),
     "another label": ([], ["--label", "more=x"], "Labels"),
     "another option": ([], ["--opt", "com.docker.network.bridge.enable_icc=true"], "Options"),
 }
@@ -709,14 +710,20 @@ def test_a_gate_that_says_nothing_is_not_waited_for_for_ever(
         assert stand.nothing_is_left()
 
 
+def left(stand: Stand) -> list[str]:
+    (run,) = {each.run for each in agent_container.using(stand.root)}
+    assert run == stand.name(stand.runs[-1]) and stand.launcher.left() == [stand.runs[-1]]
+    return sorted(each.kind for each in agent_container.using(stand.root))
+
+
 def test_what_is_left_is_found_by_the_folder_of_its_installation(stand: Stand) -> None:
     run, thread = stand.start(*opening(stand), DEAF)
     thread.open()
     try:
-        assert agent_container.using(stand.root) == [stand.name(run)]
+        assert left(stand) == ["container", "container", "network"]
         assert not agent_container.using(stand.root.parent)
         docker("rm", "--force", *stand.containers(), *stand.gates())
-        assert agent_container.using(stand.root) == [stand.name(run)]  # The network alone.
+        assert left(stand) == ["network"]
     finally:
         thread.close()
     assert stand.launcher.gone(run) and stand.nothing_is_left()  # As the next server asks.

@@ -636,15 +636,20 @@ def _dead_model_containers(*, remove: bool = False) -> list[str]:
 
 
 def _dead_agents(folder: Folder, *, remove: bool = False) -> list[str]:
-    """What a killed server of this installation has left of agents, by the names of their containers. They can work."""
+    """What a killed server of this installation has left of agents, a line for each. They can still work."""
     try:
         found = agent_container.using(folder.path.resolve() / ROOT_FOLDER)
-        if remove and not all([agent_container.remove(each) for each in found]):
+        if remove and not all([agent_container.remove(run) for run in {each.run for each in found}]):
             raise SandboxRejected("container_operation_failed")
     except SandboxRejected as error:
         why = f"The container of an agent of a killed server cannot be looked for or removed ({error})"
         raise SetupStopped(str(error), why, f"Run `panestria doctor`. {AGAIN}") from None
-    return [each.container for each in found]
+    agent, network = "an agent, or the sign-in to one, that has not ended", "the network between an agent and its gate"
+
+    def what(each: agent_container.Left) -> str:
+        return network if each.kind == "network" else "the gate of an agent" if each.name == each.run.gate else agent
+
+    return [f"{each.kind} {each.name}: {what(each)}" for each in found]
 
 
 def _agents_files(folder: Folder) -> tuple[list[Path], list[Path]]:
@@ -697,9 +702,7 @@ def _uninstall(folder: Folder, delete_data: bool, yes: bool) -> None:
     box, volume = database.container(folder.path) is not None, database.volume(folder.path) is not None
     doomed = [f"container {ours}"] if box else []
     doomed += [f"container {name}: the model of a server that was killed" for name in _dead_model_containers()]
-    doomed += [
-        f"container {name}: an agent, or the sign-in to one, that has not ended" for name in _dead_agents(folder)
-    ]
+    doomed += _dead_agents(folder)
     other_database, staying = _other_database(folder, address), list[Path]()
     of_agents, agents_stay = list[Path](), list[Path]()
     copies, copies_of_others, left = list[str](), list[str](), list[Path]()

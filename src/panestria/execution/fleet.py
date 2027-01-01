@@ -13,6 +13,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
+from contextlib import suppress
 from typing import Any, Literal, Protocol, TypeVar, get_args
 from uuid import UUID
 
@@ -91,6 +92,12 @@ class Launcher(Protocol):
         """
         ...
 
+    def left(self) -> list[ThreadRun]:
+        """Of which runs something is still there, in the same project. It can be of a run that was gone already, if
+        what was asked for came only after that.
+        """
+        ...
+
     def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
         """What is on the disk of this thread only. PART: a deletion was cut off, and the copy is not whole any more."""
         ...
@@ -148,6 +155,12 @@ class Fleet:
                 if self._closing.wait(CHECK_SECONDS):
                     return
         self._until_gone()
+        if self._closing.is_set():
+            return
+        with suppress(Exception):  # What came too late takes room, and does nothing. The next server looks again.
+            for run in self._launcher.left():
+                if self._do(threads.is_gone, run):
+                    self._launcher.gone(run)
 
     @property
     def limit(self) -> int:

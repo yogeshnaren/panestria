@@ -10,7 +10,7 @@ import socket
 import stat
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -35,6 +35,7 @@ from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database, model_files
 from panestria.ops.folder import Folder, SetupStopped, open_folder
 from panestria.resources.primary import PrimaryLease, state_directory
+from panestria.sandbox.agent_container import RunName
 
 SUPPORT = Path(setup_support.__file__)
 
@@ -754,27 +755,64 @@ def test_what_changed_during_the_question_is_not_deleted(home: Path, tmp_path: P
     assert sign_in.exists() and stat.S_IMODE(programs.stat().st_mode) == 0o500
 
 
-def test_an_agent_of_a_killed_server_ends_before_its_files_are_deleted(home: Path, tmp_path: Path) -> None:
+@pytest.fixture
+def left_by() -> Iterator[Callable[..., RunName]]:
+    """What a killed server leaves in Docker for one run of an agent. All of it is removed at the end."""
+    made = list[RunName]()
+
+    def make(installation_folder: Path, *kinds: str) -> RunName:
+        name = RunName("project", str(uuid4()), 1, installation_folder.resolve() / "agents")
+        made.append(name)
+        labels = [word for key, value in name.labels.items() for word in ("--label", f"{key}={value}")]
+        for kind in kinds:
+            if kind == "network":
+                docker("network", "create", "--internal", *labels, name.gate)
+            else:
+                docker("create", "--name", getattr(name, kind), "--pull", "never", *labels, database.IMAGE)
+        return name
+
+    yield make
+    for name in made:
+        for command in (["rm", "--force", name.container, name.gate], ["network", "rm", "--force", name.gate]):
+            subprocess.run(["docker", *command], capture_output=True, timeout=60)
+
+
+def test_what_a_killed_server_left_of_agents_ends_before_their_files_are_deleted(
+    home: Path, tmp_path: Path, left_by: Callable[..., RunName]
+) -> None:
     provide()
-    names = []
-    # The program can lie in the folder of the installation, as the guide has it. Another installation can use it, too.
-    program = home / "venv/relay.py"
-    program.parent.mkdir()
-    program.touch()
-    try:
-        for place in (home, tmp_path / "other"):
-            sign_in, _ = agents_of(place)
-            names.append(f"panestria-agent-{uuid4().hex}-1")
-            options = ["--label", "panestria.purpose=agent", "--mount", f"type=bind,src={sign_in},dst=/sign-in"]
-            options += ["--mount", f"type=bind,src={program},dst=/relay.py"]
-            docker("create", "--name", names[-1], "--pull", "never", *options, database.IMAGE)
-        result = uninstall("--yes")
-        assert result.exit_code == 0 and f"container {names[0]}: an agent" in result.stderr, result.stderr
-        assert not exists("container", names[0])
-        assert exists("container", names[1]) and names[1] not in result.stderr
-    finally:
-        for name in names:
-            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+    agents_of(home)
+    everything = ("container", "gate", "network")
+    whole, only_network, other = (
+        left_by(home, *everything),
+        left_by(home, "network"),
+        left_by(tmp_path / "other", *everything),
+    )
+    result = uninstall("--yes")
+    assert result.exit_code == 0, result.stderr
+    for line in (
+        f"container {whole.container}: an agent,",
+        f"container {whole.gate}: the gate of an agent",
+        f"network {whole.gate}: the network between",
+        f"network {only_network.gate}: the network between",
+    ):
+        assert line in result.stderr, result.stderr
+    assert only_network.container not in result.stderr and other.gate not in result.stderr
+    assert not any(exists("container", name) for name in (whole.container, whole.gate))
+    assert not any(exists("network", name.gate) for name in (whole, only_network))
+    assert all(exists("container", name) for name in (other.container, other.gate)) and exists("network", other.gate)
+
+
+def test_the_data_stays_when_an_agent_cannot_be_ended(
+    home: Path, left_by: Callable[..., RunName], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provide()
+    sign_in, _ = agents_of(home)
+    name = left_by(home, "container")
+    monkeypatch.setattr(setup.agent_container, "remove", lambda _run: False)
+    result = uninstall("--delete-data")
+    assert result.exit_code != 0 and "cannot be looked for or removed" in result.stderr, result.stderr
+    assert sign_in.exists() and exists("container", name.container) and exists("volume", database.name(home))
 
 
 def test_an_older_database_needs_its_owner(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

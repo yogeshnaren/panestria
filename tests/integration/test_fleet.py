@@ -40,6 +40,8 @@ class Stage:
         self.broken = False
         self.projects = {FOLDER: FOLDER, "~/ledger": FOLDER}
         self.asked: list[str] = []
+        self.ended: list[ThreadRun] = []  # What `gone` was asked about.
+        self.late: list[ThreadRun] = []
         self.open_changes: tuple[str, ...] | None = ()
         self.runs: list[ThreadRun] = []
         self.has: set[str] = set()  # Of threads. A launch makes them.
@@ -102,7 +104,11 @@ class Stage:
 
     def gone(self, run: ThreadRun) -> bool:
         program = self.programs.get((run.thread_id, run.number))
+        self.ended.append(run)
         return run.number not in self.not_gone and (program is None or program._process.poll() is not None)
+
+    def left(self) -> list[ThreadRun]:
+        return self.late
 
     def sent(self, number: int = 0) -> list[dict[str, Any]]:
         path = self.folder / f"record-{number}"
@@ -1010,6 +1016,17 @@ def test_what_an_earlier_server_left_behind_takes_a_place(case: Case, monkeypatc
     soon(lambda: case.stored.thread(old.thread_id).can_start)  # The new server keeps looking.
     case.stage.script()
     case.fleet.run(thread_id)
+
+
+def test_what_came_after_a_run_was_gone_is_removed_by_the_next_server(case: Case) -> None:
+    """Docker can still make what was asked for too late. What this database does not know is left alone."""
+    gone, unknown = case.stored.started(), ThreadRun(str(uuid4()), 1, None, None)
+    case.stored.end_run(gone, "FAILED", "start_failed")
+    case.stored.confirm_gone(gone)
+    case.stage.late = [unknown, gone]
+    case.again()
+    soon(lambda: case.stage.ended)
+    assert [run.thread_id for run in case.stage.ended] == [gone.thread_id]
 
 
 def test_no_program_starts_after_the_fleet_has_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:

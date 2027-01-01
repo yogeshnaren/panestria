@@ -58,7 +58,8 @@ uv in exactly version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.
   answer, about 4.5 GB of the memory must be free, and a laptop must be plugged in
   unless you [allow answers on battery](docs/user/TROUBLESHOOTING.md).
   A smaller computer runs Panestria without the local model, and so without Ask.
-- [Docker Engine](https://docs.docker.com/engine/install/) 25 or newer. Your user must be allowed to use it.
+- [Docker Engine](https://docs.docker.com/engine/install/) 25 or newer, and 28 or newer for agents. Your user must be
+  allowed to use it.
   Whoever may use Docker can take over the computer, so give that right only to people you trust. Rootless
   Docker, Docker Desktop and Docker from the snap store do not work.
 - [uv](https://docs.astral.sh/uv/getting-started/installation/). It brings Python 3.12 along if you do not

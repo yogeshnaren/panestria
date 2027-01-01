@@ -70,11 +70,14 @@ def test_the_program_opens_nothing_for_the_servers_of_two_vendors(tmp_path: Path
 
 def test_it_listens_in_the_network_of_the_agent_alone() -> None:
     assert gate_start._address_in(LOOPBACK) == "127.0.0.1"
-    for other in ("192.0.2.0/24", "0.0.0.0/0"):  # None of them, or more than one.
-        if other == "0.0.0.0/0" and len(socket.if_nameindex()) < 2:
-            continue
-        with pytest.raises(ValueError):
-            gate_start._address_in(ipaddress.IPv4Network(other))
+    with pytest.raises(ValueError):
+        gate_start._address_in(ipaddress.IPv4Network("192.0.2.0/24"))
+
+
+def test_more_than_one_address_in_its_network_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(socket, "if_nameindex", lambda: [(1, "lo"), (2, "lo")])
+    with pytest.raises(ValueError):
+        gate_start._address_in(LOOPBACK)
 
 
 @pytest.mark.parametrize(

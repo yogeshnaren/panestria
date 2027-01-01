@@ -19,7 +19,7 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from panestria import failure_log
@@ -47,7 +47,7 @@ _FIXED = {"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigge
 _OLDEST = (1, 48)  # Of Docker's interface: Docker 28, the first with a network that does not reach the computer.
 _DOCKER_SECONDS = 10  # For one step.
 _QUICK_SECONDS = 3  # For a question that is asked often. Docker needs some milliseconds.
-_CREATE_SECONDS = 30  # A container that comes after that is never started, but nobody removes it.
+CREATE_SECONDS = 30  # What comes after that is never used. The next server removes it (`using`).
 _AS_TOLD = (0, 128 + signal.SIGTERM)  # How a program ends that was told to.
 _WHY = {
     agent_start.MOUNT_CHANGED: " (a mount was replaced after the check)",
@@ -214,7 +214,7 @@ def create(box: Box) -> str:
     """
     image, command, identity = _image(), box.command(), ""
     try:
-        identity = docker(*_arguments(box, command), timeout=_CREATE_SECONDS).strip()
+        identity = docker(*_arguments(box, command), timeout=CREATE_SECONDS).strip()
         for network in box.networks[1:]:
             docker("network", "connect", network, identity)
         if wrong := _differences(_inspect(identity), box, command, image):
@@ -261,15 +261,30 @@ def remove(name: RunName) -> bool:
         return False
 
 
-def using(root: Path) -> list[RunName]:
-    """The agents and sign-ins of which something is left in Docker. `root` is the one of their installation."""
-    wanted, found = f"label=panestria.root={root}", dict[RunName, None]()
-    labels = [_inspect(identity)["Config"]["Labels"] for identity in _listed(wanted)]
-    labels += [json.loads(docker("network", "inspect", each))[0]["Labels"] for each in _networks(wanted)]
-    for each in labels:
-        thread_id, _, number = each["panestria.run"].rpartition(".")
-        found[RunName(each["panestria.project"], thread_id, int(number), root)] = None
-    return list(found)
+@dataclass(frozen=True)
+class Left:
+    """Something in Docker that belongs to a run."""
+
+    run: RunName
+    kind: Literal["container", "network"]
+    name: str
+
+
+def using(root: Path) -> list[Left]:
+    """What is in Docker for the agents and sign-ins of an installation. `root` is its folder for them."""
+    wanted, found = f"label=panestria.root={root}", list[Left]()
+
+    def add(kind: Literal["container", "network"], name: str, labels: dict[str, str]) -> None:
+        thread_id, _, number = labels["panestria.run"].rpartition(".")
+        found.append(Left(RunName(labels["panestria.project"], thread_id, int(number), root), kind, name))
+
+    for identity in _listed(wanted):
+        actual = _inspect(identity)
+        add("container", actual["Name"].removeprefix("/"), actual["Config"]["Labels"])
+    for identity in _networks(wanted):
+        network = json.loads(docker("network", "inspect", identity))[0]
+        add("network", network["Name"], network["Labels"])
+    return found
 
 
 def _is_of(name: RunName, labels: dict[str, str]) -> bool:

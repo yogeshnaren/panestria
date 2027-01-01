@@ -226,6 +226,10 @@ class ContainerLauncher(AgentContainers):
     def gone(self, run: ThreadRun) -> bool:
         return self._end(self._name(run))
 
+    def left(self) -> list[ThreadRun]:
+        found = {each.run for each in agent_container.using(self._root)}
+        return [ThreadRun(run.thread_id, run.number, None, None) for run in found if run.project_id == self._project_id]
+
     def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
         kept, whole = self._conversation(thread_id), str(UUID(thread_id))
         try:

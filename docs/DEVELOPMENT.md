@@ -11,7 +11,7 @@ application is described in [Ask](testing/LOCAL_ASK_TUI.md) and [Build review](t
 
 - Linux x86-64. Run Panestria as a normal (non-root) user; several runtimes refuse euid 0 by design.
 - Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/) **0.12.3 exactly**. `pyproject.toml` pins `[tool.uv] required-version`; other uv versions refuse `uv run` and the Make targets.
-- Docker Engine 25 or newer with the Compose v2 plugin (2.20.2 or newer). It provides PostgreSQL and the worker/reader sandboxes; your user must be able to run `docker` without root. The sandboxes talk to Docker's local socket directly; [this document](design/125-DOCKER-SOCKET.md) says when they use the `docker` program instead.
+- Docker Engine 25 or newer with the Compose v2 plugin (2.20.2 or newer). The tests with the containers of agents need 28. It provides PostgreSQL and the worker/reader sandboxes; your user must be able to run `docker` without root. The sandboxes talk to Docker's local socket directly; [this document](design/125-DOCKER-SOCKET.md) says when they use the `docker` program instead.
 - Optional, per feature:
   - Offline Ask: host Ollama (`/usr/local/bin/ollama`) and a dedicated model cache with `qwen2.5:1.5b-instruct`. Without an Nvidia GPU, you can [delete 3 GB of its files](operations/OLLAMA-WITHOUT-GPU.md).
   - Build: Claude Code 2.1.273.

@@ -123,11 +123,13 @@ def open_gate(name: RunName, hosts: frozenset[str]) -> Gate:
 
 
 def _make_network(name: RunName) -> ipaddress.IPv4Network:
-    """Make it, and compare it with what was asked for. Returns the addresses in it."""
+    """Make it, and compare it with what was asked for. Returns the addresses in it. A wrong one is removed."""
     labels = name.labels | {"panestria.purpose": "agent-gate"}
     options = [word for key, value in _ISOLATED.items() for word in ("--opt", f"{key}={value}")]
     options += [word for key, value in labels.items() for word in ("--label", f"{key}={value}")]
-    identity = docker("network", "create", "--internal", *options, name.gate).strip()
+    identity = docker(
+        "network", "create", "--internal", *options, name.gate, timeout=agent_container.CREATE_SECONDS
+    ).strip()
     actual: dict[str, Any] = json.loads(docker("network", "inspect", identity))[0]
     ranges = actual["IPAM"]["Config"] or []
     right = {
@@ -143,6 +145,8 @@ def _make_network(name: RunName) -> ipaddress.IPv4Network:
         "Gateway": len(ranges) == 1 and not ranges[0].get("Gateway"),
     }
     if wrong := sorted(key for key, value in right.items() if not value):
+        with suppress(SandboxRejected):  # By its id, because its name and labels can be wrong too.
+            docker("network", "rm", "--force", identity)
         raise SandboxRejected("agent_network_differs: " + ", ".join(wrong))
     return ipaddress.IPv4Network(ranges[0]["Subnet"])
 

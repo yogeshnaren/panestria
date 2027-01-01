@@ -641,7 +641,11 @@ def things(monkeypatch: pytest.MonkeyPatch, *kinds: str, **labels: str) -> tuple
 @pytest.mark.parametrize("kinds", [("agent", "gate", "network"), ("gate", "network"), ("network",), ()])
 def test_all_that_belongs_to_a_run_is_removed(monkeypatch: pytest.MonkeyPatch, kinds: tuple[str, ...]) -> None:
     name, there = things(monkeypatch, *kinds)
-    assert agent_container.using(name.root) == [name][: len(kinds)]
+    found = agent_container.using(name.root)
+    assert all(each.run == name for each in found)
+    assert [(each.kind, each.name) for each in found] == [
+        ("network" if kind == "network" else "container", there[kind]["Name"].removeprefix("/")) for kind in kinds
+    ]
     assert agent_container.remove(name) and not there
 
 

@@ -347,13 +347,13 @@ servers in its table for this vendor, and only when the TLS greeting names the s
 The gate is a container of its own (`sandbox/agent_gate.py`, `sandbox/gate_start.py`), and each run
 has a network of its own that only these two are in. It is an internal network of Docker in the mode
 `isolated`. In it, this computer has no address. In an ordinary internal network it has one, and the
-agent would reach every service of the computer that listens there. This was measured, and there is
-a test for both. Docker has that mode since version 28. An older one leaves it out without a word, so
+agent would reach every service of the computer that listens there. This was measured. The tests show
+that an agent does not reach the computer, and that an ordinary network is refused. Docker has that mode since version 28. An older one leaves it out without a word, so
 Panestria looks at the version, and at what Docker has made.
 
 The gate is also in Docker's ordinary network, because it has to reach the vendor. It listens only in
-the network of its agent, and passes on no packets. It has the same limits as the agent, less memory,
-three files of Panestria that it cannot write, and nothing of the owner. It ends when its input ends.
+the network of its agent, and passes on no packets. It has the same kinds of limits as the agent with
+smaller numbers, three files of Panestria that it cannot write, and nothing of the owner. It ends when its input ends.
 So when a server is killed, the way out closes at once, although the agent can still work.
 [ADR 0019](../../adr/0019-the-gate-is-a-container.md) has the reasons and what this does not solve.
 
@@ -388,10 +388,10 @@ first program in the container: 90 if a mount was replaced after the check, 91 i
 answer, and 92 if its network leads to more than its gate.
 
 Docker has 30 seconds to make a container. After that, the start has failed and the run is cleaned up.
-Docker refuses to make the container later, because its network is gone. Only if it had
-already looked at that network can the container still appear. It is never started. But nobody looks
-for this run again, so it stays until the owner removes it. It has the label
-`panestria.purpose=agent`.
+The same counts for its gate and its network. Docker can still make them later, when the run counts as
+gone. Nothing of that is ever started. It stays until the next start of the server, which looks for
+everything of its project in Docker and removes what belongs to a run that was gone. An uninstall
+removes it too.
 
 **The folder.** It must be a folder of the owner, given without any link and without a comma in its
 path, because Docker would read an option after the comma. Refused are a home folder and everything
@@ -461,7 +461,7 @@ A real account has not been used.
 - Send what it can read to the servers in the table above.
 - Write anything in its copy of the project, also files that the owner's own tools start later.
 - Fill the disk, because the project, the conversation and the sign-in have no limit of their own.
-- Use up the limits of its own container, or stop its relay.
+- Use up the limits of its own container, or cut itself off from its gate.
 - Attack the kernel, which the container shares with the computer.
 
 **Seen with the real Codex** in this container, with a scripted model and no account: it opens,
