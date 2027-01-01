@@ -3,7 +3,8 @@
 Plan item E34 of [the efficiency plan](../project/EFFICIENCY-PLAN.md). This is optional. It is for a computer on which
 **nothing** uses Ollama with an Nvidia GPU.
 
-Panestria runs its local model on the CPU, with the Ollama files of the computer. Almost all of them are only for GPUs:
+Unless you choose the graphics card, Panestria runs its local model on the CPU, with the Ollama files of the computer.
+Almost all of them are only for GPUs:
 
 | Ollama 0.7.1, Linux x86-64 | Size |
 |---|---|
@@ -14,7 +15,8 @@ Panestria runs its local model on the CPU, with the Ollama files of the computer
 
 - **Every program on this computer loses the GPU for Ollama,** not only Panestria. Models then run on the CPU, without
   an error message.
-- **Do not do this if Panestria may use the GPU,** now or later (`gpu` in a runtime option, or item E3 of the plan).
+- **Do not do this if Panestria may use the GPU,** now or later (`panestria model graphics-card on`). It
+  refuses the card without these files.
 - **Finish or cancel open work that pins its model:** local Build plans, repair drafts and research drafts with a
   `model_manifest_file` in their settings. The pinned identity covers these files, so it is no longer valid without
   them. Such work then stops with `model_manifest_mismatch`. A repair draft that stops this way cannot be tried again,

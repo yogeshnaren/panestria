@@ -56,6 +56,7 @@ uv in exactly version 0.12.3. The [runbook](docs/operations/RUNBOOK-AND-RELEASE.
 - 4 processor threads, 8 GB of memory and about 7 GB of free disk space. You need no graphics card. For an
   answer, about 4.5 GB of the memory must be free, and a laptop must be plugged in
   unless you [allow answers on battery](docs/user/TROUBLESHOOTING.md).
+  A smaller computer runs Panestria without the local model, and so without Ask.
 - [Docker Engine](https://docs.docker.com/engine/install/) 25 or newer. Your user must be allowed to use it.
   Whoever may use Docker can take over the computer, so give that right only to people you trust. Rootless
   Docker, Docker Desktop and Docker from the snap store do not work.
