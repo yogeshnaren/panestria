@@ -278,7 +278,7 @@ This is the largest visible gain. It changes what the model reads, so quality co
 3. **E2, threads** chosen by the server at start-up under decision B. A request still cannot set them. New values join the old ones in the model manifest, stored Asks stay readable, and each new record states the real thread count and CPU limit. The Build scheduler keeps the same number of cores free for Ask.
 4. **E7, one shared model,** so that planning and research also work while the app is open. Write a one-page design first: the private way in, the queue, the JSON mode, and what happens when the app stops. **Then E6,** only for the files that are still read again.
 5. **E5, load early** when the server starts and when an Ask page opens. It passes the same hardware check, takes the single model slot, and gives way to a waiting question.
-6. **E3, GPU,** only if decision A is yes. The hardware check reads the free video memory. A driver failure returns an error and never falls back silently.
+6. **E3, GPU,** only if decision A is yes. The hardware check reads the free video memory. A driver failure returns an error and never falls back silently. (Built after [ADR 0018](../../adr/0018-two-real-threads-first.md), with one difference: a failure at the start is reported, and the model then runs on the processor. See [With a graphics card](../testing/LOCAL_ASK_SERVER.md#with-a-graphics-card).)
 
 **Done when:**
 
