@@ -233,12 +233,14 @@ This writes `panestria.mcpb`, a small extension for the app, and prints where it
 install it. The server must run with agents when Claude hands over work.
 
 - **Look at it** puts Claude's text into the field for new work. Read it: an AI wrote it, and it may have taken words
-  from a web page. Change what you like, choose the project, and start it as always.
+  from a web page. Change what you like, choose the project, and start it as always. To write
+  something of your own instead, empty the field first. Then your own project and AI are chosen again.
 - **Remove** takes it away. At most 20 pieces wait at once.
 - Claude can ask what became of the newest pieces. It gets their titles and a fixed sentence, such as "It waits for an
   answer of the user". It does not get what an agent wrote, its files, or your other work, and it can't answer for you.
 
 `panestria claude-desktop remove` ends it at once: the key of the extension is deleted. Remove the extension in the app
-too. If you move Panestria to another folder, run `add` again. What the app itself sends to Anthropic is up to the app.
+too. If you move Panestria to another folder, run `add` again. The extension finds only the
+server of this installation, not one that you start with `--config`. What the app itself sends to Anthropic is up to the app.
 
 So far this is tested without the Claude app. [The design](../design/128-CLAUDE-DESKTOP.md) says what is not known.

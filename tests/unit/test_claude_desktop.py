@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.server
 import io
 import json
+import os
 import socket
 import stat
 import sys
@@ -12,8 +13,10 @@ import threading
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from typer.testing import CliRunner
@@ -21,6 +24,7 @@ from typer.testing import CliRunner
 from panestria.cli import claude_desktop
 from panestria.cli.claude_desktop_server import LINE_BYTES, MODERN, TOOLS, NotDone, Panestria, Server, _told, serve
 from panestria.cli.main import app
+from panestria.config_local import extension_key
 from panestria.contracts.handover import HandoverStatus
 from panestria.fsutil import write_private
 
@@ -98,8 +102,32 @@ def test_what_needs_no_reply_gets_none() -> None:
     )
     serve(Server(Panestria(nowhere), "1"), read, write)
     assert write.getvalue() == b""
-    serve(Server(Panestria(nowhere), "1"), io.BytesIO(b" " * (LINE_BYTES + 1) + b"\n"), write)
-    assert write.getvalue() == b""
+
+
+@pytest.mark.parametrize("more", [1, LINE_BYTES, LINE_BYTES + 5])
+def test_a_line_that_is_too_long_ends_nothing(more: int) -> None:
+    write = io.BytesIO()
+    read = io.BytesIO(b"x" * (LINE_BYTES + more) + b'\n{"jsonrpc":"2.0","id":9,"method":"ping"}\n')
+    serve(Server(Panestria(nowhere), "1"), read, write)
+    first, second = map(json.loads, write.getvalue().splitlines())
+    assert first["error"]["code"] == -32600 and second["id"] == 9
+    write = io.BytesIO()
+    serve(Server(Panestria(nowhere), "1"), io.BytesIO(b"x" * (LINE_BYTES + more)), write)  # The app ended meanwhile.
+    assert len(write.getvalue().splitlines()) == 1
+
+
+def test_a_very_long_task_gets_a_useful_answer() -> None:
+    given = {"title": "x", "task": "x" * 2_000_000}
+    result = answer("tools/call", {"name": "hand_over_work", "arguments": given})["result"]
+    assert result["isError"] and "at most 32768 characters" in result["content"][0]["text"]
+
+
+def test_a_mistake_in_one_call_ends_nothing() -> None:
+    def broken() -> tuple[str, int, str]:
+        raise RuntimeError("private")
+
+    error = answer("tools/call", {"name": "work_status"}, where=broken)["error"]
+    assert error == {"code": -32603, "message": "Internal error"}
 
 
 def test_only_two_tools_and_none_that_decides() -> None:
@@ -160,6 +188,10 @@ def replying(status: int, body: bytes) -> Iterator[tuple[int, list[Any]]]:
         (401, b'{"code":"unauthorized"}', "panestria claude-desktop add"),
         (500, b'{"code":"brand_new"}', "brand_new"),
         (200, b"<html>", "nobody knows whether this arrived"),
+        (200, b"{}", "nobody knows whether this arrived"),
+        (200, b'{"handed_over":[],"more":false}', "nobody knows whether this arrived"),
+        (200, b"[" * 100_000, "nobody knows whether this arrived"),
+        (500, b"[" * 100_000, "nobody knows whether this arrived"),
         (307, b"[]", "nobody knows whether this arrived"),
     ],
 )
@@ -169,6 +201,13 @@ def test_a_refusal_is_said_in_plain_words(status: int, body: bytes, words: str) 
         result = answer("tools/call", given, where=lambda: ("127.0.0.1", port, "key"))["result"]
     assert result["isError"] and words in result["content"][0]["text"]
     assert seen == [("POST", "/v1/handover", "Bearer key")]  # Once, and to no other place.
+
+
+@pytest.mark.parametrize("body", [b"{}", b"[" * 100_000, b'{"handed_over":[{"state":"NEW"}],"more":false}'])
+def test_a_status_that_it_does_not_understand_is_said(body: bytes) -> None:
+    with replying(200, body) as (port, _):
+        result = answer("tools/call", {"name": "work_status"}, where=lambda: ("127.0.0.1", port, "key"))["result"]
+    assert result["isError"] and "restart the Claude app" in result["content"][0]["text"]
 
 
 def test_without_a_server_it_says_how_to_start_it() -> None:
@@ -184,9 +223,17 @@ def test_every_state_has_a_sentence() -> None:
     fields = HandoverStatus.model_json_schema()["properties"]
     states = fields["agent_state"]["anyOf"][0]["enum"]
     for state in states:
-        item = {"title": 'A "b"\n', "handed_over_at": "now", "state": "TAKEN", "agent": "codex", "agent_started": True}
-        said = _told(item | {"agent_state": state})
-        assert "Codex" in said and "\n" not in said and "{}" not in said
+        item = HandoverStatus(
+            id=str(uuid4()),
+            title='A "b"\n',
+            handed_over_at=datetime(2027, 1, 1, 1, tzinfo=timezone(timedelta(hours=2))),
+            state="TAKEN",
+            agent="codex",
+            agent_state=state,
+            agent_started=True,
+        )
+        said = _told(item)
+        assert "Codex" in said and "2026-12-31 23:00 UTC" in said and "\n" not in said and "{}" not in said
 
 
 @pytest.fixture
@@ -244,6 +291,51 @@ def test_add_replaces_no_other_file(installed: Path, tmp_path: Path) -> None:
     assert target.read_text() == "of somebody else" and not (installed / "agents").exists()
     done = run("add", "--to", str(tmp_path / "none"))
     assert (done.exit_code, json.loads(done.stderr)) == (2, {"code": "extension_file_not_written"})
+    assert not (installed / "agents").exists()  # No key for an extension that is not there.
+
+
+@pytest.mark.parametrize("kind", ["encrypted", "corrupt", "pipe", "folder", "link"])
+def test_add_does_not_touch_what_it_cannot_read(installed: Path, tmp_path: Path, kind: str) -> None:
+    target = tmp_path / "panestria.mcpb"
+    with zipfile.ZipFile(tmp_path / "zip", "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", json.dumps({"name": "panestria", "more": "text " * 50}))
+    body = bytearray((tmp_path / "zip").read_bytes())
+    if kind == "encrypted":
+        body[6] |= 1
+        body[body.index(b"PK\x01\x02") + 8] |= 1
+    else:
+        body[45:60] = b"\xff" * 15
+    if kind == "pipe":
+        os.mkfifo(target)
+    elif kind == "folder":
+        target.mkdir()
+    elif kind == "link":
+        target.symlink_to(tmp_path / "none")
+    else:
+        target.write_bytes(body)
+    before = target.lstat()
+    done = run("add", "--to", str(tmp_path))
+    assert (done.exit_code, json.loads(done.stderr)) == (2, {"code": "extension_file_exists"})
+    assert target.lstat().st_ino == before.st_ino
+
+
+@pytest.mark.parametrize("damage", [b"short\n", b"\n", b"\xff" * 43, b"a" * 20 + b"\n" + b"b" * 22, "open", "link"])
+def test_add_replaces_a_key_that_cannot_work(installed: Path, tmp_path: Path, damage: bytes | str) -> None:
+    key = installed / "agents/claude-desktop.key"
+    key.parent.mkdir(mode=0o700)
+    write_private(key, damage if isinstance(damage, bytes) else b"k" * 43)
+    if damage == "open":
+        key.chmod(0o644)
+    elif damage == "link":
+        key.rename(tmp_path / "elsewhere")
+        key.symlink_to(tmp_path / "elsewhere")
+    call = json.dumps(HEADER | {"method": "tools/call", "params": {"name": "work_status"}}) + "\n"
+    said = json.loads(CliRunner().invoke(app, ["claude-desktop", "run"], input=call).stdout)["result"]
+    assert "not connected" in said["content"][0]["text"]
+    assert run("add", "--to", str(tmp_path)).exit_code == 0
+    assert extension_key(key) != "k" * 43 and not key.is_symlink()
+    if damage == "link":
+        assert (tmp_path / "elsewhere").read_bytes() == b"k" * 43
 
 
 def test_add_needs_an_installation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

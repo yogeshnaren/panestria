@@ -28,8 +28,9 @@ type History = {page:Page|null, at:number, older:Entry[], before:number|null, st
 export type Wrong = {thread:string, text:string, unsure:boolean};
 // What outlives the end of a session, but not a logout: words that were not sent, and answers of which the owner does
 // not know yet that they did not count. Nothing of it is sent by itself. `about` is the question that a draft is about.
-// `handed` is the work from the Claude app that the field holds, until the field is empty again.
-export type Choice = {agent?:Agent, folder?:string, typed:string, handed?:string};
+// `handed` is the work from the Claude app that the field holds, until the field is empty again. What it chose goes with it.
+type Where = {agent?:Agent, folder?:string, typed:string};
+export type Choice = Where & {handed?:string, instead?:{of:Where, by:Where}};
 export type Kept = {messages:Map<string,Message[]>, begun:Map<string,Begun>, drafts:Map<string,string>, about:Map<string,string>, choice:Choice, looked:Map<string,number>, answers:Map<string,Answer>, wrong:Map<string,Wrong>};
 export const nothing = (): Kept => ({messages:new Map(), begun:new Map(), drafts:new Map(), about:new Map(), choice:{typed:''}, looked:new Map(), answers:new Map(), wrong:new Map()});
 export const vendor: Record<Agent,string> = {'claude-code':'Claude Code', codex:'Codex', cursor:'Cursor', copilot:'Copilot'};
@@ -141,7 +142,7 @@ export class Fleet {
   write(id: string, text: string, about?: string) {
     this.wroteAt.set(id,performance.now()); if(text) this.kept.drafts.set(id,text); else this.kept.drafts.delete(id);
     if(text && about) this.kept.about.set(id,about); else this.kept.about.delete(id);
-    if(id===NEW && !text) this.kept.choice.handed = undefined; this.tell();
+    if(id===NEW && !text) this.unpropose(); this.tell();
   }
   // The words of a no that did not arrive go back into their field, with what waited behind them, before what the owner
   // has written there since. So nothing arrives without the words that came before it.
@@ -186,6 +187,12 @@ export class Fleet {
   // --- What the Claude app proposes ---
   // What the owner has begun to start is not offered twice.
   proposed = () => {const taken = new Set(this.begun().map(({handed})=>handed)); return (this.view?.handed_over ?? []).filter(({id})=>!taken.has(id));};
+  // Claude's words have left the field. The project and the AI that came with them go too, unless the owner chose others since.
+  private unpropose() {
+    const choice = this.kept.choice, {instead} = choice; choice.handed = choice.instead = undefined; if(!instead) return;
+    const {of,by} = instead; if(choice.agent===by.agent) choice.agent = of.agent;
+    if(choice.folder===by.folder && choice.typed===by.typed) Object.assign(choice,{folder:of.folder,typed:of.typed});
+  }
   // Into the field for new work, where the owner reads it, changes it and starts it. '' is a yes.
   async propose(id: string): Promise<string> {
     const full = 'You have written something below. Start it or clear it first, so that nothing is lost.';
@@ -195,8 +202,8 @@ export class Fleet {
       if(found.id!==id || !found.text) throw new Error('Unconfirmed work.');
       if(this.draft(NEW)) return full;  // Written meanwhile.
       const known = found.folder && this.view?.threads.some(({folder})=>folder===found.folder);
-      this.write(NEW,found.text);
-      this.choose({handed:id,...(found.agent && {agent:found.agent}),...(found.folder && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))});
+      const {agent,folder,typed} = this.choice(), of = {agent,folder,typed}, by: Where = {...of,...(found.agent && {agent:found.agent}),...(found.folder && (known ? {folder:found.folder,typed:''} : {folder:'',typed:found.folder}))};
+      this.write(NEW,found.text); this.choose({handed:id,...by,instead:{of,by}});
       return '';
     } catch(error) {return this.refused(error) ? '' : lost(error) ? 'Panestria did not answer. Try again.' : reason(error);}
   }

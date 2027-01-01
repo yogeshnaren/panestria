@@ -1,13 +1,12 @@
-"""The two addresses for the Claude desktop app's extension: hand over work, and see what became of it.
+"""The address for the Claude desktop app's extension: hand over work, and see what became of it.
 
-They take the extension's own key and nothing else, and no other address takes that key. So whoever has it can neither
+It takes the extension's own key and nothing else, and no other address takes that key. So whoever has it can neither
 start an agent nor answer one.
 """
 
 from __future__ import annotations
 
 import hmac
-import re
 from pathlib import Path
 
 from fastapi import APIRouter, Request
@@ -17,7 +16,7 @@ from pydantic import ValidationError
 from panestria.api.auth import LoopbackDenied, error_body, read_capped_body
 from panestria.api.db import UNAVAILABLE, open_database, run_database, unavailable
 from panestria.api.routes.goals import _api
-from panestria.config_local import LocalApplicationRejected, read_private
+from panestria.config_local import LocalApplicationRejected, extension_key
 from panestria.contracts.handover import HandoverList, NewHandover
 from panestria.kernel import handover
 from panestria.kernel.errors import KernelDenied
@@ -35,13 +34,11 @@ def _admit(request: Request) -> Actor:
         raise LoopbackDenied("origin_denied", 403)  # A browser has nothing to do here.
     place = getattr(request.app.state, "handover_key", None)
     try:
-        key = read_private(place, 256).decode("ascii").strip() if isinstance(place, Path) else ""
-    except (LocalApplicationRejected, UnicodeDecodeError):
-        key = ""
+        key = extension_key(place) if isinstance(place, Path) else None
+    except LocalApplicationRejected:
+        key = None
     supplied = request.headers.get("authorization", "")
-    if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", key) is None or not hmac.compare_digest(
-        supplied.encode(), f"Bearer {key}".encode()
-    ):
+    if key is None or not hmac.compare_digest(supplied.encode(), f"Bearer {key}".encode()):
         raise LoopbackDenied("unauthorized", 401)
     api = _api(request)
     return Actor(api.owner_id, api.project_id)

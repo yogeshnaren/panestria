@@ -30,17 +30,24 @@ def visible(text: str) -> str:
     return _UNSEEN.sub("", "".join(kept))
 
 
+def _without_gaps(text: str) -> str:
+    """Long gaps push what follows out of the field, where the owner could miss it."""
+    text = re.sub(r"[^\S\n]+(?=\n|$)", "", text)
+    return re.sub(r"[^\S\n]{40,}", " " * 40, re.sub(r"\n{4,}", "\n" * 3, text))
+
+
 def offer(uow: UnitOfWork, actor: Actor, new: NewHandover) -> None:
     """Keep it until the owner decides. The same id again changes nothing."""
     title = _storable(" ".join(visible(new.title).split()), 200)
-    text = _storable(visible(new.text), MESSAGE_CHARS)
+    text = _storable(_without_gaps(visible(new.text)), MESSAGE_CHARS)
     folder = None if new.folder is None else _storable(visible(new.folder).strip(), FOLDER_CHARS)
     lock_project(uow, actor)  # So that the count below is right.
     earlier = uow.execute(
-        "SELECT owner_id::text,project_id::text,title FROM panestria.agent_handover WHERE id=%s", (_uuid(new.id),)
+        "SELECT owner_id::text,project_id::text,title,COALESCE(text,%s) FROM panestria.agent_handover WHERE id=%s",
+        (text, _uuid(new.id)),
     ).fetchone()
     if earlier is not None:
-        if earlier != (actor.owner_id, actor.project_id, title):
+        if earlier != (actor.owner_id, actor.project_id, title, text):
             raise KernelDenied("idempotency_conflict")
         return
     if len(waiting(uow, actor)) >= WAITING:

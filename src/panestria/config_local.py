@@ -125,6 +125,14 @@ def load_local_settings(path: Path) -> tuple[LocalApplicationSettings, SecretStr
         raise LocalApplicationRejected("local_file_unavailable") from None
 
 
+def extension_key(path: Path) -> str:
+    """The key of the extension for the Claude desktop app. The server and the extension agree on what a key is."""
+    key = read_private(path, 256).decode("ascii", errors="replace").strip()
+    if re.fullmatch(r"[A-Za-z0-9_-]{32,128}", key) is None:
+        raise LocalApplicationRejected("invalid_local_token")
+    return key
+
+
 def local_address(path: Path) -> tuple[str, int]:
     """Where the server of these settings listens. It does not open the owner's token."""
     try:

@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import stat
 import sys
 import zipfile
+import zlib
 from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any
@@ -14,7 +16,7 @@ from typing import Annotated, Any
 import typer
 
 from panestria import installation, package_version
-from panestria.config_local import LocalApplicationRejected, chosen_settings, local_address, read_private
+from panestria.config_local import LocalApplicationRejected, chosen_settings, extension_key, local_address
 from panestria.execution.agent_launcher import HANDOVER_KEY, ROOT_FOLDER
 from panestria.fsutil import LocalStateUnavailable, private_dir, sync_folder, write_private
 from panestria.ops.service import ServiceRejected, program
@@ -44,12 +46,13 @@ def add_command(
         body = bundle(program(), package_version())
         if os.path.lexists(target) and not _is_ours(target):
             raise LocalApplicationRejected("extension_file_exists")
+        write_private(target, body)  # Before the key, so that a folder that is not there leaves no key behind.
         key = _key_file()
         private_dir(key.parent)
-        if not os.path.lexists(key):
+        try:
+            extension_key(key)
+        except LocalApplicationRejected:  # None yet, or one that is damaged or that others could read.
             write_private(key, secrets.token_urlsafe(32).encode() + b"\n")
-        _key()
-        write_private(target, body)
     except (LocalApplicationRejected, ServiceRejected) as error:
         _refuse(error.code)
     except (LocalStateUnavailable, OSError):
@@ -91,7 +94,7 @@ def run_command() -> None:
 
     def where() -> tuple[str, int, str]:
         try:
-            return (*local_address(chosen_settings(None)), _key())
+            return (*local_address(chosen_settings(None)), extension_key(_key_file()))
         except LocalApplicationRejected:
             raise NotDone(
                 "Panestria is not connected with this app. The user can connect it in a terminal: "
@@ -139,12 +142,14 @@ def _tools() -> list[dict[str, str]]:
 
 def _is_ours(path: Path) -> bool:
     try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            return False
         with zipfile.ZipFile(path) as archive:
             if archive.getinfo("manifest.json").file_size > 65536:
                 return False
             found = json.loads(archive.read("manifest.json"))
         return isinstance(found, dict) and found.get("name") == "panestria"
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+    except (OSError, ValueError, KeyError, RuntimeError, EOFError, zlib.error, zipfile.BadZipFile):
         return False
 
 
@@ -153,10 +158,6 @@ def _key_file() -> Path:
         return installation.folder().resolve() / ROOT_FOLDER / HANDOVER_KEY
     except installation.NoFolder as error:
         raise LocalApplicationRejected(str(error)) from None
-
-
-def _key() -> str:
-    return read_private(_key_file(), 256).decode("ascii", errors="replace").strip()
 
 
 def _refuse(code: str) -> None:

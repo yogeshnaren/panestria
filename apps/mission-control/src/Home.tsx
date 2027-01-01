@@ -316,7 +316,7 @@ function Wanted({fleet, thread}: {fleet:Fleet, thread:string}) {
 // writing: the work appears above, and the field is free again.
 function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:string,keyboard?:boolean)=>void, first:boolean}) {
   const view = fleet.view!, words = fleet.draft(NEW), {agent:wanted,folder:chosen,typed,handed} = fleet.choice(), field = useRef<HTMLTextAreaElement>(null), path = useRef<HTMLInputElement>(null);
-  const [missing,setMissing] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun), failed = begun && fleet.messages(begun).find(({state})=>state==='failed');
+  const [missing,setMissing] = useState(false), [long,setLong] = useState(false), [begun,setBegun] = useState<string|null>(null), last = all.find(({id})=>id===begun), failed = begun && fleet.messages(begun).find(({state})=>state==='failed');
   // What the owner has chosen, or has begun to write for, stays: also when that AI cannot be used now.
   const usable = view.agents.filter(({reason})=>!reason).map(({agent})=>agent), agent = wanted ?? usable[0] ?? view.agents[0]!.agent, ready = usable.includes(agent), offered = ready ? usable : [agent,...usable];
   // The newest first. A new project is typed: a browser does not tell a page where a folder is.
@@ -327,6 +327,7 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
   const full = view.running+view.may_run>=view.running_limit, making = full && fleet.closing();
   const idle = full && !making ? [...view.threads].filter(fleet.idle).sort((a,b)=>a.changed_at.localeCompare(b.changed_at))[0] : undefined, refused = idle && fleet.stops.get(idle.id);
   useEffect(()=>{if(innerWidth>=760 && (document.activeElement===document.body || !document.activeElement)) field.current?.focus({preventScroll:true});},[]);
+  useEffect(()=>{const box = field.current; setLong(!!handed && !!box && box.scrollHeight>box.clientHeight+4);},[words,handed]);
   function start() {
     if(!words.trim() || full || !ready) return;
     if(!folder) {setMissing(true); path.current?.focus(); return;}
@@ -336,7 +337,7 @@ function NewWork({fleet, all, show, first}: {fleet:Fleet, all:Row[], show:(id:st
   }
   return <form className="new" aria-label="New work" onSubmit={event=>{event.preventDefault(); start();}}>
     {last && !words && <p className="small" role="status">{failed ? (failed.unsure ? `Nobody knows whether “${last.title}” arrived.` : `“${last.title}” was not sent.`) : last.group==='needs' ? `“${last.title}” needs you.` : `“${last.title}” is with ${vendor[agentOf(fleet,last.id) ?? agent]}.`} <button type="button" className="link" onClick={event=>show(last.id,event.detail===0)}>Open it</button></p>}
-    {handed && words && <p className="small" role="status">Claude wrote this. Read it before you start it, and change what you like.</p>}
+    {handed && words && <p className="small" role="status">Claude wrote this. Read it before you start it, and change what you like.{long && <b> Scroll in the field to see all of it.</b>}</p>}
     <div className="field"><textarea ref={field} rows={1} aria-label="What would you like done?" placeholder={first ? 'For example: add dark mode to the invoices' : 'What would you like done?'} value={words} maxLength={32768}
         onChange={event=>{keep(); fleet.write(NEW,event.target.value);}} onKeyDown={event=>sends(event,start)}/>
       <button className="go" aria-label="Start" disabled={!words.trim() || full || !ready}><Arrow/></button></div>

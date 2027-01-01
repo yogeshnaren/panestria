@@ -9,16 +9,20 @@ from __future__ import annotations
 import http.client
 import json
 from collections.abc import Callable
+from datetime import UTC
 from typing import IO, Any, get_args
 from uuid import uuid4
 
+from pydantic import ValidationError
+
+from panestria.contracts.handover import HandoverList, HandoverStatus
 from panestria.contracts.threads import FOLDER_CHARS, MESSAGE_CHARS, AgentKind
 from panestria.explanations import explain
 
 MODERN = "2026-07-28"
 LEGACY = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 _PREFIX = "io.modelcontextprotocol/"
-LINE_BYTES = 1024 * 1024
+LINE_BYTES = 16 * 1024 * 1024  # Far above what a tool takes, so that one that is too long gets a useful answer.
 _ANSWER_BYTES = 1024 * 1024
 _INSTRUCTIONS = (
     "Panestria runs coding agents such as Codex on this computer. You can propose work for them and see what became of "
@@ -80,7 +84,7 @@ TOOLS: list[dict[str, Any]] = [
 ]
 _NAMES = {"claude-code": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "Copilot"}
 _STATES = {
-    "IDLE": "{} has finished its turn. The user can look at the result on Panestria's page.",
+    "IDLE": "{} does nothing for it at the moment. What it has done so far is on Panestria's page.",
     "WORKING": "{} is working on it.",
     "NEEDS_YOU": "{} waits for an answer of the user on Panestria's page.",
     "STILL_RUNNING": "{} has finished its turn, but a command that it began still runs.",
@@ -88,6 +92,16 @@ _STATES = {
     "CLOSED": "{} has ended. The result is on Panestria's page.",
     "UNKNOWN": "Contact with {} was lost, so it may not be finished. Panestria's page says more.",
 }
+
+
+_UNSURE = (
+    "Panestria did not answer as expected, so nobody knows whether this arrived. Look with work_status before you hand "
+    "it over again."
+)
+_STRANGE = (
+    "Something answered that this extension does not understand. If Panestria was upgraded, restart the Claude app. "
+    "Otherwise another program may use Panestria's place on this computer."
+)
 
 
 class NotDone(Exception):
@@ -104,7 +118,8 @@ class Panestria:
     def __init__(self, where: Callable[[], tuple[str, int, str]]) -> None:
         self._where = where
 
-    def ask(self, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    def ask(self, body: dict[str, Any] | None = None) -> HandoverList:
+        """What was handed over, with `body` in it if there is one."""
         host, port, key = self._where()
         connection = http.client.HTTPConnection(host, port, timeout=15)  # It follows no proxy and no redirect.
         sent = False
@@ -114,23 +129,28 @@ class Panestria:
             headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
             connection.request("GET" if body is None else "POST", "/v1/handover", json.dumps(body or {}), headers)
             response = connection.getresponse()
-            answer = json.loads(response.read(_ANSWER_BYTES))
-            if not isinstance(answer, dict):
-                raise ValueError
+            raw = response.read(_ANSWER_BYTES)
         except (OSError, http.client.HTTPException, ValueError):
             if sent:
-                raise NotDone(
-                    "Panestria did not answer, so nobody knows whether this arrived. Look with work_status before you "
-                    "hand it over again."
-                ) from None
+                raise NotDone(_UNSURE) from None
             raise NotDone(
                 "Panestria does not answer on this computer. The user can start it in a terminal: panestria serve"
             ) from None
         finally:
             connection.close()
         if response.status == 200:
-            return answer
-        code = str(answer.get("code"))
+            try:
+                found = HandoverList.model_validate_json(raw)
+            except ValidationError:
+                raise NotDone(_UNSURE if sent else _STRANGE) from None
+            if body is not None and body["id"] not in {item.id for item in found.handed_over}:
+                raise NotDone(_UNSURE)
+            return found
+        try:
+            answer = json.loads(raw)
+            code = str(answer["code"])
+        except (ValueError, RecursionError, KeyError, TypeError):
+            raise NotDone(_UNSURE if sent else _STRANGE) from None
         if response.status == 404:
             raise NotDone("This Panestria cannot run agents, or it is older than this extension.")
         if response.status == 401:
@@ -141,16 +161,17 @@ class Panestria:
         raise NotDone(f"Panestria refused this. {explain(code) or code}")
 
 
-def _told(item: dict[str, Any]) -> str:
-    if item["state"] == "WAITING":
+def _told(item: HandoverStatus) -> str:
+    if item.state == "WAITING":
         said = "It waits on Panestria's page until the user starts it."
-    elif item["state"] == "REMOVED":
+    elif item.state == "REMOVED":
         said = "The user has removed it. Do not hand it over again unless the user asks for that."
-    elif not item["agent_started"]:
+    elif not item.agent_started or item.agent is None or item.agent_state is None:
         said = "The user has taken it, but no agent works on it yet."
     else:
-        said = _STATES[item["agent_state"]].format(_NAMES[item["agent"]])
-    return f"- {json.dumps(item['title'], ensure_ascii=False)}, handed over {item['handed_over_at']}: {said}"
+        said = _STATES[item.agent_state].format(_NAMES[item.agent])
+    when = f"{item.handed_over_at.astimezone(UTC):%Y-%m-%d %H:%M} UTC"
+    return f"- {json.dumps(item.title, ensure_ascii=False)}, handed over {when}: {said}"
 
 
 def _hand_over(panestria: Panestria, given: dict[str, Any]) -> str:
@@ -178,10 +199,10 @@ def _status(panestria: Panestria, given: dict[str, Any]) -> str:
     if given:
         raise NotDone("This tool takes no input.")
     found = panestria.ask()
-    if not found["handed_over"]:
+    if not found.handed_over:
         return "Nothing was handed over from this app yet."
-    older = ["Older ones are not shown."] if found["more"] else []
-    return "\n".join([*map(_told, found["handed_over"]), *older])
+    older = ["Older ones are not shown."] if found.more else []
+    return "\n".join([*map(_told, found.handed_over), *older])
 
 
 class Server:
@@ -218,6 +239,8 @@ class Server:
                 result = self._do(method, params, modern=True)
         except _WrongInput as error:
             return _failed(identity, -32602, str(error))
+        except Exception:  # Whatever it is, the next call may work.
+            return _failed(identity, -32603, "Internal error")
         if result is None:
             return _failed(identity, -32601, "Method not found")
         if asked is not None:
@@ -267,10 +290,13 @@ def serve(server: Server, read: IO[bytes], write: IO[bytes]) -> None:
     """Until the app closes the input. One after the other: each call is a short question on this computer."""
     while line := read.readline(LINE_BYTES + 1):
         if len(line) > LINE_BYTES:
-            return  # The rest of it would be read as messages.
-        if not line.strip():
+            while line and not line.endswith(b"\n"):  # The rest of it is no message.
+                line = read.readline(LINE_BYTES)
+            reply: dict[str, Any] | None = _failed(None, -32600, "This message is too long")
+        elif not line.strip():
             continue
-        reply = server.answer(line)
+        else:
+            reply = server.answer(line)
         if reply is not None:
             write.write(json.dumps(reply).encode() + b"\n")  # ASCII, so no line end is in it.
             write.flush()

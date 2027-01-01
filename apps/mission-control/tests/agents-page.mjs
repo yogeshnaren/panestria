@@ -66,6 +66,30 @@ const tests = {
     await expect.poll(()=>s.begun.length).toBe(2); assert.equal(s.begun[1].agent,'claude-code'); assert.equal(s.begun[1].folder,'~/shop'); await expect(part).toHaveCount(0);
     await fresh.fill('My own'); await fresh.press('Enter'); await expect.poll(()=>s.begun.length).toBe(3); assert.equal('handover_id' in s.begun[2],false); await close();
   },
+  async 'what the owner wrote and chose stays when work from Claude comes and goes'() {
+    const claudes = {folder:'~/shop',agent:'claude-code'}, s = {threads:[thread({title:'One'})],proposed:[proposal(claudes),proposal({title:'Other'})],agents:[...two].reverse()};
+    const {page,close,fresh} = await open(s), part = page.getByRole('region',{name:'From Claude'}), look = page.getByRole('button',{name:'Look at Write a changelog'}), ai = page.getByLabel('AI',{exact:true}), project = page.getByLabel('Project',{exact:true}), path = page.getByLabel('Folder of your project');
+    const before = [await ai.inputValue(),await project.inputValue()]; assert.equal(before[0],'codex');
+    // Written while Claude's words were on their way.
+    const [shut,go] = gate(); s.hook = async ({path}) => {if(path.includes('/handovers/')) await shut; return false;};
+    await look.click(); await fresh.fill('Mine'); go(); await expect(part.getByRole('alert')).toContainText('You have written something below.'); await expect(fresh).toHaveValue('Mine'); await expect(page.getByText('Claude wrote this.')).toHaveCount(0); s.hook = null; await fresh.fill('');
+    // What Claude chose goes with its words.
+    await look.click(); await expect(path).toHaveValue('~/shop'); await expect(ai).toHaveValue('claude-code'); await fresh.fill(''); assert.deepEqual([await ai.inputValue(),await project.inputValue()],before);
+    await project.selectOption({label:'Another folder…'}); await path.fill('~/work/my/long/path'); await look.click(); await expect(path).toHaveValue('~/shop'); await fresh.fill(''); await expect(path).toHaveValue('~/work/my/long/path');
+    // What the owner chose after that stays.
+    await look.click(); await expect(path).toHaveValue('~/shop'); await path.fill('~/third'); await fresh.fill(''); await expect(path).toHaveValue('~/third'); await expect(ai).toHaveValue(before[0]);
+    // A reply about other work is not taken.
+    s.hook = async ({path,reply}) => {if(!path.includes('/handovers/')) return false; reply({...s.proposed[1],folder:null,agent:null}); return true;};
+    await look.click(); await expect(part.getByRole('alert')).toBeVisible(); await expect(fresh).toHaveValue(''); s.hook = null;
+    // What was removed, or has begun to start, is not offered while the server still lists it.
+    const [held,free] = gate(); s.hook = async ({path,post}) => {if(path==='/v1/agents' || path==='/v1/agents/threads' && post) await held; return false;};
+    await page.getByRole('button',{name:'Remove Other'}).click(); await expect(part.getByRole('listitem')).toHaveCount(1); await look.click(); await expect(fresh).toHaveValue(/ten commits/); await fresh.press('Enter'); await expect(part).toHaveCount(0); free(); await expect.poll(()=>s.begun.length).toBe(1); await close();
+  },
+  async 'a long text from Claude says that it goes on'() {
+    const s = {threads:[thread()],proposed:[proposal(),proposal({title:'Long',text:'A line\n'.repeat(40)})]}, {page,close,fresh} = await open(s), more = page.getByText('Scroll in the field to see all of it.');
+    await page.getByRole('button',{name:'Look at Write a changelog'}).click(); await expect(page.getByText('Claude wrote this.')).toBeVisible(); await expect(more).toHaveCount(0); await fresh.fill('');
+    await page.getByRole('button',{name:'Look at Long'}).click(); await expect(more).toBeVisible(); await fresh.fill(''); await fresh.fill('A line\n'.repeat(40)); await expect(more).toHaveCount(0); await close();
+  },
   async 'work from Claude can be removed, and a lost reply is said'() {
     const s = {proposed:[proposal(),proposal({title:'Other'})]}, {page,close,fresh} = await open(s), part = page.getByRole('region',{name:'From Claude'});
     s.hook = async ({path,route}) => {if(!path.endsWith('/remove') || s.lost) return false; s.lost = true; await route.abort(); return true;};

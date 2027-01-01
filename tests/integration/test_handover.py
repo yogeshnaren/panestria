@@ -7,21 +7,29 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from uuid import uuid4
 
 import psycopg
 import pytest
-from test_agent_threads import FOLDER, fleet  # noqa: F401
+from test_agent_threads import FOLDER, ME, another_project, fleet  # noqa: F401
 from test_agents_api import ORIGIN, TOKEN, Home, _doors, _everything, home  # noqa: F401
 from test_codex_threads import TURN_STARTS, ended, item
 from test_fleet import Stage, soon
 from test_owner_serve import Owner, running
 from test_owner_serve import owner_setup as owner_setup  # noqa: F401
 
+from migration_harness import disposable_database, seed_representative_rows
 from panestria.cli.claude_desktop_server import Panestria, Server
+from panestria.contracts.handover import NewHandover
 from panestria.execution.agent_launcher import HANDOVER_KEY, ROOT_FOLDER
 from panestria.fsutil import write_private
+from panestria.kernel import handover
+from panestria.kernel.errors import KernelDenied
+from panestria.kernel.uow import UnitOfWork
 from serving_support import served
 
 KEY = "k" * 43
@@ -151,7 +159,8 @@ def test_only_so_many_wait(key: Home) -> None:
     offered = [offer(key) for _ in range(20)]
     assert offer(key, expect=409) == "too_many_handovers"
     offer(key, id=offered[0])  # The same again is not another one.
-    assert offer(key, id=offered[0], title="Other", expect=409) == "idempotency_conflict"
+    for other in ({"title": "Other"}, {"text": "Other"}):
+        assert offer(key, id=offered[0], expect=409, **other) == "idempotency_conflict"
     key.post(f"/handovers/{offered[0]}/remove")
     offer(key)
     found = key.client.get("/v1/handover", headers=MINE).json()
@@ -167,6 +176,69 @@ def test_what_nobody_can_see_is_left_out(key: Home) -> None:
     assert offer(key, text=tags, expect=422) == offer(key, title="\u200b", expect=422) == "invalid_thread_text"
 
 
+def test_the_limit_holds_when_many_come_at_once(key: Home) -> None:
+    for _ in range(17):
+        offer(key)
+    barrier = threading.Barrier(8)
+
+    def one(_: int) -> str:
+        new = NewHandover(id=str(uuid4()), title="x", text="x")
+        with key.stored.db.connect() as c:
+            barrier.wait()
+            try:
+                handover.offer(UnitOfWork(c), ME, new)
+                time.sleep(0.05)  # Not committed yet, so the others could miss it.
+            except KernelDenied as error:
+                return error.code
+        return ""
+
+    with ThreadPoolExecutor(8) as pool:
+        found = list(pool.map(one, range(8)))
+    assert sorted(found) == [""] * 3 + ["too_many_handovers"] * 5
+
+
+def test_another_project_sees_nothing_of_it(key: Home) -> None:
+    offered = offer(key)
+    other = another_project(key.stored)
+    with key.stored.db.connect() as c:
+        uow = UnitOfWork(c)
+        assert handover.newest(uow, other, limit=9) == handover.waiting(uow, other) == []
+        for act in (handover.read, handover.remove):
+            with pytest.raises(KernelDenied, match="not_found"):
+                act(uow, other, offered)
+        handover.take(uow, other, offered, str(uuid4()))  # Nothing of it is this one's.
+    assert told(key)[0]["state"] == "WAITING"
+
+
+def test_a_stranger_is_refused_before_the_text_arrives_and_nothing_is_kept_by_others(key: Home) -> None:
+    headers = {"Authorization": "Bearer " + "x" * 43, "Content-Type": "application/json"}
+    assert key.client.post("/v1/handover", headers=headers, content=b"no json").status_code == 401
+    assert key.client.get("/v1/handover", headers=MINE).headers["cache-control"] == "no-store"
+
+
+def test_long_gaps_do_not_hide_what_follows(key: Home) -> None:
+    text = "Fix the typo" + "\n \u3000" * 300 + "\nThen this" + "\u2003" * 500 + "and that\n\n    indented"
+    shown = key.get(f"/handovers/{offer(key, text=text)}")["text"]
+    assert shown == "Fix the typo\n\n\nThen this" + " " * 40 + "and that\n\n    indented"
+
+
+def test_a_downgrade_keeps_what_was_handed_over(r1_database: str) -> None:
+    with disposable_database(r1_database, "0048_phone_reads_agents", label="handover") as db:
+        seed_representative_rows(db, workflow=False)
+        schema = db.schema_fingerprint()
+        db.migrate("upgrade", "0049_agent_handover")
+        db.migrate("downgrade", "0048_phone_reads_agents")
+        assert db.schema_fingerprint() == schema
+        db.migrate("upgrade", "0049_agent_handover")
+        with db.connect() as c:
+            c.execute(
+                "INSERT INTO panestria.agent_handover(id,owner_id,project_id,title,text)"
+                " SELECT gen_random_uuid(),owner_id,id,'x','x' FROM panestria.project LIMIT 1"
+            )
+        assert db.alembic("downgrade", "0048_phone_reads_agents").returncode != 0
+        assert db.revision() == "0049_agent_handover"
+
+
 @pytest.mark.parametrize(
     "more", [{"title": "x" * 201}, {"text": ""}, {"agent": "other"}, {"id": "1"}, {"allow": True}, {"folder": ""}]
 )
@@ -177,10 +249,13 @@ def test_a_wrong_request_is_refused(key: Home, more: dict[str, Any]) -> None:
 
 def test_a_decision_is_kept(key: Home) -> None:
     offered = offer(key)
+    with pytest.raises(psycopg.errors.RaiseException):
+        key.stored.sql("UPDATE panestria.agent_handover SET title='x',state='REMOVED',text=NULL,decided_at=now()")
     key.post(f"/handovers/{offered}/remove")
     for statement in (
         "DELETE FROM panestria.agent_handover",
         "UPDATE panestria.agent_handover SET state='WAITING',text='x',decided_at=NULL",
+        "UPDATE panestria.agent_handover SET title='x'",
     ):
         with pytest.raises(psycopg.errors.RaiseException):
             key.stored.sql(statement)
