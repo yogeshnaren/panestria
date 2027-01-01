@@ -19,7 +19,7 @@ from panestria import installation, package_version
 _PANELS = {
     "First steps": (
         ("setup", "setup", "setup_command", "Prepare this computer: database, model and settings."),
-        ("doctor", "doctor", "doctor_command", "Check whether Ask can run here, and say what is missing."),
+        ("doctor", "doctor", "doctor_command", "Check whether Panestria can run, and say what is missing."),
         ("serve", "owner", "serve_command", "Start Ask and the dashboard. Ctrl+C stops them."),
         ("service", "service", "service_app", "Start Panestria at every login, in the background."),
         (

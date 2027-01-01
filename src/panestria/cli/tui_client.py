@@ -154,6 +154,8 @@ class LocalAskClient:
             or result.get("profiles") != "DISABLED"
         ):
             raise TerminalUnavailable("server_scope_mismatch", clear=True)
+        if result.get("model_refusal") == "computer_too_small_for_model":
+            raise TerminalUnavailable("computer_too_small_for_model")
         if result.get("model_socket_present") is not True:
             raise TerminalUnavailable("model_not_ready")
         return result

@@ -3208,6 +3208,29 @@
       "hidden": false,
       "params": [],
       "commands": {
+        "graphics-card": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "choice",
+              "opts": [
+                "choice"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "choice"
+            },
+            {
+              "name": "json_output",
+              "opts": [
+                "--json"
+              ],
+              "kind": "option",
+              "required": false,
+              "type": "boolean"
+            }
+          ]
+        },
         "pull": {
           "hidden": false,
           "params": [

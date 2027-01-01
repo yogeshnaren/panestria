@@ -762,6 +762,21 @@
       "match": "added denial_codes[KernelDenied:phone_read_only]",
       "reason": "The session of a phone is refused for every change, whatever its server mounts. The phone's boundary already answers with this code.",
       "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[TerminalUnavailable:computer_too_small_for_model]",
+      "reason": "On a computer with fewer than 4 logical cores or less than 4.5 GiB of memory, the server runs without the local model, and the Ask terminal says why it cannot ask. Before, the server did not start there, or refused each question for too little free memory.",
+      "finding": "ADR 0018 decision 6"
+    },
+    {
+      "match": "added denial_codes[InferenceUnavailable:gpu_ollama_files_missing]",
+      "reason": "The model may use the graphics card after the owner's yes. Without these files Ollama would use the processor and not say so.",
+      "finding": "ADR 0018 decision 6"
+    },
+    {
+      "match": "added denial_codes[LocalApplicationRejected:graphics_card_and_pinned_model]",
+      "reason": "The pinned identity of the model is only made and checked for the processor, so both settings together are refused.",
+      "finding": "ADR 0018 decision 6"
     }
   ]
 }
