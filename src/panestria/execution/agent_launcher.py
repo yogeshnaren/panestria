@@ -22,10 +22,10 @@ from uuid import UUID
 import panestria
 from panestria import failure_log, installation
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
-from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
+from panestria.brokers.harness.codex_threads import AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind, Changes, TakenChanges
 from panestria.execution.agent_copies import Project, ProjectCopies, delete_whole
-from panestria.execution.agent_programs import AgentPrograms
+from panestria.execution.agent_programs import AgentPrograms, Versions, tested
 from panestria.execution.agent_results import AgentResults
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
@@ -47,10 +47,9 @@ _SIGN_IN_BYTES = 64 * 1024  # One of Codex has about one kilobyte.
 
 @dataclass(frozen=True)
 class AgentPin:
-    """The one version of a vendor's program that was tested, and what it needs."""
+    """The versions of a vendor's program that were tested, and what it needs."""
 
-    version: str
-    files: Mapping[str, str]  # Their names, and the SHA-256 of each.
+    versions: Versions
     adapter: Callable[[AgentLaunch], AgentProgram]
     argv: tuple[str, ...]
     hosts: frozenset[str]
@@ -64,11 +63,7 @@ class AgentPin:
 
 AGENTS: Mapping[AgentKind, AgentPin] = {
     "codex": AgentPin(
-        version=CODEX_VERSION,
-        files={  # Linux on x86-64.
-            "codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215",
-            "codex-code-mode-host": "8724d73ec190536233ab4628d24a071bfbcf27e5124f08fe35129f26fe48b916",
-        },
+        versions=tested("codex"),
         adapter=CodexThread,
         # Without that setting, it loads plugins from its vendor by itself, before anybody opens a thread.
         argv=(f"{PROGRAMS}/codex", "-c", "features.plugins=false", "app-server"),
@@ -96,15 +91,17 @@ class AgentContainers:
         self._gates: dict[str, EgressGateway] = {}
 
     def version(self, agent: AgentKind) -> str:
-        pin = self._pin(agent)
-        self._programs.paths(pin.files)
+        """The one that a program which starts now has."""
+        version = self._programs.newest(self._pin(agent).versions)
+        if version is None:
+            raise KernelDenied("agent_program_missing")
         try:
             present = agent_container.image_is_here()
         except SandboxRejected:
             raise KernelDenied("agent_docker_unavailable") from None
         if not present:
             raise KernelDenied("agent_image_missing")
-        return pin.version
+        return version
 
     def _pin(self, agent: AgentKind) -> AgentPin:
         pin = self._agents.get(agent)
@@ -116,6 +113,7 @@ class AgentContainers:
         self,
         name: RunName,
         pin: AgentPin,
+        version: str,
         kept: Mapping[str, Path],
         project: Path,
         adapter: Callable[[AgentLaunch], Program],
@@ -126,7 +124,7 @@ class AgentContainers:
                 name=name,
                 argv=pin.argv,
                 env=pin.env,
-                programs=self._programs.paths(pin.files),
+                programs=self._programs.paths(pin.versions[version]),
                 kept=kept,
                 project=project,
                 gate=gate.path.parent,
@@ -134,7 +132,7 @@ class AgentContainers:
                 limits=self._limits,
             )
             argv, env = agent_container.client(agent_container.create(box))
-            return adapter(AgentLaunch(argv, project, env, ended=lambda: self._end(name)))
+            return adapter(AgentLaunch(argv, project, env, version, ended=lambda: self._end(name)))
         except BaseException as error:
             self._end(name)
             if isinstance(error, SandboxRejected):
@@ -213,7 +211,7 @@ class ContainerLauncher(AgentContainers):
         return self._copies.project(folder)
 
     def launch(self, run: ThreadRun, agent: AgentKind) -> AgentProgram:
-        self.version(agent)
+        version = self.version(agent)
         pin, name = self._pin(agent), self._name(run)
         try:
             kept = {pin.conversation: private_dir(self._conversation(run.thread_id))}
@@ -225,7 +223,7 @@ class ContainerLauncher(AgentContainers):
         project = self._project(run)
         if pin.sign_in:
             check_sign_in(kept[pin.sign_in])
-        return self._start(name, pin, kept, project, pin.adapter)
+        return self._start(name, pin, version, kept, project, pin.adapter)
 
     def gone(self, run: ThreadRun) -> bool:
         return self._end(self._name(run))

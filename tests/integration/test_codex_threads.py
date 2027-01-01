@@ -68,7 +68,9 @@ class Play:
     def start(self, *steps):
         script = self.folder / "steps.json"
         script.write_text(json.dumps(steps))
-        launch = AgentLaunch((sys.executable, "-I", str(FAKE), str(script), str(self.record)), self.folder, {})
+        launch = AgentLaunch(
+            (sys.executable, "-I", str(FAKE), str(script), str(self.record)), self.folder, {}, "0.163.0"
+        )
         self.threads.append(CodexThread(launch, answer_seconds=self.seconds))
         return self.threads[-1]
 
@@ -364,11 +366,25 @@ def test_limits_that_widen_during_a_turn_stop_the_thread(play):
 
 
 @pytest.mark.parametrize("agent", ["panestria/0.164.0 (Linux)", "panestria/0.163.01 (Linux)", "0.163.0", None])
-def test_only_the_tested_version_is_used(play, agent):
+def test_only_the_expected_version_is_used(play, agent):
     thread = play.start(["expect", "initialize"], ["answer", {"userAgent": agent}])
     with pytest.raises(ThreadProtocolError, match="version_not_tested"):
         thread.open()
     assert len(play.sent(1)) == 1
+
+
+@pytest.mark.parametrize("version", ["0.163.0", "0.170.0"])
+def test_the_version_of_the_started_program_is_expected(play, version):
+    script = play.folder / "steps.json"
+    hello = json.loads(json.dumps(play.opening()).replace("0.163.0", "0.170.0"))
+    script.write_text(json.dumps(hello))
+    argv = (sys.executable, "-I", str(FAKE), str(script), str(play.record))
+    play.threads.append(CodexThread(AgentLaunch(argv, play.folder, {}, version)))
+    if version == "0.170.0":
+        assert play.threads[-1].open() == ID
+    else:
+        with pytest.raises(ThreadProtocolError, match="version_not_tested"):
+            play.threads[-1].open()
 
 
 def test_a_thread_is_resumed_by_its_id(play):

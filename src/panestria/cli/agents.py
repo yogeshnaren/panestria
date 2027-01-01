@@ -20,6 +20,8 @@ from panestria.kernel.errors import KernelDenied
 agents_app = typer.Typer(no_args_is_help=True)
 _TRIED = ("agent_sign_in_failed", "agent_sign_in_not_offered")  # Everything was there, and the answer was no.
 
+_NO_TESTED_ONE = ("agent_program_not_tested", "agent_program_not_installed")
+
 
 class Agent(str, Enum):
     codex = "codex"
@@ -40,23 +42,36 @@ def add_command(
 ) -> None:
     """Take over the agent that you have installed: Panestria checks it and keeps a copy of its own.
 
+    Do it again after an update of the agent. If Panestria is not tested with the new version yet, it goes on with
+    the copy that it has.
+
     Your installed program, its settings and its sign-in stay as they are.
     """
-    pin = AGENTS[agent.value]
+    versions, not_taken = AGENTS[agent.value].versions, None
     programs = agent_programs.AgentPrograms(_root() / PROGRAMS_FOLDER)
     try:
         programs.prepare()
-        if not programs.have(pin.files):  # Later, the owner may have a newer version.
-            programs.keep(pin.files, agent_programs.folder_of(agent.value, installed))
+        try:
+            version = programs.keep(versions, agent_programs.folder_of(agent.value, installed))
+        except KernelDenied as error:
+            if error.code not in _NO_TESTED_ONE or (had := programs.newest(versions)) is None:
+                raise
+            version, not_taken = had, error.code
     except KernelDenied as error:
-        typer.echo(json.dumps({"code": error.code, "agent": agent.value, "tested_version": pin.version}), err=True)
+        typer.echo(json.dumps({"code": error.code, "agent": agent.value, "tested_versions": [*versions]}), err=True)
         raise typer.Exit(2) from None
-    programs.forget_others({sha256 for one in AGENTS.values() for sha256 in one.files.values()})
+    others = {sha256 for kind, one in AGENTS.items() if kind != agent.value for sha256 in _all(one.versions)}
+    programs.forget_others(others | set(versions[version].values()))
     if _for_a_person():
-        typer.echo(f"{agent.value.capitalize()} {pin.version} is tested with Panestria, which has its own copy now.")
+        typer.echo(f"{agent.value.capitalize()} {version} is tested with Panestria, which has its own copy now.")
+        if not_taken == "agent_program_not_tested":
+            typer.echo("That is the copy from before. What you have installed is not a tested version.")
+        elif not_taken:
+            typer.echo("That is the copy from before. No complete program was found to take over.")
         typer.echo(f"Next, if you are not signed in to it here yet: panestria agents sign-in {agent.value}")
     else:
-        typer.echo(json.dumps({"agent": agent.value, "version": pin.version}))
+        said = {"agent": agent.value, "version": version}
+        typer.echo(json.dumps(said | ({"not_taken": not_taken} if not_taken else {})))
 
 
 @agents_app.command("sign-in")
@@ -84,6 +99,10 @@ def sign_in_command(agent: Annotated[Agent, typer.Argument(help="To which one.")
         typer.echo(f"You are signed in to {agent.value.capitalize()} for Panestria. `panestria serve` can run it now.")
     else:
         typer.echo(json.dumps({"agent": agent.value, "signed_in": True}))
+
+
+def _all(versions: agent_programs.Versions) -> set[str]:
+    return {sha256 for files in versions.values() for sha256 in files.values()}
 
 
 def _root() -> Path:

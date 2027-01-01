@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import pwd
+import re
 import stat
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from panestria.brokers.harness.codex_threads import CODEX_VERSION
 from panestria.execution import agent_copies, agent_launcher, agent_programs
 from panestria.execution.agent_copies import ProjectCopies
 from panestria.execution.agent_launcher import AGENTS, AgentPin, ContainerLauncher
-from panestria.execution.agent_programs import AgentPrograms
+from panestria.execution.agent_programs import AgentPrograms, by_number
 from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
@@ -50,7 +51,7 @@ class Case:
         monkeypatch.setattr(agent_container, "create", self.create)
         self.launcher = self.with_pin(stand_in())
         self.programs = AgentPrograms(self.root / "programs")
-        self.programs.keep(stand_in().files, FIXTURES)
+        self.programs.keep(stand_in().versions, FIXTURES)
 
     def with_pin(self, pin: AgentPin, **kwargs: Any) -> ContainerLauncher:
         copies: Any = SimpleNamespace(
@@ -88,8 +89,13 @@ def denied(code: str) -> Any:
 def test_what_is_pinned_for_codex() -> None:
     assert set(AGENTS) == {"codex"}
     pin = AGENTS["codex"]
-    assert pin.version == CODEX_VERSION and pin.hosts == HOSTS["codex"] and pin.sign_in == "auth.json"
-    assert pin.files == {
+    assert CODEX_VERSION in pin.versions and pin.hosts == HOSTS["codex"] and pin.sign_in == "auth.json"
+    assert [*pin.versions] == sorted(pin.versions, key=by_number, reverse=True)
+    for files in pin.versions.values():
+        assert files.keys() == {"codex", "codex-code-mode-host"}
+        assert all(re.fullmatch("[0-9a-f]{64}", sha256) for sha256 in files.values())
+    assert len({sha256 for files in pin.versions.values() for sha256 in files.values()}) >= len(pin.versions)
+    assert pin.versions["0.163.0"] == {
         "codex": "399ff69c431c066e40de318fba45c2b07f45a76b19939d247ee4828fc70c4215",
         "codex-code-mode-host": "8724d73ec190536233ab4628d24a071bfbcf27e5124f08fe35129f26fe48b916",
     }
@@ -218,7 +224,7 @@ def test_in_the_hidden_folder_of_the_installation_only_the_copy_of_the_thread_it
     launcher = ContainerLauncher.of_this_installation("p", settings, database)
     monkeypatch.setattr(launcher, "_agents", {"codex": stand_in()})
     case.launcher, copies = launcher, data / "agent-copies"
-    AgentPrograms(data / "agents" / "programs").keep(stand_in().files, FIXTURES)
+    AgentPrograms(data / "agents" / "programs").keep(stand_in().versions, FIXTURES)
     run = ThreadRun(str(uuid4()), 1, None, None)
     own = copies / run.thread_id / "project"
     monkeypatch.setattr(launcher._copies, "folder_of", lambda _run: case.given)
@@ -247,7 +253,7 @@ def test_an_installation_where_no_agent_can_work_says_so_before_a_thread_starts(
     monkeypatch.setenv("PANESTRIA_HOME", str(data))
     launcher = ContainerLauncher.of_this_installation("p")
     monkeypatch.setattr(launcher, "_agents", {"codex": stand_in()})
-    AgentPrograms(data / "agents" / "programs").keep(stand_in().files, FIXTURES)
+    AgentPrograms(data / "agents" / "programs").keep(stand_in().versions, FIXTURES)
     with denied("agent_folder_refused"):
         launcher.version("codex")
 
@@ -278,6 +284,22 @@ def test_the_version_is_known_when_everything_is_there(case: Case) -> None:
         case.launcher.version("cursor")
     case.image = False
     with denied("agent_image_missing"):
+        case.launcher.version("codex")
+
+
+def test_the_newest_version_that_there_is_a_copy_of_runs(case: Case) -> None:
+    here, absent = {"fake_codex.py": sha256(FIXTURES / "fake_codex.py")}, {"fake_codex.py": "0" * 64}
+    case.with_pin(stand_in(versions={"0.170.0": absent, "0.165.0": here, "0.163.0": here}))
+    assert case.launcher.version("codex") == "0.165.0"
+    launches = list[Any]()
+    case.with_pin(stand_in(versions={"0.170.0": absent, "0.165.0": here, "0.163.0": here}, adapter=launches.append))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(agent_container, "create", lambda box: case.created.append(box) or "container")
+        case.launcher.launch(ThreadRun(str(uuid4()), 1, None, None), "codex")
+    assert launches[0].version == "0.165.0"
+    assert case.created[0].programs == {"fake_codex.py": case.program}
+    case.with_pin(stand_in(versions={"0.170.0": absent}))
+    with denied("agent_program_missing"):
         case.launcher.version("codex")
 
 
@@ -347,7 +369,7 @@ def test_every_thread_has_its_own_conversation_and_all_have_the_same_sign_in(cas
 
 def test_without_a_sign_in_no_container_is_made(case: Case) -> None:
     file = signed_in(case)
-    assert case.launcher.version("codex") == stand_in().version
+    assert case.launcher.version("codex") == "0.163.0"
     file.unlink()
     assert case.launch() == "agent_sign_in_missing"
     with denied("agent_sign_in_missing"):  # The page asks this before anybody writes.
@@ -443,7 +465,7 @@ def test_a_folder_that_is_none_is_not_used(case: Case, by: str) -> None:
 def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCaptureFixture) -> None:
     case.root = private_dir(case.folder / ("x" * 90))
     case.with_pin(stand_in())
-    AgentPrograms(case.root / "programs").keep(stand_in().files, FIXTURES)
+    AgentPrograms(case.root / "programs").keep(stand_in().versions, FIXTURES)
     run = ThreadRun(str(uuid4()), 2, None, None)
     assert case.launch(run) == "agent_gate_unavailable"  # And the folder of the gate is gone.
     (line,) = map(json.loads, caplog.messages)

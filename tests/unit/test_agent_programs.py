@@ -24,6 +24,7 @@ from panestria.kernel.errors import KernelDenied
 
 TEXTS = {"codex": b"the program", "codex-code-mode-host": b"the second program"}
 FILES = {name: hashlib.sha256(text).hexdigest() for name, text in TEXTS.items()}
+VERSIONS = {"0.163.0": FILES}
 
 
 @pytest.fixture
@@ -56,8 +57,8 @@ ALL = {FILES[name]: text for name, text in TEXTS.items()}
 def test_a_copy_is_private_and_nobody_changes_it_by_mistake(
     programs: AgentPrograms, installed: Path, tmp_path: Path
 ) -> None:
-    programs.keep(FILES, installed)
-    programs.keep(FILES, installed)  # Once more, for example after a copy was damaged.
+    programs.keep(VERSIONS, installed)
+    programs.keep(VERSIONS, installed)  # Once more, for example after a copy was damaged.
     assert kept(tmp_path) == ALL
     paths = programs.paths(FILES)
     assert {name: path.read_bytes() for name, path in paths.items()} == TEXTS
@@ -77,12 +78,12 @@ def test_only_a_complete_and_tested_program_is_kept(
     else:
         (installed / name).unlink()
     with denied("agent_program_not_tested" if what == "another" else "agent_program_not_installed"):
-        programs.keep(FILES, installed)
+        programs.keep(VERSIONS, installed)
     assert kept(tmp_path).items() <= ALL.items() and FILES[name] not in kept(tmp_path)
     with denied("agent_program_missing"):
         programs.paths(FILES)
     with denied("agent_program_not_installed"):
-        programs.keep(FILES, installed / name / "below")
+        programs.keep(VERSIONS, installed / name / "below")
 
 
 def test_the_copy_is_checked_and_not_what_was_copied(
@@ -91,7 +92,7 @@ def test_the_copy_is_checked_and_not_what_was_copied(
     """The owner's own program can change at any moment, for example by an update."""
     read, real = list[Path](), agent_programs._sha256
     monkeypatch.setattr(agent_programs, "_sha256", lambda path: read.append(path) or real(path))
-    programs.keep(FILES, installed)
+    programs.keep(VERSIONS, installed)
     assert {path.name for path in read} == set(TEXTS)
     assert {path.parent.parent for path in read} == {tmp_path / "home/agents/programs"}
     assert all(path.parent.name.startswith(".new-") for path in read)  # So that it is found after a kill.
@@ -111,13 +112,13 @@ def test_a_folder_that_is_not_private_is_not_used(
         folder.mkdir()
         folder.chmod(0o755)
     with denied("agent_state_not_private"):
-        programs.keep(FILES, installed)
+        programs.keep(VERSIONS, installed)
 
 
 def test_two_commands_can_clean_up_at_the_same_time(
     programs: AgentPrograms, installed: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    programs.keep(FILES, installed)
+    programs.keep(VERSIONS, installed)
     folder = tmp_path / "home/agents/programs"
     listed = [folder / ("0" * 64), folder / ".new-of-another", *folder.iterdir()]
     monkeypatch.setattr(Path, "iterdir", lambda _folder: iter(listed))
@@ -127,7 +128,7 @@ def test_two_commands_can_clean_up_at_the_same_time(
 
 
 def test_what_is_not_used_any_more_is_removed(programs: AgentPrograms, installed: Path, tmp_path: Path) -> None:
-    programs.keep(FILES, installed)
+    programs.keep(VERSIONS, installed)
     folder = tmp_path / "home/agents/programs"
     (folder / ("0" * 64)).write_text("an older version")
     (folder / "notes").write_text("not a program")
@@ -144,7 +145,7 @@ def test_what_is_not_used_any_more_is_removed(programs: AgentPrograms, installed
 @pytest.fixture
 def owner(tmp_path: Path, installed: Path, monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setenv("PANESTRIA_HOME", str(tmp_path / "home"))
-    monkeypatch.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], files=FILES)})
+    monkeypatch.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], versions=VERSIONS)})
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "codex").symlink_to(installed / "codex")  # As the vendor installs it.
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))
@@ -175,6 +176,69 @@ def test_a_newer_version_changes_nothing_as_long_as_the_copies_are_good(
     assert kept(tmp_path)[FILES["codex"]] == TEXTS["codex"]
 
 
+def another_version(installed: Path, text: str) -> dict[str, str]:
+    """The owner updates the program, or goes back to an older one."""
+    for name in TEXTS:
+        (installed / name).write_text(f"{name} {text}")
+    return {name: hashlib.sha256((installed / name).read_bytes()).hexdigest() for name in TEXTS}
+
+
+def test_the_tested_version_that_the_owner_has_is_taken(
+    owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def add() -> Any:
+        done = CliRunner().invoke(app, ["agents", "add", "codex"])
+        assert done.exit_code == 0, done.stderr
+        return json.loads(done.stdout)
+
+    assert add() == {"agent": "codex", "version": "0.163.0"}
+    newer = another_version(installed, "0.170.0")
+    kept_one = {"agent": "codex", "version": "0.163.0", "not_taken": "agent_program_not_tested"}
+    assert add() == kept_one and kept(tmp_path) == ALL  # Not tested yet, so what works stays.
+    versions = {"0.170.0": newer, "0.163.0": FILES}
+    owner.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], versions=versions)})
+    assert add() == {"agent": "codex", "version": "0.170.0"}
+    assert kept(tmp_path).keys() == set(newer.values())
+    (installed / "codex").write_bytes(TEXTS["codex"])  # One file of each version is neither of them.
+    assert add() == {"agent": "codex", "version": "0.170.0", "not_taken": "agent_program_not_tested"}
+    owner.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    agents.add_command(agents.Agent.codex)
+    said = capsys.readouterr().out
+    assert said.startswith("Codex 0.170.0 is tested") and "is not a tested version" in said
+    owner.undo()
+
+
+def test_an_older_tested_version_is_taken_too(owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path) -> None:
+    newer = {name: "1" * 64 for name in FILES}
+    versions = {"0.170.0": newer, "0.163.0": FILES}
+    owner.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], versions=versions)})
+    folder = tmp_path / "home/agents/programs"
+    folder.mkdir(mode=0o700, parents=True)
+    owner.setattr(AgentPrograms, "newest", lambda *_: "0.170.0")  # There is a good copy of the newer one.
+    (folder / ("1" * 64)).write_text("the newer one")
+    done = CliRunner().invoke(app, ["agents", "add", "codex"])
+    assert json.loads(done.stdout) == {"agent": "codex", "version": "0.163.0"} and kept(tmp_path) == ALL
+
+
+def test_the_copies_stay_without_an_installed_program(
+    owner: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
+    (tmp_path / "bin/codex").unlink()
+    done = CliRunner().invoke(app, ["agents", "add", "codex"])
+    said = {"agent": "codex", "version": "0.163.0", "not_taken": "agent_program_not_installed"}
+    assert json.loads(done.stdout) == said and kept(tmp_path) == ALL
+    owner.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    agents.add_command(agents.Agent.codex)
+    assert "No complete program was found" in capsys.readouterr().out
+
+
+def test_versions_are_in_the_order_of_their_numbers(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "agent_versions.json").write_text(json.dumps({"codex": {"0.9.0": {}, "0.100.0": {}, "0.99.1": {}}}))
+    monkeypatch.setattr(agent_programs, "__file__", str(tmp_path / "agent_programs.py"))
+    assert [*agent_programs.tested("codex")] == ["0.100.0", "0.99.1", "0.9.0"]
+
+
 def test_a_copy_that_cannot_be_started_is_replaced(owner: pytest.MonkeyPatch, tmp_path: Path) -> None:
     folder = tmp_path / "home/agents/programs"
     assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
@@ -189,7 +253,7 @@ def test_a_copy_that_cannot_be_started_is_replaced(owner: pytest.MonkeyPatch, tm
 def test_a_refused_version_removes_nothing(owner: pytest.MonkeyPatch, installed: Path, tmp_path: Path) -> None:
     assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 0
     newer = {name: "1" * 64 for name in FILES}  # A newer Panestria, with the old version still installed.
-    owner.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], files=newer)})
+    owner.setattr(agents, "AGENTS", {"codex": replace(AGENTS["codex"], versions={"0.164.0": newer})})
     assert CliRunner().invoke(app, ["agents", "add", "codex"]).exit_code == 2
     assert kept(tmp_path) == ALL
 
@@ -210,7 +274,7 @@ def test_the_command_takes_a_folder(owner: pytest.MonkeyPatch, installed: Path, 
     (tmp_path / "bin/codex").unlink()
     arguments = ["agents", "add", "codex"]
     refused = CliRunner().invoke(app, arguments)
-    said = {"code": "agent_program_not_installed", "agent": "codex", "tested_version": "0.163.0"}
+    said = {"code": "agent_program_not_installed", "agent": "codex", "tested_versions": ["0.163.0"]}
     assert (refused.exit_code, json.loads(refused.stderr), kept(tmp_path)) == (2, said, {})
     (tmp_path / "bin/codex").write_text("another one, which would be found")
     (tmp_path / "bin/codex").chmod(0o755)

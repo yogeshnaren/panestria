@@ -85,7 +85,7 @@ def test_the_owner_starts_answers_and_closes_a_thread(
         assert ready() == dict.fromkeys(("claude-code", "cursor", "copilot"), "agent_not_supported") | {
             "codex": "agent_program_missing"
         }
-        AgentPrograms(home / "agents" / "programs").keep(stand_in().files, FIXTURES)
+        AgentPrograms(home / "agents" / "programs").keep(stand_in().versions, FIXTURES)
         assert ready()["codex"] == "agent_sign_in_missing"
         sign_in = home / "agents" / "sign-in" / "codex"
         sign_in.mkdir(parents=True, mode=0o700)

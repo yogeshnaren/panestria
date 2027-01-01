@@ -33,7 +33,7 @@ def run_name(folder: Path) -> RunName:
 class AgentSignIn(AgentContainers):
     def sign_in(self, agent: AgentKind, show: Callable[[SignInPage], None], *, seconds: float = SECONDS) -> None:
         """Returns when the owner is signed in. Until then nothing has changed, however it ends."""
-        self.version(agent)
+        version = self.version(agent)
         pin = self._pin(agent)
         if not pin.sign_in or pin.signs_in is None:
             raise KernelDenied("agent_not_supported")
@@ -55,7 +55,7 @@ class AgentSignIn(AgentContainers):
                 try:
                     empty.mkdir(mode=0o700, parents=True)  # It has to start in some folder.
                     os.close(os.open(new / pin.sign_in, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-                    program = self._start(name, pin, {pin.sign_in: new / pin.sign_in}, empty, pin.signs_in)
+                    program = self._start(name, pin, version, {pin.sign_in: new / pin.sign_in}, empty, pin.signs_in)
                     try:
                         offer = program.begin()
                         offered = True

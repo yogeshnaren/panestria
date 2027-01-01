@@ -270,7 +270,7 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 
 Every run gets a container of its own. `sandbox/agent_container.py` says what it is,
 `sandbox/agent_start.py` is the first program in it, and `execution/agent_launcher.py` starts
-it and has the table of the agents. Only Codex 0.163.0 is in that table.
+it and has the table of the agents. Only Codex is in that table.
 
 **What is in it.** The pinned image that the workers use, and these mounts. Nothing is
 downloaded when a thread starts.
@@ -303,12 +303,29 @@ change of the conversation itself, which lasts. Codex still asked for every comm
 
 **The vendor's programs.** The owner installs them as the vendor says. `panestria agents add codex`
 finds that installation, or takes the folder that `--from` names. It copies the two files that Codex
-needs, compares each copy with the hash that was tested, and keeps it only if it is the same. Another
-version is refused, and the command says which one is tested. If Panestria has good copies already,
-nothing is copied, even after an update of the vendor. Copies of older versions are removed.
+needs and compares the hashes of the copies with the list of tested versions,
+`execution/agent_versions.json`. If all files are those of one version, Panestria keeps them and removes
+the copies of other versions. That also works backwards, to an older version on the list. If the
+installed version is not on the list, a good copy that is there already stays in use, and the command says
+so. Without one, it is refused. A program that already runs goes on with its version.
 The owner's installation is not changed and not started, and its settings and sign-in are not read.
-An update of the vendor therefore changes nothing here until a newer Panestria is tested with it.
+An update of the vendor therefore changes nothing here until the owner runs that command again.
 The copies need about 350 MB (`execution/agent_programs.py`).
+
+**A new version.** Every day, `.github/workflows/agent-versions.yml` looks for versions of Codex that were
+not tested yet, and tests up to three of them, the newest first. `tools/agent_versions.py` downloads the
+package of the release, compares it with the checksum that the vendor's release names, and runs the tests of
+the adapter and of the container with it. They have a stand-in for the vendor's servers, so there is no
+account and no model. One of them starts a conversation with a version that is accepted already and continues
+it with the new one. The accepted version is tested first: if it fails, the fault is in the job, and no new
+version is judged. One that cannot be downloaded gets no report, and the next day tries it again. A test that
+is skipped or missing does not count as passed.
+
+The result is one issue for each version. If all tests passed, it has the lines for the list. A person adds
+them in a pull request, so no version comes in without a review, and an owner gets it with the next
+Panestria. What this does not show: whether the new version asks for another server of the vendor. The gate
+would refuse that. The checksum and the package come from the same release, so a release that somebody
+else has taken over is not noticed. The vendor also signs its files; that is not checked yet.
 
 **Checked before it starts.** Panestria creates the container, asks Docker what it has made, and
 compares these parts of the answer with what it asked for:
