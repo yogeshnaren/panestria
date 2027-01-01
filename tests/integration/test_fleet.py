@@ -1018,7 +1018,9 @@ def test_what_an_earlier_server_left_behind_takes_a_place(case: Case, monkeypatc
     case.fleet.run(thread_id)
 
 
-def test_what_came_after_a_run_was_gone_is_removed_by_the_next_server(case: Case) -> None:
+def test_what_came_after_a_run_was_gone_is_removed_by_the_next_server(
+    case: Case, caplog: pytest.LogCaptureFixture
+) -> None:
     """Docker can still make what was asked for too late. What this database does not know is left alone."""
     gone, unknown = case.stored.started(), ThreadRun(str(uuid4()), 1, None, None)
     case.stored.end_run(gone, "FAILED", "start_failed")
@@ -1027,6 +1029,12 @@ def test_what_came_after_a_run_was_gone_is_removed_by_the_next_server(case: Case
     case.again()
     soon(lambda: case.stage.ended)
     assert [run.thread_id for run in case.stage.ended] == [gone.thread_id]
+
+    # It is said when that does not work.
+    case.stage.not_gone = {gone.number}
+    case.again()
+    soon(lambda: f"{gone.thread_id}.{gone.number}" in caplog.text)
+    assert "agent_leftovers_stay" in caplog.text
 
 
 def test_no_program_starts_after_the_fleet_has_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:

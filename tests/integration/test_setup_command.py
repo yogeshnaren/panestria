@@ -688,7 +688,7 @@ def test_uninstall_removes_the_model_of_a_killed_server(
             assert exists("container", other) and other not in result.stderr
     finally:
         for name in names:
-            subprocess.run(["docker", "rm", "--force", name], capture_output=True, timeout=60)
+            subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True, timeout=60)
 
 
 def agents_of(home: Path) -> tuple[Path, Path]:
@@ -773,7 +773,10 @@ def left_by() -> Iterator[Callable[..., RunName]]:
 
     yield make
     for name in made:
-        for command in (["rm", "--force", name.container, name.gate], ["network", "rm", "--force", name.gate]):
+        for command in (
+            ["rm", "--force", "--volumes", name.container, name.gate],
+            ["network", "rm", "--force", name.gate],
+        ):
             subprocess.run(["docker", *command], capture_output=True, timeout=60)
 
 

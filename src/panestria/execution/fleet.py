@@ -13,7 +13,6 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
-from contextlib import suppress
 from typing import Any, Literal, Protocol, TypeVar, get_args
 from uuid import UUID
 
@@ -32,7 +31,7 @@ from panestria.contracts.threads import (
     ThreadSummary,
 )
 from panestria.execution.agent_copies import Project
-from panestria.failure_log import report_repeated
+from panestria.failure_log import report, report_repeated, say
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -155,12 +154,17 @@ class Fleet:
                 if self._closing.wait(CHECK_SECONDS):
                     return
         self._until_gone()
-        if self._closing.is_set():
-            return
-        with suppress(Exception):  # What came too late takes room, and does nothing. The next server looks again.
+        if not self._closing.is_set():
+            self._remove_late()
+
+    def _remove_late(self) -> None:
+        """What came after its run was gone. It does nothing, but it takes room. The next server looks again."""
+        try:
             for run in self._launcher.left():
-                if self._do(threads.is_gone, run):
-                    self._launcher.gone(run)
+                if self._do(threads.is_gone, run) and not self._is_gone(run):
+                    say("agent_leftovers_stay", run=f"{run.thread_id}.{run.number}")
+        except Exception as error:
+            report("agent_leftovers_stay", error)
 
     @property
     def limit(self) -> int:

@@ -271,7 +271,10 @@ class Left:
 
 
 def using(root: Path) -> list[Left]:
-    """What is in Docker for the agents and sign-ins of an installation. `root` is its folder for them."""
+    """What is in Docker for the agents and sign-ins of an installation. `root` is its folder for them.
+
+    What disappears while this looks is left out.
+    """
     wanted, found = f"label=panestria.root={root}", list[Left]()
 
     def add(kind: Literal["container", "network"], name: str, labels: dict[str, str]) -> None:
@@ -279,10 +282,20 @@ def using(root: Path) -> list[Left]:
         found.append(Left(RunName(labels["panestria.project"], thread_id, int(number), root), kind, name))
 
     for identity in _listed(wanted):
-        actual = _inspect(identity)
+        try:
+            actual = _inspect(identity)
+        except SandboxRejected:
+            if identity in _listed(wanted):
+                raise
+            continue
         add("container", actual["Name"].removeprefix("/"), actual["Config"]["Labels"])
     for identity in _networks(wanted):
-        network = json.loads(docker("network", "inspect", identity))[0]
+        try:
+            network = json.loads(docker("network", "inspect", identity))[0]
+        except SandboxRejected:
+            if identity in _networks(wanted):
+                raise
+            continue
         add("network", network["Name"], network["Labels"])
     return found
 

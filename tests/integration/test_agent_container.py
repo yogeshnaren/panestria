@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -708,6 +709,27 @@ def test_a_gate_that_says_nothing_is_not_waited_for_for_ever(
         with pytest.raises(KernelDenied, match="^agent_gate_unavailable$"):
             stand.start(["exit", 0])
         assert stand.nothing_is_left()
+
+
+def test_what_disappears_during_the_look_hides_nothing_else(stand: Stand, monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = [ThreadRun(str(uuid4()), 1, None, None) for _ in range(2)]
+    elsewhere = replace(stand.name(runs[0]), project_id="sign-in")  # Not for a server.
+    for name in (*map(stand.name, runs), elsewhere):
+        labels = [word for key, value in name.labels.items() for word in ("--label", f"{key}={value}")]
+        docker("network", "create", "--internal", *labels, name.gate if name != elsewhere else f"{name.gate}-x")
+    assert sorted(run.thread_id for run in stand.launcher.left()) == sorted(run.thread_id for run in runs)
+
+    real, gone = agent_container.docker, list[str]()
+
+    def look(*args: str, **options: Any) -> str:
+        if args[:2] == ("network", "inspect") and not gone:
+            gone.append(json.loads(real(*args, **options))[0]["Name"])
+            docker("network", "rm", args[2])
+        return real(*args, **options)
+
+    monkeypatch.setattr(agent_container, "docker", look)
+    found = {each.name for each in agent_container.using(stand.root)}
+    assert len(found) == 2 and found.isdisjoint(gone)
 
 
 def left(stand: Stand) -> list[str]:
