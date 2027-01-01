@@ -2,8 +2,10 @@
 
 Each step is `["expect", method]`, `["answer", result]`, `["refuse", text]`, `["say", message]`, `["raw", text]`,
 `["part", text]` (no end of line), `["goodbye", message]` (said when it is told to end), `["sleep", seconds]`,
-`["child", seconds]` (ends, but a child in its own session keeps the output open) or
-`["exit", code]`. After the last step it records what it still receives.
+`["child", seconds]` (ends, but a child in its own session keeps the output open),
+`["run", command]` (as an allowed command: it has every right that this program has), `["deaf", seconds]` (does not end
+when it is told to, and does not notice the end of its input) or `["exit", code]`.
+After the last step it records what it still receives.
 """
 
 import json
@@ -47,6 +49,11 @@ for step, *rest in steps:
     elif step == "child":
         subprocess.Popen([sys.executable, "-c", f"import time; time.sleep({rest[0]})"], start_new_session=True)
         sys.exit(0)
+    elif step == "run":
+        subprocess.run(["bash", "-c", rest[0]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+    elif step == "deaf":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        time.sleep(rest[0])
     elif step == "exit":
         sys.exit(rest[0])
 while line := sys.stdin.readline():
