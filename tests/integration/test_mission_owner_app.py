@@ -211,7 +211,7 @@ def test_browser_runs_two_agents_and_answers_them_on_their_page(
     folder = tmp_path / "agents"
     folder.mkdir()
     owner_setup.launcher = stage = Stage(folder)
-    stage.changes = ("notes.md",)
+    stage.open_changes = ("notes.md",)
     hidden = "rm -rf build\u202e # tset ekam"
     for text, wish in (("Login fixed.", hidden), ("Tests added.", "make test")):
         done = item("completed", type="agentMessage", text=text)
