@@ -23,9 +23,10 @@ import panestria
 from panestria import failure_log, installation
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
-from panestria.contracts.threads import AgentKind
+from panestria.contracts.threads import AgentKind, Changes, TakenChanges
 from panestria.execution.agent_copies import Project, ProjectCopies, delete_whole
 from panestria.execution.agent_programs import AgentPrograms
+from panestria.execution.agent_results import AgentResults
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
@@ -190,7 +191,7 @@ class ContainerLauncher(AgentContainers):
         limits: AgentLimits = LIMITS,
     ) -> None:
         super().__init__(root, agents=agents, limits=limits)
-        self._project_id, self._copies = project_id, copies
+        self._project_id, self._copies, self._results = project_id, copies, AgentResults(copies)
         self._private = private
 
     @classmethod
@@ -248,6 +249,12 @@ class ContainerLauncher(AgentContainers):
         except OSError as error:
             failure_log.report("agent_files_not_deleted", error, thread=str(UUID(thread_id)))
             raise KernelDenied("agent_files_not_deleted") from None
+
+    def changes(self, thread_id: str, folder: str) -> Changes:
+        return self._results.changes(thread_id, folder)
+
+    def take_changes(self, thread_id: str, folder: str, tree: str, message: str) -> TakenChanges:
+        return self._results.take(thread_id, folder, tree, message)
 
     def _conversation(self, thread_id: str) -> Path:
         """What the vendor's program keeps, so that it can go on with this thread."""

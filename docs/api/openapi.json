@@ -1373,6 +1373,166 @@
         "title": "CancelResult",
         "type": "object"
       },
+      "ChangedFile": {
+        "additionalProperties": false,
+        "description": "`was` and `is_now`: NONE is no file. PROGRAM is one that can be run. REPOSITORY is another one in the project.",
+        "properties": {
+          "added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "is_now": {
+            "enum": [
+              "NONE",
+              "FILE",
+              "PROGRAM",
+              "LINK",
+              "REPOSITORY"
+            ],
+            "title": "Is Now",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "ADDED",
+              "CHANGED",
+              "DELETED"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "removed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Removed"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          },
+          "unseen": {
+            "anyOf": [
+              {
+                "enum": [
+                  "NO_TEXT",
+                  "LONG",
+                  "TOGETHER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unseen"
+          },
+          "was": {
+            "enum": [
+              "NONE",
+              "FILE",
+              "PROGRAM",
+              "LINK",
+              "REPOSITORY"
+            ],
+            "title": "Was",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "kind",
+          "was",
+          "is_now",
+          "added",
+          "removed",
+          "text",
+          "unseen"
+        ],
+        "title": "ChangedFile",
+        "type": "object"
+      },
+      "Changes": {
+        "additionalProperties": false,
+        "description": "What an agent changed in its copy of the project. Nobody has checked it.",
+        "properties": {
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Branch"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ChangedFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "left_out": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Left Out",
+            "type": "array"
+          },
+          "more_left_out": {
+            "title": "More Left Out",
+            "type": "boolean"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          },
+          "tree": {
+            "title": "Tree",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "tree",
+          "files",
+          "count",
+          "left_out",
+          "more_left_out",
+          "branch"
+        ],
+        "title": "Changes",
+        "type": "object"
+      },
       "ConnectionScopeView": {
         "additionalProperties": false,
         "properties": {
@@ -3729,6 +3889,30 @@
         "title": "StoredRequest",
         "type": "object"
       },
+      "TakenChanges": {
+        "additionalProperties": false,
+        "properties": {
+          "branch": {
+            "title": "Branch",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "thread_id": {
+            "title": "Thread Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "thread_id",
+          "branch",
+          "commit"
+        ],
+        "title": "TakenChanges",
+        "type": "object"
+      },
       "TakenThread": {
         "additionalProperties": false,
         "description": "A thread that was just made, and what its agent will not see: the owner's changes without a commit.\n\nThey are of the moment when the server looked. The files that Git ignores are not in the copy either, and not here.",
@@ -5070,6 +5254,46 @@
         "summary": "Thread"
       }
     },
+    "/v1/agents/threads/{thread_id}/changes": {
+      "get": {
+        "description": "What this agent changed in its copy of the project. It reads the copy now, which can take some seconds.",
+        "operationId": "look_v1_agents_threads__thread_id__changes_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changes"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Look"
+      }
+    },
     "/v1/agents/threads/{thread_id}/delete-files": {
       "post": {
         "description": "Delete the copy of the project that this thread worked in, and what its agent kept. The history stays.",
@@ -5227,6 +5451,69 @@
           }
         },
         "summary": "Run"
+      }
+    },
+    "/v1/agents/threads/{thread_id}/take-changes": {
+      "post": {
+        "description": "A new branch in the owner's project with exactly these changes. No file in the owner's folder changes.",
+        "operationId": "take_changes_v1_agents_threads__thread_id__take_changes_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "`tree` names exactly what the owner saw.",
+                "properties": {
+                  "tree": {
+                    "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
+                    "title": "Tree",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "tree"
+                ],
+                "title": "TakeChanges",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TakenChanges"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Take Changes"
       }
     },
     "/v1/approvals": {

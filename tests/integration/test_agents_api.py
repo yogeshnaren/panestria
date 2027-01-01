@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
+import threading
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from functools import partial
 from typing import Any, get_args
 from uuid import uuid4
 
@@ -26,6 +31,7 @@ from panestria.execution.fleet import SAID_CHARS, Fleet, _last_words
 from panestria.explanations import explain
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
+from serving_support import served
 
 TOKEN, ORIGIN = "synthetic-loopback-token", "http://127.0.0.1:8765"
 
@@ -227,7 +233,7 @@ def test_a_thread_works_on_the_project_that_the_owner_named(home: Home) -> None:
 
 def test_a_new_thread_says_what_its_agent_will_not_see(home: Home) -> None:
     for changes in ((), None, ("src/app.py",), ("a", "b")):  # What the owner has not committed.
-        home.stage.changes = changes
+        home.stage.open_changes = changes
         made = home.create()
         assert made["open_changes"] == (None if changes is None else list(changes))
         assert made["more_changes"] == (changes == ("a", "b"))
@@ -255,6 +261,8 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("POST", f"/v1/agents/threads/{run.thread_id}/orders", order),
         ("POST", f"/v1/agents/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True}),
         ("POST", f"/v1/agents/threads/{idle}/delete-files", {}),
+        ("GET", f"/v1/agents/threads/{idle}/changes", None),
+        ("POST", f"/v1/agents/threads/{idle}/take-changes", {"tree": "0" * 40}),
     ]
     home.stage.has.add(idle)
     written = {
@@ -270,7 +278,11 @@ def _everything(home: Home) -> list[Any]:
     return [
         home.stored.sql(f"SELECT * FROM panestria.{table} ORDER BY 1,2")
         for table in ("agent_thread", "agent_thread_run", "agent_thread_order")
-    ] + [home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"), sorted(home.stage.has)]
+    ] + [
+        home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"),
+        sorted(home.stage.has),
+        *home.stage.taken,
+    ]
 
 
 def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
@@ -299,13 +311,25 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert response.status_code in (401, 403), (name, method, path, response.text)
             assert "make test" not in response.text
     assert _everything(home) == before
-    assert home.stage.asked == []  # Nobody else makes Panestria look at a folder.
+    assert home.stage.asked == home.stage.looks == []  # Nobody else makes Panestria look at a folder.
     for method, path, _ in doors:
         if method == "GET":
             assert home.client.get(path, headers=mine).status_code == 200
 
 
-@pytest.mark.parametrize("door", [5, 6, 7])
+def test_a_logout_while_it_reads_the_changes_wins(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    thread_id, works = home.create()["id"], home.stage.changes
+
+    def logged_out(*args: str) -> Any:
+        with psycopg.connect(home.stored.db.dsn) as db:
+            db.execute("UPDATE panestria.browser_session SET revoked_at=clock_timestamp()")
+        return works(*args)
+
+    monkeypatch.setattr(home.stage, "changes", logged_out)
+    assert home.get(f"/threads/{thread_id}/changes", expect=401) == "unauthorized"
+
+
+@pytest.mark.parametrize("door", [5, 6, 7, 9])
 def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pytest.MonkeyPatch, door: int) -> None:
     _, path, body = _doors(home)[door]
     before = _everything(home)
@@ -319,6 +343,106 @@ def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pyte
     monkeypatch.setattr(agents, "open_database", logged_out)
     assert home.client.post(path, headers=home.session, json=body).status_code in (401, 403)
     assert _everything(home) == before
+
+
+def test_the_owner_sees_what_an_agent_changed_and_takes_exactly_that(home: Home) -> None:
+    thread_id = home.create(title="Fix\n the\tlogin")["id"]
+    path = f"/threads/{thread_id}"
+    seen = home.get(f"{path}/changes")
+    assert seen["thread_id"] == thread_id and seen["count"] == 0 and home.stage.looks == [(thread_id, FOLDER)]
+    for wrong in ({}, {"tree": "x" * 40}, {"tree": "0" * 41}, {"tree": seen["tree"], "folder": "/etc"}):
+        assert home.post(f"{path}/take-changes", wrong, expect=422) == "invalid_request"
+    assert home.post(f"{path}/take-changes", {"tree": "1" * 40}, expect=409) == "agent_changes_moved"
+    assert home.stage.taken == []
+    taken = home.post(f"{path}/take-changes", {"tree": seen["tree"]})
+    assert taken == {"thread_id": thread_id, "branch": "panestria/1", "commit": "1" * 40}
+    message = "Fix the login\n\nMade by an AI agent (codex) in Panestria.\n"
+    assert home.stage.taken == [(thread_id, FOLDER, message)]
+
+
+class Slowly:
+    """What the stage does with files lasts until `go`. It knows which threads it does that for."""
+
+    def __init__(self, home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.go, self.now, self.most, self.all = threading.Event(), list[str](), 0, list[str]()
+        self._lock = threading.Lock()
+        for name in ("changes", "take_changes", "delete_files"):
+            monkeypatch.setattr(home.stage, name, partial(self._do, getattr(home.stage, name)))
+
+    def _do(self, works: Any, thread_id: str, *args: str) -> Any:
+        with self._lock:
+            assert thread_id not in self.now
+            self.now.append(thread_id)
+            self.all.append(thread_id)
+            self.most = max(self.most, len(self.now))
+        self.go.wait(20)
+        with self._lock:
+            self.now.remove(thread_id)
+        return works(thread_id, *args)
+
+
+@pytest.mark.parametrize("what", ["look", "take", "delete"])
+def test_slow_work_with_files_does_not_keep_the_owner_from_the_rest(
+    home: Home, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    ids, slowly = [home.create()["id"] for _ in range(3)], Slowly(home, monkeypatch)
+
+    def ask(number: int) -> Any:
+        path = f"/threads/{ids[number % 3]}"
+        if what == "look":
+            return home.get(f"{path}/changes")["thread_id"]
+        if what == "take":
+            return home.post(f"{path}/take-changes", {"tree": "0" * 40})["thread_id"]
+        return home.post(f"{path}/delete-files")["id"]
+
+    with ThreadPoolExecutor(50) as pool:
+        try:
+            asked = [pool.submit(ask, number) for number in range(39)]
+            soon(lambda: len(slowly.now) == 2)
+            assert len(pool.submit(home.get).result(10)["threads"]) == 3
+            stranger = pool.submit(home.client.get, f"/v1/agents/threads/{ids[0]}/changes").result(10)
+            assert stranger.status_code == 401 and not slowly.go.is_set()
+        finally:
+            slowly.go.set()
+        assert [one.result(20) for one in asked] == ids * 13
+    assert slowly.most == 2
+
+
+def test_a_look_that_nobody_waits_for_any_more_does_not_begin(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    one, two, slowly = home.create()["id"], home.create()["id"], Slowly(home, monkeypatch)
+    with served(home.app) as port, ThreadPoolExecutor(4) as pool:
+        try:
+
+            def look(thread_id: str, patience: float) -> int:
+                there = http.client.HTTPConnection("127.0.0.1", port, timeout=patience)
+                with closing(there):
+                    path = f"/v1/agents/threads/{thread_id}/changes"
+                    there.request("GET", path, headers={"Authorization": f"Bearer {TOKEN}", "Host": ORIGIN[7:]})
+                    answer = there.getresponse()
+                    assert answer.status == 200, answer.read()
+                    return answer.status
+
+            first = pool.submit(look, one, 20)
+            soon(lambda: slowly.now == [one])
+            for _ in range(20):  # More than the server takes at once.
+                with pytest.raises(TimeoutError):
+                    look(one, 0.2)
+            other = pool.submit(look, two, 20)
+            soon(lambda: slowly.now == [one, two])  # What waits for the first copy keeps no place.
+            last = pool.submit(look, one, 20)
+        finally:
+            slowly.go.set()
+        assert first.result(20) == other.result(20) == last.result(20) == 200
+    assert slowly.all.count(one) == 2
+
+
+def test_very_old_work_without_a_project_has_no_changes(home: Home) -> None:
+    thread_id = home.create()["id"]
+    with psycopg.connect(home.stored.db.dsn) as db:
+        db.execute("SET session_replication_role=replica")
+        db.execute("UPDATE panestria.agent_thread SET folder=NULL")
+    assert home.get(f"/threads/{thread_id}/changes", expect=409) == "agent_copy_missing"
+    assert home.stage.looks == []
 
 
 def test_what_does_not_exist_is_not_found(home: Home) -> None:

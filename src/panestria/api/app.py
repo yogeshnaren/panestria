@@ -107,10 +107,11 @@ class Agents:
     scope: tuple[SessionScope, ...] = ()
 
     def mount(self, app: FastAPI) -> None:
-        from panestria.api.routes.agents import changes, reads
+        from panestria.api.routes.agents import SlowFiles, changes, reads
 
         fleet = self.fleet
         app.state.fleet = fleet
+        app.state.slow_files = SlowFiles()
         app.include_router(reads, dependencies=scope_dependencies(self.scope))
         app.include_router(changes, dependencies=scope_dependencies(self.scope))
 

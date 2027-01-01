@@ -20,7 +20,16 @@ import psycopg
 
 from panestria.brokers.harness.codex_threads import ThreadProtocolError
 from panestria.connection_pool import ConnectionPool
-from panestria.contracts.threads import AgentKind, AgentStatus, LastWords, ThreadEvent, ThreadState
+from panestria.contracts.threads import (
+    AgentKind,
+    AgentStatus,
+    Changes,
+    LastWords,
+    TakenChanges,
+    ThreadEvent,
+    ThreadState,
+    ThreadSummary,
+)
 from panestria.execution.agent_copies import Project
 from panestria.failure_log import report_repeated
 from panestria.kernel import threads
@@ -91,6 +100,14 @@ class Launcher(Protocol):
 
         `KernelDenied` if anything is left.
         """
+        ...
+
+    def changes(self, thread_id: str, folder: str) -> Changes:
+        """What the agent changed in its copy of the project in `folder`. It can take a minute, and changes nothing."""
+        ...
+
+    def take_changes(self, thread_id: str, folder: str, tree: str, message: str) -> TakenChanges:
+        """A new branch in the project with exactly what `changes` named `tree`. Twice gives the same branch."""
         ...
 
 
@@ -199,6 +216,22 @@ class Fleet:
             self._launcher.delete_files(thread_id)
         finally:
             self._free(thread_id)
+
+    def changes(self, thread_id: str) -> Changes:
+        """It can be asked at any time, also while the agent works."""
+        thread, folder = self._with_folder(thread_id)
+        return self._launcher.changes(thread.id, folder)
+
+    def take_changes(self, thread_id: str, tree: str) -> TakenChanges:
+        thread, folder = self._with_folder(thread_id)
+        message = f"{' '.join(thread.title.split())}\n\nMade by an AI agent ({thread.agent}) in Panestria.\n"
+        return self._launcher.take_changes(thread.id, folder, tree, message)
+
+    def _with_folder(self, thread_id: str) -> tuple[ThreadSummary, str]:
+        thread = self._do(threads.thread, thread_id)
+        if thread.folder is None:  # From before threads had one.
+            raise KernelDenied("agent_copy_missing")
+        return thread, thread.folder
 
     def _take(self, thread_id: str, limit: int | None = None) -> _Worker:
         """This thread, to start its program, or without `limit` to delete its files.

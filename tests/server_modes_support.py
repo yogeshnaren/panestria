@@ -118,6 +118,12 @@ class _NoAgents:
     def delete_files(self, thread_id: str) -> None:
         raise AssertionError("no test may delete files")
 
+    def changes(self, thread_id: str, folder: str) -> Any:
+        raise AssertionError("no test may look at changes")
+
+    def take_changes(self, thread_id: str, folder: str, tree: str, message: str) -> Any:
+        raise AssertionError("no test may take changes")
+
 
 class _NoKeys:
     """A profile key store that holds nothing."""

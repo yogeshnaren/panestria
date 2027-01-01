@@ -229,6 +229,43 @@ class ThreadPage(ThreadContract):
     files: Literal["HERE", "PART", "GONE"] | None = None
 
 
+class ChangedFile(ThreadContract):
+    """`was` and `is_now`: NONE is no file. PROGRAM is one that can be run. REPOSITORY is another one in the project."""
+
+    path: str
+    kind: Literal["ADDED", "CHANGED", "DELETED"]
+    was: Literal["NONE", "FILE", "PROGRAM", "LINK", "REPOSITORY"]
+    is_now: Literal["NONE", "FILE", "PROGRAM", "LINK", "REPOSITORY"]  # The text of a link is where it leads.
+    added: StrictInt | None  # Lines. None: not a text, or too big to be compared.
+    removed: StrictInt | None
+    text: str | None  # The difference.
+    unseen: Literal["NO_TEXT", "LONG", "TOGETHER"] | None  # Why there is no text. TOGETHER: all are too long.
+
+
+class Changes(ThreadContract):
+    """What an agent changed in its copy of the project. Nobody has checked it."""
+
+    thread_id: str
+    tree: str  # Names exactly these contents. Whoever takes them over says it again.
+    files: tuple[ChangedFile, ...]  # The first ones.
+    count: StrictInt  # Of all.
+    left_out: tuple[str, ...]  # The first ones of what cannot be taken over.
+    more_left_out: StrictBool
+    branch: str | None  # Of the owner's project, if one has exactly this already.
+
+
+class TakeChanges(ThreadContract):
+    """`tree` names exactly what the owner saw."""
+
+    tree: str = Field(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")
+
+
+class TakenChanges(ThreadContract):
+    thread_id: str
+    branch: str
+    commit: str
+
+
 class SignInPage(ThreadContract):
     """Where the owner signs in at the vendor, and what they type there. The code is of use for some minutes."""
 

@@ -10,6 +10,7 @@ changes, and no file in the owner's folder.
 
 from __future__ import annotations
 
+import codecs
 import hashlib
 import os
 import stat
@@ -23,6 +24,7 @@ from typing import IO, Literal
 from uuid import UUID
 
 from panestria.contracts.private_paths import folded_name
+from panestria.contracts.threads import ChangedFile, Changes, TakenChanges
 from panestria.execution.agent_copies import ProjectCopies, StepFailed
 from panestria.fsutil import LocalStateUnavailable, private_dir
 from panestria.kernel.errors import KernelDenied
@@ -50,40 +52,20 @@ _MADE_BY = {
     "GIT_COMMITTER_EMAIL": _MAIL,
 }
 
-type Kind = Literal["ADDED", "CHANGED", "DELETED"]
-
-
-@dataclass(frozen=True)
-class ChangedFile:
-    path: str
-    kind: Kind
-    link: bool  # It is a link now, and its text is where it leads.
-    runs: bool  # The agent made a program of it: it may be executed now, and could not before.
-    added: int | None  # Lines. None: not a text, or bigger than `TEXT_BYTES`.
-    removed: int | None
-    text: str | None  # The difference. None: too long, or not looked at.
-
-
-@dataclass(frozen=True)
-class Changes:
-    tree: str  # Names exactly these contents. Whoever takes them over says it again.
-    files: tuple[ChangedFile, ...]  # The first `SHOWN`.
-    count: int
-    left_out: tuple[str, ...]  # The first `LEFT_OUT` of what cannot be taken over.
-    more_left_out: bool
-
-
-@dataclass(frozen=True)
-class Taken:
-    branch: str
-    commit: str
-
 
 @dataclass(frozen=True)
 class _Entry:
     mode: str
     name: str  # Of the object.
     size: int
+
+
+_IS: Mapping[str, Literal["NONE", "PROGRAM", "LINK", "REPOSITORY"]] = {
+    "000000": "NONE",
+    "100755": "PROGRAM",
+    "120000": "LINK",
+    "160000": "REPOSITORY",
+}
 
 
 @dataclass
@@ -111,10 +93,19 @@ class AgentResults:
         """It can be asked while the agent works. Then a file can be half written."""
         with self._work(thread_id, project) as work:
             left_out = self._collect(work)
-            files = self._differences(work)
-            return Changes(work.tree, *files, tuple(left_out[:LEFT_OUT]), len(left_out) > LEFT_OUT)
+            files, count = self._differences(work)
+            branch, commit = self._branch(work)
+            return Changes(
+                thread_id=work.thread,
+                tree=work.tree,
+                files=files,
+                count=count,
+                left_out=tuple(left_out[:LEFT_OUT]),
+                more_left_out=len(left_out) > LEFT_OUT,
+                branch=branch if commit else None,
+            )
 
-    def take(self, thread_id: str, project: str, tree: str, message: str) -> Taken:
+    def take(self, thread_id: str, project: str, tree: str, message: str) -> TakenChanges:
         """A new branch in the owner's repository with exactly what the owner has seen as `tree`.
 
         The same again gives the branch that is there.
@@ -127,7 +118,7 @@ class AgentResults:
                 raise KernelDenied("agent_changes_none")
             branch, commit = self._branch(work)
             if commit:
-                return Taken(branch, commit)
+                return TakenChanges(thread_id=work.thread, branch=branch, commit=commit)
             with tempfile.TemporaryFile(dir=work.stage.parent) as text:
                 text.write(message.replace("\0", "").encode("utf-8", "replace"))
                 text.seek(0)
@@ -136,7 +127,7 @@ class AgentResults:
                 self._hand_over(work, commit)
                 # Only a name that is new. The zeros say so to Git, for the case that somebody else was faster.
                 self._owners(work, "update-ref", f"refs/heads/{branch}", commit, "0" * len(commit))
-            return Taken(branch, commit)
+            return TakenChanges(thread_id=work.thread, branch=branch, commit=commit)
 
     def _branch(self, work: _Work) -> tuple[str, str]:
         """The branch that has these contents already, with its commit. Or a name that is free, with none."""
@@ -264,24 +255,40 @@ class AgentResults:
         raw = self._git(work, "diff-tree", "-r", "-z", "--no-renames", "--raw", work.base, work.tree).split("\0")
         lines = self._git(work, "diff-tree", "-r", "-z", "--no-renames", "--numstat", work.base, work.tree).split("\0")
         counts = {path: (one, two) for one, two, path in (line.split("\t", 2) for line in lines if line)}
-        files, room = [], ALL_CHARS
         pairs = list(zip(raw[0::2], raw[1::2], strict=False))
         if len(pairs) > CHANGED:
             raise KernelDenied("agent_changes_too_large")
+        files = []
         for about, path in pairs[:SHOWN]:
-            before, now, _, _, how = about.removeprefix(":").split(" ")
+            was, now, _, _, how = about.removeprefix(":").split(" ")
             added, removed = (None if count == "-" else int(count) for count in counts[path])
-            text = None
-            if added is not None and room:
-                patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
-                text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", f":(literal){path}"))
-                if len(text) > min(room, SHOWN_CHARS):
-                    text = None
+            files.append(
+                ChangedFile(
+                    path=_shown(path),
+                    kind="ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED",
+                    was=_IS.get(was, "FILE"),
+                    is_now=_IS.get(now, "FILE"),
+                    added=added,
+                    removed=removed,
+                    text=None,
+                    unseen="NO_TEXT",
+                )
+            )
+        # The small ones first. Otherwise an agent could use up the room with long texts, and nobody saw a short one.
+        texts, room = {}, ALL_CHARS
+        patch = ("-p", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames")
+        for number, file in enumerate(files):
+            if file.added is not None:
+                where = f":(literal){pairs[number][1]}"
+                text = _shown(self._git(work, "diff-tree", *patch, work.base, work.tree, "--", where))
+                if len(text) <= SHOWN_CHARS:
+                    texts[number] = text
                 else:
-                    room -= len(text)
-            kind: Kind = "ADDED" if how == "A" else "DELETED" if how == "D" else "CHANGED"
-            runs = now == "100755" and before != "100755"
-            files.append(ChangedFile(_shown(path), kind, now == "120000", runs, added, removed, text))
+                    files[number] = file.model_copy(update={"unseen": "LONG"})
+        for number, text in sorted(texts.items(), key=lambda one: len(one[1])):
+            room -= len(text)
+            update = {"text": text, "unseen": None} if room >= 0 else {"unseen": "TOGETHER"}
+            files[number] = files[number].model_copy(update=update)
         return tuple(files), len(pairs)
 
     def _hand_over(self, work: _Work, commit: str) -> None:
@@ -487,6 +494,17 @@ def _has_git(name: str, at: int) -> bool:
     return True
 
 
+def _bytes(error: UnicodeError) -> tuple[str, int]:
+    assert isinstance(error, UnicodeDecodeError)
+    return "".join(f"\u27e80x{byte:02X}\u27e9" for byte in error.object[error.start : error.end]), error.end
+
+
+codecs.register_error("panestria-bytes", _bytes)
+
+
 def _shown(text: str) -> str:
-    """For people, and for JSON, which has no place for other bytes."""
-    return text.encode("utf-8", _ANY).decode("utf-8", "replace")
+    """For people, and for JSON, which has no place for other bytes.
+
+    They are written out. With one sign for all of them, two different lines would look the same.
+    """
+    return text.encode("utf-8", _ANY).decode("utf-8", "panestria-bytes")

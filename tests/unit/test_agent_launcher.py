@@ -617,6 +617,29 @@ def test_the_home_of_this_test_is_not_the_real_one(case: Case) -> None:
     assert Path.home() == case.home and pwd.getpwuid(os.getuid()).pw_dir == str(case.home)
 
 
+def test_the_changes_of_a_thread_become_a_branch_in_its_project(case: Case) -> None:
+    launcher = ContainerLauncher(case.root, "p", ProjectCopies(case.home / "copies"), agents={"codex": stand_in()})
+    thread = str(uuid4())
+    (case.project / "old.txt").write_text("old\n")
+    who = ("-c", "user.name=Owner", "-c", "user.email=owner@example.invalid")
+    for step in (("init", "-q"), ("add", "-A"), (*who, "commit", "-q", "-m", "first")):
+        subprocess.run(("git", *step), cwd=case.project, check=True)
+    with denied("agent_copy_missing"):
+        launcher.changes(thread, str(case.project))
+    copy = ProjectCopies(case.home / "copies").folder_of(ThreadRun(thread, 1, None, str(case.project)))
+    (copy / "new.txt").write_text("new\n")
+    found = launcher.changes(thread, str(case.project))
+    assert (found.thread_id, [(file.path, file.kind) for file in found.files]) == (thread, [("new.txt", "ADDED")])
+    with denied("agent_changes_moved"):
+        launcher.take_changes(thread, str(case.project), "0" * 40, "x")
+    taken = launcher.take_changes(thread, str(case.project), found.tree, "Add a file\n")
+    log = subprocess.run(
+        ("git", "log", "-1", "--format=%H %s", taken.branch), cwd=case.project, capture_output=True, text=True
+    )
+    assert log.stdout == f"{taken.commit} Add a file\n" and not (case.project / "new.txt").exists()
+    assert launcher.changes(thread, str(case.project)).branch == taken.branch
+
+
 def test_the_files_of_a_thread_are_its_copy_and_its_conversation(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     launcher = ContainerLauncher(case.root, "p", ProjectCopies(case.home / "copies"), agents={"codex": stand_in()})
     one, other = str(uuid4()), str(uuid4())

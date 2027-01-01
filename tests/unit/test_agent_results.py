@@ -18,9 +18,10 @@ from uuid import uuid4
 
 import pytest
 
+from panestria.contracts.threads import Changes, TakenChanges
 from panestria.execution import agent_results
 from panestria.execution.agent_copies import ProjectCopies, StepFailed
-from panestria.execution.agent_results import AgentResults, Changes
+from panestria.execution.agent_results import AgentResults
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 
@@ -68,7 +69,7 @@ class Case:
     def changes(self) -> Changes:
         return self.results.changes(self.id, str(self.project))
 
-    def take(self, tree: str | None = None) -> agent_results.Taken:
+    def take(self, tree: str | None = None) -> TakenChanges:
         return self.results.take(self.id, str(self.project), tree or self.changes().tree, "Fix it\n\nMade by Codex.\n")
 
     def state(self) -> tuple[str, ...]:
@@ -118,8 +119,9 @@ def test_it_finds_what_differs_and_leaves_the_project_alone(case: Case) -> None:
     assert (
         text is not None and "-two\n+TWO\n+three\n" in text and (files["a.txt"].added, files["a.txt"].removed) == (2, 1)
     )
-    assert files["src/b.py"].runs and not files["a.txt"].runs
-    assert files["picture"].text is None and files["picture"].added is None
+    assert (files["src/b.py"].was, files["src/b.py"].is_now) == ("FILE", "PROGRAM")
+    assert (files["a.txt"].was, files["a.txt"].is_now) == ("FILE", "FILE")
+    assert (files["picture"].text, files["picture"].unseen, files["picture"].added) == (None, "NO_TEXT", None)
     assert (found.count, found.left_out, found.more_left_out) == (5, (), False)
     assert case.state() == before
 
@@ -139,7 +141,20 @@ def test_it_says_what_became_a_program(case: Case) -> None:
     (case.copy / "a.txt").chmod(0o700)
     (case.copy / "run.sh").write_text("#!/bin/sh\nls\n")  # It was one before.
     (case.copy / "old.txt").chmod(0o611)  # Only for others, which Git does not count.
-    assert {file.path: file.runs for file in case.changes().files} == {"a.txt": True, "run.sh": False}
+    assert {file.path: (file.was, file.is_now) for file in case.changes().files} == {
+        "a.txt": ("FILE", "PROGRAM"),
+        "run.sh": ("PROGRAM", "PROGRAM"),
+    }
+    (case.copy / "run.sh").write_text("#!/bin/sh\n")
+    (case.copy / "run.sh").chmod(0o600)
+    (case.copy / "a.txt").unlink()
+    (case.copy / "a.txt").symlink_to("run.sh")
+    found = {file.path: file for file in case.changes().files}
+    assert {path: (file.was, file.is_now) for path, file in found.items()} == {
+        "a.txt": ("FILE", "LINK"),
+        "run.sh": ("PROGRAM", "FILE"),
+    }
+    assert "@@" not in (found["run.sh"].text or "") and found["run.sh"].text  # Only the page can say it in words.
 
 
 def test_a_branch_gets_exactly_what_the_owner_saw(case: Case) -> None:
@@ -148,7 +163,8 @@ def test_a_branch_gets_exactly_what_the_owner_saw(case: Case) -> None:
     (case.copy / "link").symlink_to("a.txt")
     head = git(case.project, "rev-parse", "HEAD")
     seen = case.changes()
-    files, _, status = case.state()
+    assert seen.branch is None
+    _, _, status = case.state()
     taken = case.take(seen.tree)
     assert taken.branch == f"panestria/{case.id[:8]}"
     assert git(case.project, "rev-parse", taken.branch, f"{taken.branch}^", f"{taken.branch}^{{tree}}").split() == [
@@ -165,6 +181,7 @@ def test_a_branch_gets_exactly_what_the_owner_saw(case: Case) -> None:
     )
     assert case.state()[2] == status and (case.project / "a.txt").read_text() == "one\ntwo\n"
     assert case.take(seen.tree) == taken  # Asked twice, for example after a lost answer.
+    assert case.changes().branch == taken.branch
 
     (case.copy / "a.txt").write_text("newer\n")
     second = case.take()
@@ -242,7 +259,7 @@ def test_no_link_leads_out_of_the_copy(case: Case) -> None:
     (case.copy / "src").symlink_to(outside)  # Where a folder of the project was.
     found = case.changes()
     assert short(found) == {"folder": "ADDED", "file": "ADDED", "src": "ADDED", "src/b.py": "DELETED"}
-    assert all(file.link for file in found.files if file.kind == "ADDED")
+    assert all((file.was, file.is_now) == ("NONE", "LINK") for file in found.files if file.kind == "ADDED")
     assert "PRIVATE" not in repr(found)
     taken = case.take()
     assert "PRIVATE" not in git(case.project, "show", taken.branch)
@@ -312,7 +329,7 @@ def test_a_long_list_is_cut_and_says_so(case: Case, monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(agent_results, "ALL_CHARS", 550)
     found = case.changes()
     assert found.count == 5 and len(found.files) == 3
-    assert [file.text is None for file in found.files] == [False, False, True]
+    assert [file.unseen for file in found.files] == [None, None, "TOGETHER"]
     assert len(git(case.project, "diff", "--name-only", "main", case.take().branch).splitlines()) == 5  # All of them.
 
 
@@ -399,9 +416,9 @@ def test_a_name_cannot_hide_anything(case: Case) -> None:
     os.mkfifo(os.path.join(os.fsencode(case.copy), b"pipe\xff"))
     (case.copy / "bytes").write_bytes(b"no text: \xff\n")
     found = case.changes()
-    assert found.left_out == ("pipe\ufffd",) and found.count == 11
+    assert found.left_out == ("pipe⟨0xFF⟩",) and found.count == 11
     assert all(file.kind == "ADDED" and file.added == 1 and file.text for file in found.files)
-    assert {file.path for file in found.files} >= {"evil\r.py", "two\r\nlines", ":!x", ":/a.txt", "\ufffd"}
+    assert {file.path for file in found.files} >= {"evil\r.py", "two\r\nlines", ":!x", ":/a.txt", "⟨0xFF⟩"}
     json.dumps([found.left_out, *(file.text for file in found.files)], ensure_ascii=False).encode()
     subprocess.run(("git", "add", "-A"), cwd=case.copy, check=True)  # This agent is harmless.
     assert git(case.copy, "write-tree") == found.tree
@@ -414,7 +431,7 @@ def test_a_name_that_is_no_text_can_be_deleted(tmp_path: Path) -> None:
         pass
     case.commit()
     os.unlink(os.path.join(os.fsencode(case.start()), b"\xfe"))
-    assert short(case.changes()) == {"\ufffd": "DELETED"}
+    assert short(case.changes()) == {"⟨0xFE⟩": "DELETED"}
 
 
 def test_a_change_of_line_ends_only_can_be_seen(case: Case) -> None:
@@ -560,6 +577,34 @@ def test_a_deletion_waits_for_a_look(case: Case) -> None:
         deleting.result(5)
     assert not case.copy.exists()
     case.start()
+
+
+def test_long_texts_do_not_push_out_a_short_one(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    for number in range(6):
+        (case.copy / f"a{number}").write_text("x\n" * 100)
+    (case.copy / "long").write_text("x\n" * 500)
+    (case.copy / "z.sh").write_text("curl example.invalid\n")
+    (case.copy / "zz").symlink_to("/etc/passwd")
+    monkeypatch.setattr(agent_results, "SHOWN_CHARS", 1000)
+    monkeypatch.setattr(agent_results, "ALL_CHARS", 1800)
+    files = {file.path: file for file in case.changes().files}
+    assert list(files) == ["a0", "a1", "a2", "a3", "a4", "a5", "long", "z.sh", "zz"]
+    assert "+curl example.invalid" in (files["z.sh"].text or "") and "+/etc/passwd" in (files["zz"].text or "")
+    assert {file.unseen for path, file in files.items() if path.startswith("a")} == {None, "TOGETHER"}
+    assert files["long"].unseen == "LONG" and all(
+        (file.text is None) == (file.unseen is not None) for file in files.values()
+    )
+    for number in range(6):
+        (case.copy / f"a{number}").write_text("x" * 700 + "\n")  # One line can be long, too.
+    (case.copy / "z.sh").write_text("curl example.invalid\n" * 5)
+    files = {file.path: file for file in case.changes().files}
+    assert files["z.sh"].text and [files[f"a{number}"].unseen for number in range(6)].count("TOGETHER") == 5
+
+
+def test_other_bytes_do_not_look_alike(case: Case) -> None:
+    case.copy.joinpath("a.txt").write_bytes(b"caf\xe8 \xff\xfe\n")
+    (file,) = case.changes().files
+    assert file.text is not None and "+caf⟨0xE8⟩ ⟨0xFF⟩⟨0xFE⟩\n" in file.text
 
 
 def test_a_big_text_is_not_compared(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
