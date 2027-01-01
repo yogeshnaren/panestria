@@ -254,7 +254,9 @@ def _doors(home: Home) -> list[tuple[str, str, Any]]:
         ("POST", f"/v1/agents/threads/{idle}/run", {}),
         ("POST", f"/v1/agents/threads/{run.thread_id}/orders", order),
         ("POST", f"/v1/agents/requests/{asked.id}/decision", {"sha256": asked.sha256, "allow": True}),
+        ("POST", f"/v1/agents/threads/{idle}/delete-files", {}),
     ]
+    home.stage.has.add(idle)
     written = {
         (method, route.path)
         for route in (*agents.reads.routes, *agents.changes.routes)
@@ -268,7 +270,7 @@ def _everything(home: Home) -> list[Any]:
     return [
         home.stored.sql(f"SELECT * FROM panestria.{table} ORDER BY 1,2")
         for table in ("agent_thread", "agent_thread_run", "agent_thread_order")
-    ] + home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request")
+    ] + [home.stored.sql("SELECT id,state,decided_by FROM panestria.agent_thread_request"), sorted(home.stage.has)]
 
 
 def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
@@ -303,7 +305,7 @@ def test_only_the_owners_agents_session_gets_in(home: Home) -> None:
             assert home.client.get(path, headers=mine).status_code == 200
 
 
-@pytest.mark.parametrize("door", [5, 6])
+@pytest.mark.parametrize("door", [5, 6, 7])
 def test_a_logout_while_the_change_is_written_wins(home: Home, monkeypatch: pytest.MonkeyPatch, door: int) -> None:
     _, path, body = _doors(home)[door]
     before = _everything(home)
@@ -351,6 +353,7 @@ def test_refusals_say_why(home: Home) -> None:
         assert explain(code)
     assert home.post(path, {"sha256": asked.sha256, "allow": "yes"}, expect=422) == "invalid_request"
     assert home.post(f"/threads/{thread_id}/run", {"force": True}, expect=422) == "invalid_request"
+    assert home.post(f"/threads/{thread_id}/delete-files", {"force": True}, expect=422) == "invalid_request"
 
 
 def test_the_home_screen_says_what_it_leaves_out_and_what_may_still_run(
@@ -510,3 +513,39 @@ def test_a_request_of_several_megabytes_does_not_slow_the_home_screen(home: Home
         and len(home.get(f"/requests/{response.json()['waiting'][0]['id']}")["request"]["command"]) == 65_000
     )
     assert "xxxx" not in str(home.get(f"/threads/{run.thread_id}"))
+
+
+def test_the_files_of_a_thread_can_be_deleted(home: Home) -> None:
+    home.stage.script()
+    thread_id = home.create()["id"]
+    path = f"/threads/{thread_id}"
+    assert home.get(path)["files"] is None  # No program has run yet.
+    home.post(f"{path}/run")
+    soon(lambda: home.get(path)["thread"]["state"] == "IDLE")
+    assert home.get(path)["files"] == "HERE"
+    assert home.post(f"{path}/delete-files", expect=409) == "thread_already_running"
+    home.say(thread_id, "CLOSE", "")
+    soon(lambda: home.get(path)["thread"]["can_start"])
+
+    before = home.get(path)
+    strange = home.client.post(f"/v1/agents{path}/delete-files", json={}, headers={"Origin": ORIGIN})
+    assert strange.status_code == 403 and home.get(path)["files"] == "HERE"
+    assert home.post(f"/threads/{uuid4()}/delete-files", expect=404) == "not_found"
+    home.post(f"{path}/delete-files")
+    after = home.get(path)
+    assert after["files"] == "GONE" and after["entries"] == before["entries"]
+
+    home.stage.files = lambda _thread: "PART"  # type: ignore[method-assign]
+    assert home.get(path)["files"] == "PART"
+
+
+def test_work_whose_agent_never_began_can_start_again_without_its_files(home: Home) -> None:
+    home.stage.broken = True
+    thread_id = home.create()["id"]
+    path = f"/threads/{thread_id}"
+    home.post(f"{path}/run")
+    soon(lambda: home.get(path)["thread"]["can_start"])
+    home.stage.files = lambda _thread: "PART"  # type: ignore[method-assign]
+    assert home.get(path)["files"] == "HERE"
+    home.stage.files = lambda _thread: None  # type: ignore[method-assign]
+    assert home.get(path)["files"] is None

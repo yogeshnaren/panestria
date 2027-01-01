@@ -535,6 +535,8 @@ const tests = {
     s.open_changes = Array.from({length:20},(_,at)=>`src/${at}.ts`); await begin('Many'); await row('Many').click(); await page.setViewportSize({width:800,height:360}); await page.getByText('About this work').click(); await expect(button(page,'Close')).toBeVisible(); await page.getByText('About this work').click(); await part.locator('summary').click(); await button(page,'OK').click({timeout:2000}); await expect(part).toHaveCount(0); await page.setViewportSize({width:1280,height:820}); await home();
     // Both parts above the history cannot be open at once.
     await begin('Both'); await row('Both').click(); await page.getByText('About this work').click(); await expect(page.getByText('It works in a copy, not in your folder')).toBeVisible(); await part.locator('summary').click(); await expect(page.getByText('It works in a copy, not in your folder')).toBeHidden(); await expect(part.getByRole('listitem').first()).toBeVisible(); await home();
+    // Work whose files were deleted cannot go on, so it needs none of the changes.
+    s.open_changes = ['a']; await begin('Gone'); await row('Gone').click(); await expect(part).toHaveCount(1); Object.assign(s.threads[0],{state:'CLOSED',can_start:true}); s.files[s.threads[0].id] = 'GONE'; await expect(page.getByText('The files of this work were deleted')).toBeVisible({timeout:15000}); await expect(part).toHaveCount(0); await home();
     // Nobody knows, also because the answer is a strange one: that is said too, without a list.
     for(const [words,odd] of [['Two',null],['Odd','a']]) {s.open_changes = odd; s.more_changes = false; await begin(words); await expect(hint).toHaveCount(0); await row(words).click(); await expect(part.locator('summary')).toHaveText('Codex may not see all of your changes'); await expect(part).toContainText('could not find out'); await expect(part.getByRole('listitem')).toHaveCount(0); await home();}
     // Everything is committed.
@@ -759,6 +761,25 @@ const tests = {
     await page.mouse.click(...place); await expect(stop).toHaveCount(0); await page.mouse.click(...place); await expect(page.getByText('Codex has finished its turn')).toBeVisible(); await page.mouse.click(...place); await sleep(200); assert.deepEqual(s.orders.map(({kind})=>kind),['INTERRUPT']);
     await expect(page.getByRole('button',{name:'Close',exact:true})).toBeHidden(); await page.getByText('About this work').click(); await page.getByRole('button',{name:'Close',exact:true}).click(); await expect.poll(()=>s.orders.at(-1).kind).toBe('CLOSE');
     await expect(page.getByText('It is closed. Write to go on where it stopped.')).toBeVisible(); await close();
+  },
+  async 'the files of closed work can be deleted, after a second question'() {
+    const one = thread(), s = {threads:[one],entries:{[one.id]:[said(1,'I found it.')]},files:{[one.id]:'HERE'}}, {page,close,show} = await open(s), more = button(page,'Delete…'), yes = button(page,'Delete them'); let answer = 'fail';
+    s.hook = ({path,refuse,route}) => {if(!path.endsWith('/delete-files') || !answer) return false; if(answer==='lose') void route.abort(); else refuse('agent_files_not_deleted','Not all files could be deleted.'); return true;};
+    await show('One'); await page.getByText('About this work').click(); await expect(button(page,'Close')).toBeVisible(); await expect(more).toHaveCount(0);  // Not while its program runs.
+    await button(page,'Close').click(); await expect(more).toBeVisible();
+    await more.dblclick(); await sleep(200); assert.deepEqual(s.deleted,[]);  // A double click is no yes.
+    await button(page,'Keep them').click(); const place = await middle(more); await more.click(); const at = await yes.boundingBox(); assert.ok(at.x+at.width+40<place[0]);  // The yes is far from there.
+    await expect(page.getByText('Nobody can bring it back.')).toBeVisible(); await expect(button(page,'Keep them')).toBeFocused();
+    await button(page,'Keep them').click(); await expect(yes).toHaveCount(0); await expect(more).toBeFocused(); assert.deepEqual(s.deleted,[]);
+    await more.click(); await yes.click(); await expect(page.getByRole('alert')).toHaveText('Not all files could be deleted.');
+    answer = 'lose'; await yes.click(); await expect(page.getByRole('alert')).toContainText('nobody knows whether the files are deleted'); await expect(page.getByLabel('Write to Codex')).toBeEnabled();
+    s.files[one.id] = 'PART'; await expect(page.getByText('so it cannot go on')).toBeVisible({timeout:15000}); await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(yes).toBeVisible();  // A rest is still there.
+    answer = ''; await yes.click(); await expect(more).toHaveCount(0); await expect(page.getByText('The files of this work were deleted, so it cannot go on. Start new work instead.')).toBeVisible();
+    await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await expect(page.getByText('I found it.')).toBeVisible(); assert.deepEqual([...new Set(s.deleted)],[one.id]); await close();
+  },
+  async 'very old work without a project does not claim that its files were deleted'() {
+    const one = thread({folder:null,state:'CLOSED',can_start:true}), {page,close,show} = await open({threads:[one],files:{[one.id]:'PART'}}); await show('One');
+    await expect(page.getByText('This work is from before work had a project, so it cannot go on.')).toBeVisible(); await expect(page.getByText('were deleted')).toHaveCount(0); await expect(page.getByLabel('Write to Codex')).toBeDisabled(); await close();
   },
   async 'work can be stopped while it waits for an answer'() {
     const [one,asked] = waitsFor('One'), s = {threads:[one],waiting:[asked]}, {page,close,show} = await open(s); await show('One'); await page.getByRole('button',{name:'Stop this work'}).click(); await expect.poll(()=>s.orders.map(({kind})=>kind)).toEqual(['INTERRUPT']); assert.deepEqual(s.decisions,[]); await close();

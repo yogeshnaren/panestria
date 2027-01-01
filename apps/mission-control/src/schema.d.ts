@@ -208,6 +208,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/agents/threads/{thread_id}/delete-files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete Files
+         * @description Delete the copy of the project that this thread worked in, and what its agent kept. The history stays.
+         */
+        post: operations["delete_files_v1_agents_threads__thread_id__delete_files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/agents/threads/{thread_id}/orders": {
         parameters: {
             query?: never;
@@ -2539,6 +2559,8 @@ export interface components {
             before: number | null;
             /** Entries */
             entries: components["schemas"]["ThreadEntry"][];
+            /** Files */
+            files?: ("HERE" | "PART" | "GONE") | null;
             /** Owner Id */
             owner_id: string;
             /** Project Id */
@@ -3080,6 +3102,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ThreadPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_files_v1_agents_threads__thread_id__delete_files_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ThreadSummary"];
                 };
             };
             /** @description Validation Error */

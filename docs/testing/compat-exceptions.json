@@ -604,6 +604,16 @@
       "finding": "ADR 0017"
     },
     {
+      "match": "added denial_codes[KernelDenied:thread_files_being_deleted]",
+      "reason": "Somebody deletes the files of this agent thread at this moment. New with the deletion of these files; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_files_not_deleted]",
+      "reason": "Not all files of an agent thread could be deleted. New with the deletion of these files; no existing operation returns it.",
+      "finding": "ADR 0017"
+    },
+    {
       "match": "added denial_codes[KernelDenied:agent_copy_missing]",
       "reason": "The copy that a thread worked in is gone, so its conversation does not go on in a new one. New with the copies for agent threads, which no command makes yet.",
       "finding": "ADR 0017"

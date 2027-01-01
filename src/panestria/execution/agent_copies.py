@@ -10,6 +10,7 @@ may run in a copy after an agent had it.
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import signal
 import subprocess
@@ -22,7 +23,7 @@ from pathlib import Path
 from uuid import UUID
 
 from panestria.failure_log import report
-from panestria.fsutil import LocalStateUnavailable, private_dir, sync_folder, write_private
+from panestria.fsutil import LocalStateUnavailable, make_removable, private_dir, sync_folder, write_private
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
 
@@ -107,6 +108,23 @@ class ProjectCopies:
             return folder
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
+
+    def parts(self, thread_id: str) -> list[Path]:
+        """What there is of the copy of this thread, also of one that was not made or not deleted to the end."""
+        name = str(UUID(thread_id))
+        try:
+            with os.scandir(self._root) as found:  # Who cannot look gets an error, and not that nothing is there.
+                return [Path(one.path) for one in found if one.name == name or one.name.startswith(f".{name}-")]
+        except FileNotFoundError:
+            return []
+
+    def delete(self, thread_id: str) -> None:
+        """No program of this thread may run. After a crash in the middle, no half of a copy looks like a whole one."""
+        for path in self.parts(thread_id):
+            if not path.name.startswith("."):
+                path = path.rename(self._root / f".{path.name}-{secrets.token_hex(4)}")
+                sync_folder(self._root)
+            delete_whole(path)
 
     @contextmanager
     def _explained(self, **about: str) -> Iterator[None]:
@@ -251,6 +269,15 @@ class ProjectCopies:
     def _own() -> dict[str, str]:
         """Where the owner's Git finds its settings, for example the files that it ignores everywhere."""
         return {name: os.environ[name] for name in ("HOME", "XDG_CONFIG_HOME") if name in os.environ}
+
+
+def delete_whole(path: Path) -> None:
+    """Also what an agent has made read-only. A link goes, and what is behind it stays."""
+    if path.is_symlink():
+        path.unlink()
+        return
+    make_removable(path)
+    shutil.rmtree(path)
 
 
 def _exactly(project: str) -> str:

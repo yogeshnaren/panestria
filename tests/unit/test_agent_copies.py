@@ -5,7 +5,9 @@ from __future__ import annotations
 import errno
 import json
 import os
+import stat
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from dataclasses import replace
@@ -735,3 +737,78 @@ def test_a_copy_that_cannot_be_looked_at_is_not_called_gone(copies: Copies, tmp_
         copies.folder_of(run)
     (tmp_path / "copies" / run.thread_id).chmod(0o700)
     assert copies.folder_of(run).is_dir()
+
+
+def test_deleting_a_copy_takes_all_of_it_and_nothing_else(copies: Copies, project: Path, tmp_path: Path) -> None:
+    one, other = new_run(), new_run()
+    folder, kept = copies.folder_of(one), copies.folder_of(other)
+    outside = tmp_path / "outside"
+    outside.mkdir(mode=0o500)
+    (folder / "out").symlink_to(outside)
+    (folder / "closed").mkdir()
+    (folder / "closed/file").write_text("made by an agent")
+    (folder / "closed").chmod(0)
+    (left := copies.root / f".{one.thread_id}-0123").mkdir()  # Of a copy or a deletion that was cut off.
+    before = everything(project), everything(kept)
+
+    copies.delete(one.thread_id.upper())
+    assert copies.parts(one.thread_id) == [] and not left.exists()
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o500
+    assert (everything(project), everything(kept)) == before
+    copies.delete(one.thread_id)  # Again, with nothing there.
+    with denied("agent_copy_missing"):  # Its agent remembers files that are gone.
+        copies.folder_of(replace(one, vendor_thread_id="vendor"))
+
+
+def test_half_a_deletion_does_not_look_like_a_copy(copies: Copies, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = new_run()
+    copies.folder_of(run)
+
+    def broken(path: Path) -> None:
+        raise OSError("the disk is broken")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(agent_copies, "delete_whole", broken)
+        with pytest.raises(OSError, match="broken"):
+            copies.delete(run.thread_id)
+    assert not copies.place(run).exists() and len(copies.parts(run.thread_id)) == 1
+    copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id) == []
+
+
+def test_a_link_in_place_of_a_copy_is_not_followed(copies: Copies, tmp_path: Path) -> None:
+    run = new_run()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_text("of the owner")
+    copies.root.mkdir(mode=0o700, exist_ok=True)
+    (copies.root / run.thread_id).symlink_to(outside)
+    copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id) == [] and (outside / "file").exists()
+
+
+def test_a_copy_with_very_long_paths_can_be_deleted(copies: Copies) -> None:
+    """A whole path has room for 4096 bytes. An agent that goes from folder to folder can make a longer one."""
+    run = new_run()
+    make = "import os\nfor _ in range(30):\n os.mkdir('x'*200)\n os.chdir('x'*200)\nopen('file','w').close()\n"
+    make += "os.chmod('.',0o500)"
+    subprocess.run([sys.executable, "-I", "-c", make], cwd=copies.folder_of(run), check=True)
+    copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id) == []
+
+
+def test_a_file_that_stays_is_no_success(copies: Copies, monkeypatch: pytest.MonkeyPatch) -> None:
+    run = new_run()
+    (copies.folder_of(run) / "stays").touch()
+    works = os.unlink
+
+    def unlink(path: Any, **kwargs: Any) -> None:
+        if os.fspath(path).endswith("stays"):
+            raise OSError(errno.EIO, "the disk is broken")
+        works(path, **kwargs)
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="broken"):
+        patch.setattr(os, "unlink", unlink)
+        copies.delete(run.thread_id)
+    assert copies.parts(run.thread_id)
+    copies.delete(run.thread_id)

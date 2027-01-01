@@ -13,8 +13,10 @@ import stat
 import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 from uuid import UUID
 
 import panestria
@@ -22,7 +24,7 @@ from panestria import failure_log, installation
 from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.brokers.harness.codex_threads import CODEX_VERSION, AgentLaunch, CodexThread
 from panestria.contracts.threads import AgentKind
-from panestria.execution.agent_copies import Project, ProjectCopies
+from panestria.execution.agent_copies import Project, ProjectCopies, delete_whole
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.fleet import AgentProgram
 from panestria.fsutil import LocalStateUnavailable, private_dir
@@ -213,7 +215,7 @@ class ContainerLauncher(AgentContainers):
         self.version(agent)
         pin, name = self._pin(agent), self._name(run)
         try:
-            kept = {pin.conversation: private_dir(self._root / "threads" / str(UUID(run.thread_id)))}
+            kept = {pin.conversation: private_dir(self._conversation(run.thread_id))}
             private_dir(self._root / "gates")
             if pin.sign_in:
                 kept[pin.sign_in] = private_dir(self._root / SIGN_IN_FOLDER / agent) / pin.sign_in
@@ -226,6 +228,30 @@ class ContainerLauncher(AgentContainers):
 
     def gone(self, run: ThreadRun) -> bool:
         return self._end(self._name(run))
+
+    def files(self, thread_id: str) -> Literal["HERE", "PART"] | None:
+        kept, whole = self._conversation(thread_id), str(UUID(thread_id))
+        try:
+            parts = self._copies.parts(thread_id)
+            if any(path.name == whole for path in parts):
+                return "HERE"
+            # A start that failed leaves an empty folder, which counts as nothing.
+            return "PART" if parts or (kept.is_dir() and any(kept.iterdir())) else None
+        except OSError:
+            return "HERE"  # Who cannot look does not say that it is gone.
+
+    def delete_files(self, thread_id: str) -> None:
+        try:
+            self._copies.delete(thread_id)  # First. Without its conversation, a copy could not be told from a new one.
+            with suppress(FileNotFoundError):
+                delete_whole(self._conversation(thread_id))
+        except OSError as error:
+            failure_log.report("agent_files_not_deleted", error, thread=str(UUID(thread_id)))
+            raise KernelDenied("agent_files_not_deleted") from None
+
+    def _conversation(self, thread_id: str) -> Path:
+        """What the vendor's program keeps, so that it can go on with this thread."""
+        return self._root / "threads" / str(UUID(thread_id))
 
     def _name(self, run: ThreadRun) -> RunName:
         return RunName(self._project_id, run.thread_id, run.number)

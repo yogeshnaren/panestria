@@ -4100,6 +4100,22 @@
             "title": "Entries",
             "type": "array"
           },
+          "files": {
+            "anyOf": [
+              {
+                "enum": [
+                  "HERE",
+                  "PART",
+                  "GONE"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
           "owner_id": {
             "title": "Owner Id",
             "type": "string"
@@ -5052,6 +5068,46 @@
           }
         },
         "summary": "Thread"
+      }
+    },
+    "/v1/agents/threads/{thread_id}/delete-files": {
+      "post": {
+        "description": "Delete the copy of the project that this thread worked in, and what its agent kept. The history stays.",
+        "operationId": "delete_files_v1_agents_threads__thread_id__delete_files_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "thread_id",
+            "required": true,
+            "schema": {
+              "title": "Thread Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThreadSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Files"
       }
     },
     "/v1/agents/threads/{thread_id}/orders": {

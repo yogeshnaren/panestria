@@ -85,6 +85,7 @@ question, a stored value or an address.
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
 | `agent_copy_failed` | The project could not be copied for an agent, or the folder of a new thread cannot be. `thread` says for which thread, and a new one has none yet. `cause` is what is wrong, without names of files: which step ended how and, if Git said a known reason, that reason. An error of the operating system has its `errno` instead. | every time |
+| `agent_files_not_deleted` | The files of an agent thread could not all be deleted. `thread` says for which one. An error of the operating system has its number. | every time |
 | `agent_container_refused` | The container of an agent was not made, or it was not what Panestria had asked for. `run` says for which thread and which start of it, here and below. `cause` says what was wrong. | every time |
 | `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why. | every time |
 | `agent_sign_in_failed` | The owner could not sign in to an agent. `agent` says which one, and `cause` is a fixed word for what was wrong, such as `sign_in_place_is_a_folder`: remove the folder `auth.json` then. | every time |

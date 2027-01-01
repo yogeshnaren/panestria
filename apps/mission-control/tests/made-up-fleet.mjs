@@ -24,7 +24,7 @@ export const sleep = ms => new Promise(done=>setTimeout(done,ms));
 
 // What the server knows is in `s`. `s.hook` can answer first, and returns true when it did.
 export async function open(browser, s, {width=1280, height=820, pair=true, scopes='agents activity ask', more='', phone=false}={}) {
-  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.waitingOrders ??= {}; s.said ??= {};
+  s.threads ??= []; s.waiting ??= []; s.known ??= []; s.entries ??= {}; s.orders ??= []; s.begun ??= []; s.runs ??= []; s.decisions ??= []; s.session ??= true; s.deleted ??= []; s.files ??= {}; s.waitingOrders ??= {}; s.said ??= {};
   s.agents ??= [{agent:'claude-code',reason:'agent_unavailable'},{agent:'codex',reason:''},{agent:'cursor',reason:'agent_unavailable'},{agent:'copilot',reason:'agent_unavailable'}];
   const index = readFileSync('dist/index.html','utf8').replace('<div id="root"></div>',phone ? '<div id="root" data-phone-observer="true" data-agents-watched="true"></div>' : `<div id="root" data-session-scopes="${scopes}"></div>`);
   if(phone) {s.agents = []; s.said = {}; s.sent = [];}  // No program runs in the server of the phone, so it does not know these.
@@ -39,6 +39,7 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
     const [,,,kind,id,action] = path.split('/'), post = request.method()==='POST';
     if(action==='orders') s.orders.push({thread:id,...body});
     if(action==='run') s.runs.push(id);
+    if(action==='delete-files') s.deleted.push(id);
     if(action==='decision') s.decisions.push([id,body.allow,body.sha256]);
     if(path==='/v1/agents/threads') s.begun.push(body);
     if(phone && post) {s.sent.push(path); if(!['/v1/session/pair','/v1/session/logout'].includes(path)) return refuse('phone_read_only','phone_read_only',403);}
@@ -69,6 +70,7 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
       if(!found.can_start) return refuse(found.state==='CLOSED' ? 'old_program_not_confirmed_gone' : 'thread_already_running');
       Object.assign(found,{state:'IDLE',started:true,can_start:false}); return reply(found);
     }
+    if(action==='delete-files') {if(!found.can_start) return refuse('thread_already_running'); s.files[id] = 'GONE'; return reply(found);}
     if(action==='orders') {
       const list = s.entries[id] ??= [];
       if(!list.some(({order_id})=>order_id===body.order_id)) {
@@ -83,7 +85,7 @@ export async function open(browser, s, {width=1280, height=820, pair=true, scope
       return reply(found);
     }
     const before = Number(url.searchParams.get('before') ?? Infinity), entries = (s.entries[id] ?? []).filter(({seq})=>seq<before).slice(-50);
-    return reply({...about,thread:found,entries,before:entries[0]?.seq>1 ? entries[0].seq : null,waiting_orders:s.waitingOrders[id] ?? []});
+    return reply({...about,thread:found,entries,before:entries[0]?.seq>1 ? entries[0].seq : null,waiting_orders:s.waitingOrders[id] ?? [],files:s.files[id] ?? null});
   });
   await page.goto(ORIGIN+'/'+(s.hash ?? ''));
   const enter = async (code=phone ? 'ABCDEF12'.repeat(4) : 'ABCDEF12') => {await page.getByLabel('Enter the code that it prints').pressSequentially(code);};

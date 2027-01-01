@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
@@ -152,9 +152,9 @@ async def thread(
 
 def _thread(request: Request, thread_id: str, before: int | None = None) -> ThreadPage:
     with authorized_snapshot(request, _api(request)) as (connection, actor):
-        _watched(request)
-        uow = UnitOfWork(connection)
+        fleet, uow = _watched(request), UnitOfWork(connection)
         summary = threads.thread(uow, actor, thread_id)
+        begun = threads.has_begun(uow, actor, thread_id)
         end = summary.events if before is None else min(before - 1, summary.events)
         first = max(0, end - ENTRIES)
         entries = threads.history(uow, actor, thread_id, after=first, limit=end - first) if end else []
@@ -166,6 +166,11 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         if kept and size > PAGE_CHARS:
             break
         kept.append(entry)
+    files: Literal["HERE", "PART", "GONE"] | None = None if fleet is None else fleet.files(summary.id)
+    if begun and fleet is not None:
+        files = files or "GONE"
+    elif files:
+        files = "HERE"  # Without a conversation, a new start makes a new copy.
     return ThreadPage(
         owner_id=actor.owner_id,
         project_id=actor.project_id,
@@ -173,6 +178,7 @@ def _thread(request: Request, thread_id: str, before: int | None = None) -> Thre
         entries=tuple(reversed(kept)),
         before=kept[-1].seq if kept and kept[-1].seq > 1 else None,
         waiting_orders=tuple(waiting),
+        files=files,
     )
 
 
@@ -220,6 +226,24 @@ def _run(request: Request, thread_id: str) -> ThreadSummary:
     fleet = _fleet(request)
     _write(request, lambda uow, actor: threads.thread(uow, actor, thread_id))
     fleet.run(thread_id)
+    return _summary(request, thread_id)
+
+
+@changes.post("/v1/agents/threads/{thread_id}/delete-files", responses={200: {"model": ThreadSummary}})
+async def delete_files(thread_id: str, request: Request) -> JSONResponse:
+    """Delete the copy of the project that this thread worked in, and what its agent kept. The history stays."""
+    try:
+        await authorized(request, _api(request))
+    except LoopbackDenied as exc:
+        return JSONResponse(status_code=exc.status_code, content=error_body(exc.code))
+    await no_input(request)
+    return await _answer(_delete_files, request, thread_id)
+
+
+def _delete_files(request: Request, thread_id: str) -> ThreadSummary:
+    fleet = _fleet(request)
+    _write(request, lambda uow, actor: threads.thread(uow, actor, thread_id))
+    fleet.delete_files(thread_id)
     return _summary(request, thread_id)
 
 
