@@ -122,6 +122,20 @@
               "type": "path"
             }
           ]
+        },
+        "sign-in": {
+          "hidden": false,
+          "params": [
+            {
+              "name": "agent",
+              "opts": [
+                "agent"
+              ],
+              "kind": "argument",
+              "required": true,
+              "type": "choice"
+            }
+          ]
         }
       }
     },

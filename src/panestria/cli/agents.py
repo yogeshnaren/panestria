@@ -10,12 +10,15 @@ from typing import Annotated
 
 import typer
 
-from panestria import installation
+from panestria import failure_log, installation
+from panestria.contracts.threads import SignInPage
 from panestria.execution import agent_programs
 from panestria.execution.agent_launcher import AGENTS, PROGRAMS_FOLDER, ROOT_FOLDER
+from panestria.execution.agent_sign_in import AgentSignIn
 from panestria.kernel.errors import KernelDenied
 
 agents_app = typer.Typer(no_args_is_help=True)
+_TRIED = ("agent_sign_in_failed", "agent_sign_in_not_offered")  # Everything was there, and the answer was no.
 
 
 class Agent(str, Enum):
@@ -40,12 +43,7 @@ def add_command(
     Your installed program, its settings and its sign-in stay as they are.
     """
     pin = AGENTS[agent.value]
-    try:
-        folder = installation.folder().resolve()
-    except installation.NoFolder as error:
-        typer.echo(json.dumps({"code": str(error)}), err=True)
-        raise typer.Exit(2) from None
-    programs = agent_programs.AgentPrograms(folder / ROOT_FOLDER / PROGRAMS_FOLDER)
+    programs = agent_programs.AgentPrograms(_root() / PROGRAMS_FOLDER)
     try:
         programs.prepare()
         if not programs.have(pin.files):  # Later, the owner may have a newer version.
@@ -54,8 +52,47 @@ def add_command(
         typer.echo(json.dumps({"code": error.code, "agent": agent.value, "tested_version": pin.version}), err=True)
         raise typer.Exit(2) from None
     programs.forget_others({sha256 for one in AGENTS.values() for sha256 in one.files.values()})
-    if sys.stdout and sys.stdout.isatty():
+    if _for_a_person():
         typer.echo(f"{agent.value.capitalize()} {pin.version} is tested with Panestria, which has its own copy now.")
         typer.echo("Panestria cannot start it yet.")
     else:
         typer.echo(json.dumps({"agent": agent.value, "version": pin.version}))
+
+
+@agents_app.command("sign-in")
+def sign_in_command(agent: Annotated[Agent, typer.Argument(help="To which one.")]) -> None:
+    """Sign in to an agent for Panestria, with your account and in your own browser.
+
+    Panestria never sees your password. The agent that you use without Panestria stays signed in as it is.
+    """
+
+    def show(offer: SignInPage) -> None:
+        if _for_a_person():
+            typer.echo(f"1. Open this page and sign in:  {offer.page}")
+            typer.echo(f"2. Type this code there:         {offer.code}")
+            typer.echo("Waiting for you. The code works for about 15 minutes. Ctrl+C stops, and nothing changes then.")
+        else:
+            typer.echo(json.dumps({"page": offer.page, "code": offer.code}))
+
+    with failure_log.keep_lines() as log:
+        try:
+            AgentSignIn(_root()).sign_in(agent.value, show)
+        except KernelDenied as error:
+            typer.echo(json.dumps({"code": error.code, "agent": agent.value, "log": log}), err=True)
+            raise typer.Exit(1 if error.code in _TRIED else 2) from None
+    if _for_a_person():
+        typer.echo(f"You are signed in to {agent.value.capitalize()} for Panestria. Panestria cannot start it yet.")
+    else:
+        typer.echo(json.dumps({"agent": agent.value, "signed_in": True}))
+
+
+def _root() -> Path:
+    try:
+        return installation.folder().resolve() / ROOT_FOLDER
+    except installation.NoFolder as error:
+        typer.echo(json.dumps({"code": str(error)}), err=True)
+        raise typer.Exit(2) from None
+
+
+def _for_a_person() -> bool:
+    return bool(sys.stdout and sys.stdout.isatty())

@@ -67,7 +67,17 @@ def _to_stderr(line: str) -> None:
         pass  # There is no stderr, it was closed, its reader is gone or the disk is full. The line is lost.
 
 
-_writer: _Writer | None = None
+class _Kept:
+    """Keeps the lines instead of writing them."""
+
+    def __init__(self) -> None:
+        self.lines: list[dict[str, object]] = []
+
+    def put(self, line: str) -> None:
+        self.lines.append(json.loads(line))
+
+
+_writer: _Writer | _Kept | None = None
 
 
 @contextmanager
@@ -83,6 +93,18 @@ def write_in_background() -> Iterator[None]:
     finally:
         _writer = None
         writer.close()
+
+
+@contextmanager
+def keep_lines() -> Iterator[list[dict[str, object]]]:
+    """Until the end, the lines are in this list and not on stderr. For a command, whose error is one line."""
+    global _writer
+    before, kept = _writer, _Kept()
+    _writer = kept
+    try:
+        yield kept.lines
+    finally:
+        _writer = before
 
 
 def say(event: str, **about: object) -> None:
