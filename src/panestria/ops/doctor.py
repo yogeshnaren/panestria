@@ -495,14 +495,13 @@ def _files() -> Check:
 
 def model_folder_refused(settings: LocalApplicationSettings) -> tuple[str, str]:
     """The server needs this folder also where it runs without the model. There it may be empty."""
-    file, models, own = installation.settings_file(), settings.model_cache, installation.folder() / "models"
+    file, models, own = installation.settings_file(), settings.model_cache, installation.folder().resolve() / "models"
+    change = f"Change `model_cache` in `{file}` to `{own}`, then run `panestria setup`."  # Others may use the old one.
     if models.exists() and (not models.is_dir() or {entry.name for entry in models.iterdir()} - {"blobs", "manifests"}):
-        found = f"There is something else than the model in {models}"
-        return found, f"Move it away with `{move_away(models)}`, then run `panestria setup`."
+        move = f"Move it away with `{move_away(models)}`, then run `panestria setup`."
+        return f"There is something else than the model in {models}", move if models == own else change
     found = f"The folder {models} of the local model is not complete, and the server does not start without it"
-    if models == own:
-        return found, SETUP
-    return found, f"Change `model_cache` in `{file}` to `{own}`, then run `panestria setup`."
+    return found, SETUP if models == own else change
 
 
 def _refused_settings(settings: LocalApplicationSettings, code: str) -> tuple[str, str]:

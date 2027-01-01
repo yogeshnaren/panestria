@@ -334,9 +334,9 @@ def test_a_computer_that_is_too_small_for_the_model(
     assert body["ask_can_run"] is False and not [c for c in body["checks"] if c["status"] == "PROBLEM"]
 
 
-@pytest.mark.parametrize("outside", [False, True])
+@pytest.mark.parametrize("outside,linked", [(False, False), (True, False), (False, True)])
 def test_the_folder_of_the_model_on_a_computer_that_is_too_small(
-    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool
+    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool, linked: bool
 ) -> None:
     """The server needs it there too. So doctor and the settings have to agree, and setup must not end in a circle."""
     make_too_small(monkeypatch)
@@ -346,7 +346,11 @@ def test_the_folder_of_the_model_on_a_computer_that_is_too_small(
         models.parent.mkdir()
         own.rename(models)
         file.write_text(installed.model_copy(update={"model_cache": models}).model_dump_json())
-    folder = setup.Folder(installation.folder())
+    if linked:  # Setup writes the real path into the settings.
+        (tmp_path / "link").symlink_to(installation.folder())
+        monkeypatch.setenv("PANESTRIA_HOME", str(tmp_path / "link"))
+        file = installation.settings_file()
+    folder = setup.Folder(installation.folder().resolve())
     setup._leave_out_model(folder, models)  # A complete one is not touched.
     assert look("files").status == "OK" and load_local_settings(file)
 
@@ -355,7 +359,8 @@ def test_the_folder_of_the_model_on_a_computer_that_is_too_small(
         with pytest.raises((LocalApplicationRejected, setup.SetupStopped)):
             stop()
     extra = look("files")
-    assert extra.status == "PROBLEM" and "something else" in extra.found and str(models) in extra.advice
+    assert extra.status == "PROBLEM" and "something else" in extra.found
+    assert (f"to `{own}`" if outside else f"mv '{models}'") in extra.advice
 
     shutil.rmtree(models)
     with pytest.raises(LocalApplicationRejected, match="^dedicated_model_cache_required$"):
@@ -522,6 +527,9 @@ def test_no_advice_starts_anew(installed: LocalApplicationSettings, tmp_path: Pa
     models.symlink_to(elsewhere)
     link = look("files")
     assert f"{models} is a link" in link.found and "panestria model pull" in link.advice
+    with pytest.MonkeyPatch.context() as patch:
+        make_too_small(patch)  # There, nothing is to be downloaded.
+        assert "`panestria setup`" in look("files").advice and "model pull" not in look("files").advice
     subprocess.run(["sh", "-c", link.advice.split("`")[1]], check=True)
     assert not models.is_symlink() and any((elsewhere / "blobs").iterdir())
     elsewhere.rename(models)
