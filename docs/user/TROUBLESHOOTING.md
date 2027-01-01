@@ -20,7 +20,7 @@ terminal, or as a service.
 | What you see | What to do |
 |---|---|
 | Too little memory is free | Ask needs about 4.5 GB of free memory for a moment. Close a program or some browser tabs. |
-| The computer is too small for the local model | It has fewer than 4 processor threads or less than 4.5 GB of memory. Ask is off there. The dashboard and your memories work. Accepted plans and background runs wait for ever, because they keep room for Ask free. |
+| The computer is too small for the local model | It has fewer than 4 processor threads or less than 4.5 GB of memory. Ask is off there. The page, your agents and your memories work. Accepted plans and background runs wait for ever, because they keep room for Ask free. |
 | The computer runs on battery | Connect the charger. To allow Ask on battery, set `"allow_battery": true` in `local.json` and restart the server. |
 | The first answer takes longer than the others | This is normal. The model leaves the memory after five minutes without a question, and has to come back. |
 | The graphics card has too little free memory | Close a program that uses the card, such as a game. Or run `panestria model graphics-card off` and restart the server. |
