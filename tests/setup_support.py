@@ -60,6 +60,9 @@ def main() -> None:
     doctor.BEFORE_SETUP = ()  # What this computer lacks, for example Ollama, does not matter here.
     setup._pull = lambda image: sys.exit(f"{image} is not on this computer")
     setup.prepare_compiled_library = lambda: "present"  # It takes long, and has its own tests.
+    if os.environ.get("PRETEND_TOO_SMALL"):
+        doctor.runs_without_model = lambda: True
+        model_files._ollama_folders = lambda: sys.exit("Setup looks for the model")
     place = sys.argv.pop(1)
     if place == "during the migrations":
         upgrade = setup.db._upgrade

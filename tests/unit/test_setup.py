@@ -573,6 +573,7 @@ def ready(home: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A computer without problems, on which setup must not get as far as Docker."""
     monkeypatch.setattr(doctor, "BEFORE_SETUP", (("system", lambda: Check("system", "OK", "")),))
     monkeypatch.setattr(doctor, "port_check", lambda *_: Check("port", "OK", ""))
+    monkeypatch.setattr(doctor, "local_model_refusal", lambda: None)
     monkeypatch.setattr(database, "_docker", lambda *_, **__: pytest.fail("Docker was used"))
     monkeypatch.setattr(doctor, "missing_images", lambda *_: pytest.fail("Docker was used"))
     return home
