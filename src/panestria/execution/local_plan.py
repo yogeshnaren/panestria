@@ -32,7 +32,7 @@ from panestria.inference.shared import generate_shared
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
 from panestria.kernel.plans import PlanValidator
-from panestria.resources.admission import admit
+from panestria.resources.admission import admit, local_model_refusal
 from panestria.resources.hardware import HardwareProbe
 
 
@@ -51,6 +51,8 @@ class LocalPlanModel:
         shared = generate_shared(request, lambda: None)
         if shared is not None:
             return shared
+        if (refusal := local_model_refusal()) is not None:
+            raise InferenceUnavailable(refusal)
         archive = skills_archive()
         decision = admit(HardwareProbe(archive).collect_cpu(), gpu=False)
         if decision.decision != "PERMIT":

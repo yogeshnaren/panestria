@@ -211,6 +211,7 @@ def test_browser_runs_two_agents_and_answers_them_on_their_page(
     folder = tmp_path / "agents"
     folder.mkdir()
     owner_setup.launcher = stage = Stage(folder)
+    stage.changes = ("notes.md",)
     hidden = "rm -rf build\u202e # tset ekam"
     for text, wish in (("Login fixed.", hidden), ("Tests added.", "make test")):
         done = item("completed", type="agentMessage", text=text)
@@ -264,4 +265,4 @@ def test_the_agents_page_is_safe_when_replies_are_late_lost_or_hostile() -> None
         timeout=480,
     )
     assert result.returncode == 0, result.stdout + result.stderr
-    assert json.loads(result.stdout) == {"passed": 181, "failures": []}
+    assert json.loads(result.stdout) == {"passed": 184, "failures": []}
