@@ -669,10 +669,10 @@ def _graphics() -> Check:
     settings = own_settings()
     wanted = None if settings is None else settings.graphics_card
     if wanted and (code := graphics_card.problem()) is not None:
-        found = f"The graphics card cannot be used, so the model runs on the processor ({code})"
+        found = f"The graphics card cannot be used ({code}). After a restart, Panestria takes the processor"
         return Check("graphics", "PROBLEM", found, f"`panestria explain {code}` says what to do.", stops_setup=False)
     if wanted:
-        return Check("graphics", "OK", "The model uses the graphics card")
+        return Check("graphics", "OK", "The model may use the graphics card")
     if wanted is False:
         return Check("graphics", "OK", "The model runs on the processor, as you chose")
     if (card := graphics_card.can_be_offered()) is None:

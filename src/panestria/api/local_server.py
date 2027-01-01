@@ -351,7 +351,7 @@ class LocalAskRuntime:
                         "runtime_certified": False,
                         "model_socket_present": model.socket_path.is_socket(),
                         "model_refusal": ask.refusal,
-                        "graphics_card": "IN_USE" if provider.gpu else self.card_problem or "NOT_USED",
+                        "graphics_card": "ENABLED" if provider.gpu else self.card_problem or "DISABLED",
                         "model_catalog": "checked_per_inference",
                         "admission": ask.governor.status(),
                         "profiles": "EXPLICITLY_ENABLED" if profiles_enabled else "DISABLED",

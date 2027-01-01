@@ -47,6 +47,7 @@ def settings_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     create_local_token(settings.token_file)
     write_private(local / "local.json", settings.model_dump_json().encode())
     monkeypatch.setenv("PANESTRIA_HOME", str(home))
+    monkeypatch.setattr(doctor, "local_model_refusal", lambda: None)
     monkeypatch.setattr(doctor, "state_directory", lambda: tmp_path / "state")
     monkeypatch.setattr(graphics_card, "seen", lambda: CARD)
     monkeypatch.setattr(runtime, "card_files", lambda: ([], {}))
@@ -157,14 +158,17 @@ def test_doctor(settings_file: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         offered = look()
     assert offered.status == "OPTIONAL" and "Synthetic 4060" in offered.found and "graphics-card on" in offered.advice
     choose_graphics_card(settings_file, True)
-    assert look() == doctor.Check("graphics", "OK", "The model uses the graphics card")
+    assert look() == doctor.Check("graphics", "OK", "The model may use the graphics card")
     refuse(monkeypatch, "require_gpu_driver", "gpu_initialization_unavailable")
     broken = look()
-    assert broken.status == "PROBLEM" and "on the processor" in broken.found and not broken.stops_setup
+    assert broken.status == "PROBLEM" and "takes the processor" in broken.found and not broken.stops_setup
     choose_graphics_card(settings_file, False)
     assert look().status == "OK" and "as you chose" in look().found
     monkeypatch.setattr(doctor, "runs_without_model", lambda: True)
     assert "Not needed" in look().found
+    monkeypatch.setattr(doctor, "runs_without_model", lambda: False)
+    monkeypatch.setattr(doctor, "own_settings", lambda: 1 // 0)
+    assert look().status == "OPTIONAL"  # Ask can run, whatever is wrong with this look.
 
 
 @pytest.mark.parametrize("yes,small,offers", [(False, False, 1), (True, False, 0), (False, True, 0)])

@@ -437,7 +437,8 @@ class ModelRuntime:
     def describe_manifest(self, *, json_output: bool = False) -> ModelManifest:
         from panestria.inference.manifest import describe_cpu_model
 
-        if self.id is None or not self.effective or self.gpu:
+        # JSON is only for plans and research. They use the processor also in a container that has the card.
+        if self.id is None or not self.effective or (self.gpu and not json_output):
             raise InferenceUnavailable("model_manifest_runtime_unavailable")
         descriptor = describe_cpu_model(self.models, self.threads, self.hashes)
         self.require_first_engine()

@@ -102,7 +102,7 @@ EXPECTED: dict[str, str | set[str]] = {
     "pair-code": "Print a one-use browser code for one session scope; never pr",
     "setup": "Prepare everything that Ask and the dashboard need: database",
     "doctor": "Check whether Panestria can run on this computer, and say how",
-    "model": {"pull"},
+    "model": {"pull", "graphics-card"},
     "uninstall": "Remove the container that setup has made. All data stays, un",
     "explain": "Say in plain words what a code means that Panestria has shown",
     "version": "Print the installed package version",

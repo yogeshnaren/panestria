@@ -10,7 +10,8 @@ installed Ollama, a dedicated existing pinned public Qwen2.5 1.5B model cache,
 enough free disk space and processor cores (see
 [resource admission](#resource-admission)), and a dedicated current PostgreSQL database.
 Nothing downloads models/images, creates provider credentials or uses paid APIs.
-Missing or busy prerequisites return an error; there is no fallback. On battery, or
+Missing or busy prerequisites return an error; there is no fallback, with one exception:
+a [graphics card](#with-a-graphics-card) that cannot be used at the start. On battery, or
 with too little free memory, the server starts, and Ask waits.
 
 The server runs the model on the processor, unless the owner has chosen the
@@ -255,14 +256,18 @@ once to a person at a terminal, if the card has at least 3.5 GiB of memory and i
 With `--yes` it does not ask. `panestria model graphics-card on` and `off` change it, from the next start on. After a
 restore from a backup, setup asks again, because it can be another computer.
 
-- At the start the server asks the driver. If the card cannot be used, the model runs on the processor. That is never
-  silent: the server prints `{"notice": "graphics_card_not_used", "code": …}`, `/v1/local/status` has the code as
-  `graphics_card` (otherwise `IN_USE` or `NOT_USED`), and `panestria doctor` shows a problem.
+- At the start the server asks the driver. If the card cannot be used, the model runs on the processor. At
+  the start, the server prints `{"notice": "graphics_card_not_used", "code": …}`, `/v1/local/status` has the code as
+  `graphics_card` (otherwise `ENABLED` or `DISABLED`), and `panestria doctor` shows a problem. This differs from item E3
+  of the [efficiency plan](../project/EFFICIENCY-PLAN.md), which wanted an error: one update of the driver would take the
+  whole page away.
+- If the driver stops working while the server runs, questions are refused with `gpu_initialization_unavailable`.
+  After a restart of Panestria the model runs on the processor.
 - Before a question, 3.5 GiB of the card's memory must be free, unless the model is there already. Otherwise the
   question waits up to five seconds, then fails with `gpu_pressure_or_unknown`. The rules for the computer's own memory,
   disk and power stay the same.
-- Plans and research always run on the processor, because their pinned model is only defined there. Used at the same time
-  as Ask, they make Ollama load the model again.
+- Plans and research always run on the processor, because their pinned model is only defined there. Ollama then
+  loads the model again, and once more for the next question, which needs the free memory of the card for that.
 - It cannot be used together with `pin_model_manifest`.
 
 The tests use a made-up card. No answer from a real card was measured with this setting.

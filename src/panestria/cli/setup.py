@@ -435,6 +435,8 @@ def _offer_graphics_card(settings: LocalApplicationSettings) -> LocalApplication
     _say("It then needs about 2.5 GB of the card's memory while it answers, and for five minutes after that.")
     use = typer.confirm("Use the graphics card?", default=False, err=True)
     _say(f"You can change this at any time with `panestria model graphics-card {'off' if use else 'on'}`.")
+    if use and doctor.is_running():
+        _say("Restart Panestria now, so that it counts.")
     return choose_graphics_card(installation.settings_file(), use)
 
 

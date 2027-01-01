@@ -30,14 +30,12 @@ def seen() -> Accelerator | None:
 
 def can_be_offered() -> Accelerator | None:
     """The card, if the model fits into it and every file is there. The driver is not asked yet."""
-    card = seen()
-    if card is None or card.total_gib is None or card.total_gib < CARD_GIB:
-        return None
     try:
         runtime.card_files()
     except InferenceUnavailable:
         return None
-    return card
+    card = seen()
+    return None if card is None or card.total_gib is None or card.total_gib < CARD_GIB else card
 
 
 def problem() -> str | None:

@@ -33,6 +33,11 @@ def only_text(prompt: str) -> str:
     return prompt.replace("<|", "< |")
 
 
+# More than the model has. With -1, Ollama chooses the number itself, but then it also leaves a model where it is that a
+# plan has loaded for the processor.
+ALL_LAYERS = 99
+
+
 class LocalProvider:
     capabilities = ("chat", "generate", "stream")
 
@@ -274,7 +279,7 @@ class LocalProvider:
             "temperature": 0,
             "seed": 7,
             "num_thread": self.threads,
-            "num_gpu": -1 if self.gpu else 0,
+            "num_gpu": ALL_LAYERS if self.gpu else 0,
         }
 
     async def is_loaded(self) -> bool:

@@ -124,13 +124,13 @@ class AskApi:
         if self.refusal is not None:
             raise InferenceUnavailable(self.refusal)
         deadline = time.monotonic() + wait_seconds
-        # A model that is there already has its room, and would otherwise count as another program's.
-        needs_card = on_card and self.provider.gpu and not await self._is_on_card()
         while True:
+            # A model that is there already has its room, and would otherwise count as another program's.
+            needs_card, lost = on_card and self.provider.gpu and not await self._is_on_card(), False
             snapshot = await asyncio.to_thread(self.probe)
             if needs_card:
                 card = await asyncio.to_thread(self.card)
-                snapshot = snapshot.model_copy(update={"accelerators": (card,) if card else ()})
+                snapshot, lost = snapshot.model_copy(update={"accelerators": (card,) if card else ()}), card is None
             admission = admit(
                 snapshot,
                 gpu=needs_card,
@@ -141,7 +141,9 @@ class AskApi:
             if admission.decision == "PERMIT":
                 return
             if admission.decision == "UNAVAILABLE" or time.monotonic() >= deadline:
-                raise InferenceUnavailable(admission.reasons[0])
+                # With a driver that was updated while the server runs, no program that is closed can help.
+                broken = lost and admission.reasons == ("gpu_pressure_or_unknown",)
+                raise InferenceUnavailable("gpu_initialization_unavailable" if broken else admission.reasons[0])
             if still_wanted is not None:
                 await still_wanted()
             await asyncio.sleep(0.2)
