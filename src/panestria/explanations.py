@@ -38,8 +38,8 @@ EXPLANATIONS: dict[str, str] = {
     "capacity_unknown": "Panestria cannot see how much memory or disk space is free. " + _CHECK,
     "cpu_headroom_unknown_or_insufficient": "Ask needs a computer with at least 4 logical processor cores.",
     "computer_too_small_for_model": "This computer is too small for the local model, which needs 4 processor "
-    "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The page, your agents and "
-    "your memories work.",
+    "threads and 4.5 GB of free memory. So Ask and everything else that needs it is off here. The page, your agents "
+    "and your memories work.",
     "gpu_pressure_or_unknown": "Too little memory of the graphics card is free: the model needs 3.5 GB. Close a "
     "program that uses the card, such as a game. Or run `panestria model graphics-card off` and restart Panestria.",
     "gpu_initialization_unavailable": "The graphics card does not work now, usually because its driver was updated. "
