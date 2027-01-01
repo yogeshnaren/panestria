@@ -294,7 +294,8 @@ class LocalAskRuntime:
                 info = config.runtime_directory.stat()
                 if config.runtime_directory.is_symlink() or info.st_uid != os.getuid() or info.st_mode & 0o077:
                     raise LocalApplicationRejected("local_runtime_directory_not_private")
-                with suppress(InferenceUnavailable):  # Another server has it. The model says why this one cannot start.
+                # Another server may have it. If there is a model, that one says why this server cannot start.
+                with suppress(InferenceUnavailable) if ask.refusal is None else nullcontext():
                     running.acquire()
                 if ask.refusal is None:
                     await start_model()

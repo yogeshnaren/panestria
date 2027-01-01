@@ -51,7 +51,7 @@ from panestria.kernel.local_setup import ask_policy
 from panestria.kernel.uow import UnitOfWork
 from panestria.ops import database
 from panestria.ops.folder import NO_FOLDER, OWN_FOLDER, RECORD, ROOT
-from panestria.resources.admission import MODEL_CORES, MODEL_GIB, OTHERS_GIB, admit, too_small_for_model
+from panestria.resources.admission import MODEL_CORES, MODEL_GIB, OTHERS_GIB, admit, local_model_refusal
 from panestria.resources.hardware import read_host_capacity, whole_memory_gib
 from panestria.resources.primary import lease_holder, state_directory
 from panestria.resources.storage import GIB, capacity
@@ -302,7 +302,8 @@ def _allowed(*, require_ac_power: bool = False, allow_battery: bool = False, **o
 
 
 def runs_without_model() -> bool:
-    return too_small_for_model(read_host_capacity().logical_cores, whole_memory_gib())
+    """The rule of the server itself."""
+    return local_model_refusal() is not None
 
 
 def _only_for_model(name: str, check: Callable[[], Check]) -> tuple[str, Callable[[], Check]]:
@@ -482,7 +483,8 @@ def _files() -> Check:
     try:
         load_local_settings(file)
     except LocalApplicationRejected as error:
-        if error.code != "dedicated_model_cache_required":  # The line of the model says this.
+        # If Ask can run here, the line of the model says this.
+        if error.code != "dedicated_model_cache_required" or runs_without_model():
             found, advice = _refused_settings(settings, error.code)
             return Check("files", "PROBLEM", found, advice, stops_setup=not advice.startswith(SETUP))
     if len(os.fsencode(settings.runtime_directory / "model/model.sock")) > 107:  # Linux allows no longer one.
@@ -491,19 +493,34 @@ def _files() -> Check:
     return Check("files", "OK", f"{folder}, private")
 
 
+def model_folder_refused(settings: LocalApplicationSettings) -> tuple[str, str]:
+    """The server needs this folder also where it runs without the model. There it may be empty."""
+    file, models, own = installation.settings_file(), settings.model_cache, installation.folder() / "models"
+    if models.exists() and (not models.is_dir() or {entry.name for entry in models.iterdir()} - {"blobs", "manifests"}):
+        found = f"There is something else than the model in {models}"
+        return found, f"Move it away with `{move_away(models)}`, then run `panestria setup`."
+    found = f"The folder {models} of the local model is not complete, and the server does not start without it"
+    if models == own:
+        return found, SETUP
+    return found, f"Change `model_cache` in `{file}` to `{own}`, then run `panestria setup`."
+
+
 def _refused_settings(settings: LocalApplicationSettings, code: str) -> tuple[str, str]:
     """What is wrong if the settings are valid, but not what they name. Nothing here costs the owner any data."""
     file, token, models = installation.settings_file(), settings.token_file, settings.model_cache
+    repair = "panestria setup" if runs_without_model() else "panestria model pull"
     try:
         is_link = stat.S_ISLNK(models.lstat().st_mode)
     except PermissionError:  # For example in the home folder of another user.
-        advice = f"Change `model_cache` in `{file}` to a folder of yours, then run `panestria model pull`."
+        advice = f"Change `model_cache` in `{file}` to a folder of yours, then run `{repair}`."
         return f"You may not look into {models.parent}, where the model should be", advice
     except OSError:
         is_link = False
     if is_link:
-        advice = f"Remove the link with `rm '{models}'`, then run `panestria model pull`. What it points to stays."
+        advice = f"Remove the link with `rm '{models}'`, then run `{repair}`. What it points to stays."
         return f"{models} is a link, but Ask needs a folder of its own there", advice
+    if code == "dedicated_model_cache_required":
+        return model_folder_refused(settings)
     if code == "local_path_invalid":
         return f"A path in {file} does not begin with /", "Correct it there."
     if code == "local_path_overlap":

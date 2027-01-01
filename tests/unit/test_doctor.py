@@ -26,12 +26,13 @@ from panestria import installation
 from panestria.brokers.harness.event_parser import CLAUDE_VERSION
 from panestria.cli import setup
 from panestria.cli.main import app
-from panestria.config_local import LocalApplicationSettings
+from panestria.config_local import LocalApplicationRejected, LocalApplicationSettings, load_local_settings
 from panestria.contracts.hardware import HostCapacity
 from panestria.inference import runtime
 from panestria.ops import database, doctor
 from panestria.ops.doctor import Check, examine
 from panestria.ops.folder import Folder, SetupStopped
+from panestria.resources import admission
 from panestria.resources.primary import PrimaryLease
 from panestria.resources.storage import Capacity
 from panestria.sandbox import images
@@ -65,6 +66,19 @@ def fake_docker(folder: Path, info: str, inspect: str = "exit 0") -> None:
     script = f'#!/bin/sh\nif [ "$1" = info ]; then\n{info}\nelse\n{inspect}\nfi\n'
     (folder / "docker").write_text(script)
     (folder / "docker").chmod(0o755)
+
+
+@pytest.fixture(autouse=True)
+def large_enough(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For the local model, whatever computer runs these tests."""
+    monkeypatch.setattr(doctor, "local_model_refusal", lambda: None)
+
+
+def make_too_small(monkeypatch: pytest.MonkeyPatch, cores: int = 2, whole: float = 15.6) -> None:
+    monkeypatch.setattr(doctor, "whole_memory_gib", lambda: whole)
+    monkeypatch.setattr(
+        doctor, "local_model_refusal", lambda: "too_small" if admission.too_small_for_model(cores, whole) else None
+    )
 
 
 @pytest.fixture
@@ -302,14 +316,16 @@ def test_a_computer_that_is_too_small_for_the_model(
     """Panestria runs there without the model. So nothing that only the model needs is a problem."""
     observed = HostCapacity(logical_cores=cores, ram_available_gib=1.0, on_ac_power=False)
     monkeypatch.setattr(doctor, "read_host_capacity", lambda: observed)
-    monkeypatch.setattr(doctor, "whole_memory_gib", lambda: whole)
+    make_too_small(monkeypatch, cores, whole)
     monkeypatch.setattr(runtime, "OLLAMA_BINARY", installed.model_cache / "no-ollama")
-    shutil.rmtree(installed.model_cache / "blobs")
+    for file in [path for path in installed.model_cache.rglob("*") if path.is_file()]:
+        file.unlink()
     monkeypatch.setattr(doctor, "capacity", lambda _: Capacity("OBSERVED", available_bytes=2 * 1024**3))
     small = look(named)
     assert small.status == "OPTIONAL" and "runs without it" in small.found and "Ask" in small.advice
-    for name in ("ollama", "model", "start", "power", "disk"):
-        assert look(name).status == "OK", name
+    for name in ("ollama", "model", "start", "power"):
+        assert look(name) == Check(name, "OK", "Not needed without the local model")
+    assert look("disk").status == look("files").status == "OK"
     command = [entry for entry in doctor.EVERYTHING if entry[0] in ("processor", "memory", "model", "power")]
     monkeypatch.setattr("panestria.cli.doctor.examine", lambda: examine(command))
     result = CliRunner().invoke(app, ["doctor"])
@@ -318,11 +334,63 @@ def test_a_computer_that_is_too_small_for_the_model(
     assert body["ask_can_run"] is False and not [c for c in body["checks"] if c["status"] == "PROBLEM"]
 
 
+@pytest.mark.parametrize("outside", [False, True])
+def test_the_folder_of_the_model_on_a_computer_that_is_too_small(
+    installed: LocalApplicationSettings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outside: bool
+) -> None:
+    """The server needs it there too. So doctor and the settings have to agree, and setup must not end in a circle."""
+    make_too_small(monkeypatch)
+    file, own = installation.settings_file(), installed.model_cache
+    models = tmp_path / "disk/models" if outside else own
+    if outside:
+        models.parent.mkdir()
+        own.rename(models)
+        file.write_text(installed.model_copy(update={"model_cache": models}).model_dump_json())
+    folder = setup.Folder(installation.folder())
+    setup._leave_out_model(folder, models)  # A complete one is not touched.
+    assert look("files").status == "OK" and load_local_settings(file)
+
+    (models / "notes.txt").write_text("of the owner")
+    for stop in (lambda: load_local_settings(file), lambda: setup._leave_out_model(folder, models)):
+        with pytest.raises((LocalApplicationRejected, setup.SetupStopped)):
+            stop()
+    extra = look("files")
+    assert extra.status == "PROBLEM" and "something else" in extra.found and str(models) in extra.advice
+
+    shutil.rmtree(models)
+    with pytest.raises(LocalApplicationRejected, match="^dedicated_model_cache_required$"):
+        load_local_settings(file)
+    gone = look("files")
+    assert gone.status == "PROBLEM" and "does not start without it" in gone.found and gone.stops_setup is outside
+    if outside:
+        with pytest.raises(setup.SetupStopped) as stopped:
+            setup._leave_out_model(folder, models)
+        assert stopped.value.advice == gone.advice and f"`{own}`" in gone.advice
+        file.write_text(installed.model_dump_json())  # As the advice says.
+    else:
+        assert gone.advice == doctor.SETUP
+    setup._leave_out_model(folder, own)
+    assert look("files").status == "OK" and load_local_settings(file)
+
+
+def test_doctor_reports_also_if_the_computer_cannot_be_measured(
+    installed: LocalApplicationSettings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused() -> HostCapacity:
+        raise PermissionError("synthetic")
+
+    monkeypatch.setattr(doctor, "read_host_capacity", refused)
+    command = [entry for entry in doctor.EVERYTHING if entry[0] in ("processor", "power", "files")]
+    monkeypatch.setattr("panestria.cli.doctor.examine", lambda: examine(command))
+    result = CliRunner().invoke(app, ["doctor"])
+    assert result.exit_code == 1 and result.output.count("Not known (PermissionError)") == 2, result.output
+
+
 def test_a_computer_that_is_just_large_enough(monkeypatch: pytest.MonkeyPatch) -> None:
     """With 4.5 GiB in all, the model fits only if nothing else runs. Then a question waits, and setup goes on."""
     observed = HostCapacity(logical_cores=4, ram_available_gib=3.0, on_ac_power=True)
     monkeypatch.setattr(doctor, "read_host_capacity", lambda: observed)
-    monkeypatch.setattr(doctor, "whole_memory_gib", lambda: 4.5)
+    make_too_small(monkeypatch, cores=4, whole=4.5)  # By a hair it is not.
     memory = look("memory")
     assert not doctor.runs_without_model() and memory.status == "PROBLEM" and not memory.stops_setup
 
