@@ -270,8 +270,7 @@ database, who can empty a table or remove a trigger, as in the rest of the kerne
 
 Every run gets a container of its own. `sandbox/agent_container.py` says what it is,
 `sandbox/agent_start.py` is the first program in it, and `execution/agent_launcher.py` starts
-it and has the table of the agents. Only Codex 0.163.0 is in that table. `panestria serve`
-does not use any of this yet.
+it and has the table of the agents. Only Codex 0.163.0 is in that table.
 
 **What is in it.** The pinned image that the workers use, and these mounts. Nothing is
 downloaded when a thread starts.

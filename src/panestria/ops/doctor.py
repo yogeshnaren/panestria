@@ -311,7 +311,9 @@ def _only_for_model(name: str, check: Callable[[], Check]) -> tuple[str, Callabl
     return name, lambda: Check(name, "OK", "Not needed without the local model") if runs_without_model() else check()
 
 
-WITHOUT_MODEL = "Ask and everything else that needs the model is off here. The dashboard and your memories work."
+WITHOUT_MODEL = (
+    "Ask and everything else that needs the model is off here. The page, your agents and your memories work."
+)
 
 
 def _processor() -> Check:

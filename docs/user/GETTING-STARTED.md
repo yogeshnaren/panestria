@@ -15,7 +15,7 @@ downloads.
   [`constraints/runtime.txt`](../../constraints/runtime.txt).
 
 A computer with fewer than 4 processor threads or less than 4.5 GB of memory is too small for the language model.
-Panestria runs there without it: you have the dashboard, but Ask gives no answers. Setup sees this by itself and does not
+Panestria runs there without it: you have the page and your agents, but Ask gives no answers. Setup sees this by itself and does not
 download the model, and you do not need Ollama.
 
 ## 1. Prepare the computer
