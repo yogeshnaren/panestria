@@ -72,8 +72,9 @@ class Case:
 def case(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Case]:
     case = Case(tmp_path_factory.mktemp("c"))
     yield case
-    for left in agent_container.using(case.root):
-        assert agent_container.remove(left)
+    for run in {left.run for left in agent_container.using(case.root)}:
+        assert agent_container.remove(run)
+    assert case.nothing_is_left()
 
 
 def test_the_program_signs_in_and_sees_nothing_else(case: Case, docker_way: str) -> None:
