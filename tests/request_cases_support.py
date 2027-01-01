@@ -162,6 +162,7 @@ DOCUMENTS: dict[str, Callable[[Env], Document]] = {
     },
     "/v1/agents/threads/{thread_id}/run": _nothing,
     "/v1/agents/threads/{thread_id}/delete-files": _nothing,
+    "/v1/agents/handovers/{handover_id}/remove": _nothing,
     "/v1/agents/threads/{thread_id}/take-changes": lambda env: {"tree": "0" * 40},
     "/v1/agents/threads/{thread_id}/orders": lambda env: {
         "order_id": str(uuid4()),

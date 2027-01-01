@@ -34,6 +34,7 @@ from serving_support import served
 
 KEY = "k" * 43
 MINE = {"Authorization": f"Bearer {KEY}"}
+NEW = {"id": str(uuid4()), "title": "x", "text": "x"}
 
 
 @pytest.fixture
@@ -214,6 +215,19 @@ def test_a_stranger_is_refused_before_the_text_arrives_and_nothing_is_kept_by_ot
     headers = {"Authorization": "Bearer " + "x" * 43, "Content-Type": "application/json"}
     assert key.client.post("/v1/handover", headers=headers, content=b"no json").status_code == 401
     assert key.client.get("/v1/handover", headers=MINE).headers["cache-control"] == "no-store"
+
+
+def test_without_a_database_it_says_that_it_can_be_tried_again(key: Home, monkeypatch: pytest.MonkeyPatch) -> None:
+    def gone(url: str) -> Any:
+        raise psycopg.OperationalError("private")
+
+    monkeypatch.setattr("panestria.api.routes.handover.open_database", gone)
+    for found in (
+        key.client.get("/v1/handover", headers=MINE),
+        key.client.post("/v1/handover", headers=MINE, json=NEW),
+    ):
+        assert (found.status_code, found.json()["code"]) == (503, "database_unavailable")
+        assert found.json()["retryable"] is True and "private" not in found.text
 
 
 def test_long_gaps_do_not_hide_what_follows(key: Home) -> None:

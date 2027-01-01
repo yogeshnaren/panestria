@@ -41,6 +41,6 @@
     "panestria ask --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
     "panestria db status --help: third-party packages": {"limit": 14, "counts": "Packages that the command has loaded when it ends."},
     "Server start: third-party packages": {"limit": 21, "counts": "Packages that the server's code and the preparation of its readiness check load."},
-    "Dashboard files: kB": {"limit": 410, "reason": "The page for running agents (89 kB): all agents and projects together, conversations, questions that show everything before they can be allowed, and what an agent changed, before the owner takes it over (8 kB). The same page on the owner's phone, which only shows the work, needs 7 kB of it.", "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
+    "Dashboard files: kB": {"limit": 420, "reason": "The page for running agents (89 kB): all agents and projects together, conversations, questions that show everything before they can be allowed, and what an agent changed, before the owner takes it over (8 kB). The same page on the owner's phone, which only shows the work, needs 7 kB of it. Work that the Claude app proposes needs 4 kB.", "counts": "Size of all files in apps/mission-control/dist in kB (1,000 bytes), not compressed and rounded up to the next 10."}
   }
 }
