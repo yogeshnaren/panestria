@@ -7,7 +7,6 @@ validation stays in the trusted client, and task/policy authority stays outside.
 
 from __future__ import annotations
 
-import math
 import os
 import selectors
 import signal
@@ -24,9 +23,6 @@ from pathlib import Path
 ENDPOINT = Path("/gateway/connect.sock")
 LISTEN = ("127.0.0.1", 18080)
 BUFFER_BYTES = 64 * 1024
-THREAD = "thread"  # The third argument for an agent's conversation, which has no end that is known before.
-THREAD_LIVE = 16  # As many as the gate takes.
-THREAD_IDLE_SECONDS = 600.0  # As the gate, which counts for itself.
 
 
 @dataclass(frozen=True)
@@ -119,22 +115,7 @@ class RelayBudget:
             peer.close()
 
 
-class ThreadBudget(RelayBudget):
-    """No limit in total, for a program that lives for hours.
-
-    The gate outside counts bytes and connections per time. Here that would be no limit: a program in the container can
-    go to the gate's socket without this relay.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.remaining = self.maximum = sys.maxsize
-        self.admission = threading.BoundedSemaphore(THREAD_LIVE)
-
-
-def pump(
-    left: socket.socket, right: socket.socket, budget: RelayBudget, deadline: float, idle_seconds: float = math.inf
-) -> None:
+def pump(left: socket.socket, right: socket.socket, budget: RelayBudget, deadline: float) -> None:
     """Bound both directions, drain queued bytes and propagate half-close without blocking writes."""
     sockets = (left, right)
     other = {left: right, right: left}
@@ -144,10 +125,8 @@ def pump(
     shut: set[socket.socket] = set()
     for peer in sockets:
         peer.setblocking(False)
-    look = 0.05 if idle_seconds == math.inf else 1.0  # For hours, that would keep the processor awake.
-    heard = time.monotonic()
     with selectors.DefaultSelector() as selector:
-        while not budget.closing.is_set() and time.monotonic() < min(deadline, heard + idle_seconds):
+        while not budget.closing.is_set() and time.monotonic() < deadline:
             if budget.remaining == 0:
                 readable = {peer: False for peer in sockets}
             if not any(readable.values()) and not any(pending.values()):
@@ -172,8 +151,7 @@ def pump(
                 elif peer in registered:
                     selector.unregister(peer)
                     registered.remove(peer)
-            for key, mask in selector.select(min(look, max(0.0, deadline - time.monotonic()))):
-                heard = time.monotonic()
+            for key, mask in selector.select(min(0.05, max(0.0, deadline - time.monotonic()))):
                 source = key.fileobj
                 if not isinstance(source, socket.socket):
                     raise ValueError("invalid_native_proxy_channel")
@@ -208,10 +186,7 @@ class _Handler(socketserver.BaseRequestHandler):
             server.budget.register(self.request)
             upstream = server.identity.connect()
             server.budget.register(upstream)
-            if isinstance(server.budget, ThreadBudget):
-                pump(self.request, upstream, server.budget, server.deadline, THREAD_IDLE_SECONDS)
-            else:
-                pump(self.request, upstream, server.budget, min(server.deadline, time.monotonic() + 60))
+            pump(self.request, upstream, server.budget, min(server.deadline, time.monotonic() + 60))
         except (OSError, ValueError):
             pass  # Neither request bytes, credential headers nor host paths enter logs.
         finally:
@@ -238,7 +213,6 @@ class RelayServer(socketserver.ThreadingTCPServer):
         budget: RelayBudget | None = None,
         lifetime_seconds: float = 90.0,
     ) -> None:
-        thread = isinstance(budget, ThreadBudget)
         if (
             address[0] != "127.0.0.1"
             or type(lifetime_seconds) not in {int, float}
@@ -248,11 +222,9 @@ class RelayServer(socketserver.ThreadingTCPServer):
         identity.check()
         self.identity = identity
         self.budget = budget if budget is not None else RelayBudget()
-        self.deadline = math.inf if thread else time.monotonic() + lifetime_seconds
-        if thread:
-            self.request_queue_size = THREAD_LIVE  # A program can open several at once.
+        self.deadline = time.monotonic() + lifetime_seconds
         super().__init__(address, _Handler)
-        self.timeout = 1.0 if thread else 0.1
+        self.timeout = 0.1
 
     def process_request(self, request: socket.socket | tuple[bytes, socket.socket], client_address: object) -> None:
         if not isinstance(request, socket.socket):
@@ -277,20 +249,15 @@ def main() -> None:
         raise SystemExit("native_proxy_platform_unavailable")
     if {name for _index, name in socket.if_nameindex()} != {"lo"}:
         raise SystemExit("native_proxy_network_unavailable")
-    numbers, kind = sys.argv[1:3], sys.argv[3:]
-    if (
-        len(numbers) != 2
-        or any(not arg.isdecimal() or not 1 <= len(arg) <= 20 for arg in numbers)
-        or kind not in ([], [THREAD])
-    ):
+    if len(sys.argv) != 3 or any(not arg.isdecimal() or not 1 <= len(arg) <= 20 for arg in sys.argv[1:]):
         raise SystemExit("native_proxy_identity_required")
-    identity = SocketIdentity(ENDPOINT, *map(int, numbers))
+    identity = SocketIdentity(ENDPOINT, int(sys.argv[1]), int(sys.argv[2]))
     try:
-        with RelayServer(LISTEN, identity, budget=ThreadBudget() if kind else RelayBudget()) as server:
+        with RelayServer(LISTEN, identity) as server:
             # Signal handlers only set a flag; acquiring locks/shutdown here
             # could deadlock the serving thread. The accept timeout is bounded.
-            for number in (signal.SIGTERM, signal.SIGINT):
-                signal.signal(number, lambda _signal, _frame: stopped.__setitem__(0, True))
+            for kind in (signal.SIGTERM, signal.SIGINT):
+                signal.signal(kind, lambda _signal, _frame: stopped.__setitem__(0, True))
             print("NATIVE_PROXY_READY", flush=True)
             try:
                 while not stopped[0] and not server.budget.closing.is_set() and time.monotonic() < server.deadline:

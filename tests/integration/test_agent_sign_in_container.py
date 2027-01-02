@@ -19,6 +19,7 @@ from panestria.brokers.harness.codex_sign_in import CodexSignIn
 from panestria.contracts.threads import SignInPage
 from panestria.execution.agent_programs import AgentPrograms
 from panestria.execution.agent_sign_in import AgentSignIn, run_name
+from panestria.sandbox import agent_container
 from panestria.sandbox.agent_container import ENVIRONMENT, PROGRAMS, STATE
 
 pytestmark = pytest.mark.docker_boundary
@@ -59,19 +60,21 @@ class Case:
 
     def containers(self, *more: str) -> list[str]:
         """Those of this test. Others may come and go at any time."""
-        mine = f"label=panestria.run={run_name(self.kept).run}"
-        return docker("ps", *more, "--quiet", "--no-trunc", "--filter", mine).split()
+        mine = f"label=panestria.run={run_name(self.kept, self.root).run}"
+        kind = ("--filter", "label=panestria.purpose=agent")
+        return docker("ps", *more, "--quiet", "--no-trunc", "--filter", mine, *kind).split()
 
     def nothing_is_left(self) -> bool:
-        return not self.containers("--all") and not list((self.root / "gates").iterdir())
+        return not agent_container.using(self.root)
 
 
 @pytest.fixture
 def case(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Case]:
     case = Case(tmp_path_factory.mktemp("c"))
     yield case
-    if left := case.containers("--all"):
-        docker("rm", "--force", "--volumes", *left)
+    for run in {left.run for left in agent_container.using(case.root)}:
+        assert agent_container.remove(run)
+    assert case.nothing_is_left()
 
 
 def test_the_program_signs_in_and_sees_nothing_else(case: Case, docker_way: str) -> None:

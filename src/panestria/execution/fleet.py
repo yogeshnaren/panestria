@@ -31,7 +31,7 @@ from panestria.contracts.threads import (
     ThreadSummary,
 )
 from panestria.execution.agent_copies import Project
-from panestria.failure_log import report_repeated
+from panestria.failure_log import report, report_repeated, say
 from panestria.kernel import threads
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.goals import Actor
@@ -88,6 +88,12 @@ class Launcher(Protocol):
 
         It waits for that end, which can take seconds. After a no, ask again. It can be asked at any time, by two at
         once, and for a run of an earlier server.
+        """
+        ...
+
+    def left(self) -> list[ThreadRun]:
+        """Of which runs something is still there, in the same project. It can be of a run that was gone already, if
+        what was asked for came only after that.
         """
         ...
 
@@ -148,6 +154,17 @@ class Fleet:
                 if self._closing.wait(CHECK_SECONDS):
                     return
         self._until_gone()
+        if not self._closing.is_set():
+            self._remove_late()
+
+    def _remove_late(self) -> None:
+        """What came after its run was gone. It does nothing, but it takes room. The next server looks again."""
+        try:
+            for run in self._launcher.left():
+                if self._do(threads.is_gone, run) and not self._is_gone(run):
+                    say("agent_leftovers_stay", run=f"{run.thread_id}.{run.number}")
+        except Exception as error:
+            report("agent_leftovers_stay", error)
 
     @property
     def limit(self) -> int:

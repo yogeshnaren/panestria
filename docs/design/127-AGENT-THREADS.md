@@ -278,13 +278,12 @@ downloaded when a thread starts.
 | Mount | Can be written |
 |---|---|
 | Copies of the vendor's programs, each with its pinned SHA-256. The hash is taken from the copy | no |
-| The start program and the relay | no |
-| The folder with the socket of the gate | no |
+| The start program | no |
 | In the state folder of the vendor's program: the conversation of this thread, and no other one | yes |
 | In the same folder: the file with the sign-in, which all threads of this vendor share | yes |
 | The thread's copy of the project, at the same path as outside | yes |
 
-It has no network, a root that cannot be written, no capabilities and no way to get new
+Its one network leads to its gate and nowhere else. It has a root that cannot be written, no capabilities and no way to get new
 privileges. It runs as the owner's user, never as root. Memory, processor time, processes, open
 files and the three folders in memory (`/tmp`, the home folder and the state folder of the vendor's
 program) have limits. The environment is a fixed list.
@@ -333,16 +332,32 @@ compares these parts of the answer with what it asked for:
 - its name, its image, and that it has not run yet;
 - all of `HostConfig` and `Config`: the limits, the user, the command, the environment, the labels and
   the rest. A setting there that the check does not know must be empty;
-- the mounts, and that it is in no network;
+- the mounts, and that it is in the network of this run and in no other one;
 - that Docker hides or protects at least the parts of `/proc` and `/sys` that it always does.
 
 The other parts of the answer are not compared, for example which AppArmor profile Docker chose by
 itself. If anything is different, the container is removed and nothing has run. A folder could still
 be replaced after that. So the first program in the container compares the number of every mounted
-file and folder with the one that was checked, and ends if one is different.
+file and folder with the one that was checked, and ends if one is different. It also ends if there
+is a way out of its network, or if its gate does not answer.
 
 **The network.** The one way out is a gate for each run (`sandbox/egress.py`). It opens only the
 servers in its table for this vendor, and only when the TLS greeting names the same server.
+
+The gate is a container of its own (`sandbox/agent_gate.py`, `sandbox/gate_start.py`), and each run
+has a network of its own that only these two are in. It is an internal network of Docker in the mode
+`isolated`. In it, this computer has no address. In an ordinary internal network it has one, and the
+agent would reach every service of the computer that listens there. This was measured. The tests show
+that an agent does not reach the computer, and that an ordinary network is refused. Docker has that
+mode since version 28. An older one leaves it out without a word, so Panestria looks at the version,
+and at what Docker has made.
+
+The gate is also in Docker's ordinary network, because it has to reach the vendor. It listens only in
+the network of its agent, and passes on no packets. It has the same kinds of limits as the agent with
+smaller numbers, three files of Panestria that it cannot write, and nothing of the owner. It ends
+when its input ends. So when a server is killed, the way out closes at once, although the agent can
+still work.
+[ADR 0019](../../adr/0019-the-gate-is-a-container.md) has the reasons and what this does not solve.
 
 | Vendor | Servers | How they are known |
 |---|---|---|
@@ -353,7 +368,7 @@ Codex also has the names of servers for API keys, measurements and plugins. They
 table. Plugins are off, and so are the tools of other services that the owner's account is connected
 with (`apps`). With a sign-in, Codex would ask its vendor for them by itself.
 
-The limits of the gate and of the relay were made for one short task. A thread has others:
+The limits of the gate were made for one short task. A thread has others:
 
 | | Task | Thread | Why |
 |---|---|---|---|
@@ -363,24 +378,22 @@ The limits of the gate and of the relay were made for one short task. A thread h
 | New connections | 16 in total, in the relay | 600 in 10 minutes | More is a program that tries again without a pause |
 | Bytes | 16 MiB in total | 512 MiB in 10 minutes | Every message can carry the whole conversation |
 
-Only the limits of the gate count, because a program can go to its socket without the relay.
-
 **The end.** The container ends when its program ends, when the adapter stops the thread, and when
-its server is gone and the next one looks. `gone` finds the container by the label with the run,
-removes it only when its name and all its labels are those of this run, and says yes only when
-Docker finds nothing any more and the gate is closed. If Docker does not answer within three seconds,
+its server is gone and the next one looks. `gone` finds the container, its gate and their network by
+the label with the run, removes each only when its name and its labels are those of this run, and says
+yes only when Docker finds nothing any more. If Docker does not answer within three seconds,
 the answer is no, and the server asks again later.
 
 If the program ended with an error, the log of the server has the exit code
-(`agent_container_ended`). Two codes come from the
-first program in the container: 90 if a mount was replaced after the check, and 91 if the relay did
-not start.
+(`agent_container_ended`). Three codes come from the
+first program in the container: 90 if a mount was replaced after the check, 91 if the gate did not
+answer, and 92 if its network leads to more than its gate.
 
 Docker has 30 seconds to make a container. After that, the start has failed and the run is cleaned up.
-Docker refuses to make the container later, because the folder of the gate is gone. Only if it had
-already looked at that folder can the container still appear. It is never started. But nobody looks
-for this run again, so it stays until the owner removes it. It has the label
-`panestria.purpose=agent`.
+The same counts for its gate and its network. Docker can still make them later, when the run counts as
+gone. Nothing of that is ever started. It stays until the next start of the server, which looks for
+everything of its project in Docker and removes what belongs to a run that was gone. What is left of a
+sign-in is removed by the next sign-in instead. An uninstall removes both.
 
 **The folder.** It must be a folder of the owner, given without any link and without a comma in its
 path, because Docker would read an option after the comma. Refused are a home folder and everything
@@ -450,7 +463,7 @@ A real account has not been used.
 - Send what it can read to the servers in the table above.
 - Write anything in its copy of the project, also files that the owner's own tools start later.
 - Fill the disk, because the project, the conversation and the sign-in have no limit of their own.
-- Use up the limits of its own container, or stop its relay.
+- Use up the limits of its own container, or cut itself off from its gate.
 - Attack the kernel, which the container shares with the computer.
 
 **Seen with the real Codex** in this container, with a scripted model and no account: it opens,

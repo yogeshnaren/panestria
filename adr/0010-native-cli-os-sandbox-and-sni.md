@@ -2,6 +2,10 @@
 
 Status: accepted owner decision (2026-10-28). Implementation pending; no code changes in this record.
 
+Update 2027-01-01: for the programs of agent threads, [ADR 0019](0019-the-gate-is-a-container.md) proposes another
+network than points 1 and 2 below: the gate in a container of its own, and no relay. It is built on a draft and waits
+for the owner.
+
 Update 2026-12-25: the gateway checks the server name (`sandbox/client_hello.py`), also in the second
 ClientHello after a HelloRetryRequest. It cannot see a host that the request inside the encryption
 names. The container exists for the programs of agent threads, Codex first

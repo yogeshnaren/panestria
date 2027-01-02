@@ -15,6 +15,7 @@ import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,10 +30,9 @@ from cryptography.x509.oid import NameOID
 from panestria.brokers.harness.codex_threads import CodexThread
 from panestria.execution.agent_launcher import AgentPin, ContainerLauncher
 from panestria.execution.agent_programs import AgentPrograms
-from panestria.execution.agent_sign_in import run_name
 from panestria.fsutil import private_dir
 from panestria.kernel.threads import ThreadRun
-from panestria.sandbox import egress
+from panestria.sandbox import agent_container, agent_gate, egress
 from panestria.sandbox.agent_container import PROGRAMS, STATE, AgentLimits, RunName
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -89,6 +89,19 @@ def stand_in(**changed: Any) -> AgentPin:
     return AgentPin(**values | changed)
 
 
+class Gates:
+    """In place of those in Docker, for a test without it. `open` has the runs whose gate is open."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.open: list[RunName] = []
+        monkeypatch.setattr(agent_gate, "open_gate", self._open)
+        monkeypatch.setattr(agent_container, "docker_is_new_enough", lambda: True)
+
+    def _open(self, name: RunName, _hosts: frozenset[str]) -> Any:
+        self.open.append(name)
+        return SimpleNamespace(address="192.0.2.1", close=lambda: self.open.remove(name))
+
+
 class Stand:
     def __init__(self, folder: Path, pin: AgentPin, installed: Path = FIXTURES, limits: AgentLimits = SMALL) -> None:
         self.root, self.project, self.project_id = folder / "agents", folder / "project", str(uuid4())
@@ -126,10 +139,13 @@ class Stand:
         return path.read_text() if path.exists() else ""
 
     def name(self, run: ThreadRun) -> RunName:
-        return RunName(self.project_id, run.thread_id, run.number)
+        return RunName(self.project_id, run.thread_id, run.number, self.root)
 
-    def containers(self) -> list[str]:
-        return docker("ps", "--all", "--quiet", "--filter", f"label=panestria.project={self.project_id}").split()
+    def containers(self, purpose: str = "agent") -> list[str]:
+        mine = f"label=panestria.project={self.project_id}"
+        return docker(
+            "ps", "--all", "--quiet", "--filter", mine, "--filter", f"label=panestria.purpose={purpose}"
+        ).split()
 
     def processes(self, run: ThreadRun) -> list[int]:
         """The numbers that this computer gives to what runs in the container."""
@@ -140,45 +156,51 @@ class Stand:
         self.groups.add(Path("/sys/fs/cgroup" + group))
         return sorted(map(int, found))
 
-    def gates(self) -> list[Path]:
-        return list((self.root / "gates").iterdir())
+    def gates(self) -> list[str]:
+        return self.containers("agent-gate")
+
+    def networks(self) -> list[str]:
+        return docker("network", "ls", "--quiet", "--filter", f"label=panestria.root={self.root}").split()
 
     def nothing_is_left(self) -> bool:
         processes = [path for path in (*self.groups, *(Path(f"/proc/{pid}") for pid in self.pids)) if path.exists()]
-        signs_in = f"label=panestria.run={run_name(self.sign_in.parent).run}"
-        others = docker("ps", "--all", "--quiet", "--filter", signs_in)
-        return not (self.containers() or others or self.gates() or processes)
+        containers = docker("ps", "--all", "--quiet", "--filter", f"label=panestria.root={self.root}")
+        return not (containers or self.networks() or processes)
 
     def clean(self) -> None:
-        if left := self.containers():
+        if left := self.containers() + self.gates():
             docker("rm", "--force", "--volumes", *left)
+        if left := self.networks():
+            docker("network", "rm", *left)
         shutil.rmtree(self.root / "programs")  # The real Codex has 300 MB, and pytest keeps the folders of three runs.
 
 
-class Sockets:
-    """The gate's `socket` module, only that every way out leads to the server of the test."""
-
-    def __init__(self, address: tuple[str, int]) -> None:
-        self._address = address
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(socket, name)
-
-    def create_connection(self, _address: object, **kwargs: Any) -> socket.socket:
-        return socket.create_connection(self._address, **kwargs)
+@cache
+def computer() -> str:
+    """An address of this computer that the gate reaches, and the container of an agent must not."""
+    (network,) = json.loads(docker("network", "inspect", "bridge"))
+    return str(network["IPAM"]["Config"][0]["Gateway"])
 
 
-def lead_to(address: tuple[str, int], monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Returns the list of what the gate is asked for from now on. What is not allowed is refused as always."""
-    asked, real = [], egress.resolve_destination
+def lead_to(address: tuple[str, int], folder: Path, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Returns the list of what the gates are asked for from now on. What is not allowed is refused as always."""
+    asked, real, listening = list[str](), agent_gate._code(), socket.create_server((computer(), 0))
 
-    def resolve(authority: str, allowed: frozenset[str]) -> tuple[str, int]:
-        asked.append(authority)
-        return ("203.0.113.1", 443) if authority.removesuffix(":443") in allowed else real(authority, allowed)
+    def listen() -> None:
+        while True:
+            with listening.accept()[0] as gate, gate.makefile() as lines:
+                asked.append(lines.readline().strip())
+                gate.sendall(b".")
 
-    monkeypatch.setattr(egress, "resolve_destination", resolve)
-    monkeypatch.setattr(egress, "_verify_peer", lambda *_args: None)
-    monkeypatch.setattr(egress, "socket", Sockets(address))
+    threading.Thread(target=listen, daemon=True).start()
+    lead = folder / "lead.json"
+    lead.write_text(json.dumps({"server": address, "test": listening.getsockname()}))
+    code = real | {
+        agent_gate.START: FIXTURES / "gate_that_leads.py",
+        "/panestria/real/gate_start.py": real[agent_gate.START],
+        "/panestria/lead.json": lead,
+    }
+    monkeypatch.setattr(agent_gate, "_code", lambda: code)
     return asked
 
 
@@ -214,7 +236,7 @@ class Shouts:
     """A TLS server that gives everything back in capital letters."""
 
     def __init__(self, folder: Path) -> None:
-        self.socket, (self.context, _) = socket.create_server(("127.0.0.1", 0)), certificates(folder, HOST)
+        self.socket, (self.context, _) = socket.create_server((computer(), 0)), certificates(folder, HOST)
         threading.Thread(target=self._run, daemon=True).start()
 
     def _run(self) -> None:

@@ -25,9 +25,12 @@ from panestria.sandbox.agent_container import RunName
 SECONDS = 16 * 60.0  # The vendor's code is of use for 15 minutes, says its program.
 
 
-def run_name(folder: Path) -> RunName:
-    """For the folder with the sign-in. Always the same, so that the next one finds what a killed one has left."""
-    return RunName("sign-in", str(uuid5(NAMESPACE_URL, str(folder))), 1)
+def run_name(folder: Path, root: Path) -> RunName:
+    """For the folder with the sign-in, which is somewhere in `root`.
+
+    Always the same, so that the next one finds what a killed one has left.
+    """
+    return RunName("sign-in", str(uuid5(NAMESPACE_URL, str(folder))), 1, root)
 
 
 class AgentSignIn(AgentContainers):
@@ -39,13 +42,12 @@ class AgentSignIn(AgentContainers):
             raise KernelDenied("agent_not_supported")
         try:
             folder = private_dir(self._root / SIGN_IN_FOLDER / agent)
-            private_dir(self._root / "gates")
             if (folder / pin.sign_in).is_dir():  # Nothing could replace it, not even a sign-in that worked.
                 failure_log.say("agent_sign_in_failed", agent=agent, cause="sign_in_place_is_a_folder")
                 raise LocalStateUnavailable
         except (LocalStateUnavailable, OSError):
             raise KernelDenied("agent_state_not_private") from None
-        name, new, empty = run_name(folder), folder / "new", folder / "new" / "empty"
+        name, new, empty = run_name(folder, self._root), folder / "new", folder / "new" / "empty"
         offered = False
         try:
             with exclusive_lock(folder / "lock"):

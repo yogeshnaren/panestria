@@ -3,8 +3,9 @@
 The agent can run any command that the owner allows, and nobody can foresee what a command does. So this container is
 the boundary, not the program in it. It is made for one run, checked as a whole before it starts, and then removed.
 
-An own network does not exist in it. The one way out is the socket of the gate (`egress.py`), and the relay in the
-container only makes a proxy of it, because the programs of the vendors know proxies and no such sockets.
+Its one network has nobody else in it but the gate of this run, which is a container too (`agent_gate.py`) and is made
+here in the same way. The network leads neither to the internet nor to this computer. So this is the same with a Docker
+that runs in a virtual machine, as on a Mac.
 """
 
 from __future__ import annotations
@@ -18,42 +19,40 @@ import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from panestria import failure_log
-from panestria.sandbox import agent_start, native_proxy_relay
+from panestria.sandbox import agent_start, gate_start
 from panestria.sandbox.docker_socket import docker_socket
 from panestria.sandbox.profiles import DEFAULT_IMAGE, SandboxRejected
 from panestria.sandbox.runner import ask_docker
 
 INSIDE = "/panestria"  # Everything that is not the project.
 PROGRAMS, STATE, HOME = f"{INSIDE}/bin", f"{INSIDE}/state", f"{INSIDE}/home"
-_RELAY, _START, _PYTHON = f"{INSIDE}/relay.py", f"{INSIDE}/start.py", "/usr/local/bin/python"
-_GATE = str(native_proxy_relay.ENDPOINT.parent)
-_PROXY = "http://{}:{}".format(*native_proxy_relay.LISTEN)
-# All that every program finds in its environment.
+START, _PYTHON = f"{INSIDE}/start.py", "/usr/local/bin/python"
+# What every program finds in its environment, besides the address of its gate.
 ENVIRONMENT: Mapping[str, str] = {
     "PATH": "/usr/local/bin:/usr/bin:/bin",
     "LANG": "C.UTF-8",
     "HOME": HOME,
     "TMPDIR": "/tmp",
-    "HTTPS_PROXY": _PROXY,
-    "https_proxy": _PROXY,
     "NO_PROXY": "localhost,127.0.0.1",
 }
 # A project there would hide what the container needs, or show what belongs to the computer.
-TAKEN = tuple(map(Path, (INSIDE, _GATE, "/proc", "/sys", "/dev", "/run", "/usr", "/etc")))
+TAKEN = tuple(map(Path, (INSIDE, "/proc", "/sys", "/dev", "/run", "/usr", "/etc")))
 # What Docker hides from every container, unless somebody asks it not to.
 _HIDDEN = {"/proc/kcore", "/proc/keys", "/proc/timer_list", "/sys/firmware"}
 _FIXED = {"/proc/bus", "/proc/fs", "/proc/irq", "/proc/sys", "/proc/sysrq-trigger"}
+_OLDEST = (1, 48)  # Of Docker's interface: Docker 28, the first with a network that does not reach the computer.
 _DOCKER_SECONDS = 10  # For one step.
 _QUICK_SECONDS = 3  # For a question that is asked often. Docker needs some milliseconds.
-_CREATE_SECONDS = 30  # A container that comes after that is never started, but nobody removes it.
+CREATE_SECONDS = 30  # What comes after that is never used. The next server removes it (`using`).
 _AS_TOLD = (0, 128 + signal.SIGTERM)  # How a program ends that was told to.
 _WHY = {
     agent_start.MOUNT_CHANGED: " (a mount was replaced after the check)",
-    agent_start.RELAY_UNAVAILABLE: " (the relay did not start)",
+    agent_start.GATE_UNAVAILABLE: " (its gate did not answer)",
+    agent_start.NETWORK_OPEN: " (its network leads to more than its gate)",
 }
 # What the `docker` program needs to find the same Docker as Panestria does.
 _DOCKER_SETTINGS = """PATH HOME XDG_RUNTIME_DIR DOCKER_HOST DOCKER_CONFIG DOCKER_CONTEXT DOCKER_TLS DOCKER_TLS_VERIFY
@@ -74,15 +73,21 @@ LIMITS = AgentLimits()
 
 @dataclass(frozen=True)
 class RunName:
-    """Which run a container belongs to. Any server of the same project finds it again with this."""
+    """Which run something in Docker belongs to. Any server of the same project finds it again with this."""
 
     project_id: str
     thread_id: str
     number: int
+    root: Path  # The folder for the agents of this installation. Several installations can use the same Docker.
 
     @property
     def container(self) -> str:
         return f"panestria-agent-{UUID(self.thread_id).hex}-{self.number}"
+
+    @property
+    def gate(self) -> str:
+        """The container of its gate, and also the network between the two."""
+        return f"panestria-gate-{UUID(self.thread_id).hex}-{self.number}"
 
     @property
     def run(self) -> str:
@@ -90,7 +95,41 @@ class RunName:
 
     @property
     def labels(self) -> dict[str, str]:
-        return {"panestria.purpose": "agent", "panestria.project": self.project_id, "panestria.run": self.run}
+        return {
+            "panestria.purpose": "agent",
+            "panestria.project": self.project_id,
+            "panestria.run": self.run,
+            "panestria.root": str(self.root),
+        }
+
+
+class Box(Protocol):
+    """A container that `create` can make and compare."""
+
+    @property
+    def container(self) -> str: ...
+    @property
+    def labels(self) -> dict[str, str]: ...
+    @property
+    def limits(self) -> AgentLimits: ...
+    @property
+    def networks(self) -> tuple[str, ...]: ...
+    @property
+    def mounts(self) -> tuple[tuple[Path, str, bool], ...]:
+        """From where, to where, and whether it can be written."""
+        ...
+
+    @property
+    def folders(self) -> dict[str, str]:
+        """Those that exist in memory only, with their options."""
+        ...
+
+    @property
+    def system(self) -> dict[str, str]:
+        """Settings of its own network, by the names of the kernel."""
+        ...
+
+    def command(self) -> list[str]: ...
 
 
 @dataclass(frozen=True)
@@ -103,19 +142,27 @@ class AgentBox:
     programs: Mapping[str, Path]  # The files of the vendor, by the names that they have in `PROGRAMS`.
     kept: Mapping[str, Path]  # What lasts of `STATE`, by its name there. All the rest is new in every run.
     project: Path  # The same path inside, because the program names files by it.
-    gate: Path  # The folder with the socket.
+    gate: str  # Its address in the network of this run.
     hosts: frozenset[str]  # What the gate lets through. It only stands on the container, for whoever looks at it.
     limits: AgentLimits = LIMITS
 
     @property
+    def container(self) -> str:
+        return self.name.container
+
+    @property
+    def networks(self) -> tuple[str, ...]:
+        return (self.name.gate,)
+
+    @property
+    def system(self) -> dict[str, str]:
+        return {}
+
+    @property
     def mounts(self) -> tuple[tuple[Path, str, bool], ...]:
-        """From where, to where, and whether it can be written."""
-        relay, start = (Path(str(module.__file__)).resolve() for module in (native_proxy_relay, agent_start))
         return (
             *((path, f"{PROGRAMS}/{name}", False) for name, path in self.programs.items()),
-            (relay, _RELAY, False),
-            (start, _START, False),
-            (self.gate, _GATE, False),
+            (Path(agent_start.__file__).resolve(), START, False),
             *((path, f"{STATE}/{name}", True) for name, path in self.kept.items()),
             (self.project, str(self.project), True),
         )
@@ -123,6 +170,23 @@ class AgentBox:
     @property
     def labels(self) -> dict[str, str]:
         return self.name.labels | {"panestria.hosts": ",".join(sorted(self.hosts))}
+
+    @property
+    def folders(self) -> dict[str, str]:
+        size, (uid, gid) = f"rw,nosuid,nodev,size={self.limits.tmp_bytes}", _user().split(":")
+        private = f"{size},mode=0700,uid={uid},gid={gid}"
+        return {"/tmp": f"{size},mode=1777", HOME: private, STATE: private}
+
+    def command(self) -> list[str]:
+        proxy = f"http://{self.gate}:{gate_start.PORT}"
+        plan = {
+            "mounted": [[target, *_identity(source)] for source, target, _ in self.mounts],
+            "gate": [self.gate, gate_start.PORT],
+            "folder": str(self.project),
+            "argv": self.argv,
+            "env": {**ENVIRONMENT, "HTTPS_PROXY": proxy, "https_proxy": proxy, **self.env},
+        }
+        return ["-I", START, json.dumps(plan)]
 
 
 def image_is_here() -> bool:
@@ -137,21 +201,29 @@ def image_is_here() -> bool:
         return False
 
 
-def create(box: AgentBox) -> str:
+def docker_is_new_enough() -> bool:
+    """`SandboxRejected` if Docker does not answer."""
+    version = docker("version", "--format", "{{.Server.APIVersion}}", timeout=_QUICK_SECONDS).strip()
+    return tuple(map(int, version.split("."))) >= _OLDEST
+
+
+def create(box: Box) -> str:
     """Create the container and compare it with what was asked for. Nothing runs yet. Returns its id.
 
     A wrong one is removed by its id, because its name and labels can be wrong too. Without an id, `remove` finds it.
     """
-    image, command, identity = _image(), _command(box), ""
+    image, command, identity = _image(), box.command(), ""
     try:
-        identity = _docker(*_arguments(box, command), timeout=_CREATE_SECONDS).strip()
+        identity = docker(*_arguments(box, command), timeout=CREATE_SECONDS).strip()
+        for network in box.networks[1:]:
+            docker("network", "connect", network, identity)
         if wrong := _differences(_inspect(identity), box, command, image):
             raise SandboxRejected("agent_container_differs: " + ", ".join(wrong))
         return identity
     except BaseException:
         if identity:
             with contextlib.suppress(SandboxRejected):
-                _docker("rm", "--force", "--volumes", identity)
+                docker("rm", "--force", "--volumes", identity)
         raise
 
 
@@ -165,37 +237,71 @@ def client(identity: str) -> tuple[tuple[str, ...], dict[str, str]]:
 
 
 def remove(name: RunName) -> bool:
-    """End and remove the container of this run, and no other one. True only when Docker says that there is none."""
+    """End and remove what belongs to this run, and nothing else: its container, its gate and their network.
+
+    True only when Docker says that there is nothing any more.
+    """
+    mine = f"label=panestria.run={name.run}"
     try:
-        for identity in _found(name):
+        for identity in _listed(mine):
             actual = _inspect(identity)
-            labels = actual["Config"]["Labels"]
-            if actual["Name"] != "/" + name.container or any(labels.get(k) != v for k, v in name.labels.items()):
+            whose = {f"/{name.container}": "", f"/{name.gate}": "its gate: "}.get(actual["Name"])
+            if whose is None or not _is_of(name, actual["Config"]["Labels"]):
                 return False
-            _docker("rm", "--force", "--volumes", identity)
+            docker("rm", "--force", "--volumes", identity)
             if fault := _fault(actual["State"]):  # Said once: a removal that failed is tried again and again.
-                failure_log.say("agent_container_ended", run=name.run, cause=fault)
-        return not _found(name)
+                failure_log.say("agent_container_ended", run=name.run, cause=whose + fault)
+        for identity in _networks(mine):
+            network = json.loads(docker("network", "inspect", identity))[0]
+            if network["Name"] != name.gate or not _is_of(name, network["Labels"]):
+                return False
+            docker("network", "rm", "--force", identity)
+        return not (_listed(mine) or _networks(mine))
     except SandboxRejected:
         return False
 
 
-def using(folder: Path) -> dict[str, str]:
-    """The containers of agents and sign-ins that have something of this folder, by their ids.
+@dataclass(frozen=True)
+class Left:
+    """Something in Docker that belongs to a run."""
 
-    It has to be the one for the agents of an installation. All of them also have two files of Panestria's own program,
-    and several installations can use the same one.
+    run: RunName
+    kind: Literal["container", "network"]
+    name: str
+
+
+def using(root: Path) -> list[Left]:
+    """What is in Docker for the agents and sign-ins of an installation. `root` is its folder for them.
+
+    What disappears while this looks is left out.
     """
-    found = {}
-    for identity in _listed("label=panestria.purpose=agent"):
-        actual = _inspect(identity)
-        if any(Path(mount.get("Source", "")).is_relative_to(folder) for mount in actual["Mounts"]):
-            found[identity] = str(actual["Name"]).removeprefix("/")
+    wanted, found = f"label=panestria.root={root}", list[Left]()
+
+    def add(kind: Literal["container", "network"], name: str, labels: dict[str, str]) -> None:
+        thread_id, _, number = labels["panestria.run"].rpartition(".")
+        found.append(Left(RunName(labels["panestria.project"], thread_id, int(number), root), kind, name))
+
+    for identity in _listed(wanted):
+        try:
+            actual = _inspect(identity)
+        except SandboxRejected:
+            if identity in _listed(wanted):
+                raise
+            continue
+        add("container", actual["Name"].removeprefix("/"), actual["Config"]["Labels"])
+    for identity in _networks(wanted):
+        try:
+            network = json.loads(docker("network", "inspect", identity))[0]
+        except SandboxRejected:
+            if identity in _networks(wanted):
+                raise
+            continue
+        add("network", network["Name"], network["Labels"])
     return found
 
 
-def end(identity: str) -> None:
-    _docker("rm", "--force", "--volumes", identity)
+def _is_of(name: RunName, labels: dict[str, str]) -> bool:
+    return all(labels.get(key) == value for key, value in name.labels.items() if key != "panestria.purpose")
 
 
 def _fault(state: dict[str, Any]) -> str:
@@ -208,42 +314,30 @@ def _fault(state: dict[str, Any]) -> str:
     return f"exit code {code}{_WHY.get(code, '')}"
 
 
-def _docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:
+def docker(*args: str, timeout: float = _DOCKER_SECONDS) -> str:
     until = time.monotonic() + timeout
-    docker = docker_socket(_QUICK_SECONDS)
-    if docker is None:
+    direct = docker_socket(_QUICK_SECONDS)
+    if direct is None:
         timeout = until - time.monotonic()
         if timeout <= 0:  # Docker was silent. Its program would ask it once more.
             raise SandboxRejected("container_runtime_unavailable")
-    return ask_docker(docker, list(args), timeout=timeout).stdout  # A slow Docker that answers has all of it.
+    return ask_docker(direct, list(args), timeout=timeout).stdout  # A slow Docker that answers has all of it.
 
 
 def _listed(wanted: str) -> list[str]:
-    return _docker("ps", "--all", "--quiet", "--no-trunc", "--filter", wanted, timeout=_QUICK_SECONDS).split()
+    return docker("ps", "--all", "--quiet", "--no-trunc", "--filter", wanted, timeout=_QUICK_SECONDS).split()
 
 
-def _found(name: RunName) -> list[str]:
-    return _listed(f"label=panestria.run={name.run}")
+def _networks(wanted: str) -> list[str]:
+    return docker("network", "ls", "--quiet", "--no-trunc", "--filter", wanted, timeout=_QUICK_SECONDS).split()
 
 
 def _inspect(identity: str) -> dict[str, Any]:
-    return dict(json.loads(_docker("inspect", identity))[0])
+    return dict(json.loads(docker("inspect", identity))[0])
 
 
 def _image() -> dict[str, Any]:
-    return dict(json.loads(_docker("image", "inspect", DEFAULT_IMAGE, timeout=_QUICK_SECONDS))[0])
-
-
-def _command(box: AgentBox) -> list[str]:
-    socket = (box.gate / native_proxy_relay.ENDPOINT.name).stat()
-    plan = {
-        "mounted": [[target, *_identity(source)] for source, target, _ in box.mounts],
-        "relay": [_RELAY, str(socket.st_dev), str(socket.st_ino), native_proxy_relay.THREAD],
-        "folder": str(box.project),
-        "argv": box.argv,
-        "env": {**ENVIRONMENT, **box.env},
-    }
-    return ["-I", _START, json.dumps(plan)]
+    return dict(json.loads(docker("image", "inspect", DEFAULT_IMAGE, timeout=_QUICK_SECONDS))[0])
 
 
 def _identity(path: Path) -> tuple[int, int]:
@@ -267,16 +361,9 @@ def _user() -> str:
     return f"{os.getuid()}:{os.getgid()}"
 
 
-def _folders(limits: AgentLimits) -> dict[str, str]:
-    """Those that exist in memory only."""
-    size, (uid, gid) = f"rw,nosuid,nodev,size={limits.tmp_bytes}", _user().split(":")
-    private = f"{size},mode=0700,uid={uid},gid={gid}"
-    return {"/tmp": f"{size},mode=1777", HOME: private, STATE: private}
-
-
-def _arguments(box: AgentBox, command: list[str]) -> list[str]:
+def _arguments(box: Box, command: list[str]) -> list[str]:
     limits = box.limits
-    args = ["create", "--name", box.name.container, "--pull", "never", "--network", "none", "--user", _user()]
+    args = ["create", "--name", box.container, "--pull", "never", "--network", box.networks[0], "--user", _user()]
     args += ["--read-only", "--log-driver", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges=true"]
     args += ["--memory", str(limits.memory_bytes), "--memory-swap", str(limits.memory_bytes)]
     args += ["--cpus", str(limits.cpu_nanos / 10**9), "--pids-limit", str(limits.pids)]
@@ -285,8 +372,10 @@ def _arguments(box: AgentBox, command: list[str]) -> list[str]:
     args += ["--workdir", "/", "--entrypoint", _PYTHON]
     for key, value in box.labels.items():
         args += ["--label", f"{key}={value}"]
-    for folder, options in _folders(limits).items():
+    for folder, options in box.folders.items():
         args += ["--tmpfs", f"{folder}:{options}"]
+    for key, value in box.system.items():
+        args += ["--sysctl", f"{key}={value}"]
     for source, target, writable in box.mounts:
         if "," in str(source):
             raise SandboxRejected("agent_mount_has_a_comma")  # Docker would read an option after it.
@@ -294,7 +383,7 @@ def _arguments(box: AgentBox, command: list[str]) -> list[str]:
     return [*args, DEFAULT_IMAGE, *command]
 
 
-def _differences(actual: dict[str, Any], box: AgentBox, command: list[str], image: dict[str, Any]) -> list[str]:
+def _differences(actual: dict[str, Any], box: Box, command: list[str], image: dict[str, Any]) -> list[str]:
     """Where the container is not what was asked for. A setting that this list does not know has to be empty."""
     limits, given = box.limits, image["Config"]
     mounts = [
@@ -302,7 +391,7 @@ def _differences(actual: dict[str, Any], box: AgentBox, command: list[str], imag
         for source, target, writable in box.mounts
     ]
     host = {
-        "NetworkMode": "none",
+        "NetworkMode": box.networks[0],
         "ReadonlyRootfs": True,
         "Init": True,
         "LogConfig": {"Type": "none", "Config": {}},
@@ -317,7 +406,6 @@ def _differences(actual: dict[str, Any], box: AgentBox, command: list[str], imag
             {"Name": "core", "Hard": 0, "Soft": 0},
             {"Name": "nofile", "Hard": limits.files, "Soft": limits.files},
         ],
-        "Tmpfs": _folders(limits),
         "Mounts": mounts,
         # What Docker sets by itself.
         "IpcMode": "private",
@@ -325,6 +413,7 @@ def _differences(actual: dict[str, Any], box: AgentBox, command: list[str], imag
         "ShmSize": 64 * 1024**2,
         "Runtime": "runc",
     }
+    host |= {key: value for key, value in (("Tmpfs", box.folders), ("Sysctls", box.system)) if value}
     config = {
         "Hostname": actual["Id"][:12],
         "User": _user(),
@@ -344,11 +433,11 @@ def _differences(actual: dict[str, Any], box: AgentBox, command: list[str], imag
     hidden, fixed = (set(found.pop(key, None) or ()) for key in ("MaskedPaths", "ReadonlyPaths"))
     seen = sorted((each["Type"], each["Source"], each["Destination"], each["RW"]) for each in actual["Mounts"])
     checks = {
-        "Name": actual["Name"] == "/" + box.name.container,
+        "Name": actual["Name"] == "/" + box.container,
         "Image": actual["Image"] == image["Id"],
         "Status": actual["State"]["Status"] == "created",
         "Mounted": seen == sorted(("bind", str(source), target, writable) for source, target, writable in box.mounts),
-        "Networks": set(actual["NetworkSettings"]["Networks"]) == {"none"},
+        "Networks": set(actual["NetworkSettings"]["Networks"]) == set(box.networks),
         "MaskedPaths": hidden >= _HIDDEN and fixed >= _FIXED,
     }
     wrong = [name for name, right in checks.items() if not right]

@@ -28,6 +28,7 @@ export const Arrow = () => <svg width="16" height="16" fill="none" stroke="curre
 export const whyNot = (agent: string, reason: string) => ({agent_unavailable:'Cannot be used now. To look for the reason: panestria doctor', agent_not_supported:'Comes later',
   agent_program_missing:`Set it up first: panestria agents add ${agent}`, agent_sign_in_missing:`Sign in first: panestria agents sign-in ${agent}`,
   agent_sign_in_damaged:`Sign in again: panestria agents sign-in ${agent}`, agent_docker_unavailable:'Docker does not answer. Start it, then wait a moment. To look for the reason: panestria doctor',
+  agent_docker_too_old:'This Docker is too old to keep an agent away from your computer. Update it to version 28 or newer',
   agent_image_missing:'Get its container first: panestria sandbox prepare-image', agent_folder_refused:'No agent may work in the folder where Panestria keeps its data. Its path has a comma or a link, or other private files are near it',
   // These are known only when it starts.
   agent_project_not_usable:'Your project cannot be copied. It must be the top folder of a Git repository with a commit', agent_copy_failed:'Your project could not be copied. Perhaps the disk is full',

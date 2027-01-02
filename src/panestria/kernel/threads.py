@@ -432,6 +432,16 @@ def confirm_gone(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> None:
         raise KernelDenied("thread_run_not_ended")
 
 
+def is_gone(uow: UnitOfWork, actor: Actor, run: ThreadRun) -> bool:
+    """Whether that was confirmed. False for a run that is not known here."""
+    row = uow.execute(
+        "SELECT gone_at IS NOT NULL FROM panestria.agent_thread_run"
+        " WHERE thread_id=%s AND run=%s AND owner_id=%s AND project_id=%s",
+        (run.thread_id, run.number, actor.owner_id, actor.project_id),
+    ).fetchone()
+    return row is not None and bool(row[0])
+
+
 def threads(uow: UnitOfWork, actor: Actor, *, limit: int = 100) -> list[ThreadSummary]:
     """Those that need the owner first, then the newest."""
     rows = uow.execute(

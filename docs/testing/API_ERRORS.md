@@ -83,15 +83,16 @@ question, a stored value or an address.
 | `database_unavailable` | The database cannot be used. | once a minute for each cause |
 | `database_refused_value` | The database refused a value of a request, which got a 422. | the same |
 | `ask_resource_unavailable`, `build_intake_unavailable`, `build_progress_unavailable`, `build_review_unavailable`, `research_intake_unavailable`, `run_unavailable` | A file, a folder or a program that the route needs cannot be used. | the same |
+| `agent_leftovers_stay` | Docker made something for an agent too late, and the server could not find or remove it at its start. It does nothing, but takes room. `run` says for which run. Without it, the look itself failed, and the line has the kind of error. The next start tries again. | once for each start and run |
 | `agent_check_failed` | Whether an agent can be used could not be found out. `agent` says which one. | the same, for each agent |
 | `agent_copy_failed` | The project could not be copied for an agent, or the folder of a new thread cannot be. `thread` says for which thread, and a new one has none yet. `cause` is what is wrong, without names of files: which step ended how and, if Git said a known reason, that reason. An error of the operating system has its `errno` instead. | every time |
 | `agent_changes_not_read` | What an agent changed in its copy could not be read. `thread` says for which one, and `cause` which step ended how, without names of files. | every time |
 | `agent_branch_not_made` | The branch with an agent's changes could not be made in the owner's repository. `thread` and `cause` are as above. | every time |
 | `agent_files_not_deleted` | The files of an agent thread could not all be deleted. `thread` says for which one. An error of the operating system has its number. | every time |
 | `agent_container_refused` | The container of an agent was not made, or it was not what Panestria had asked for. `run` says for which thread and which start of it, here and below. `cause` says what was wrong. | every time |
-| `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why. | every time |
+| `agent_gate_failed` | The gate to the servers of an agent's vendor could not be opened. `cause` says why: `agent_network_differs` and `agent_container_differs` name what Docker made in another way, `agent_gate_did_not_start` and `agent_gate_did_not_open` mean that its program did not run, and `container_operation_failed` that Docker refused a step, for example because it has no room for one more network. | every time |
 | `agent_sign_in_failed` | The owner could not sign in to an agent. `agent` says which one, and `cause` is a fixed word for what was wrong, such as `sign_in_place_is_a_folder`: remove the folder `auth.json` then. | every time |
-| `agent_container_ended` | The program of an agent ended with an error, or never started. `cause` has the exit code. | at most once for each run |
+| `agent_container_ended` | The program of an agent, or its gate, ended with an error or never started. `cause` has the exit code. | at most once for each run |
 | `agent_changes_unknown` | Which files of a project have changes without a commit could not be found out. This is no reason against the thread, and the answer says that it is not known. `cause` says which step ended how. An error of the operating system has its `errno` instead. | every time |
 | `log_lines_lost` | Nobody took the lines from stderr for a while, for example after Ctrl+S in the terminal. `lines` says how many are missing. The server never waits for them. | after each such time |
 

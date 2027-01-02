@@ -9,9 +9,9 @@ import re
 import stat
 import subprocess
 import sys
-import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +21,7 @@ from uuid import uuid4
 import pytest
 
 import panestria
-from agent_container_support import FIXTURES, sha256, stand_in
+from agent_container_support import FIXTURES, Gates, sha256, stand_in
 from panestria.brokers.harness.codex_threads import CODEX_VERSION
 from panestria.execution import agent_copies, agent_launcher, agent_programs
 from panestria.execution.agent_copies import ProjectCopies
@@ -30,8 +30,8 @@ from panestria.execution.agent_programs import AgentPrograms, by_number
 from panestria.fsutil import private_dir
 from panestria.kernel.errors import KernelDenied
 from panestria.kernel.threads import ThreadRun
-from panestria.sandbox import agent_container
-from panestria.sandbox.agent_container import AgentLimits
+from panestria.sandbox import agent_container, agent_gate
+from panestria.sandbox.agent_container import AgentLimits, RunName
 from panestria.sandbox.egress import HOSTS
 from panestria.sandbox.profiles import SandboxRejected
 
@@ -49,6 +49,7 @@ class Case:
         monkeypatch.setattr(agent_container, "image_is_here", lambda: self.image)
         monkeypatch.setattr(agent_container, "remove", lambda _name: True)
         monkeypatch.setattr(agent_container, "create", self.create)
+        self.gates = Gates(monkeypatch)
         self.launcher = self.with_pin(stand_in())
         self.programs = AgentPrograms(self.root / "programs")
         self.programs.keep(stand_in().versions, FIXTURES)
@@ -69,7 +70,7 @@ class Case:
         with pytest.raises(KernelDenied) as refused:
             self.launcher.launch(run or ThreadRun(str(uuid4()), 1, None, None), "codex")
         assert bool(self.created) == (refused.value.code == "agent_container_refused")
-        assert not (self.root / "gates").exists() or not list((self.root / "gates").iterdir())
+        assert not self.gates.open
         return refused.value.code
 
     @property
@@ -110,8 +111,10 @@ def test_what_an_agent_gets_at_most(case: Case) -> None:
 
 
 def test_every_run_of_a_thread_has_a_container_of_its_own() -> None:
-    first, second = (agent_container.RunName("p", "00000000-0000-0000-0000-00000000000a", number) for number in (1, 2))
-    assert first.container != second.container and first.labels != second.labels
+    first, second = (
+        agent_container.RunName("p", "00000000-0000-0000-0000-00000000000a", number, Path("/x")) for number in (1, 2)
+    )
+    assert len({first.container, second.container, first.gate, second.gate}) == 4 and first.labels != second.labels
 
 
 # The folder that an agent works in.
@@ -196,7 +199,7 @@ def test_no_folder_with_a_comma(case: Case) -> None:
     case.given.mkdir(parents=True)
     assert case.launch() == "agent_folder_refused"
     with pytest.raises(SandboxRejected, match="^agent_mount_has_a_comma$"):  # Such as a folder of Panestria.
-        agent_container._arguments(replace(box, gate=Path("/one, two")), [])
+        agent_container._arguments(replace(box, project=Path("/one, two")), [])
 
 
 def test_no_folder_of_another_user(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -205,7 +208,7 @@ def test_no_folder_of_another_user(case: Case, monkeypatch: pytest.MonkeyPatch) 
     assert case.launch() == "agent_folder_refused"
 
 
-@pytest.mark.parametrize("taken", ["/proc", "/sys", "/dev", "/run", "/usr", "/etc", "/gateway", "/panestria"])
+@pytest.mark.parametrize("taken", ["/proc", "/sys", "/dev", "/run", "/usr", "/etc", "/panestria"])
 def test_no_folder_whose_place_the_container_needs(case: Case, monkeypatch: pytest.MonkeyPatch, taken: str) -> None:
     """These belong to root on a usual computer. If not, the path alone is enough."""
     assert Path(taken) in agent_container.TAKEN
@@ -462,15 +465,35 @@ def test_a_folder_that_is_none_is_not_used(case: Case, by: str) -> None:
     assert case.launch() == "agent_state_not_private"
 
 
-def test_a_path_that_is_too_long_for_a_socket(case: Case, caplog: pytest.LogCaptureFixture) -> None:
-    case.root = private_dir(case.folder / ("x" * 90))
-    case.with_pin(stand_in())
-    AgentPrograms(case.root / "programs").keep(stand_in().versions, FIXTURES)
+@pytest.mark.parametrize(
+    ("cause", "code", "event"),
+    [
+        ("agent_network_differs: Gateway", "agent_gate_unavailable", "agent_gate_failed"),
+        ("container_runtime_unavailable", "agent_docker_unavailable", "agent_container_refused"),
+    ],
+)
+def test_a_gate_that_does_not_open(
+    case: Case, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cause: str, code: str, event: str
+) -> None:
+    def failing(*_args: Any) -> Any:
+        raise SandboxRejected(cause)
+
+    monkeypatch.setattr(agent_gate, "open_gate", failing)
     run = ThreadRun(str(uuid4()), 2, None, None)
-    assert case.launch(run) == "agent_gate_unavailable"  # And the folder of the gate is gone.
+    assert case.launch(run) == code and not case.created
     (line,) = map(json.loads, caplog.messages)
-    assert (line["event"], line["run"]) == ("agent_gate_failed", f"{run.thread_id}.2")
-    assert line["cause"] == "the path of its socket is too long"
+    assert (line["event"], line["run"], line["cause"]) == (event, f"{run.thread_id}.2", cause)
+
+
+@pytest.mark.parametrize(("version", "enough"), [("1.44", False), ("1.47", False), ("1.48", True), ("1.100", True)])
+def test_a_docker_that_cannot_shut_an_agent_in_is_named_before_a_thread_starts(
+    case: Case, monkeypatch: pytest.MonkeyPatch, version: str, enough: bool
+) -> None:
+    monkeypatch.undo()
+    monkeypatch.setattr(agent_container, "docker", lambda *_args, **_options: version + "\n")
+    monkeypatch.setattr(agent_container, "image_is_here", lambda: True)
+    with nullcontext() if enough else denied("agent_docker_too_old"):
+        assert case.launcher.version("codex") == "0.163.0"
 
 
 def test_the_log_says_why_a_container_was_refused(case: Case, caplog: pytest.LogCaptureFixture) -> None:
@@ -501,16 +524,18 @@ def test_what_is_mounted_is_never_reached_through_a_link(tmp_path: Path) -> None
 
 
 def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.MonkeyPatch) -> None:
-    name, asked = agent_container.RunName("p", str(uuid4()), 1), list[str]()
+    name, asked = agent_container.RunName("p", str(uuid4()), 1, Path("/x")), list[str]()
     listed = ["1234", "1234", "1234", ""]
     state = {"Status": "running", "ExitCode": 0}
     actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
 
     def docker(what: str, *_args: str, **_options: Any) -> str:
+        if what == "network":
+            return ""
         asked.append(what)
         return listed.pop(0) if what == "ps" else json.dumps([actual])
 
-    monkeypatch.setattr(agent_container, "_docker", docker)
+    monkeypatch.setattr(agent_container, "docker", docker)
     assert not agent_container.remove(name)
     assert agent_container.remove(name)
     assert asked == ["ps", "inspect", "rm", "ps"] * 2
@@ -525,18 +550,20 @@ def test_a_container_that_docker_still_lists_is_not_gone(monkeypatch: pytest.Mon
         ("removing", 137, ""),  # Docker did that for whoever removes it.
         ("exited", 137, "exit code 137"),
         ("exited", 90, "exit code 90 (a mount was replaced after the check)"),
-        ("exited", 91, "exit code 91 (the relay did not start)"),
+        ("exited", 91, "exit code 91 (its gate did not answer)"),
+        ("exited", 92, "exit code 92 (its network leads to more than its gate)"),
         ("created", 0, "it was never started"),
     ],
 )
 def test_the_log_says_how_a_container_ended(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, status: str, code: int, said: str
 ) -> None:
-    name, listed = agent_container.RunName("p", str(uuid4()), 1), [["1234"], []]
+    name, listed = agent_container.RunName("p", str(uuid4()), 1, Path("/x")), [["1234"], []]
     state = {"Status": status, "ExitCode": code}
     actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
-    monkeypatch.setattr(agent_container, "_docker", lambda *_args, **_options: json.dumps([actual]))
-    monkeypatch.setattr(agent_container, "_found", lambda _name: listed.pop(0))
+    monkeypatch.setattr(agent_container, "docker", lambda *_args, **_options: json.dumps([actual]))
+    monkeypatch.setattr(agent_container, "_listed", lambda _wanted: listed.pop(0))
+    monkeypatch.setattr(agent_container, "_networks", lambda _wanted: [])
     assert agent_container.remove(name)
     line = {"event": "agent_container_ended", "run": name.run, "cause": said}
     assert [json.loads(message) for message in caplog.messages] == ([line] if said else [])
@@ -545,18 +572,18 @@ def test_the_log_says_how_a_container_ended(
 def test_the_log_says_it_once_although_the_removal_takes_two_tries(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    name, works = agent_container.RunName("p", str(uuid4()), 1), [False, True]
+    name, works = agent_container.RunName("p", str(uuid4()), 1, Path("/x")), [False, True]
     state = {"Status": "exited", "ExitCode": 90}
     actual = {"Name": "/" + name.container, "Config": {"Labels": name.labels}, "State": state}
 
     def docker(what: str, *_args: str, **_options: Any) -> str:
-        if what == "ps":
-            return "1234" if works else ""
+        if what in ("ps", "network"):
+            return "1234" if works and what == "ps" else ""
         if what == "rm" and not works.pop(0):
             raise SandboxRejected("docker_failed")
         return json.dumps([actual])
 
-    monkeypatch.setattr(agent_container, "_docker", docker)
+    monkeypatch.setattr(agent_container, "docker", docker)
     assert not agent_container.remove(name) and agent_container.remove(name)
     assert len(caplog.messages) == 1
 
@@ -577,40 +604,85 @@ def test_a_slow_docker_that_answers_has_the_whole_time(
 
     monkeypatch.setattr(agent_container, "docker_socket", slowly)
     monkeypatch.setattr(agent_container, "ask_docker", ask)
-    agent_container._docker("ps", timeout=1.0)
+    agent_container.docker("ps", timeout=1.0)
     assert least <= seen[0] <= most
 
 
-def test_a_run_whose_gate_cannot_be_removed_is_not_gone(case: Case) -> None:
+def things(monkeypatch: pytest.MonkeyPatch, *kinds: str, **labels: str) -> tuple[RunName, dict[str, dict[str, Any]]]:
+    """Of these kinds there is one in Docker for the run. Each can have other labels."""
+    name = RunName("p", str(uuid4()), 1, Path("/x"))
+    names = {"agent": "/" + name.container, "gate": "/" + name.gate, "network": name.gate}
+    there = {
+        kind: {
+            "Name": names[kind],
+            "Labels": name.labels | labels,
+            "Config": {"Labels": name.labels | labels},
+            "State": {"Status": "running", "ExitCode": 0},
+        }
+        for kind in kinds
+    }
+
+    def docker(*args: str, **_options: Any) -> str:
+        if args[0] == "ps":
+            return " ".join(each for each in there if each != "network")
+        if args[:2] == ("network", "ls"):
+            return " ".join(each for each in there if each == "network")
+        if "rm" in args:
+            if args[0] == "network" and len(there) > 1:
+                raise SandboxRejected("container_operation_failed")  # Docker keeps it while a container is in it.
+            del there[args[-1]]
+            return ""
+        return json.dumps([there[args[-1]]])
+
+    monkeypatch.setattr(agent_container, "docker", docker)
+    return name, there
+
+
+@pytest.mark.parametrize("kinds", [("agent", "gate", "network"), ("gate", "network"), ("network",), ()])
+def test_all_that_belongs_to_a_run_is_removed(monkeypatch: pytest.MonkeyPatch, kinds: tuple[str, ...]) -> None:
+    name, there = things(monkeypatch, *kinds)
+    found = agent_container.using(name.root)
+    assert all(each.run == name for each in found)
+    assert [(each.kind, each.name) for each in found] == [
+        ("network" if kind == "network" else "container", there[kind]["Name"].removeprefix("/")) for kind in kinds
+    ]
+    assert agent_container.remove(name) and not there
+
+
+@pytest.mark.parametrize("kind", ["agent", "network"])
+def test_what_is_there_and_cannot_be_looked_at_is_an_error(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    name, _ = things(monkeypatch, kind)
+    real = agent_container.docker
+
+    def docker(*args: str, **options: Any) -> str:
+        if "inspect" in args:
+            raise SandboxRejected("container_operation_failed")
+        return real(*args, **options)
+
+    monkeypatch.setattr(agent_container, "docker", docker)
+    with pytest.raises(SandboxRejected, match="^container_operation_failed$"):
+        agent_container.using(name.root)
+
+
+@pytest.mark.parametrize("kind", ["agent", "gate", "network"])
+@pytest.mark.parametrize("label", ["panestria.project", "panestria.root"])
+def test_what_belongs_to_somebody_else_stays(monkeypatch: pytest.MonkeyPatch, kind: str, label: str) -> None:
+    name, there = things(monkeypatch, kind, **{label: "another"})
+    assert not agent_container.remove(name) and there
+    name, there = things(monkeypatch, kind)
+    there[kind]["Name"] = "another"
+    assert not agent_container.remove(name) and there
+
+
+def test_a_run_is_gone_only_when_docker_has_nothing_of_it(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
     run = ThreadRun(str(uuid4()), 1, None, None)
-    private_dir(case.root / "gates")
-    folder = case.launcher._open_gate(case.launcher._name(run), stand_in()).path.parent
-    (folder / "more").touch()
-    assert not case.launcher.gone(run)
-    (folder / "more").unlink()
-    assert case.launcher.gone(run) and not folder.exists()
-
-
-def test_two_that_ask_at_once_hear_yes_when_the_gate_is_closed(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    run = ThreadRun(str(uuid4()), 1, None, None)
-    private_dir(case.root / "gates")
-    gate = case.launcher._open_gate(case.launcher._name(run), stand_in())
-    closing, real = threading.Event(), gate.server.shutdown
-
-    def slowly() -> None:
-        closing.set()
-        time.sleep(0.3)
-        real()
-
-    def ask() -> tuple[bool, bool, bool]:
-        return case.launcher.gone(run), gate.thread.is_alive(), gate.path.parent.exists()
-
-    monkeypatch.setattr(gate.server, "shutdown", slowly)
+    case.launcher._open_gate(case.launcher._name(run), stand_in())
+    monkeypatch.setattr(agent_container, "remove", lambda _name: False)
+    assert not case.launcher.gone(run) and case.gates.open
+    monkeypatch.setattr(agent_container, "remove", lambda _name: True)
     with ThreadPoolExecutor() as pool:
-        first = pool.submit(ask)
-        assert closing.wait(5)
-        second = pool.submit(ask)
-    assert first.result() == second.result() == (True, False, False)
+        assert all(pool.map(lambda _: case.launcher.gone(run), range(4)))  # Several can ask at once.
+    assert not case.gates.open
 
 
 def test_the_docker_program_finds_the_same_docker_and_gets_no_secrets(

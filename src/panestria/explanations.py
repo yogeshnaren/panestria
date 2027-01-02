@@ -144,12 +144,15 @@ EXPLANATIONS: dict[str, str] = {
     "script that starts it, so it was not taken over. The guide for the first steps says how to get a tested one. "
     "If you have it already, name its folder with `--from`.",
     "agent_docker_unavailable": "Docker does not answer, and without it no agent can start. " + _CHECK,
+    "agent_docker_too_old": "No agent can start, because this Docker cannot keep one away from the rest of this "
+    "computer. Panestria needs Docker 28 or newer for that. Update Docker, then try again.",
     "agent_image_missing": "The image for the containers of the agents is not on this computer. Run `panestria sandbox "
     "prepare-image`.",
     "agent_state_not_private": "Panestria cannot use the folder in which it keeps what belongs to this agent. It must "
     "be a plain folder that is reached without any link and that only you have access to, on a disk that is not full.",
-    "agent_gate_unavailable": "Panestria could not open the gate through which this agent reaches its vendor. The path "
-    "of the folder with Panestria's data may be too long, or its disk is full. The log says which.",
+    "agent_gate_unavailable": "Panestria could not open the gate through which this agent reaches its vendor, so "
+    "nothing was started. Docker may have no room for one more network, or not work as Panestria expects. The log "
+    "says more.",
     "agent_sign_in_missing": "Nobody is signed in to this agent in Panestria yet, and a sign-in elsewhere on this "
     "computer does not count. Run `panestria agents sign-in` with the name of the agent.",
     "agent_sign_in_damaged": "The file with the sign-in of this agent in Panestria is empty, too large, open to others "

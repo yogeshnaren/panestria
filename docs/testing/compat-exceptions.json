@@ -729,6 +729,21 @@
       "finding": "ADR 0010"
     },
     {
+      "match": "added denial_codes[SandboxRejected:agent_gate_did_not_open]",
+      "reason": "The program in the container of a gate did not say that it listens. The owner sees agent_gate_unavailable, and the log has this. New with the gate in a container of its own.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[SandboxRejected:agent_gate_did_not_start]",
+      "reason": "The docker program for the container of a gate could not be started. The owner sees agent_gate_unavailable, and the log has this. New with the gate in a container of its own.",
+      "finding": "ADR 0010"
+    },
+    {
+      "match": "added denial_codes[KernelDenied:agent_docker_too_old]",
+      "reason": "Docker is older than 28, the first version with a network in which a container does not reach the computer. No agent can start. New with the gate in a container of its own.",
+      "finding": "ADR 0010"
+    },
+    {
       "match": "added denial_codes[KernelDenied:agent_docker_unavailable]",
       "reason": "Docker does not answer, so no agent can start. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
@@ -740,7 +755,7 @@
     },
     {
       "match": "added denial_codes[KernelDenied:agent_gate_unavailable]",
-      "reason": "The gate for the network of an agent could not be opened, for example because the path of its socket is too long. New with the container for agent threads, which no command starts yet.",
+      "reason": "The container or the network of the gate of an agent was not made, or it was not what Panestria had asked for. New with the container for agent threads, which no command starts yet.",
       "finding": "ADR 0010"
     },
     {
