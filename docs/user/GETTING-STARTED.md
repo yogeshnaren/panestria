@@ -115,8 +115,9 @@ checked independently how safe the container is. So try it with a public project
 work. What you write and what Codex reads goes to OpenAI.
 
 It needs Linux, Docker 28 or newer, an account of yours at OpenAI, and
-[Codex](https://learn.chatgpt.com/docs/codex/cli) on this computer, in a version that Panestria is tested with. The newest one is
-0.163.0 now. The installer of its maker gets it. Your own `codex` is this version then too, until you update it:
+[Codex](https://learn.chatgpt.com/docs/codex/cli) on this computer, in a version that Panestria is tested with.
+The newest one is 0.163.0 now. The installer of its maker gets it. Your own `codex` is this version then too, until you
+update it:
 
 ```sh
 curl -fsSL https://chatgpt.com/codex/install.sh | sh -s -- --release 0.163.0
